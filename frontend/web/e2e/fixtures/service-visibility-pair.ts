@@ -22,7 +22,7 @@
  */
 import { randomUUID } from 'crypto';
 import { queryDB, queryDBRow } from './db-query';
-import { weekSlot } from './visibility-pair';
+import { ensureSpecialtyId, weekSlot } from './visibility-pair';
 
 /** Unmistakable titles — the specs select on these substrings. */
 export const HIDDEN_SERVICE_TITLE = '606-E2E-СКРЫТАЯ-УСЛУГА';
@@ -66,10 +66,13 @@ export function seedServiceVisibilityPair(): ServiceVisibilityPair {
   };
 
   const insertService = (id: string, title: string, isPublic: 0 | 1): void => {
+    // GH #599: ``specialty`` is gone — the direction rides the
+    // ``specialty_id`` dictionary reference (ensureSpecialtyId).
+    const specialtyId = esc(ensureSpecialtyId('живопись'));
     queryDB(
-      `INSERT INTO services (id, title, description, image_url, specialty, ` +
+      `INSERT INTO services (id, title, description, image_url, specialty_id, ` +
         `min_age, max_age, duration, record_info, is_active, is_public, created_at, updated_at) VALUES ` +
-        `('${id}', '${esc(title)}', 'E2E #606', '/images/card-watercolor.jpg', 'живопись', ` +
+        `('${id}', '${esc(title)}', 'E2E #606', '/images/card-watercolor.jpg', '${specialtyId}', ` +
         `6, NULL, 90, '', 1, ${isPublic}, datetime('now'), datetime('now'))`,
     );
   };

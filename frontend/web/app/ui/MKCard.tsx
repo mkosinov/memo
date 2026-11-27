@@ -8,6 +8,10 @@ export interface MKCardProps {
   time?: string;
   duration?: string;
   guestsCount?: number;
+  /** Free slots = max(0, capacity − occupied); undefined when capacity is unknown */
+  free?: number;
+  /** Raw capacity as it came from the DTO; undefined when unknown */
+  capacity?: number;
   priceMin?: number;
   priceMax?: number;
   onSignUp?: () => void;
@@ -30,6 +34,11 @@ const categoryColors: Record<NonNullable<MKCardProps["category"]>, string> = {
 function guestsLabel(count: number): string {
   if (count <= 4) return "гостя";
   return "гостей";
+}
+
+function freeSlotsLabel(free: number, capacity?: number): string {
+  if (free === 0) return "Мест нет";
+  return `Свободно ${free} из ${capacity}`;
 }
 
 function ClockIcon() {
@@ -59,6 +68,8 @@ export function MKCard({
   time,
   duration,
   guestsCount,
+  free,
+  capacity,
   priceMin,
   priceMax,
   onSignUp,
@@ -190,8 +201,13 @@ export function MKCard({
           </p>
         )}
 
-        {/* Social proof */}
-        {guestsCount !== undefined && (
+        {/* Status line — free slots when capacity is known, social proof otherwise */}
+        {free !== undefined && (
+          <p className="text-[13px] text-[#888888] mt-2">
+            {freeSlotsLabel(free, capacity)}
+          </p>
+        )}
+        {free === undefined && guestsCount !== undefined && (
           <p className="text-[13px] text-[#888888] mt-2">
             Уже {guestsCount} {guestsLabel(guestsCount)}
           </p>

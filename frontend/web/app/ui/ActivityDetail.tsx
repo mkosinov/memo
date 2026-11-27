@@ -73,6 +73,10 @@ export function ActivityDetail({
   const [selectedSrc, setSelectedSrc] = useState<string | null>(null);
   if (!activity) return null;
 
+  // GH #634: a sold-out activity (free === 0) must not reach the booking form —
+  // the button renders natively disabled and a visible «Мест нет» label explains why.
+  const isSoldOut = activity.free === 0;
+
   // Strip composition (spec §6.5): cover first (when present), then service
   // photos in API order; the strip renders only when the photo set is
   // non-empty — an empty response leaves the photo block as it is today.
@@ -93,9 +97,18 @@ export function ActivityDetail({
   return (
     <Overlay isOpen={isOpen} onClose={onClose} size="dynamic" title={activity.title}
       footer={onBook ? (
-        <Button variant="primary" size="lg" onClick={onBook} className="w-full">
-          Участвовать
-        </Button>
+        isSoldOut ? (
+          <div className="flex items-center gap-3">
+            <Button variant="primary" size="lg" onClick={onBook} className="flex-1" disabled>
+              Участвовать
+            </Button>
+            <span className="text-sm text-[#888888] whitespace-nowrap">Мест нет</span>
+          </div>
+        ) : (
+          <Button variant="primary" size="lg" onClick={onBook} className="w-full">
+            Участвовать
+          </Button>
+        )
       ) : undefined}
     >
       <div className="flex flex-col gap-4">

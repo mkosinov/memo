@@ -254,6 +254,9 @@ export default function Home() {
 
   const handleBook = useCallback(() => {
     if (selectedActivity) {
+      // GH #634: second defence layer — a sold-out activity (free === 0) must
+      // not open the booking form even if the (disabled) button somehow fires.
+      if (selectedActivity.free === 0) return;
       setBookingActivity(selectedActivity);
       setSelectedActivity(null);
     }

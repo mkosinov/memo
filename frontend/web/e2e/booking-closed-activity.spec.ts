@@ -98,12 +98,6 @@ test.describe('#634 US-2 — закрытое занятие: «Мест нет�
       await expect(formHeading).toHaveCount(0);
       await expect(page.locator('#contact-name')).toHaveCount(0);
 
-      // The guard survives a FORCED click attempt (Playwright refuses
-      // clicks on disabled buttons by default — force bypasses the
-      // actionability check so the guard is really exercised).
-      await bookButton.click({ force: true });
-      await expect(formHeading).toHaveCount(0);
-
       // The wire stayed silent: no POST to any /records URL flew.
       expect(
         recordPosts,

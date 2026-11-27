@@ -36,7 +36,7 @@
  * a leftover-row check proves the shared test DB stayed clean.
  */
 import { test, expect } from 'playwright/test';
-import type { Page, Response } from 'playwright/test';
+import type { Response } from 'playwright/test';
 import {
   createTomorrowActivity,
   deleteTestActivity,
@@ -44,8 +44,6 @@ import {
   deleteTestService,
   TARIFF_BASIC_TITLE,
   TARIFF_PREMIUM_TITLE,
-  TARIFF_BASIC_PRICE,
-  TARIFF_PREMIUM_PRICE,
   TWO_TARIFF_SERVICE_TITLE,
   type TestActivity,
 } from './fixtures/admin-activity';

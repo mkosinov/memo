@@ -1,5 +1,6 @@
 /**
- * admin-activity.ts — the web-e2e activity factory (#593 Task 6).
+ * admin-activity.ts — the web-e2e activity factory (#593 Task 6) plus
+ * the #634 two-tariff service factory.
  *
  * The booking flow needs a FUTURE activity: the home page lists
  * today+30 days only, while the seed schedule lives in the past — out
@@ -8,6 +9,16 @@
  * (frontend/admin/e2e/fixtures/factories.ts), the factory logs the seed
  * ADMIN in via the API and POSTs an activity for tomorrow; the spec
  * reaches it through the «Завтра» calendar tab and books THAT card.
+ *
+ * #634: `overrides.serviceId` — plant the activity on a NON-default
+ * service (e.g. `createTwoTariffService()`'s); the duration then comes
+ * from THAT service (GET /services/{id}), not from seed services[0].
+ * The two-tariff service factory POSTs a service with two distinct
+ * tariffs through the same admin session (the booking form's tariff
+ * picker and the free-slots math need a PAID service whose tariff ids
+ * the spec holds); `deleteTestService` mirrors `deleteTestActivity`'s
+ * deferred-delete drill — ALWAYS delete the activity FIRST (activities
+ * is a blocked non-auto dep: the service cannot be deleted under it).
  *
  * IMPORT-TIME RULE (seed-ids donor): never call at module scope —
  * resolve inside test bodies only.
@@ -58,23 +69,26 @@ async function firstItems(ctx: APIRequestContext, path: string): Promise<Array<R
 
 /**
  * Create a bookable activity TOMORROW at 12:00 UTC (the first seed
- * master/service/location — the admin donor's payload), return its id.
+ * master/location — the admin donor's payload), return its id.
  *
  * GH #551: `overrides.capacity` — the factory default is 8; pass 0 to
  * plant a CLOSED activity («запись закрыта», booking → 409).
+ * GH #634: `overrides.serviceId` — the activity lands on THAT service
+ * (its duration is fetched from the service; unknown id → loud error).
+ * Without the override the first seed service is used, as before.
  */
 export async function createTomorrowActivity(
-  overrides?: { capacity?: number },
+  overrides?: { capacity?: number; serviceId?: string },
 ): Promise<TestActivity> {
   const ctx = await adminContext();
   try {
-    const [masters, services, locations] = await Promise.all([
+    const [masters, locations, service] = await Promise.all([
       firstItems(ctx, '/api/v1/masters'),
-      firstItems(ctx, '/api/v1/services'),
       firstItems(ctx, '/api/v1/locations'),
+      resolveService(ctx, overrides?.serviceId),
     ]);
-    if (masters.length === 0 || services.length === 0 || locations.length === 0) {
-      throw new Error('[admin-activity] seed masters/services/locations are empty');
+    if (masters.length === 0 || locations.length === 0) {
+      throw new Error('[admin-activity] seed masters/locations are empty');
     }
     // Tomorrow's UTC date (+24 h from now keeps the date part stable even
     // near midnight); noon keeps the slot safely in the future.
@@ -84,10 +98,10 @@ export async function createTomorrowActivity(
     const resp = await ctx.post('/api/v1/activities', {
       data: {
         master_id: masters[0].id,
-        service_id: services[0].id,
+        service_id: service.id,
         location_id: locations[0].id,
         start: `${tomorrow}T12:00:00`,
-        duration: services[0].duration || 90,
+        duration: service.duration || 90,
         capacity: overrides?.capacity ?? 8,
         is_private: false,
       },
@@ -103,6 +117,29 @@ export async function createTomorrowActivity(
   } finally {
     await ctx.dispose();
   }
+}
+
+/** The service an activity is planted on: the explicit #634 override
+ * (fetched by id — the paginated list may not contain a fresh service)
+ * or, by default, the admin donor's first seed service. */
+async function resolveService(
+  ctx: APIRequestContext,
+  serviceId?: string,
+): Promise<Record<string, any>> {
+  if (serviceId) {
+    const resp = await ctx.get(`/api/v1/services/${serviceId}`);
+    if (!resp.ok()) {
+      throw new Error(
+        `[admin-activity] service ${serviceId} lookup failed: HTTP ${resp.status()}`,
+      );
+    }
+    return (await resp.json()) as Record<string, any>;
+  }
+  const services = await firstItems(ctx, '/api/v1/services');
+  if (services.length === 0) {
+    throw new Error('[admin-activity] seed services are empty');
+  }
+  return services[0];
 }
 
 /** Delete a factory activity — the admin donor's `cleanupActivity` drill
@@ -140,6 +177,142 @@ export async function deleteTestActivity(activityId: string): Promise<void> {
     if (!commit.ok()) {
       throw new Error(
         `[admin-activity] activity delete failed: HTTP ${commit.status()} ` +
+          (await commit.text()).slice(0, 200),
+      );
+    }
+  } finally {
+    await ctx.dispose();
+  }
+}
+
+// ── GH #634: the two-tariff service ────────────────────────────────────────
+
+/** Deterministic, unmistakable titles — the specs pick tariffs by these
+ * substrings (the schedule card heading is the service title). */
+export const TWO_TARIFF_SERVICE_TITLE = '634-E2E-УСЛУГА';
+export const TARIFF_BASIC_TITLE = '634-E2E-ТАРИФ БАЗОВЫЙ';
+export const TARIFF_PREMIUM_TITLE = '634-E2E-ТАРИФ ПРЕМИУМ';
+/** Distinct non-zero prices — asserting which tariff was picked. */
+export const TARIFF_BASIC_PRICE = 1500;
+export const TARIFF_PREMIUM_PRICE = 2500;
+
+/** One created tariff, as the specs consume it. */
+export interface TestTariff {
+  id: string;
+  title: string;
+  price: number;
+}
+
+/** The created two-tariff service: its id and BOTH tariff ids (the
+ * booking wire needs a tariff_id per visit on a paid service — a
+ * tariff-less visit 422s TARIFF_REQUIRED). */
+export interface TestServiceWithTariffs {
+  id: string;
+  title: string;
+  /** Exactly the two created tariffs (order NOT guaranteed — pick by
+   * title or id, never by index). */
+  tariffs: TestTariff[];
+}
+
+/**
+ * Create a PUBLIC paid service with exactly two tariffs via the admin
+ * API (`POST /api/v1/services` — the direction rides the first seed
+ * specialty), return its id + tariff ids. is_public defaults true (GH
+ * #606) — the booking probe requires an active+public service, so the
+ * defaults are exactly right; tariffs are created nested (ids are
+ * server-assigned, GH #357).
+ */
+export async function createTwoTariffService(): Promise<TestServiceWithTariffs> {
+  const ctx = await adminContext();
+  try {
+    const specialties = await firstItems(ctx, '/api/v1/specialties/all');
+    if (specialties.length === 0) {
+      throw new Error('[admin-activity] seed specialties are empty');
+    }
+    const resp = await ctx.post('/api/v1/services', {
+      data: {
+        specialty_id: specialties[0].id,
+        title: TWO_TARIFF_SERVICE_TITLE,
+        description: 'E2E #634: услуга с двумя тарифами',
+        image_url: '/images/card-watercolor.jpg',
+        min_age: 6,
+        duration: 90,
+        record_info: '',
+        tariffs: [
+          { title: TARIFF_BASIC_TITLE, price: TARIFF_BASIC_PRICE },
+          { title: TARIFF_PREMIUM_TITLE, price: TARIFF_PREMIUM_PRICE },
+        ],
+      },
+    });
+    if (!resp.ok()) {
+      throw new Error(
+        `[admin-activity] two-tariff service create failed: HTTP ${resp.status()} ` +
+          (await resp.text()).slice(0, 200),
+      );
+    }
+    const created = (await resp.json()) as {
+      id: string;
+      title: string;
+      tariffs: TestTariff[];
+    };
+    return {
+      id: created.id,
+      title: created.title,
+      tariffs: created.tariffs.map((t) => ({
+        id: t.id,
+        title: t.title,
+        price: t.price,
+      })),
+    };
+  } finally {
+    await ctx.dispose();
+  }
+}
+
+/**
+ * Delete a factory service — `deleteTestActivity`'s deferred-delete
+ * drill against `DELETE /api/v1/services/{id}` (dry-run preview → real
+ * commit with the `expected` state; bodyless DELETE is rejected, GH
+ * #345 §4.1). 404 (already gone) is swallowed.
+ *
+ * ORDER CONTRACT: delete the ACTIVITY first — activities is the
+ * service's BLOCKED non-auto dep, undeletable under a live activity
+ * (commit → 422 «archive instead»). A paid service ALSO previews 409
+ * with only AUTO deps (tariffs/service_tags/service_materials always
+ * hang off it) — that tree is fine: the commit `{expected: {}}` passes
+ * the expected check (auto nodes are exempt) and resolve_delete
+ * cascades them. So the 409 preview is loud ONLY when a non-auto node
+ * rides in the tree — never a silent leak into the shared test DB.
+ */
+export async function deleteTestService(serviceId: string): Promise<void> {
+  const ctx = await adminContext();
+  try {
+    const preview = await ctx.delete(`/api/v1/services/${serviceId}?dry_run=true`);
+    if (preview.status() === 404) return;
+    if (preview.status() === 409) {
+      const body = (await preview.json().catch(() => null)) as {
+        dependencies?: Array<{ entity: string; auto?: boolean }>;
+      } | null;
+      const blocked = (body?.dependencies ?? []).find((dep) => dep.auto === false);
+      if (blocked) {
+        throw new Error(
+          `[admin-activity] service still depends on ${blocked.entity} (an ` +
+            `activity?) — delete the activity FIRST, then the service`,
+        );
+      }
+      // All-auto tree (tariffs et al.) — the commit below cascades them.
+    } else if (preview.status() !== 204) {
+      throw new Error(
+        `[admin-activity] service dry-run preview failed: HTTP ${preview.status()}`,
+      );
+    }
+    const commit = await ctx.delete(`/api/v1/services/${serviceId}`, {
+      data: { expected: {} },
+    });
+    if (commit.status() === 404 || commit.status() === 409) return;
+    if (!commit.ok()) {
+      throw new Error(
+        `[admin-activity] service delete failed: HTTP ${commit.status()} ` +
           (await commit.text()).slice(0, 200),
       );
     }

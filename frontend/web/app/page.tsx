@@ -37,6 +37,8 @@ function toCardProps(vm: ScheduleView): MKCardProps & { id: string } {
     time: vm.time,
     duration: vm.duration,
     guestsCount: vm.guestsCount,
+    free: vm.free,
+    capacity: vm.capacity,
     priceMin: vm.priceMin,
     priceMax: vm.priceMax,
   };

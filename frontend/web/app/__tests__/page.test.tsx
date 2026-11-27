@@ -43,6 +43,8 @@ const mockSchedules = [
     duration: "2 часа",
     location: { id: "loc-1", title: "Студия на Арбате", address: "ул. Арбат, 1" },
     guestsCount: 5,
+    capacity: 12,
+    free: 7,
     material: "Акварель",
     size: "30x40",
     priceMin: 2500,
@@ -69,6 +71,8 @@ const mockSchedules = [
     duration: "1.5 часа",
     location: { id: "loc-2", title: "Парк Горького", address: "ул. Крымский Вал, 9" },
     guestsCount: 3,
+    capacity: 3,
+    free: 0,
     material: "Акрил",
     size: "20x30",
     priceMin: 1500,
@@ -93,6 +97,8 @@ const mockSchedules = [
     duration: "2 часа",
     location: { id: "loc-1", title: "Студия на Арбате" },
     guestsCount: 2,
+    capacity: 2,
+    free: 0,
     material: "Глина",
     size: "Горшок",
     priceMin: 3000,
@@ -237,6 +243,30 @@ describe("Home (page.tsx)", () => {
       expect(screen.getByTestId("guest-gallery")).toBeInTheDocument();
       const guestImages = screen.getAllByAltText(/Guest photo/);
       expect(guestImages.length).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  describe("card status line — free slots (GH #634)", () => {
+    it("renders 'Свободно F из M' / 'Мест нет' on carousel cards when capacity is known", () => {
+      renderHome();
+      // act-1 (top card): capacity 12, occupied 5 → free 7
+      expect(screen.getByText("Свободно 7 из 12")).toBeInTheDocument();
+      // act-2 (second visible card): capacity 3, occupied 3 → free 0
+      expect(screen.getByText("Мест нет")).toBeInTheDocument();
+      // capacity-bearing cards must not degrade to the social-proof line
+      expect(screen.queryByText("Уже 5 гостей")).not.toBeInTheDocument();
+      expect(screen.queryByText("Уже 3 гостя")).not.toBeInTheDocument();
+    });
+
+    it("degrades to the 'Уже N гостя' line when capacity is unknown", () => {
+      // act-2 copy without capacity → the old social-proof line, no free-slots line
+      mocks.getByDate.mockReturnValue([
+        { ...mockSchedules[1], capacity: undefined, free: undefined },
+      ]);
+      renderHome();
+      expect(screen.getByText("Уже 3 гостя")).toBeInTheDocument();
+      expect(screen.queryByText(/Свободно/)).not.toBeInTheDocument();
+      expect(screen.queryByText("Мест нет")).not.toBeInTheDocument();
     });
   });
 

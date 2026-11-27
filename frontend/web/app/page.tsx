@@ -54,6 +54,8 @@ function toActivityView(s: ScheduleView): ActivityView {
     duration: s.duration,
     location: s.location,
     guestsCount: s.guestsCount,
+    capacity: s.capacity,
+    free: s.free,
     material: s.material,
     size: s.size,
     priceMin: s.priceMin,

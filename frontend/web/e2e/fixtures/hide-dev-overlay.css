@@ -1,0 +1,10 @@
+/* Visual-regression invariant: the Next.js dev-overlay portal must NEVER land
+   in a screenshot (dev-tool artifact, not production UI). Web copy of the
+   admin donor's e2e/fixtures/hide-dev-overlay.css. */
+
+/* Applied at screenshot time via playwright.config.ts
+   `expect.toHaveScreenshot.stylePath`, so every toHaveScreenshot — current and
+   future — inherits this regardless of when or how often the portal mounts.
+   The injected stylesheet pierces the portal's shadow DOM. */
+
+nextjs-portal { display: none !important; }

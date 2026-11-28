@@ -29,7 +29,11 @@
  * spec red after GREEN.
  *
  * Fixtures (Task 1): createTomorrowActivity / createTwoTariffService /
- * bookViaApi / deleteTestActivity / deleteTestService. The project
+ * bookViaApi / deleteTestActivity / deleteTestService. The UI path
+ * (open «Завтра» card → detail overlay → booking form → tariff
+ * counters) is shared with the visual-baseline spec via
+ * fixtures/free-slots-flow.ts (Task 9 extraction — assertions here are
+ * unchanged). The project
  * storageState is the authenticated seed client c1 — the booking form
  * submits without an auth step. Cleanup drill per test: delete the
  * ACTIVITY first (its records ride the cascade), then the service;
@@ -48,6 +52,12 @@ import {
   type TestActivity,
 } from './fixtures/admin-activity';
 import { bookViaApi } from './fixtures/api-booking';
+import {
+  openTomorrowCard,
+  openDetailOverlay,
+  openBookingForm,
+  tariffIncreaseButton,
+} from './fixtures/free-slots-flow';
 import { queryDBRow } from './fixtures/db-query';
 
 /** The booking wire — POST /api/v1/my/client/records (the route the
@@ -86,11 +96,9 @@ test.describe('#634 — свободные места на карточке и �
         await bookViaApi(page, activity.id, [{ name: `Тест Гость ${seat}` }]);
       }
 
-      // ACT: the «Завтра» calendar tab, the card located by its id.
-      await page.goto('/');
-      await page.getByRole('button', { name: 'Завтра' }).click({ timeout: 30_000 });
-      const card = page.locator(`[data-card-id="${activity.id}"]`);
-      await expect(card).toBeVisible();
+      // ACT: the «Завтра» calendar tab, the card located by its id
+      // (shared UI path — fixtures/free-slots-flow.ts).
+      const card = await openTomorrowCard(page, activity.id);
 
       // NEW BEHAVIOUR (#634 Task 3): free/capacity phrasing instead of
       // the social-proof «Уже N». RED on main: the card still shows
@@ -115,11 +123,8 @@ test.describe('#634 — свободные места на карточке и �
     try {
       await bookViaApi(page, activity.id, [{ name: 'Тест Гость 1' }]);
 
-      // ACT: the «Завтра» tab, the card by its id.
-      await page.goto('/');
-      await page.getByRole('button', { name: 'Завтра' }).click({ timeout: 30_000 });
-      const card = page.locator(`[data-card-id="${activity.id}"]`);
-      await expect(card).toBeVisible();
+      // ACT: the «Завтра» tab, the card by its id (shared UI path).
+      const card = await openTomorrowCard(page, activity.id);
 
       // NEW BEHAVIOUR (#634 Task 3): a full activity declares «Мест
       // нет». RED on main: the card still shows «Уже 1 гостя».
@@ -154,30 +159,18 @@ test.describe('#634 — свободные места на карточке и �
     try {
       activity = await createTomorrowActivity({ capacity: 3, serviceId: service.id });
 
-      // ACT: card → detail → booking form; one counter per tariff.
-      await page.goto('/');
-      await page.getByRole('button', { name: 'Завтра' }).click({ timeout: 30_000 });
-      const card = page.locator(`[data-card-id="${activity.id}"]`);
-      await expect(card).toBeVisible();
+      // ACT: card → detail → booking form (shared UI path —
+      // fixtures/free-slots-flow.ts); one counter per tariff.
+      const card = await openTomorrowCard(page, activity.id);
       // Positive control: THIS card is the two-tariff service's.
       await expect(card.locator('h3')).toHaveText(TWO_TARIFF_SERVICE_TITLE);
-      await card.click();
-
-      const detail = page.locator('[data-testid="overlay-panel"]');
-      await expect(detail).toBeVisible();
-      await detail.getByRole('button', { name: 'Участвовать' }).click();
-
-      const panel = page.locator('[data-testid="overlay-panel"]');
-      await expect(panel).toBeVisible();
+      const detail = await openDetailOverlay(card);
+      const panel = await openBookingForm(page, detail);
       await panel.locator('#contact-name').fill('Тест Лимит');
 
       // Raise the basic counter to 2 and the premium counter to 1.
-      const basicPlus = panel
-        .getByTestId(`tariff-counter-${basic.id}`)
-        .getByRole('button', { name: 'Increase' });
-      const premiumPlus = panel
-        .getByTestId(`tariff-counter-${premium.id}`)
-        .getByRole('button', { name: 'Increase' });
+      const basicPlus = tariffIncreaseButton(panel, basic.id);
+      const premiumPlus = tariffIncreaseButton(panel, premium.id);
       await basicPlus.click();
       await basicPlus.click();
       await premiumPlus.click();

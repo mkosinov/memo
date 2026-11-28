@@ -29,6 +29,12 @@
  *      counters raised 2 + 1 → BOTH «+» buttons disabled (the counter
  *      SUM is capped by the free slots); overlay panel frame.
  *
+ * Every finally runs the shared leftover-records drill
+ * (assertNoLeftoverRecords, fixtures/free-slots-flow.ts) after the
+ * deletions — a failed delete cascade can never silently leak the
+ * shared test DB, and a cleanup finding never masks a body failure
+ * (bodyError gate, the behavioural spec's semantics).
+ *
  * ── DETERMINISM (test-side only; frontend/web/app/** is untouched) ─────
  *   - Element-scoped screenshots: the calendar day strip («Сегодня»
  *     highlight, day numbers) and everything outside the element stays
@@ -67,6 +73,7 @@ import {
   openDetailOverlay,
   openBookingForm,
   tariffIncreaseButton,
+  assertNoLeftoverRecords,
   activityDateLabel,
   activityDateLineLabel,
 } from './fixtures/free-slots-flow';
@@ -118,6 +125,7 @@ test.describe('#634 — визуальные эталоны состояний �
     // SETUP: an open activity tomorrow with 10 seats, 3 of them taken
     // by seed client c1 through the real booking API (one seat each).
     const activity = await createTomorrowActivity({ capacity: 10 });
+    let bodyError: unknown = null;
     try {
       for (let seat = 1; seat <= 3; seat++) {
         await bookViaApi(page, activity.id, [{ name: `Тест Гость ${seat}` }]);
@@ -134,8 +142,12 @@ test.describe('#634 — визуальные эталоны состояний �
       await expect(card).toHaveScreenshot('card-free-7-of-10.png', {
         maxDiffPixels: MAX_DIFF_PIXELS,
       });
+    } catch (error) {
+      bodyError = error;
+      throw error;
     } finally {
       await deleteTestActivity(activity.id);
+      assertNoLeftoverRecords(activity.id, bodyError);
     }
   });
 
@@ -146,6 +158,7 @@ test.describe('#634 — визуальные эталоны состояний �
 
     // SETUP: a zero-capacity (closed) activity tomorrow — nothing to book.
     const activity = await createTomorrowActivity({ capacity: 0 });
+    let bodyError: unknown = null;
     try {
       const card = await openTomorrowCard(page, activity.id);
 
@@ -158,8 +171,12 @@ test.describe('#634 — визуальные эталоны состояний �
       await expect(card).toHaveScreenshot('card-sold-out.png', {
         maxDiffPixels: MAX_DIFF_PIXELS,
       });
+    } catch (error) {
+      bodyError = error;
+      throw error;
     } finally {
       await deleteTestActivity(activity.id);
+      assertNoLeftoverRecords(activity.id, bodyError);
     }
   });
 
@@ -171,6 +188,7 @@ test.describe('#634 — визуальные эталоны состояний �
     // SETUP: the same kind of closed activity as card-sold-out, opened
     // through «Подробнее» instead of shot as a card.
     const activity = await createTomorrowActivity({ capacity: 0 });
+    let bodyError: unknown = null;
     try {
       const card = await openTomorrowCard(page, activity.id);
       const detail = await openDetailOverlay(card);
@@ -190,8 +208,12 @@ test.describe('#634 — визуальные эталоны состояний �
         mask: [detail.getByText(activityDateLabel(activity), { exact: true })],
         maskColor: '#ffffff',
       });
+    } catch (error) {
+      bodyError = error;
+      throw error;
     } finally {
       await deleteTestActivity(activity.id);
+      assertNoLeftoverRecords(activity.id, bodyError);
     }
   });
 
@@ -213,6 +235,7 @@ test.describe('#634 — визуальные эталоны состояний �
       );
     }
     let activity: TestActivity | null = null;
+    let bodyError: unknown = null;
     try {
       activity = await createTomorrowActivity({ capacity: 3, serviceId: service.id });
 
@@ -242,11 +265,16 @@ test.describe('#634 — визуальные эталоны состояний �
         mask: [panel.getByText(activityDateLineLabel(activity), { exact: true })],
         maskColor: '#ffffff',
       });
+    } catch (error) {
+      bodyError = error;
+      throw error;
     } finally {
       // ORDER CONTRACT: the activity FIRST (the service is undeletable
-      // under a live activity), then the service.
+      // under a live activity), then the service; the leftover drill
+      // runs only when an activity existed and the body went green.
       if (activity) await deleteTestActivity(activity.id);
       await deleteTestService(service.id);
+      if (activity) assertNoLeftoverRecords(activity.id, bodyError);
     }
   });
 });

@@ -57,6 +57,7 @@ import {
   openDetailOverlay,
   openBookingForm,
   tariffIncreaseButton,
+  assertNoLeftoverRecords,
 } from './fixtures/free-slots-flow';
 import { queryDBRow } from './fixtures/db-query';
 
@@ -64,23 +65,6 @@ import { queryDBRow } from './fixtures/db-query';
  * authenticated form submits to; booking-error-l10n's filter). */
 function isBookingPost(r: Response): boolean {
   return r.url().includes('/api/v1/my/client/records') && r.request().method() === 'POST';
-}
-
-/** The cascade leftover check (Task 1's «never a silent leak» drill):
- * after deleteTestActivity the shared test DB must hold NO records for
- * the activity — the API pre-bookings and the UI-created booking must
- * not leak. Loud only when the test body went green — a cleanup finding
- * never masks the body's own failure. */
-function assertNoLeftoverRecords(activityId: string, bodyError: unknown): void {
-  const leftover = queryDBRow(
-    `SELECT id FROM records WHERE activity_id = '${activityId}'`,
-  );
-  if (leftover && bodyError === null) {
-    throw new Error(
-      `[free-slots] leftover records for activity ${activityId} — ` +
-        'the activity delete cascade failed; the shared test DB leaked rows',
-    );
-  }
 }
 
 test.describe('#634 — свободные места на карточке и лимит суммы счётчиков (RED на main)', () => {

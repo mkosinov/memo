@@ -12,6 +12,7 @@
  */
 import { expect } from 'playwright/test';
 import type { Locator, Page } from 'playwright/test';
+import { queryDBRow } from './db-query';
 import type { TestActivity } from './admin-activity';
 
 /** The first calendar day-strip button («Завтра») compiles the home
@@ -65,6 +66,32 @@ export function tariffIncreaseButton(panel: Locator, tariffId: string): Locator 
   return panel
     .getByTestId(`tariff-counter-${tariffId}`)
     .getByRole('button', { name: 'Increase' });
+}
+
+// ── Cleanup drill ──────────────────────────────────────────────────────────
+
+/**
+ * The cascade leftover check (Task 1's «never a silent leak» drill,
+ * shared by the free-slots behavioural and visual specs): after
+ * deleteTestActivity the shared test DB must hold NO records for the
+ * activity — API pre-bookings and any UI-created booking must not leak.
+ * `bodyError` gates the throw exactly like the behavioural spec: LOUD
+ * only when the test body went green — a cleanup finding never masks
+ * the body's own failure.
+ */
+export function assertNoLeftoverRecords(
+  activityId: string,
+  bodyError: unknown,
+): void {
+  const leftover = queryDBRow(
+    `SELECT id FROM records WHERE activity_id = '${activityId}'`,
+  );
+  if (leftover && bodyError === null) {
+    throw new Error(
+      `[free-slots] leftover records for activity ${activityId} — ` +
+        'the activity delete cascade failed; the shared test DB leaked rows',
+    );
+  }
 }
 
 // ── Date labels for the visual spec's masks ────────────────────────────────

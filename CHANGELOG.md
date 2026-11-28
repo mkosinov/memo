@@ -7,6 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — 2026-11-28
+
+### Added
+- **GH #634 — Свободные места и вместимость в карточке занятия +
+  ограничение суммы счётчиков брони (web)** — branch
+  `634-web-free-slots-capacity` (9 задач: 1–8 — план 27.11, 9 —
+  визуальные эталоны, добавлена правкой 28.11 после гейта G4.5;
+  15 коммитов `590d77ea..6f59704a`, base `bc1430ca` = main на момент
+  старта IMPL; 29 файлов, +1648/−127; спека
+  `docs/specs/2026-11-27-web-free-slots-capacity-634-design.md` — на
+  main, ревизия 28.11 веткой (`ec558037`: визуальные состояния
+  верифицируются эталонными снимками Playwright `toHaveScreenshot`);
+  план `docs/plans/2026-11-27-web-free-slots-capacity-634-plan.md`
+  9/9; web-only — сервер, API-контракт и другие экраны не меняются):
+  клиент видит остаток мест вместо числа занятых.
+  - Карточка занятия (T3 `3464aa81`/`add5ef5a`/`ec443db4`):
+    `capacity`/`free` на view-моделях (`free = max(0, capacity −
+    occupied)` в `toScheduleView`, проброска через
+    `toActivityView`/`toCardProps`), `MKCard` строит «Свободно F из
+    M» / «Мест нет» с деградацией на прежнее «Уже N гостя»
+    (`guestsCount` остаётся входом только деградации).
+  - Детальное окно (T4 `179c5020`): «Участвовать» нативно
+    `disabled` + подпись «Мест нет» при исчерпании; гвард
+    `handleBook` на странице — форма брони недостижима при F=0.
+  - Форма брони (T5 `303847f1`): инвариант суммы счётчиков
+    `max_i = max(0, free − (total − count_i))` с реактивными
+    потолками («+» гаснет на потолке суммы) + полный сброс при
+    открытии и смене занятия; овербукинг срезается в форме — 409
+    «Недостаточно мест» остаётся только на гонку.
+  - E2E (T1/T2/T6/T7 `590d77ea`/`58afe0dd`/`7f1dc7bf`/`5d72d00d`):
+    фикстуры — двухтарифная услуга, `serviceId`-оверрайд,
+    `bookViaApi` (без зависимости от сида); RED-спека
+    `free-slots-capacity.spec.ts` US-1/US-3/US-4 на main до
+    фич-коммитов; `booking-closed-activity.spec.ts` переписан на
+    US-2 (главный ассерт — «Участвовать» неактивна и форма не
+    открылась; де-флейк `d69cbcdb` — убран forced click); US-1
+    `booking-error-l10n.spec.ts` (#538) перестроен на честную гонку
+    US-5 — конкурентная бронь через API уносит последнее место при
+    открытой форме → 409 и словарный русский текст.
+  - Визуальные эталоны (T9 `49fa4b27`/`0e1afef7`/`6f59704a`):
+    проект `visual` в `playwright.config.ts`, спека
+    `free-slots-visual.spec.ts`, 4 linux-эталона состояний спеки
+    §Visual Compliance Checks, помощник `free-slots-flow.ts`;
+    linux-only со стражем платформы на describe (вне linux —
+    `skipped`), гарды видимости перед каждой маской, очистка
+    остатков в finally; snapshot-режим — дефолт Playwright 1.60.
+  - Попутный drive-by `6654998a`: починка pre-existing поломки на
+    main `services-web-visibility.spec.ts` (#606) — фикстура
+    переведена с дропнутой #599 колонки `specialty` на
+    `specialty_id` (паттерн доноров `ensureSpecialtyId`).
+  - Tests: web vitest весь **598/598** (64 файла); web e2e на свежем
+    стеке **36/36** (16 спеков, 0 failed, 0 flaky, под
+    `scripts/with-test-lock.sh`); визуальные эталоны
+    `--repeat-each 3` **12/12** (PNG не менялись); visual-compliance
+    runner по рев.28.11 спеки **exit 0**; полный CI — гейт PR
+    (web-e2e в CI пока нет — #637, зафиксированное принятие риска).
+  - Status: `docs/status/2026-11-28-web-free-slots-capacity-634.md`
+
 ## [Unreleased] — 2026-11-25
 
 ### Added

@@ -8,7 +8,10 @@
  *
  * Each helper RETURNS the locator the caller asserts on — the specs'
  * assertions stay in the specs (the behavioural spec's asserts are
- * unchanged by the extraction).
+ * unchanged by the extraction). Helpers that act ON a locator derive
+ * the Page from it (`locator.page()`); only the entry point
+ * (openTomorrowCard — it navigates before any locator exists) takes an
+ * explicit `page`.
  */
 import { expect } from 'playwright/test';
 import type { Locator, Page } from 'playwright/test';
@@ -49,14 +52,12 @@ export async function openDetailOverlay(card: Locator): Promise<Locator> {
 /**
  * Move from the detail window to the booking form («Участвовать»);
  * returns the overlay panel locator once the form swapped in (the form
- * rides the SAME overlay-panel element).
+ * rides the SAME overlay-panel element). Derives the Page from the
+ * locator — the same convention as openDetailOverlay.
  */
-export async function openBookingForm(
-  page: Page,
-  detail: Locator,
-): Promise<Locator> {
+export async function openBookingForm(detail: Locator): Promise<Locator> {
   await detail.getByRole('button', { name: 'Участвовать' }).click();
-  const panel = page.locator('[data-testid="overlay-panel"]');
+  const panel = detail.page().locator('[data-testid="overlay-panel"]');
   await expect(panel).toBeVisible();
   return panel;
 }
@@ -102,8 +103,11 @@ export function assertNoLeftoverRecords(
 // formatDate + buildSchedule.ts extractTime): under the pinned-UTC
 // browser (playwright.config.ts timezoneId: 'UTC') string-slicing the
 // same ISO fields is exactly equivalent and TZ-independent on the Node
-// side. If the app format drifts, the mask locator fails loudly — the
-// right outcome for a baseline tool.
+// side. If the app format drifts, the mask locator matches NOTHING —
+// and Playwright SILENTLY IGNORES a zero-match mask (the mask array is
+// passed through unvalidated), so the caller MUST assert the mask
+// target visible BEFORE the shot: assertMaskTargets below keeps that
+// invariant in one place.
 
 const MONTHS_GENITIVE = [
   'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
@@ -120,4 +124,20 @@ export function activityDateLabel(activity: TestActivity): string {
 /** «29 ноября, 12:00» — the booking form's date line text. */
 export function activityDateLineLabel(activity: TestActivity): string {
   return `${activityDateLabel(activity)}, ${activity.start.slice(11, 16)}`;
+}
+
+/**
+ * Hard visibility guard for screenshot masks (Playwright 1.60): a mask
+ * locator with ZERO matches is silently ignored — the mask array is
+ * passed through unvalidated — so an unguarded mask neither fails nor
+ * masks anything, and a drifted/missing date element would leak into a
+ * re-recorded baseline (its day-to-day diffs absorbed under
+ * maxDiffPixels). Every locator destined for toHaveScreenshot's `mask`
+ * MUST go through here first: a missing/drifted target fails the test
+ * BEFORE any screenshot is taken or compared.
+ */
+export async function assertMaskTargets(...locators: Locator[]): Promise<void> {
+  for (const locator of locators) {
+    await expect(locator).toBeVisible();
+  }
 }

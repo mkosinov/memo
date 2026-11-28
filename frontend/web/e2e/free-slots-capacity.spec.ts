@@ -149,7 +149,7 @@ test.describe('#634 — свободные места на карточке и �
       // Positive control: THIS card is the two-tariff service's.
       await expect(card.locator('h3')).toHaveText(TWO_TARIFF_SERVICE_TITLE);
       const detail = await openDetailOverlay(card);
-      const panel = await openBookingForm(page, detail);
+      const panel = await openBookingForm(detail);
       await panel.locator('#contact-name').fill('Тест Лимит');
 
       // Raise the basic counter to 2 and the premium counter to 1.

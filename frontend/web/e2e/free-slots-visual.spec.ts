@@ -43,6 +43,11 @@
  *     line) changes daily → masked (white maskColor on the white panel)
  *     with a locator built from the exact app format (see
  *     free-slots-flow.ts activityDateLabel/activityDateLineLabel).
+ *     Masks are only trusted together with the visibility guard
+ *     (assertMaskTargets): Playwright silently IGNORES a zero-match
+ *     mask locator, so every mask target is asserted visible BEFORE
+ *     the shot — a drifted/missing date fails the test, never the
+ *     baseline.
  *   - The Next dev-mode indicator (nextjs-portal) is hidden by the
  *     injected stylesheet (expect.toHaveScreenshot.stylePath in
  *     playwright.config.ts — pierces the shadow DOM).
@@ -74,6 +79,7 @@ import {
   openBookingForm,
   tariffIncreaseButton,
   assertNoLeftoverRecords,
+  assertMaskTargets,
   activityDateLabel,
   activityDateLineLabel,
 } from './fixtures/free-slots-flow';
@@ -119,9 +125,12 @@ async function waitForVisualSettled(page: Page, ceilingMs = 5000): Promise<void>
 }
 
 test.describe('#634 — визуальные эталоны состояний свободных мест (linux)', () => {
-  test('card-free-7-of-10 — карточка «Свободно 7 из 10»', async ({ page }) => {
-    test.skip(process.platform !== 'linux', LINUX_ONLY);
+  // PLATFORM GUARD — stated ONCE for the whole group: baselines are
+  // approved artifacts recorded on linux; on any other platform every
+  // test here is SKIPPED with the reason (skipped ≠ green).
+  test.skip(process.platform !== 'linux', LINUX_ONLY);
 
+  test('card-free-7-of-10 — карточка «Свободно 7 из 10»', async ({ page }) => {
     // SETUP: an open activity tomorrow with 10 seats, 3 of them taken
     // by seed client c1 through the real booking API (one seat each).
     const activity = await createTomorrowActivity({ capacity: 10 });
@@ -154,8 +163,6 @@ test.describe('#634 — визуальные эталоны состояний �
   test('card-sold-out — карточка «Мест нет», «Подробнее» активна', async ({
     page,
   }) => {
-    test.skip(process.platform !== 'linux', LINUX_ONLY);
-
     // SETUP: a zero-capacity (closed) activity tomorrow — nothing to book.
     const activity = await createTomorrowActivity({ capacity: 0 });
     let bodyError: unknown = null;
@@ -183,8 +190,6 @@ test.describe('#634 — визуальные эталоны состояний �
   test('detail-sold-out — детальное окно: «Участвовать» неактивна, «Мест нет»', async ({
     page,
   }) => {
-    test.skip(process.platform !== 'linux', LINUX_ONLY);
-
     // SETUP: the same kind of closed activity as card-sold-out, opened
     // through «Подробнее» instead of shot as a card.
     const activity = await createTomorrowActivity({ capacity: 0 });
@@ -201,11 +206,16 @@ test.describe('#634 — визуальные эталоны состояний �
       await expect(page.locator('#contact-name')).toHaveCount(0);
 
       // TOMORROW'S DATE lives in the detail window — masked (white on the
-      // white panel); the label mirrors the app formatter exactly.
+      // white panel); the label mirrors the app formatter exactly. A
+      // zero-match mask locator is silently IGNORED by Playwright, so the
+      // mask target is asserted visible first: a drifted/missing date
+      // element fails HERE, never a re-recorded baseline.
+      const dateMask = detail.getByText(activityDateLabel(activity), { exact: true });
+      await assertMaskTargets(dateMask);
       await waitForVisualSettled(page);
       await expect(detail).toHaveScreenshot('detail-sold-out.png', {
         maxDiffPixels: MAX_DIFF_PIXELS,
-        mask: [detail.getByText(activityDateLabel(activity), { exact: true })],
+        mask: [dateMask],
         maskColor: '#ffffff',
       });
     } catch (error) {
@@ -220,8 +230,6 @@ test.describe('#634 — визуальные эталоны состояний �
   test('form-sum-cap — форма: сумма счётчиков 2+1 упирается в 3 места', async ({
     page,
   }) => {
-    test.skip(process.platform !== 'linux', LINUX_ONLY);
-
     // SETUP: a public paid service with exactly two tariffs (order NOT
     // guaranteed — pick by the canon titles), an activity with 3 free
     // seats and no pre-bookings.
@@ -244,7 +252,7 @@ test.describe('#634 — визуальные эталоны состояний �
       // Positive control: THIS card is the two-tariff service's.
       await expect(card.locator('h3')).toHaveText(TWO_TARIFF_SERVICE_TITLE);
       const detail = await openDetailOverlay(card);
-      const panel = await openBookingForm(page, detail);
+      const panel = await openBookingForm(detail);
 
       const basicPlus = tariffIncreaseButton(panel, basic.id);
       const premiumPlus = tariffIncreaseButton(panel, premium.id);
@@ -258,11 +266,14 @@ test.describe('#634 — визуальные эталоны состояний �
       await expect(premiumPlus).toBeDisabled();
 
       // TOMORROW'S DATE lives in the form's activity summary line —
-      // masked like the detail window's date span.
+      // masked like the detail window's date span (same zero-match
+      // guard: assert the target visible before trusting the mask).
+      const dateLineMask = panel.getByText(activityDateLineLabel(activity), { exact: true });
+      await assertMaskTargets(dateLineMask);
       await waitForVisualSettled(page);
       await expect(panel).toHaveScreenshot('form-sum-cap.png', {
         maxDiffPixels: MAX_DIFF_PIXELS,
-        mask: [panel.getByText(activityDateLineLabel(activity), { exact: true })],
+        mask: [dateLineMask],
         maskColor: '#ffffff',
       });
     } catch (error) {

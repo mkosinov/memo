@@ -76,6 +76,19 @@ export default defineConfig({
   },
   expect: {
     timeout: 10_000,
+    toHaveScreenshot: {
+      // Visual-baseline determinism (admin donor: frontend/admin/
+      // playwright.config.ts): kill CSS animations/transitions, hide the
+      // text caret, CSS-pixel scale, and hide the Next.js dev-overlay
+      // portal (nextjs-portal, shadow DOM — pierced by the stylesheet)
+      // declaratively in EVERY current and future visual shot. framer-motion
+      // JS springs are NOT covered by `animations: 'disabled'` — they are
+      // settled by toHaveScreenshot's two-identical-frames wait instead.
+      animations: 'disabled',
+      caret: 'hide',
+      scale: 'css',
+      stylePath: './e2e/fixtures/hide-dev-overlay.css',
+    },
   },
 
   // Stack mode (E2E_STACK=1): the stack already has web+backend running
@@ -92,12 +105,33 @@ export default defineConfig({
     },
   }),
 
-  // ONE project — the web cabinet specs. No visual project yet (web has
-  // no snapshot baselines; arrive with a future task if ever).
+  // TWO projects (#634 Task 9):
+  //   e2e    — the behavioural cabinet specs (desktop viewport); ignores
+  //            the visual-baseline specs via testIgnore.
+  //   visual — the snapshot specs ONLY (testMatch `visual.spec.ts$`):
+  //            mobile viewport 390×844 at deviceScaleFactor 1, the SAME
+  //            authenticated c1 storageState. Snapshot files carry the
+  //            project + platform suffix (<name>-visual-linux.png) under
+  //            <spec>.spec.ts-snapshots/.
+  // updateSnapshots is deliberately NOT configured: the default mode
+  // writes a MISSING baseline AND fails the test (no silent green), and
+  // re-recording an existing one requires the explicit --update-snapshots
+  // flag — baselines are approved artifacts, overwritten only by decision.
   projects: [
     {
       name: 'e2e',
+      testIgnore: /visual\.spec\.ts$/,
       use: { ...devices['Desktop Chrome'], storageState: CLIENT_STORAGE_STATE },
+    },
+    {
+      name: 'visual',
+      testMatch: /visual\.spec\.ts$/,
+      use: {
+        ...devices['Desktop Chrome'],
+        storageState: CLIENT_STORAGE_STATE,
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 1,
+      },
     },
   ],
 });

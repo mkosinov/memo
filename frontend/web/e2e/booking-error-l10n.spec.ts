@@ -1,38 +1,50 @@
 /**
- * booking-error-l10n.spec.ts — #538 Task 3: the booking-refusal block
- * renders Russian by server CODE (US-1 409 pin, US-2 404 dictionary).
+ * booking-error-l10n.spec.ts — #538 Task 3 file; US-1 rebuilt for #634
+ * (honest race): the booking-refusal block renders Russian by server CODE
+ * (US-1 409 race pin, US-2 404 dictionary).
  *
- *   US-1 «Мест нет» (regression pin of #551): the SEED «Индивидуальный
- *        МК» activity — capacity=1 pinned to the SEED row (relocated
- *        into the reachable slot by the seed-individual-activity
- *        fixture) — gives its only seat to the first submit (201 through
- *        the real wire), and the REOPENED form's second submit answers
- *        409 ACTIVITY_AT_CAPACITY → the booking-error block carries the
+ *   US-1 «Недостаточно мест» (#634 rebuild — honest race, US-5): a
+ *        capacity-2 activity on the Task-1 two-tariff service gives its
+ *        FIRST seat to the client's submit (201 through the real wire).
+ *        WITHOUT reloading the page the form reopens (the stale page data
+ *        keeps «Участвовать» enabled), and while it stays open a
+ *        COMPETITIVE booking takes the LAST seat through the API
+ *        (bookViaApi) — the form's submit then answers 409
+ *        ACTIVITY_AT_CAPACITY → the booking-error block carries the
  *        server's Russian «Недостаточно мест» and no English ("seats
- *        occupied"/"Activity").
+ *        occupied"/"Activity"). (The pre-#634 variant reopened the form
+ *        on an already-exhausted activity — impossible since Task 4:
+ *        «Участвовать» is natively disabled at free === 0.)
  *
- *   US-2 «Занятие исчезло» (#538's only behavioral change): between the
- *        form opening and the submit the test hard-deletes the activity
- *        row straight from the test DB (sqlite-exec — the admin DELETE's
- *        physical end-state) → 404 ACTIVITY_NOT_FOUND → the block shows
- *        the CODE_MESSAGES dictionary text «Занятие не найдено», not the
- *        English server message "Activity not found" (Task 1 pinned the
- *        leak RED on main; Task 2's dictionary fixed it — this is the
- *        E2E pin of the fix).
+ *   US-2 «Занятие исчезло» (#538's only behavioral change, untouched):
+ *        between the form opening and the submit the test hard-deletes
+ *        the activity row straight from the test DB (sqlite-exec — the
+ *        admin DELETE's physical end-state) → 404 ACTIVITY_NOT_FOUND →
+ *        the block shows the CODE_MESSAGES dictionary text «Занятие не
+ *        найдено», not the English server message "Activity not found"
+ *        (Task 1 pinned the leak RED on main; Task 2's dictionary fixed
+ *        it — this is the E2E pin of the fix). This test is the ONLY
+ *        remaining consumer of the seed-individual-activity fixture.
  *
- * Both tests run on the project-default storageState (globalSetup's OTP
- * login of the seed client c1): the booking form submits through POST
+ * US-1 runs on the project-default storageState (globalSetup's OTP login
+ * of the seed client c1): the booking form submits through POST
  * /api/v1/my/client/records IMMEDIATELY — no auth step (#584 §4.2 moved
  * the booking branch under /my/client; the waitForResponse filter uses
- * that exact wire).
- *
- * Born green by plan (Tasks 1-2 are already on the branch): the RED
- * maneuver is the negative control — swapping the expected texts for
- * the pre-fix English ("seats occupied" / "Activity not found") makes
- * both tests fail against the real rendered Russian.
+ * that exact wire). Fixtures (Task 1): createTwoTariffService /
+ * createTomorrowActivity / bookViaApi; cleanup drill: the ACTIVITY
+ * first (the service is undeletable under a live activity), then the
+ * service; a leftover-row check proves the shared test DB stayed clean.
  */
 import { test, expect } from 'playwright/test';
 import type { Page, Response } from 'playwright/test';
+import {
+  createTwoTariffService,
+  createTomorrowActivity,
+  deleteTestActivity,
+  deleteTestService,
+  type TestActivity,
+} from './fixtures/admin-activity';
+import { bookViaApi } from './fixtures/api-booking';
 import {
   findSeedIndividualActivity,
   relocateSeedActivity,
@@ -40,7 +52,7 @@ import {
   deleteActivityRow,
   cleanupActivityBookings,
 } from './fixtures/seed-individual-activity';
-import { queryDBRow } from './fixtures/db-query';
+import { queryDBRow, queryDBRows } from './fixtures/db-query';
 
 /** The booking wire — POST /api/v1/my/client/records (the exact route
  * #584 §4.2 mounted; the response-status/code contract rides on it). */
@@ -48,17 +60,10 @@ function isBookingPost(r: Response): boolean {
   return r.url().includes('/api/v1/my/client/records') && r.request().method() === 'POST';
 }
 
-/** Drive the UI up to the filled booking form: home → the slot's
- * calendar tab → the activity card → «Участвовать» → one seat + the
- * contact name (the phone is the read-only session phone — c1). */
-async function openBookingForm(
-  page: Page,
-  activityId: string,
-  tab: 'Завтра' | 'Сегодня',
-  name: string,
-): Promise<void> {
-  await page.goto('/');
-  await page.getByRole('button', { name: tab }).click();
+/** From the carousel to the filled booking form WITHOUT a reload — the
+ * honest-race ACT 2: the card → the detail window → «Участвовать» → one
+ * seat + the contact name (the phone is the read-only session phone). */
+async function openFormOnCard(page: Page, activityId: string, name: string): Promise<void> {
   const card = page.locator(`[data-card-id="${activityId}"]`);
   await expect(card).toBeVisible();
   await card.click();
@@ -76,15 +81,49 @@ async function openBookingForm(
   await panel.getByLabel('Increase').first().click();
 }
 
+/** Drive the UI up to the filled booking form on a FRESH page load: home
+ * → the calendar tab → openFormOnCard. */
+async function openBookingForm(
+  page: Page,
+  activityId: string,
+  tab: 'Завтра' | 'Сегодня',
+  name: string,
+): Promise<void> {
+  await page.goto('/');
+  await page.getByRole('button', { name: tab }).click();
+  await openFormOnCard(page, activityId, name);
+}
+
+/** The cascade leftover check (free-slots-capacity's «never a silent
+ * leak» drill): after deleteTestActivity the shared test DB must hold
+ * NO records for the activity. Loud only when the body passed — a
+ * cleanup finding never masks the body's own failure. */
+function assertNoLeftoverRecords(activityId: string, bodyError: unknown): void {
+  const leftover = queryDBRow(
+    `SELECT id FROM records WHERE activity_id = '${activityId}'`,
+  );
+  if (leftover && bodyError === null) {
+    throw new Error(
+      `[booking-error-l10n] leftover records for activity ${activityId} — ` +
+        'the activity delete cascade failed; the shared test DB leaked rows',
+    );
+  }
+}
+
 test.describe('#538 — блок ошибки брони говорит по-русски (словарь по кодам)', () => {
-  test('US-1: capacity=1 из сида — повторная отправка формы даёт 409 и «Недостаточно мест», без английского', async ({
+  test('US-1: честная гонка — конкурентная бронь уносит последнее место при открытой форме: 409 и «Недостаточно мест», без английского', async ({
     page,
   }) => {
-    const seed = findSeedIndividualActivity();
-    const slot = relocateSeedActivity(seed.id);
+    // SETUP: a paid service with two tariffs (Task 1 factory) + a
+    // capacity-2 activity on it — the honest race needs a seat to lose.
+    const service = await createTwoTariffService();
+    let activity: TestActivity | null = null;
+    let bodyError: unknown = null;
     try {
-      // ACT 1 — the first submit takes the ONLY seat (201 via the real wire).
-      await openBookingForm(page, seed.id, slot.tab, 'Тест Мест');
+      activity = await createTomorrowActivity({ capacity: 2, serviceId: service.id });
+
+      // ACT 1 — the first submit takes ONE seat (201 via the real wire).
+      await openBookingForm(page, activity.id, 'Завтра', 'Тест Гонка');
       const firstPost = page.waitForResponse(isBookingPost);
       await page
         .locator('[data-testid="overlay-panel"]')
@@ -93,22 +132,32 @@ test.describe('#538 — блок ошибки брони говорит по-р�
       const firstResp = await firstPost;
       expect(firstResp.status()).toBe(201);
 
-      // The seat is taken: the success screen + the DB row.
+      // One seat taken: the success screen + the DB row.
       await expect(page.locator('[data-testid="booking-success"]')).toBeVisible();
       const record = queryDBRow(
-        `SELECT id, seats FROM records WHERE activity_id = '${seed.id}'`,
+        `SELECT id, seats FROM records WHERE activity_id = '${activity.id}'`,
       );
-      expect(record, 'the first booking landed on the seed activity').not.toBeNull();
+      expect(record, 'the first booking landed on the factory activity').not.toBeNull();
       expect(Number(record!.seats)).toBe(1);
 
-      // ACT 2 — the REOPENED form submits again: the only seat is gone.
-      await openBookingForm(page, seed.id, slot.tab, 'Тест Мест');
-      const secondPost = page.waitForResponse(isBookingPost);
+      // ACT 2 — WITHOUT reloading the page: close the success screen and
+      // reopen the form. «Участвовать» is still enabled — the page data
+      // is stale (loaded before ACT 1; no auto-refresh), free slots > 0.
+      await page.getByRole('button', { name: 'Готово' }).click();
+      await openFormOnCard(page, activity.id, 'Тест Гонка');
+
+      // THE HONEST RACE: while the form stays open, a competitive
+      // booking (seed client c1 via the API) takes the LAST seat.
+      await bookViaApi(page, activity.id, [{ name: 'Тест Конкурент' }]);
+
+      // The form's submit now hits the exhausted activity → 409
+      // (the waitForResponse is registered BEFORE the submit click).
+      const refusalPost = page.waitForResponse(isBookingPost);
       await page
         .locator('[data-testid="overlay-panel"]')
         .getByRole('button', { name: 'Записаться' })
         .click();
-      const refusal = await secondPost;
+      const refusal = await refusalPost;
       expect(refusal.status()).toBe(409);
       // The stable, language-independent contract: the guard's code.
       const body = (await refusal.json()) as { detail?: { code?: string } };
@@ -120,9 +169,23 @@ test.describe('#538 — блок ошибки брони говорит по-р�
       await expect(errorBlock).toContainText('Недостаточно мест');
       await expect(errorBlock).not.toContainText('seats occupied');
       await expect(errorBlock).not.toContainText('Activity');
+
+      // VERIFY DB — the refused submit wrote nothing: exactly the two
+      // records (ACT 1's + the competitive one), 2/2 seats committed.
+      const rows = queryDBRows(
+        `SELECT id, seats FROM records WHERE activity_id = '${activity.id}'`,
+      );
+      expect(rows, 'the race left exactly two records on the activity').toHaveLength(2);
+      expect(rows.reduce((sum, row) => sum + Number(row.seats), 0)).toBe(2);
+    } catch (error) {
+      bodyError = error;
+      throw error;
     } finally {
-      cleanupActivityBookings(seed.id);
-      restoreSeedActivity(seed.id, seed.originalStart);
+      // ORDER CONTRACT (Task 1): the activity FIRST — the service is
+      // undeletable under a live activity — then the service.
+      if (activity) await deleteTestActivity(activity.id);
+      await deleteTestService(service.id);
+      if (activity) assertNoLeftoverRecords(activity.id, bodyError);
     }
   });
 

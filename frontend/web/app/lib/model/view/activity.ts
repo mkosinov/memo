@@ -19,6 +19,10 @@ export interface ActivityView {
   duration: string;
   location: { id: string; title: string; address?: string };
   guestsCount: number;
+  /** Raw activity capacity (#634); undefined → capacity unknown (card degrades to «Уже N гостя/гостей»). */
+  capacity?: number;
+  /** Free slots = max(0, capacity − occupied), computed in the mapper (#634); undefined when capacity is unknown. */
+  free?: number;
   material: string;
   size: string;
   priceMin: number;

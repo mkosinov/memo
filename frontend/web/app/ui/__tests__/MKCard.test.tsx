@@ -26,14 +26,36 @@ describe("MKCard", () => {
     expect(screen.getByText(/2 часа/)).toBeInTheDocument();
   });
 
-  it("renders the social proof text", () => {
+  it("renders the degraded 'Уже N гостя' line when free is undefined (no capacity)", () => {
     render(<MKCard {...defaultProps} />);
     expect(screen.getByText("Уже 3 гостя")).toBeInTheDocument();
   });
 
-  it("renders 'гостей' when guestsCount > 4", () => {
+  it("renders 'гостей' pluralisation on the degraded line when guestsCount > 4", () => {
     render(<MKCard {...defaultProps} guestsCount={5} />);
     expect(screen.getByText("Уже 5 гостей")).toBeInTheDocument();
+  });
+
+  describe("free/capacity status line", () => {
+    it("renders 'Свободно {free} из {capacity}' when free > 0, not the 'Уже' line", () => {
+      render(<MKCard {...defaultProps} free={7} capacity={10} guestsCount={3} />);
+      expect(screen.getByText("Свободно 7 из 10")).toBeInTheDocument();
+      expect(screen.queryByText(/Уже/)).not.toBeInTheDocument();
+    });
+
+    it("renders exactly 'Мест нет' when free === 0, not 'Уже' nor 'Свободно'", () => {
+      render(<MKCard {...defaultProps} free={0} capacity={10} guestsCount={3} />);
+      expect(screen.getByText("Мест нет")).toBeInTheDocument();
+      expect(screen.queryByText(/Уже/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Свободно/)).not.toBeInTheDocument();
+    });
+
+    it("falls back to the 'Уже N гостя' line when free is undefined (degradation)", () => {
+      render(<MKCard {...defaultProps} free={undefined} capacity={undefined} guestsCount={3} />);
+      expect(screen.getByText("Уже 3 гостя")).toBeInTheDocument();
+      expect(screen.queryByText(/Свободно/)).not.toBeInTheDocument();
+      expect(screen.queryByText("Мест нет")).not.toBeInTheDocument();
+    });
   });
 
   it("renders the price range", () => {

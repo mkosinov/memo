@@ -49,6 +49,20 @@ function formatPrice(price: number): string {
   return `${price.toLocaleString("ru-RU")} ₽`;
 }
 
+/** Per-counter ceiling (#634): the SUM of all counters never exceeds the
+ * activity's free slots — budget taken by the other counters lowers this
+ * one's ceiling: max_i = max(0, free − (totalCount − count_i)). When free
+ * is unknown (capacity missing) there is no coupling: undefined → the
+ * Counter's default ceiling (99) stays. */
+function counterMax(
+  free: number | undefined,
+  totalCount: number,
+  ownCount: number,
+): number | undefined {
+  if (free === undefined) return undefined;
+  return Math.max(0, free - (totalCount - ownCount));
+}
+
 /** Overlay content machine (#499 → #593): form → (auth step for anonymous) → success.
  * The step was renamed `otp` → `auth`: one screen, several methods (SMS code,
  * confirmation call) — there is no one-time password in the call branch. */
@@ -95,14 +109,27 @@ export function BookingActivityOverlay({
   /** The snapshot submitted on «Записаться» — reused by the post-login auto retry. */
   const [pendingPayload, setPendingPayload] = useState<MyRecordCreate | null>(null);
 
+  // Full reset on open AND on activity change (#634): a stale form (counters,
+  // visitors, contacts, an in-flight submission) must never leak between
+  // activities. Fires only on open / activityId change — otp.reset and
+  // submission.reset are stable useCallback identities, so keystrokes on the
+  // SAME activity never re-trigger it.
   useEffect(() => {
     if (isOpen) {
       setStep("form");
+      setCounts({});
+      setVisitors({});
+      setShowVisitors(false);
+      setContactName("");
+      setFormPhone("");
+      setComment("");
+      setIsFormValid(false);
+      setSubmitted(false);
       setPendingPayload(null);
       otp.reset();
       submission.reset();
     }
-  }, [isOpen, otp.reset, submission.reset]);
+  }, [isOpen, activityId, otp.reset, submission.reset]);
 
   const authenticated = session.client !== null;
   const phoneValue = session.client !== null ? session.client.phone : formPhone;
@@ -358,6 +385,7 @@ export function BookingActivityOverlay({
                 testId={counter.testId}
                 value={counts[counter.id] ?? 0}
                 onChange={(value) => handleCountChange(counter.id, value)}
+                max={counterMax(activity.free, totalCount, counts[counter.id] ?? 0)}
                 min={0}
               />
             ))}

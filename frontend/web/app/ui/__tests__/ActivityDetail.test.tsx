@@ -130,6 +130,56 @@ describe("ActivityDetail", () => {
     expect(handleBook).toHaveBeenCalledTimes(1);
   });
 
+  // ── Sold-out state (GH #634): free === 0 must block the booking path ──
+
+  describe("sold-out state (GH #634)", () => {
+    it("disables Участвовать, shows 'Мест нет' and does not call onBook on click when free is 0", () => {
+      const handleBook = vi.fn();
+      render(
+        <ActivityDetail
+          isOpen
+          onClose={vi.fn()}
+          activityId="act-1"
+          activities={[{ ...mockActivity, free: 0 }]}
+          onBook={handleBook}
+        />
+      );
+      const bookButton = screen.getByRole("button", { name: /участвовать/i });
+      expect(bookButton).toBeDisabled();
+      expect(screen.getByText("Мест нет")).toBeInTheDocument();
+      fireEvent.click(bookButton);
+      expect(handleBook).not.toHaveBeenCalled();
+    });
+
+    it("keeps Участвовать enabled and shows no 'Мест нет' label when free > 0", () => {
+      render(
+        <ActivityDetail
+          isOpen
+          onClose={vi.fn()}
+          activityId="act-1"
+          activities={[{ ...mockActivity, free: 3 }]}
+          onBook={vi.fn()}
+        />
+      );
+      expect(screen.getByRole("button", { name: /участвовать/i })).toBeEnabled();
+      expect(screen.queryByText("Мест нет")).not.toBeInTheDocument();
+    });
+
+    it("keeps Участвовать enabled when free is unknown (capacity absent)", () => {
+      render(
+        <ActivityDetail
+          isOpen
+          onClose={vi.fn()}
+          activityId="act-1"
+          activities={[mockActivity]}
+          onBook={vi.fn()}
+        />
+      );
+      expect(screen.getByRole("button", { name: /участвовать/i })).toBeEnabled();
+      expect(screen.queryByText("Мест нет")).not.toBeInTheDocument();
+    });
+  });
+
   // --- Hint icon tests ---
 
   it("shows hint icon (i) for material section instead of Подробнее button", () => {

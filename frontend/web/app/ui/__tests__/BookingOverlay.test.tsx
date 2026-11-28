@@ -751,7 +751,11 @@ describe("BookingActivityOverlay — booking refusal and retry (US-3)", () => {
     expect(screen.queryByTestId("booking-error")).not.toBeInTheDocument();
 
     // …and a fresh submit reaches the API again — directly, session reused.
+    // (#634: reopen fully resets the form — refill the name and the seats;
+    // the phone comes back readonly from the established session.)
     mockedCreateMyRecord.mockResolvedValue(createdResponse);
+    fillContactForm("Иван", null);
+    increaseTariffSeats("tariff-counter-tariff-adult", 1);
     await clickSubmit();
     await waitFor(() => expect(mockedCreateMyRecord).toHaveBeenCalledTimes(2));
     expect(mockedRequestOtpCode.mock.calls.length).toBe(otpCallsAfterWalkthrough);
@@ -765,5 +769,158 @@ describe("BookingActivityOverlay — booking refusal and retry (US-3)", () => {
     expect(errorBlock).toHaveTextContent(
       "Не удалось отправить запись. Проверьте соединение и попробуйте еще раз",
     );
+  });
+});
+
+describe("BookingActivityOverlay — free-slots sum invariant (#634)", () => {
+  // Two tariffs on a 3-seat activity: the SUM of the counters is the
+  // limit, not each counter — one counter's budget shrinks the other's.
+  const activityFree3: ActivityView = {
+    ...mockActivity,
+    id: "act-free-3",
+    capacity: 3,
+    free: 3,
+  };
+  const activityFree2NoTariffs: ActivityView = {
+    ...mockActivityNoTariffs,
+    id: "act-free-2-no-tariffs",
+    capacity: 2,
+    free: 2,
+  };
+
+  it("caps the sum: the budget one counter takes lowers the other's ceiling", () => {
+    renderOverlay({
+      activityId: "act-free-3",
+      activities: [activityFree3, mockActivityNoTariffs],
+    });
+
+    const adultPlus = within(screen.getByTestId("tariff-counter-tariff-adult")).getByRole(
+      "button",
+      { name: /increase/i },
+    );
+    const kidPlus = within(screen.getByTestId("tariff-counter-tariff-kid")).getByRole(
+      "button",
+      { name: /increase/i },
+    );
+
+    // free = 3: the adult counter may still climb alone — its own ceiling
+    // is max(0, 3 − (2 − 2)) = 3 at two seats (the limit is on the SUM)…
+    fireEvent.click(adultPlus);
+    fireEvent.click(adultPlus);
+    expect(adultPlus).not.toBeDisabled();
+    // …but the kid counter's ceiling already dropped to the one remaining seat.
+    expect(kidPlus).not.toBeDisabled();
+    fireEvent.click(kidPlus);
+    // Sum = 3 = free: both «+» buttons are extinguished.
+    expect(kidPlus).toBeDisabled();
+    expect(adultPlus).toBeDisabled();
+  });
+
+  it("caps the single «Места» counter by the same invariant", () => {
+    renderOverlay({
+      activityId: "act-free-2-no-tariffs",
+      activities: [mockActivity, activityFree2NoTariffs],
+    });
+
+    const plus = screen.getByRole("button", { name: /increase/i });
+    fireEvent.click(plus);
+    fireEvent.click(plus);
+    expect(screen.getByText("2")).toBeInTheDocument();
+    expect(plus).toBeDisabled();
+  });
+
+  it("leaves the default ceiling (no coupling between counters) when free is undefined", () => {
+    // mockActivity carries no free/capacity — the ceiling stays the
+    // Counter default; this guards the invariant against coupling
+    // counters when the capacity is unknown.
+    renderOverlay();
+
+    const adultPlus = within(screen.getByTestId("tariff-counter-tariff-adult")).getByRole(
+      "button",
+      { name: /increase/i },
+    );
+    const kidPlus = within(screen.getByTestId("tariff-counter-tariff-kid")).getByRole(
+      "button",
+      { name: /increase/i },
+    );
+
+    fireEvent.click(adultPlus);
+    fireEvent.click(adultPlus);
+    fireEvent.click(adultPlus);
+    expect(
+      within(screen.getByTestId("tariff-counter-tariff-adult")).getByText("3"),
+    ).toBeInTheDocument();
+    expect(adultPlus).not.toBeDisabled();
+    expect(kidPlus).not.toBeDisabled();
+  });
+
+  it("fully resets counters, visitors and contacts when the overlay is reopened", () => {
+    // One stable wrapper (one QueryClient) so the overlay KEEPS its state
+    // across close/reopen rerenders — the point of this test.
+    const Wrapper = createQueryWrapper();
+    const OverlayAt = ({ open }: { open: boolean }) => (
+      <Wrapper>
+        <BookingActivityOverlay
+          isOpen={open}
+          onClose={vi.fn()}
+          activityId="act-1"
+          activities={[mockActivity, mockActivityNoTariffs]}
+        />
+      </Wrapper>
+    );
+    const { rerender } = render(<OverlayAt open />);
+
+    increaseTariffSeats("tariff-counter-tariff-adult", 2);
+    fireEvent.click(screen.getByRole("button", { name: /Указать имена посетителей/i }));
+    fillContactForm("Иван", "+79991234567");
+    fireEvent.change(screen.getByLabelText(/Комментарий/i), {
+      target: { value: "Нужен стул" },
+    });
+    expect(screen.getByTestId("visitors-names-table")).toBeInTheDocument();
+
+    rerender(<OverlayAt open={false} />);
+    rerender(<OverlayAt open />);
+
+    // Counters back to 0…
+    const adultCounter = screen.getByTestId("tariff-counter-tariff-adult");
+    expect(within(adultCounter).getByText("0")).toBeInTheDocument();
+    // …the visitors table is hidden again…
+    expect(screen.queryByTestId("visitors-names-table")).not.toBeInTheDocument();
+    // …and the contact fields are empty.
+    expect(screen.getByLabelText("Имя")).toHaveValue("");
+    expect(screen.getByLabelText("Телефон")).toHaveValue("");
+    expect(screen.getByLabelText(/Комментарий/i)).toHaveValue("");
+  });
+
+  it("fully resets state when activityId changes while the overlay stays open", () => {
+    // Two activities of the same service: same tariff ids → the same
+    // counter testids survive the switch, so the reset is observable.
+    const activityAlt: ActivityView = { ...mockActivity, id: "act-1-alt" };
+    const Wrapper = createQueryWrapper();
+    const OverlayAt = ({ activityId }: { activityId: string }) => (
+      <Wrapper>
+        <BookingActivityOverlay
+          isOpen
+          onClose={vi.fn()}
+          activityId={activityId}
+          activities={[mockActivity, activityAlt]}
+        />
+      </Wrapper>
+    );
+    const { rerender } = render(<OverlayAt activityId="act-1" />);
+
+    increaseTariffSeats("tariff-counter-tariff-adult", 2);
+    fillContactForm("Иван", "+79991234567");
+
+    rerender(<OverlayAt activityId="act-1-alt" />);
+
+    // Counters back to 0…
+    const adultCounter = screen.getByTestId("tariff-counter-tariff-adult");
+    expect(within(adultCounter).getByText("0")).toBeInTheDocument();
+    // …contacts wiped…
+    expect(screen.getByLabelText("Имя")).toHaveValue("");
+    expect(screen.getByLabelText("Телефон")).toHaveValue("");
+    // …and the form is unsubmitable until refilled.
+    expect(screen.getByRole("button", { name: /Записаться/i })).toBeDisabled();
   });
 });

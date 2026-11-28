@@ -37,6 +37,8 @@ function toCardProps(vm: ScheduleView): MKCardProps & { id: string } {
     time: vm.time,
     duration: vm.duration,
     guestsCount: vm.guestsCount,
+    free: vm.free,
+    capacity: vm.capacity,
     priceMin: vm.priceMin,
     priceMax: vm.priceMax,
   };
@@ -54,6 +56,8 @@ function toActivityView(s: ScheduleView): ActivityView {
     duration: s.duration,
     location: s.location,
     guestsCount: s.guestsCount,
+    capacity: s.capacity,
+    free: s.free,
     material: s.material,
     size: s.size,
     priceMin: s.priceMin,
@@ -250,6 +254,9 @@ export default function Home() {
 
   const handleBook = useCallback(() => {
     if (selectedActivity) {
+      // GH #634: second defence layer — a sold-out activity (free === 0) must
+      // not open the booking form even if the (disabled) button somehow fires.
+      if (selectedActivity.free === 0) return;
       setBookingActivity(selectedActivity);
       setSelectedActivity(null);
     }

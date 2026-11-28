@@ -169,6 +169,33 @@ describe('toScheduleView', () => {
     expect(vm.material).toBe('Акрил');
     expect(vm.size).toBe('40x50 см');
   });
+
+  it('computes free from capacity and occupied (#634)', () => {
+    const vm = toScheduleView(makeRawSchedule({ capacity: 10, occupied: 3 }));
+    expect(vm.free).toBe(7);
+  });
+
+  it('floors free at 0 when occupied exceeds capacity (#634)', () => {
+    const vm = toScheduleView(makeRawSchedule({ capacity: 10, occupied: 12 }));
+    expect(vm.free).toBe(0);
+  });
+
+  it('yields undefined free when capacity is absent (#634)', () => {
+    const vm = toScheduleView(makeRawSchedule({ capacity: undefined }));
+    expect(vm.free).toBeUndefined();
+    expect(vm.capacity).toBeUndefined();
+  });
+
+  it('yields undefined free when capacity is not a finite number (#634)', () => {
+    const vm = toScheduleView(makeRawSchedule({ capacity: Number.NaN }));
+    expect(vm.free).toBeUndefined();
+    expect(vm.capacity).toBeNaN();
+  });
+
+  it('passes capacity through to the view model (#634)', () => {
+    const vm = toScheduleView(makeRawSchedule({ capacity: 8 }));
+    expect(vm.capacity).toBe(8);
+  });
 });
 
 describe('toCardProps', () => {

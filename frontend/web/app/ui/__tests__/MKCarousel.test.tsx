@@ -12,6 +12,8 @@ const mockCards: MKCardProps[] = [
     time: "14:00",
     duration: "2 часа",
     guestsCount: 3,
+    capacity: 10,
+    free: 7,
     priceMin: 3500,
     priceMax: 5500,
   },
@@ -23,6 +25,8 @@ const mockCards: MKCardProps[] = [
     time: "16:00",
     duration: "1.5 часа",
     guestsCount: 5,
+    capacity: 5,
+    free: 0,
     priceMin: 2500,
     priceMax: 4000,
   },
@@ -114,6 +118,37 @@ describe("MKCarousel", () => {
 
     const images = screen.getAllByRole("img");
     expect(images.length).toBeGreaterThanOrEqual(1);
+  });
+
+  describe("card status line — free slots (GH #634)", () => {
+    it("passes free/capacity through to the card status line", () => {
+      render(
+        <MKCarousel
+          cards={mockCards}
+          onSelectCard={vi.fn()}
+        />
+      );
+
+      // Card 1: capacity 10, occupied 3 → free 7
+      expect(screen.getByText("Свободно 7 из 10")).toBeInTheDocument();
+      // Card 2: capacity 5, occupied 5 → free 0
+      expect(screen.getByText("Мест нет")).toBeInTheDocument();
+      // Card 2 must not degrade to the social-proof line
+      expect(screen.queryByText("Уже 5 гостей")).not.toBeInTheDocument();
+    });
+
+    it("degrades to the 'Уже N гостя' line when a card has no capacity", () => {
+      render(
+        <MKCarousel
+          cards={[mockCards[2]]}
+          onSelectCard={vi.fn()}
+        />
+      );
+
+      expect(screen.getByText("Уже 2 гостя")).toBeInTheDocument();
+      expect(screen.queryByText(/Свободно/)).not.toBeInTheDocument();
+      expect(screen.queryByText("Мест нет")).not.toBeInTheDocument();
+    });
   });
 
   describe("last card (custom booking card)", () => {

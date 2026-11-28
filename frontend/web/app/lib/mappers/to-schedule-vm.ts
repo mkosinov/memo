@@ -15,6 +15,15 @@ function getTagColors(tags: string[]): string[] {
   return tags.map(t => TAG_COLORS[t] || '#888888');
 }
 
+/** GH #634: free slots = max(0, capacity − occupied); undefined when the
+ * capacity (or occupied) is unknown / not a finite number — the UI degrades
+ * instead of rendering a wrong count. Never returns NaN. */
+function computeFree(capacity: number | undefined, occupied: number | undefined): number | undefined {
+  if (typeof capacity !== 'number' || !Number.isFinite(capacity)) return undefined;
+  if (typeof occupied !== 'number' || !Number.isFinite(occupied)) return undefined;
+  return Math.max(0, capacity - occupied);
+}
+
 export function toScheduleView(raw: WebScheduleDTO): ScheduleView {
   return {
     id: raw.id,
@@ -30,6 +39,8 @@ export function toScheduleView(raw: WebScheduleDTO): ScheduleView {
       address: raw.locationAddress,
     },
     guestsCount: raw.occupied,
+    capacity: raw.capacity,
+    free: computeFree(raw.capacity, raw.occupied),
     material: raw.material || '',
     size: raw.size || '',
     priceMin: raw.priceMin,

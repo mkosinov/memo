@@ -570,15 +570,22 @@ def test_dev_db_copy_round_trip(tmp_path: Path) -> None:
             shutil.copy(src, tmp_path / (dst.name + suffix))
 
     cfg = _alembic_config(_db_url(dst))
-    # capture the users→staff links BEFORE the upgrade (users.staff_id
-    # disappears at head) — the dev DB admin currently has staff_id NULL
+    # Normalize the copy to head FIRST — since the persona chain landed,
+    # recreate_dev_db.sh stamps the dev DB at head (users.staff_id is
+    # gone there), while a fresh checkout may still carry the pre-#611
+    # shape; this leg migrates the latter and no-ops on the former. The
+    # identity links are captured AT HEAD — they live on the cards now.
+    command.upgrade(cfg, "head")
     con = sqlite3.connect(dst)
     try:
-        pre_links = con.execute("SELECT id, role, staff_id FROM users").fetchall()
+        pre_links = con.execute(
+            "SELECT s.id, s.user_id FROM staff s"
+            " JOIN users u ON u.id = s.user_id"
+            " WHERE u.role IN ('admin', 'master')"
+        ).fetchall()
     finally:
         con.close()
 
-    command.upgrade(cfg, "head")
     command.downgrade(cfg, OLD_HEAD)
     command.upgrade(cfg, "head")
 
@@ -603,15 +610,14 @@ def test_dev_db_copy_round_trip(tmp_path: Path) -> None:
             assert len(linked) == 1, (
                 f"user {uid}: expected exactly one back-linked client card, got {linked}"
             )
-        # every pre-migration staff link of a staff-role user points back from the card
-        for uid, role, staff_id in pre_links:
-            if role in ("admin", "master") and staff_id is not None:
-                back = con.execute(
-                    "SELECT user_id FROM staff WHERE id = ?", (staff_id,)
-                ).fetchone()
-                assert back is not None and back[0] == uid, (
-                    f"staff card {staff_id} (linked from user {uid}, role {role})"
-                    f" lost the identity link: {back}"
-                )
+        # every staff identity link captured at head survives the round trip
+        for sid, uid in pre_links:
+            back = con.execute(
+                "SELECT user_id FROM staff WHERE id = ?", (sid,)
+            ).fetchone()
+            assert back is not None and back[0] == uid, (
+                f"staff card {sid} (linked to user {uid})"
+                f" lost the identity link: {back}"
+            )
     finally:
         con.close()

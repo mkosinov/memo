@@ -313,13 +313,16 @@ async def seed_staff_users(session: AsyncSession) -> None:
     master = User(
         phone="+79990000002",
         role="master",
-        staff_id=first_staff.id,
         password_hash=_STAFF_PASSWORDS_HASHED["master12345"],
     )
     session.add(admin)
     session.add(master)
     # Flush so the client-side uuid4 default materializes the user ids.
     await session.flush()
+    # #611: the staff link lives on the CARD (staff.user_id), not on the
+    # user — the master account owns the first seeded staff card via the
+    # reverse link (one account per card, unique).
+    first_staff.user_id = master.id
     await UserSettingsService.insert_defaults(session, admin.id)
     await UserSettingsService.insert_defaults(session, master.id)
 

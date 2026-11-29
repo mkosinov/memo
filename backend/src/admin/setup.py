@@ -157,7 +157,9 @@ class UserAdmin(ModelView, model=User):
         User.phone,
         User.email,
         User.role,
-        User.staff_id,
+        # #611: users.staff_id is gone — the staff card link lives on
+        # Staff.user_id now (reverse link). Task 5.1 restores a card
+        # column here via a relationship/projection.
         User.is_active,
     ]
     column_searchable_list: ClassVar[Sequence[_AdminAttr]] = [User.phone, User.email]

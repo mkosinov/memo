@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, event, inspect
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as ORMSession
 
 from src.auth.session import (
@@ -190,6 +191,56 @@ class TestSessionRegisteredInModelsMetadata:
             assert "OK" in result.stdout
         finally:
             os.unlink(db.name)
+
+
+class TestAudienceColumn:
+    """#611: ``sessions.audience`` — required by the DB, CHECK-guarded.
+
+    The DB contract itself is proven by the migration tests
+    (tests/domain_events/test_persona_migration.py); these are the
+    ORM-level counterparts: ``create_all`` (dev/E2E seed path) must
+    produce the same shape, and the factory stamps a default audience.
+    """
+
+    def test_audience_required_by_db(self):
+        engine = _make_engine()
+        Base.metadata.create_all(engine)
+        cols = {c["name"]: c for c in inspect(engine).get_columns("sessions")}
+        assert "audience" in cols, "sessions.audience missing from create_all"
+        assert cols["audience"]["nullable"] is False, "audience must be NOT NULL"
+
+    def test_null_audience_rejected_by_db(self):
+        engine = _make_engine()
+        Base.metadata.create_all(engine)
+        with ORMSession(engine) as orm:
+            u = User(phone="+79001234560", password_hash="h", role="admin")
+            orm.add(u)
+            orm.flush()
+            raw = Session(
+                token="no-audience-token", user_id=u.id,
+                created_at=utc_now(), last_extended_at=utc_now(),
+                idle_deadline=utc_now(), absolute_deadline=utc_now(),
+            )
+            orm.add(raw)
+            with pytest.raises(IntegrityError):
+                orm.flush()
+
+    def test_audience_check_constraint_present(self):
+        engine = _make_engine()
+        Base.metadata.create_all(engine)
+        checks = {
+            c["name"]: c["sqltext"]
+            for c in inspect(engine).get_check_constraints("sessions")
+        }
+        assert "ck_sessions_audience" in checks, checks
+        assert "staff" in checks["ck_sessions_audience"]
+        assert "client" in checks["ck_sessions_audience"]
+
+    def test_new_session_defaults_audience_staff(self):
+        assert new_session("u-1").audience == "staff"
+
+    def test_new_session_accepts_client_audience(self):
+        assert new_session("u-1", audience="client").audience == "client"
 
 
 class TestUserLockColumns:

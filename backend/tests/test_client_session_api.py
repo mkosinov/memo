@@ -8,17 +8,18 @@ endpoint lands (#499 Task 3) tests mint the session row directly (the
 
 Covered:
 - ``GET /api/v1/my/client`` → ``{phone, name}`` under a client session;
-  ``name`` from the linked client card via ``users.client_id``, ``null``
-  when the account has no card;
+  ``name`` from the client card linked via ``clients.user_id`` (#611),
+  ``null`` when the linked card is nameless (a card-less account has no
+  client session at all — the resolver refuses it with 401);
 - cross-presentation 401: the client resolver reads ONLY
   ``memo_client_session`` (a staff ``memo_staff_session`` jar is
-  invisible) and
-  requires ``role=client`` (a staff token copied into the client cookie
-  name is still 401); conversely the staff branches (``/my/admin``,
-  ``/my/master``) do not read ``memo_client_session``;
+  invisible) and requires the CLIENT audience (a staff token copied
+  into the client cookie name is still 401); conversely the staff
+  branches (``/my/admin``, ``/my/master``) do not read
+  ``memo_client_session``;
 - garbage cookie / archived user → 401 (shared resolve core);
 - spec §3 invariant: archiving the CLIENT CARD keeps the account link
-  (``users.client_id``) and the cabinet working — the owner is the
+  (``clients.user_id``) and the cabinet working — the owner is the
   account, the card is data;
 - the shared ``POST /api/v1/auth/logout`` revokes whichever session kind
   is presented (client / staff / both), stays idempotent with no cookie,
@@ -62,25 +63,21 @@ def _insert_client_card(name: str | None, phone: str, is_active: int = 1) -> str
 
 
 def _client_account(phone: str, card_id: str | None = None) -> dict:
-    """Passwordless client-role user (conftest ``insert_user`` → settings row
-    guaranteed per #319), then link the client card via ``users.client_id``."""
-    user = insert_user(phone, None, role="client")
-    if card_id is not None:
-        query_db_params(
-            "UPDATE users SET client_id = :card WHERE id = :user",
-            {"card": card_id, "user": user["id"]},
-        )
-    return user
+    """Passwordless client account (conftest ``insert_user`` → settings row
+    guaranteed per #319), then link the client card via ``clients.user_id``
+    (#611 — the link lives ON the card; ``insert_user(client_id=...)``
+    writes the card's ``user_id``)."""
+    return insert_user(phone, None, role="client", client_id=card_id)
 
 
 def _client_session(user_id: str) -> str:
-    """Mint a live session row directly (the OTP verify endpoint that will
-    issue client sessions is #499 Task 3 — the row shape is identical)."""
+    """Mint a live CLIENT-audience session row directly (#611: the
+    ``audience`` column is NOT NULL — the matrix-suite pattern)."""
     token = secrets.token_urlsafe(32)
     query_db_params(
-        "INSERT INTO sessions (token, user_id, created_at, last_extended_at, "
-        "idle_deadline, absolute_deadline) VALUES "
-        "(:t, :u, datetime('now'), datetime('now'), "
+        "INSERT INTO sessions (token, user_id, audience, created_at, "
+        "last_extended_at, idle_deadline, absolute_deadline) VALUES "
+        "(:t, :u, 'client', datetime('now'), datetime('now'), "
         "datetime('now', '+6 days'), datetime('now', '+29 days'))",
         {"t": token, "u": user_id},
     )
@@ -124,12 +121,26 @@ class TestMyClient:
         assert resp.status_code == 200, resp.text
         assert resp.json() == {"phone": client_account["phone"], "name": CLIENT_NAME}
 
-    def test_without_card_name_null(self, api_client) -> None:
-        user = _client_account("+79995550102")
+    def test_nameless_card_name_null(self, api_client) -> None:
+        """A linked but NAMELESS card → ``name: null`` (#499 §4.3: the
+        display fallback), while a card-less account has no client
+        session at all — see ``test_no_client_card_401``."""
+        card_id = _insert_client_card(None, "+79995550102")
+        user = _client_account("+79995550102", card_id)
         _jar_with_client_cookie(api_client, _client_session(user["id"]))
         resp = api_client.get(MY_CLIENT_URL)
         assert resp.status_code == 200, resp.text
         assert resp.json() == {"phone": user["phone"], "name": None}
+
+    def test_no_client_card_401(self, api_client) -> None:
+        """A card-less account has NO client session: the card is part
+        of the client token's validity (#611 Task 2) — the same 401
+        refusal as today, never an anonymous-data surface."""
+        user = _client_account("+79995550103")
+        _jar_with_client_cookie(api_client, _client_session(user["id"]))
+        resp = api_client.get(MY_CLIENT_URL)
+        assert resp.status_code == 401
+        assert resp.json()["detail"]["code"] == ErrorCode.AUTH_UNAUTHORIZED.value
 
     def test_no_cookie_401(self, api_client) -> None:
         api_client.cookies.clear()
@@ -166,8 +177,8 @@ class TestCrossPresentation:
         assert resp.json()["detail"]["code"] == ErrorCode.AUTH_UNAUTHORIZED.value
 
     def test_staff_token_in_client_cookie_401(self, api_client) -> None:
-        """A staff session token COPIED into the client cookie name resolves
-        (same table) but fails the ``role=client`` barrier → 401."""
+        """A staff session token COPIED into the client cookie name fails
+        the CLIENT-audience match (#611) → 401, zero side effects."""
         staff_token = api_client.cookies.get("memo_staff_session")
         assert staff_token, "api_client fixture must arrive logged in"
         _jar_with_client_cookie(api_client, staff_token)
@@ -195,7 +206,7 @@ class TestClientCardArchiveInvariant:
         self, api_client, client_account, client_token,
     ) -> None:
         """Archiving the client card is NOT an account event: the
-        ``users.client_id`` link survives (no cascade, no unlink) and the
+        ``clients.user_id`` link survives (no cascade, no unlink) and the
         cabinet keeps answering ``{phone, name}`` from the archived card."""
         query_db_params(
             "UPDATE clients SET is_active = 0 WHERE phone = :p", {"p": CLIENT_PHONE},
@@ -206,9 +217,11 @@ class TestClientCardArchiveInvariant:
         assert resp.json() == {"phone": CLIENT_PHONE, "name": CLIENT_NAME}
 
         rows = query_db(
-            f"SELECT client_id FROM users WHERE id = '{client_account['id']}'"
+            f"SELECT user_id FROM clients WHERE phone = '{CLIENT_PHONE}'"
         )
-        assert rows[0]["client_id"] is not None, "archive must not unlink the card"
+        assert rows[0]["user_id"] == client_account["id"], (
+            "archive must not unlink the card"
+        )
 
 
 # ─── ADR-015 (#584): the flat cabinet paths are retired ────────────────────────

@@ -73,16 +73,12 @@ def _client_card(phone: str) -> str:
 def _owner(api_client, phone: str = CLIENT_PHONE) -> dict:
     """Client account + linked card + live client session on the jar."""
     card_id = _client_card(phone)
-    user = insert_user(phone, None, role="client")
-    query_db_params(
-        "UPDATE users SET client_id = :card WHERE id = :user",
-        {"card": card_id, "user": user["id"]},
-    )
+    user = insert_user(phone, None, role="client", client_id=card_id)
     token = secrets.token_urlsafe(32)
     query_db_params(
-        "INSERT INTO sessions (token, user_id, created_at, last_extended_at, "
-        "idle_deadline, absolute_deadline) VALUES "
-        "(:t, :u, datetime('now'), datetime('now'), "
+        "INSERT INTO sessions (token, user_id, audience, created_at, "
+        "last_extended_at, idle_deadline, absolute_deadline) VALUES "
+        "(:t, :u, 'client', datetime('now'), datetime('now'), "
         "datetime('now', '+6 days'), datetime('now', '+29 days'))",
         {"t": token, "u": user["id"]},
     )

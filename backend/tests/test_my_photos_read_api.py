@@ -14,7 +14,8 @@ Covered (spec §«Тесты» backend):
 - non-public photos are returned alongside public ones (no publicity
   filter on the cabinet list);
 - 401: no client cookie; a live STAFF token copied into the client
-  cookie; cardless account → 200 empty (ownerless photos never leak);
+  cookie; cardless account → 401 (a client session requires a linked
+  card, #611) — ownerless photos never leak;
 - 422: the shared pagination canon (page=0, per_page=0/101, ?id=garbage);
 - isolation: a second client's photos are invisible both ways;
   owner-less photos are invisible to everyone;
@@ -59,12 +60,13 @@ def _unique_phone() -> str:
 
 
 def _client_session(api_client, user_id: str) -> str:
-    """Live client session row → token (jar is NOT touched here)."""
+    """Live CLIENT-audience session row → token (jar is NOT touched here;
+    #611: the ``audience`` column is NOT NULL)."""
     token = secrets.token_urlsafe(32)
     query_db_params(
-        "INSERT INTO sessions (token, user_id, created_at, last_extended_at, "
-        "idle_deadline, absolute_deadline) VALUES "
-        "(:t, :u, datetime('now'), datetime('now'), "
+        "INSERT INTO sessions (token, user_id, audience, created_at, "
+        "last_extended_at, idle_deadline, absolute_deadline) VALUES "
+        "(:t, :u, 'client', datetime('now'), datetime('now'), "
         "datetime('now', '+6 days'), datetime('now', '+29 days'))",
         {"t": token, "u": user_id},
     )
@@ -78,11 +80,7 @@ def _owner_of_card(api_client, card_id: str) -> dict:
     this helper then swaps the jar to the client session.
     """
     phone = _unique_phone()
-    user = insert_user(phone, None, role="client")
-    query_db_params(
-        "UPDATE users SET client_id = :card WHERE id = :user",
-        {"card": card_id, "user": user["id"]},
-    )
+    user = insert_user(phone, None, role="client", client_id=card_id)
     token = _client_session(api_client, user["id"])
     api_client.cookies.clear()
     api_client.cookies.set("memo_client_session", token)
@@ -304,12 +302,13 @@ class TestGuards:
         assert resp.status_code == 401
         assert resp.json()["detail"]["code"] == ErrorCode.AUTH_UNAUTHORIZED.value
 
-    def test_cardless_account_empty_list_never_ownerless(
+    def test_cardless_account_401_never_ownerless(
         self, api_client,
     ) -> None:
-        """A cardless account owns nothing — 200 empty; owner-less
-        photos (client_id NULL, legal per domain) belong to no one and
-        must never leak into any cabinet list."""
+        """A card-less account has NO client session (#611: the card is
+        part of the client token's validity) — 401, and the owner-less
+        photo (``client_id NULL``, legal per domain) seeded here leaks
+        into nothing."""
         _insert_photo(None, "2026-01-01 10:00:00")
         assert query_db("SELECT COUNT(*) AS n FROM photos")[0]["n"] == 1
         user = insert_user(_unique_phone(), None, role="client")
@@ -318,9 +317,8 @@ class TestGuards:
         api_client.cookies.set("memo_client_session", token)
 
         resp = api_client.get(MY_URL)
-        assert resp.status_code == 200, resp.text
-        assert resp.json()["items"] == []
-        assert resp.json()["total"] == 0
+        assert resp.status_code == 401, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.AUTH_UNAUTHORIZED.value
 
 
 # ─── isolation: the owner filter is the only visibility ────────────────────────

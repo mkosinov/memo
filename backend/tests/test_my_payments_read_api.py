@@ -15,7 +15,8 @@ Covered (spec §«Тесты» backend):
 - record context present and correct for every payment;
 - ``method: null`` passes the contract (nullable by model);
 - 401: no client cookie; a live STAFF token copied into the client
-  cookie; cardless account → 200 empty;
+  cookie; cardless account → 401 (a client session requires a linked
+  card, #611);
 - 422: the shared pagination canon (page=0, per_page=0/101, ?id=garbage);
 - isolation: a second client's payments are invisible both ways;
   payments of client-less (anonymous) records never appear;
@@ -60,12 +61,13 @@ def _unique_phone() -> str:
 
 
 def _client_session(api_client, user_id: str) -> str:
-    """Live client session row → token (jar is NOT touched here)."""
+    """Live CLIENT-audience session row → token (jar is NOT touched here;
+    #611: the ``audience`` column is NOT NULL)."""
     token = secrets.token_urlsafe(32)
     query_db_params(
-        "INSERT INTO sessions (token, user_id, created_at, last_extended_at, "
-        "idle_deadline, absolute_deadline) VALUES "
-        "(:t, :u, datetime('now'), datetime('now'), "
+        "INSERT INTO sessions (token, user_id, audience, created_at, "
+        "last_extended_at, idle_deadline, absolute_deadline) VALUES "
+        "(:t, :u, 'client', datetime('now'), datetime('now'), "
         "datetime('now', '+6 days'), datetime('now', '+29 days'))",
         {"t": token, "u": user_id},
     )
@@ -79,11 +81,7 @@ def _owner_of_card(api_client, card_id: str) -> dict:
     is live; this helper then swaps the jar to the client session.
     """
     phone = _unique_phone()
-    user = insert_user(phone, None, role="client")
-    query_db_params(
-        "UPDATE users SET client_id = :card WHERE id = :user",
-        {"card": card_id, "user": user["id"]},
-    )
+    user = insert_user(phone, None, role="client", client_id=card_id)
     token = _client_session(api_client, user["id"])
     api_client.cookies.clear()
     api_client.cookies.set("memo_client_session", token)
@@ -342,12 +340,13 @@ class TestGuards:
         assert resp.status_code == 401
         assert resp.json()["detail"]["code"] == ErrorCode.AUTH_UNAUTHORIZED.value
 
-    def test_cardless_account_empty_list_never_anonymous_records(
+    def test_cardless_account_401_never_anonymous_records(
         self, api_client, create_activity,
     ) -> None:
-        """A cardless account owns nothing — 200 empty; payments of
-        client-less (anonymous) records belong to no one and must never
-        leak into any cabinet list (ownership is THROUGH the record)."""
+        """A card-less account has NO client session (#611: the card is
+        part of the client token's validity) — 401, and the payment of
+        the client-less (anonymous) record seeded here leaks into
+        nothing (ownership is THROUGH the record)."""
         activity = create_activity(start=datetime(2026, 11, 5, 18, 30))
         # Anonymous visit (no name): visitor resolution needs a client
         # card, and the point here is the client-less RECORD, not the seat.
@@ -368,9 +367,8 @@ class TestGuards:
         api_client.cookies.set("memo_client_session", token)
 
         resp = api_client.get(MY_URL)
-        assert resp.status_code == 200, resp.text
-        assert resp.json()["items"] == []
-        assert resp.json()["total"] == 0
+        assert resp.status_code == 401, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.AUTH_UNAUTHORIZED.value
 
 
 # ─── isolation: the owner-through-record filter is the only visibility ─────────

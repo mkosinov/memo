@@ -139,15 +139,16 @@ def _client_account(phone: str) -> dict:
     return insert_user(phone, None, role="client")
 
 
-def _session_token(user_id: str) -> str:
-    """Mint a live session row directly (the #499 fixture pattern)."""
+def _session_token(user_id: str, audience: str = "staff") -> str:
+    """Mint a live session row directly with an EXPLICIT audience (#611:
+    the ``audience`` column is NOT NULL — the matrix-suite pattern)."""
     token = secrets.token_urlsafe(32)
     query_db_params(
-        "INSERT INTO sessions (token, user_id, created_at, last_extended_at, "
-        "idle_deadline, absolute_deadline) VALUES "
-        "(:t, :u, datetime('now'), datetime('now'), "
+        "INSERT INTO sessions (token, user_id, audience, created_at, "
+        "last_extended_at, idle_deadline, absolute_deadline) VALUES "
+        "(:t, :u, :a, datetime('now'), datetime('now'), "
         "datetime('now', '+6 days'), datetime('now', '+29 days'))",
-        {"t": token, "u": user_id},
+        {"t": token, "u": user_id, "a": audience},
     )
     return token
 
@@ -302,7 +303,7 @@ class TestWhoamiBranchSymmetry:
         suffix = f"{len(role)}{int(with_card)}{int(with_section)}"
         if role == "client":
             user = _client_account(f"+799955504{suffix}1")
-            _jar(api_client, client=_session_token(user["id"]))
+            _jar(api_client, client=_session_token(user["id"], audience="client"))
         else:
             user = _staff_account(
                 f"+799955504{suffix}2", role,

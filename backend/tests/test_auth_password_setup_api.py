@@ -107,9 +107,12 @@ def _strip_password(user_id: str) -> None:
 
 
 def _seed_session(user_id: str) -> None:
+    """#611: the ``audience`` column is NOT NULL — these are staff-side
+    login sessions."""
     query_db_params(
-        "INSERT INTO sessions (token, user_id, created_at, last_extended_at,"
-        " idle_deadline, absolute_deadline) VALUES (:t, :u, datetime('now'),"
+        "INSERT INTO sessions (token, user_id, audience, created_at,"
+        " last_extended_at, idle_deadline, absolute_deadline) VALUES"
+        " (:t, :u, 'staff', datetime('now'),"
         " datetime('now'), datetime('now', '+1 day'),"
         " datetime('now', '+20 days'))",
         {"t": f"sess-{uuid.uuid4().hex}", "u": user_id},

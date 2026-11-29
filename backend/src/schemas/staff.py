@@ -205,7 +205,10 @@ class StaffAccountView(BaseModel):
 
     id: str
     phone: str
-    role: str
+    # #611 (spec §3.1): nullable — a linked account may carry no staff
+    # role (a client-only user linked to the card whose position maps to
+    # no role); the field mirrors ``users.role`` AS-IS.
+    role: str | None
     is_active: bool
     # Source attribute for the derived flag — never on the wire.
     password_hash: str | None = Field(exclude=True)

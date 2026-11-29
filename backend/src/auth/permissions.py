@@ -383,16 +383,13 @@ async def require_any_session(request: Request) -> WhoamiIdentities:
     )
 
     staff_side = await _resolved_staff_roles(staff) if staff is not None else ()
-    # #611: a resolved client principal carries ``role: str | None`` —
-    # the ``==`` comparison is None-safe (no crash for a client-only
-    # persona, whose role is NULL). The full composition redesign —
-    # which client principals contribute ``"client"`` to the whoami
-    # list — is #611 Task 5.4's; this stays None-safe only.
-    client_side = (
-        (UserRole.CLIENT.value,)
-        if client is not None and client.role == UserRole.CLIENT.value
-        else ()
-    )
+    # #611 (spec §3.2): every RESOLVED client principal contributes
+    # ``"client"`` — the audience filter is upstream (the resolve already
+    # verified audience=client, the active user AND the Client-card link),
+    # so ``User.role`` is irrelevant here: a combined account's staff role
+    # and a client-only account's NULL role both qualify through their
+    # client session.
+    client_side = ("client",) if client is not None else ()
     roles = staff_side + client_side
     if not roles:
         raise _unauthorized()

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { toNationalDigits, compact, parseStoredPhone, formatPhoneDisplay } from '../format';
-import { PHONE_COUNTRIES } from '../countries';
+import { toNationalDigits, compact, parseStoredPhone, formatPhoneDisplay } from '../src/index';
+import { PHONE_COUNTRIES } from '../src/index';
 
 // GH #414 Task 1: the single TS home of the national-digit reduction
 // (spec §Единая редукция цифр), moved verbatim from hooks/useRecordMutations.ts
@@ -99,6 +99,10 @@ describe('parseStoredPhone (spec §Инициализация существую
 
   it('bare national digits default to RU (legacy free-typed entries)', () => {
     expect(parseStoredPhone('9996531803')).toEqual({ country: 'RU', national: '9996531803' });
+  });
+
+  it('KZ compact storage form → KZ (not RU — the parsed country decides, RU/KZ share +7)', () => {
+    expect(parseStoredPhone('+77011234567')).toEqual({ country: 'KZ', national: '7011234567' });
   });
 
   it('out-of-list country («+1 …») → «no country», digits-only remainder', () => {

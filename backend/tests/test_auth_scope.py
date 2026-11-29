@@ -255,6 +255,55 @@ class TestResolveScope:
         scope = await resolve_scope(db_session, authed)
         assert scope.master_key == EMPTY_SCOPE_KEY
 
+    async def test_user_with_both_cards_still_scoped_by_staff_card(
+        self,
+        db_session,
+    ) -> None:
+        """#611: a user linked to BOTH a staff card (with a masters row)
+        and a client card is still master-scoped by its STAFF card — the
+        client link must not confuse the anchor resolution (the key is
+        found through ``staff.user_id``, never through clients)."""
+        staff_id = "staff-scope-both"
+        client_id = "client-scope-both"
+        query_db_params(
+            "INSERT INTO staff (id, first_name, last_name, sort_order, "
+            "is_active, created_at, updated_at) "
+            "VALUES (:id, 'Оба', 'Персоны', 0, 1, "
+            "datetime('now'), datetime('now'))",
+            {"id": staff_id},
+        )
+        query_db_params(
+            "INSERT INTO masters (staff_id, color, is_active, "
+            "created_at, updated_at) VALUES (:id, '#5B8C7A', 1, "
+            "datetime('now'), datetime('now'))",
+            {"id": staff_id},
+        )
+        query_db_params(
+            "INSERT INTO clients (id, name, phone, email, channel, "
+            "created_at, updated_at, is_active) "
+            "VALUES (:id, 'Обе Персоны', '+79995550008', NULL, 'phone', "
+            "datetime('now'), datetime('now'), 1)",
+            {"id": client_id},
+        )
+        user = insert_user(
+            "+79995550008",
+            "hash",
+            role="master",
+            master_id=staff_id,
+            client_id=client_id,
+        )
+        authed = AuthedUser(
+            id=user["id"],
+            phone=user["phone"],
+            role=UserRole.MASTER.value,
+            staff_id=staff_id,
+            permissions=frozenset(),
+        )
+        scope = await resolve_scope(db_session, authed)
+        assert scope.master_key == staff_id  # the staff card's masters key
+        assert scope.is_scoped is True
+        assert scope.is_empty_scope is False
+
 
 # ─── get_scope dependency — wire smoke (real login → probe route) ─────────────
 

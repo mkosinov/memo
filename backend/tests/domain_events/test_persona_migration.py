@@ -693,3 +693,88 @@ def test_dev_db_copy_round_trip(tmp_path: Path) -> None:
             )
     finally:
         con.close()
+
+
+# ── 12. audit role snapshot nullable (#611 5.3) ──────────────────────────────
+
+
+def _audit_notnull(path: Path) -> int:
+    """The ``notnull`` flag of ``audit_logs.user_role`` (PRAGMA col 3)."""
+    con = sqlite3.connect(path)
+    try:
+        info = {
+            row[1]: row for row in con.execute("PRAGMA table_info(audit_logs)")
+        }
+        return info["user_role"][3]
+    finally:
+        con.close()
+
+
+def _audit_roles(path: Path) -> dict[str, str | None]:
+    """journal rows by id → their ``user_role`` snapshot."""
+    con = sqlite3.connect(path)
+    try:
+        return dict(con.execute("SELECT id, user_role FROM audit_logs").fetchall())
+    finally:
+        con.close()
+
+
+def test_audit_user_role_nullable_up_down_up(mig_db: MigDB) -> None:
+    """audit_logs.user_role becomes NULLable at head — a role-less
+    (client-only) actor journals with a NULL snapshot (#611 5.3). The
+    downgrade fills NULLs with a safe existing role value and restores
+    NOT NULL; up → down → up on a fresh DB is re-runnable and keeps
+    every row."""
+    command.upgrade(mig_db.cfg, "head")
+
+    # NULLable at head: PRAGMA says so and a NULL snapshot inserts fine.
+    assert _audit_notnull(mig_db.path) == 0, (
+        "audit_logs.user_role must be nullable at head"
+    )
+    _run(
+        mig_db.path,
+        "INSERT INTO audit_logs (id, user_id, user_role, action, entity,"
+        " entity_id, entity_label, created_at)"
+        " VALUES ('a-staff', ?, 'master', 'update', 'services', 'svc-1',"
+        " 'Гончарка', ?)",
+        (U_MASTER, _TS),
+    )
+    _run(
+        mig_db.path,
+        "INSERT INTO audit_logs (id, user_id, user_role, action, entity,"
+        " entity_id, entity_label, created_at)"
+        " VALUES ('a-roleless', ?, NULL, 'create', 'records', 'rec-1',"
+        " 'Запись', ?)",
+        (U_CLIENT, _TS),
+    )
+
+    # downgrade one step: NOT NULL restored, NULLs filled with a safe
+    # existing role value.
+    command.downgrade(mig_db.cfg, "d8a6f0c4e2b9")
+    assert _version(mig_db.path) == "d8a6f0c4e2b9"
+    assert _audit_notnull(mig_db.path) == 1, (
+        "audit_logs.user_role must be NOT NULL below the 5.3 revision"
+    )
+    roles = _audit_roles(mig_db.path)
+    assert roles["a-staff"] == "master", "staff snapshot must survive"
+    assert roles["a-roleless"] == "admin", (
+        f"NULL snapshot must be filled with a safe role value, got {roles['a-roleless']!r}"
+    )
+    # the restored NOT NULL is enforced
+    with pytest.raises(sqlite3.IntegrityError):
+        _run(
+            mig_db.path,
+            "INSERT INTO audit_logs (id, user_id, user_role, action, entity,"
+            " entity_id, entity_label, created_at)"
+            " VALUES ('a-null', ?, NULL, 'create', 'records', 'rec-2',"
+            " 'Запись', ?)",
+            (U_CLIENT, _TS),
+        )
+
+    # re-upgrade: nullable again, both rows intact.
+    command.upgrade(mig_db.cfg, "head")
+    assert _audit_notnull(mig_db.path) == 0
+    assert _audit_roles(mig_db.path) == {
+        "a-staff": "master",
+        "a-roleless": "admin",
+    }

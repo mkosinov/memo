@@ -1,24 +1,34 @@
 /**
- * cabinet-callcheck.spec.ts — #593 Task 6: the cabinet callcheck flow.
+ * cabinet-callcheck.spec.ts — #593 Task 6, rev.9 rework (#651 Task 9).
  *
  * Dev transport (CALLCHECK_TRANSPORT=dev): initiate hands out the fixed
  * dev number; the client's call is imitated through POST /auth/call/dev-done.
  *
- * - US-2 «Вход в кабинет звонком»: the cabinet phone form → the same
- *   method picker → «Подтвердить звонком» → dev-done → poll `confirmed`
- *   → the session flips the cabinet to «Мои записи» (redirect to
+ * - US-2 «Вход в кабинет звонком» (рев.9): /cabinet has NO method picker —
+ *   the masked phone + ONE «Подтвердить звонком» submit launches the call
+ *   at once: the launching skeleton («Запускаем звонок…») covers the whole
+ *   initiate flight, then the call screen; dev-done → poll `confirmed` →
+ *   the session flips the cabinet to «Мои записи» (redirect to
  *   /cabinet/records) with the auth user's phone confirmed in the DB.
  * - US-5 «Окно истекло»: a dev check expires ONLY through the local
  *   window (the dev provider always answers waiting), so the spec
  *   time-travels the check row's created_at past the 300-s window
- *   (inside the 360-s purge TTL) → «Время вышло» → «Позвонить ещё раз»
+ *   (inside the 360-s purge TTL) → the dead phase: «Время вышло» in the
+ *   persistent status slot + «Обновить», the number is gone; «Обновить»
  *   issues a FRESH initiate (new handle + window) which confirms fine.
+ * - US-5b «Проверка недействительна» (A.4): invalid is proven ONLY via a
+ *   repeated initiate (a second tab): the same POST the UI sends
+ *   replaces the phone's live check — the page's old handle starts
+ *   answering 404 → «Проверка недействительна — …» + «Обновить», the
+ *   number is gone; «Обновить» opens a fresh call screen. Natural expiry
+ *   never proves invalidity (the spec's explicit constraint).
  */
 import { test, expect } from 'playwright/test';
 import {
   DEV_CALL_PHONE,
   DEV_CALL_PRETTY,
   initiateViaUi,
+  initiateRepeat,
   captureInitiate,
   imitateDevCall,
   backdateAuthCallWindow,
@@ -33,8 +43,8 @@ import { queryDBRow } from './fixtures/db-query';
  * globalSetup c1 session) — the admin e2e opt-out pattern. */
 test.use({ storageState: { cookies: [], origins: [] } });
 
-test.describe('#593 cabinet callcheck (dev transport)', () => {
-  test('US-2: cabinet login confirmed by call → «Мои записи»', async ({
+test.describe('#651 cabinet callcheck (dev transport)', () => {
+  test('US-2: submit launches the call — skeleton → call screen → «Мои записи»', async ({
     page,
     request,
   }) => {
@@ -42,21 +52,43 @@ test.describe('#593 cabinet callcheck (dev transport)', () => {
     try {
       await page.goto('/cabinet');
 
-      // The phone form → the auth screen with the method picker.
-      await page.locator('#phone').fill(phone);
-      await page.getByRole('button', { name: 'Войти' }).click();
+      // Rev.9: the cabinet never shows the method picker — one phone form.
+      await expect(page.locator('[data-testid="cabinet-phone-input"]')).toBeVisible();
+      await expect(page.locator('[data-testid="auth-method-picker"]')).toHaveCount(0);
 
-      await expect(page.locator('[data-testid="auth-method-picker"]')).toBeVisible();
-      await expect(page.locator('[data-testid="auth-method-call"]')).toBeVisible();
+      // Hold the initiate wire so the launching skeleton is OBSERVABLE:
+      // a fast local backend resolves the check before an assertion could
+      // see the skeleton — the hold makes the frame deterministic.
+      // (The holder object defeats TS's closure-blind narrowing of a
+      // plain `let` assigned from inside the route handler.)
+      const INITIATE_ROUTE = /\/api\/v1\/auth\/call\/initiate$/;
+      const releaseRef: { current: (() => void) | null } = { current: null };
+      await page.route(INITIATE_ROUTE, async (route) => {
+        await new Promise<void>((resolve) => {
+          releaseRef.current = resolve;
+        });
+        await route.continue();
+      });
 
-      // The call screen on the CABINET surface (the visual-compliance
-      // check: auth-call-screen appears on the cabinet login too).
-      const initiation = await initiateViaUi(page);
+      const initiationPromise = captureInitiate(page);
+      await page.locator('[data-testid="cabinet-phone-input"]').fill(phone);
+      await page.locator('[data-testid="cabinet-phone-submit"]').click();
+
+      // The launching skeleton covers the whole initiate flight (rev.9:
+      // the submit IS the launch — no picker in between).
+      await expect(page.locator('[data-testid="auth-call-launching"]')).toBeVisible();
+      releaseRef.current?.();
+      const initiation = await initiationPromise;
+      await page.unroute(INITIATE_ROUTE);
       expect(initiation.call.phone).toBe(DEV_CALL_PHONE);
+
+      // The call screen replaces the skeleton: the tel number (the
+      // visual-compliance check «экран звонка в кабинете») + the timer.
       await expect(page.locator('[data-testid="auth-call-screen"]')).toBeVisible();
-      await expect(page.locator('[data-testid="auth-call-number"]')).toHaveText(
-        DEV_CALL_PRETTY,
-      );
+      const number = page.locator('[data-testid="auth-call-number"]');
+      await expect(number).toHaveAttribute('href', `tel:${DEV_CALL_PHONE}`);
+      await expect(number).toHaveText(DEV_CALL_PRETTY);
+      await expect(page.locator('[data-testid="auth-call-timer"]')).toBeVisible();
 
       // Dev call imitation → the poll confirms → the session lands → the
       // cabinet redirects to its first section. The 30-s budget absorbs a
@@ -80,17 +112,14 @@ test.describe('#593 cabinet callcheck (dev transport)', () => {
     }
   });
 
-  test('US-5: window expiry → «Время вышло» → «Позвонить ещё раз» works', async ({
+  test('US-5: окно истекло → «Время вышло» + «Обновить» → fresh call screen confirms', async ({
     page,
     request,
   }) => {
     const phone = uniqueTestPhone();
     try {
       await page.goto('/cabinet');
-      await page.locator('#phone').fill(phone);
-      await page.getByRole('button', { name: 'Войти' }).click();
-
-      const first = await initiateViaUi(page);
+      const first = await initiateViaUi(page, 'cabinet', phone);
       await expect(page.locator('[data-testid="auth-call-timer"]')).toBeVisible();
 
       // The time-travel needs a LIVE row: assert it exists and is still
@@ -106,18 +135,23 @@ test.describe('#593 cabinet callcheck (dev transport)', () => {
       // next browser poll reports `expired` → the screen flips.
       backdateAuthCallWindow(phone);
 
-      await expect(page.getByText('Время вышло')).toBeVisible();
-      await expect(
-        page.getByRole('button', { name: 'Позвонить ещё раз' }),
-      ).toBeVisible();
+      // The dead phase: «Время вышло» in the persistent status slot,
+      // «Обновить» instead of the number — the number is GONE.
+      await expect(page.getByRole('status')).toHaveText('Время вышло');
+      const refresh = page.locator('[data-testid="auth-call-refresh"]');
+      await expect(refresh).toBeVisible();
+      await expect(page.locator('[data-testid="auth-call-number"]')).toHaveCount(0);
 
-      // The retry: a FRESH initiate — new handle, new window, live screen.
+      // The refresh: a FRESH initiate — new handle, new window, live screen.
       const retryPromise = captureInitiate(page);
-      await page.getByRole('button', { name: 'Позвонить ещё раз' }).click();
+      await refresh.click();
       const second = await retryPromise;
       expect(second.handle).not.toBe(first.handle);
       expect(second.call.phone).toBe(DEV_CALL_PHONE);
       await expect(page.locator('[data-testid="auth-call-screen"]')).toBeVisible();
+      await expect(page.locator('[data-testid="auth-call-number"]')).toHaveText(
+        DEV_CALL_PRETTY,
+      );
       await expect(page.locator('[data-testid="auth-call-timer"]')).toBeVisible();
 
       // The retried check is fully functional: imitate the call → the
@@ -125,6 +159,49 @@ test.describe('#593 cabinet callcheck (dev transport)', () => {
       await imitateDevCall(request, second.handle);
       await expect(page).toHaveURL(/\/cabinet\/records/, { timeout: 30_000 });
       await expect(page.locator('[data-testid="cabinet-nav"]')).toBeVisible();
+    } finally {
+      cleanupCallcheckData(phone);
+    }
+  });
+
+  test('US-5b: повторный initiate → 404 опроса → «Проверка недействительна» + «Обновить»', async ({
+    page,
+    request,
+  }) => {
+    const phone = uniqueTestPhone();
+    try {
+      await page.goto('/cabinet');
+      const first = await initiateViaUi(page, 'cabinet', phone);
+      await expect(page.locator('[data-testid="auth-call-screen"]')).toBeVisible();
+      await expect(page.locator('[data-testid="auth-call-timer"]')).toBeVisible();
+
+      // The replacement initiate over the SAME wire the UI uses (what a
+      // second tab does): the upsert replaces the phone's live check —
+      // the page's old handle starts answering 404. Natural expiry never
+      // proves invalidity here (the spec's A.4 constraint).
+      const replacement = await initiateRepeat(request, phone);
+      expect(replacement.handle).not.toBe(first.handle);
+
+      // The page's next poll of the dead handle → the invalid phase
+      // (budget: one 4-s poll cadence + the debounce window + load).
+      await expect(page.getByRole('status')).toHaveText(
+        'Проверка недействительна — обновите, чтобы получить новый номер',
+        { timeout: 15_000 },
+      );
+      await expect(page.locator('[data-testid="auth-call-refresh"]')).toBeVisible();
+      await expect(page.locator('[data-testid="auth-call-number"]')).toHaveCount(0);
+
+      // «Обновить» re-initiates: a fresh handle and a live call screen.
+      const retryPromise = captureInitiate(page);
+      await page.locator('[data-testid="auth-call-refresh"]').click();
+      const third = await retryPromise;
+      expect(third.handle).not.toBe(first.handle);
+      expect(third.handle).not.toBe(replacement.handle);
+      await expect(page.locator('[data-testid="auth-call-screen"]')).toBeVisible();
+      await expect(page.locator('[data-testid="auth-call-number"]')).toHaveText(
+        DEV_CALL_PRETTY,
+      );
+      await expect(page.locator('[data-testid="auth-call-timer"]')).toBeVisible();
     } finally {
       cleanupCallcheckData(phone);
     }

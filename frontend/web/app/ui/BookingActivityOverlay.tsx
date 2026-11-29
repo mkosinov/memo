@@ -63,9 +63,10 @@ function counterMax(
   return Math.max(0, free - (totalCount - ownCount));
 }
 
-/** Overlay content machine (#499 → #593): form → (auth step for anonymous) → success.
- * The step was renamed `otp` → `auth`: one screen, several methods (SMS code,
- * confirmation call) — there is no one-time password in the call branch. */
+/** Overlay content machine (#499 → #593): form → (auth step for anonymous)
+ * → success. The auth step renders the shared AuthScreen (rev.9): the method
+ * picker for the booking form — the SMS code or the confirmation call; there
+ * is no one-time password in the call branch. */
 type Step = "form" | "auth" | "success";
 
 export function BookingActivityOverlay({
@@ -213,9 +214,10 @@ export function BookingActivityOverlay({
     if (pendingPayload) await sendRecord(pendingPayload);
   };
 
-  /** Call-check confirmed (#593): the poll's response set the session cookie —
-   * the same continuation as a verified code: back to the form (session phone)
-   * and the pending record goes out through the authorized path. */
+  /** The call check confirmed (rev.9, #593): the poll's response set the
+   * session cookie — the same continuation as a verified code: back to the
+   * form (session phone) and the pending record goes out through the
+   * authorized path. */
   const handleCallConfirmed = () => {
     setStep("form");
     void session.refresh();
@@ -225,28 +227,6 @@ export function BookingActivityOverlay({
   const handleAuthBack = () => {
     setStep("form");
     otp.reset();
-  };
-
-  /** The «Связаться» prefilled text (#593): the request details a client who
-   * cannot log in still hands the administrator. */
-  const buildContactMessage = (): string => {
-    if (!activity) return "";
-    const guests = hasTariffs
-      ? tariffs
-          .filter((t) => (counts[t.id] ?? 0) > 0)
-          .map((t) => `${t.title}: ${counts[t.id]}`)
-          .join(", ")
-      : `${SEATS_LABEL}: ${totalCount}`;
-    return [
-      "Здравствуйте! Хочу записаться:",
-      `${activity.title}`,
-      `Дата и время: ${activity.dateFormatted}, ${activity.time}`,
-      guests ? `Гости: ${guests}` : null,
-      contactName ? `Имя: ${contactName}` : null,
-      `Телефон: ${phoneValue}`,
-    ]
-      .filter(Boolean)
-      .join("\n");
   };
 
   const handleRetry = () => {
@@ -324,7 +304,6 @@ export function BookingActivityOverlay({
       <Overlay isOpen={isOpen} onClose={onClose} size="full">
         <AuthScreen
           phone={phoneValue}
-          contactMessage={buildContactMessage()}
           otp={otp}
           onSmsVerify={handleVerifyCode}
           onCallConfirmed={handleCallConfirmed}

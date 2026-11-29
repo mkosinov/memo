@@ -22,9 +22,15 @@ test.describe('#513 web cabinet smoke', () => {
   test('anonymous /cabinet shows the phone login form', async ({ page }) => {
     await page.goto('/cabinet');
 
-    // The #523 shell: phone input + «Войти» submit, no authenticated block.
-    await expect(page.locator('#phone')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Войти' })).toBeVisible();
+    // The rev.9 form (#651): masked phone input + one «Подтвердить
+    // звонком» submit — no method picker, no «Войти», no authenticated
+    // block.
+    await expect(page.locator('[data-testid="cabinet-phone-input"]')).toBeVisible();
+    const submit = page.locator('[data-testid="cabinet-phone-submit"]');
+    await expect(submit).toBeVisible();
+    await expect(submit).toHaveText('Подтвердить звонком');
+    await expect(page.locator('[data-testid="auth-method-picker"]')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Войти' })).toHaveCount(0);
     await expect(page.locator('[data-testid="cabinet-logged-in"]')).toHaveCount(0);
   });
 });

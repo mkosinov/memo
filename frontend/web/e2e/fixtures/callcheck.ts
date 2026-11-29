@@ -15,10 +15,14 @@
  * 360 s) — the semantic-time canon (never wait real seconds for a timer).
  *
  * LOCAL ITERATION BUDGET: the initiate gates are in-memory per backend
- * process (5 DISTINCT phones / IP / 15 min). One full suite run spends 3
- * fresh phones — a CI stack (fresh process) never trips; a long-lived
- * standalone backend saturates after ~2 consecutive local runs (429
- * AUTH_LOCKED_OUT on initiate) — restart it between full-suite reruns.
+ * process (5 initiates per phone / 15 min, at most 5 DISTINCT phones per
+ * IP / 15 min — repeats to the same phone add no distinct phone). One
+ * full suite run spends 4 fresh phones (booking US-1, cabinet US-2,
+ * US-5, US-5b; US-5/US-5b re-initiate the same phone 2-3 times, under
+ * the per-phone 5) — a CI stack (fresh process) never trips; a
+ * long-lived standalone backend saturates after ~2 consecutive local
+ * runs (429 AUTH_LOCKED_OUT on initiate) — restart it between
+ * full-suite reruns.
  */
 import type { APIRequestContext, Page, Response } from 'playwright/test';
 import { queryDB, queryDBRow } from './db-query';
@@ -33,14 +37,6 @@ export const DEV_CALL_PRETTY = '+7 800 555-35-35';
 /** The check window constant the backdate helper must respect
  * (backend/src/auth/callcheck_provider.py; the purge TTL is window+60 s). */
 const CALLCHECK_WINDOW_SECONDS = 300;
-
-/** e2e contact values (US-4): the same defaults `.env.test` ships — the
- * standalone run loads them into the playwright process (and the stack
- * script exports them for its own `next dev`). */
-export const E2E_CONTACT_TELEGRAM =
-  process.env.NEXT_PUBLIC_CONTACT_TELEGRAM || 'MemoE2eAdmin';
-export const E2E_CONTACT_WHATSAPP =
-  process.env.NEXT_PUBLIC_CONTACT_WHATSAPP || '+79005550100';
 
 /** SQL string escaper — the otp-code.ts donor convention (a phone with a
  * quote must never smuggle SQL into the CLI invocation). Exported for the
@@ -138,17 +134,35 @@ async function parseInitiate(resp: Response): Promise<CallInitiation> {
   return body as CallInitiation;
 }
 
-/** Click «Подтвердить звонком» and capture the initiate response — the
+/** Launch the check from the UI and capture the initiate response — the
  * RAW handle exists ONLY on this wire (the DB stores its HMAC digest),
- * so response interception is the only way the spec can imitate the call. */
-export async function initiateViaUi(page: Page): Promise<CallInitiation> {
+ * so response interception is the only way the spec can imitate the call.
+ *
+ * The rev.9 fork (#651): the booking form still shows the method picker —
+ * the flow launches by clicking «Подтвердить звонком» in the picker (the
+ * picker stays). The cabinet login has NO picker — the submit of the phone
+ * form launches the call at once, so `phone` goes into the masked
+ * `cabinet-phone-input` and `cabinet-phone-submit` is clicked. The `phone`
+ * argument is consumed only by the cabinet branch (the booking flow has
+ * already collected it in its own contact form). */
+export async function initiateViaUi(
+  page: Page,
+  flow: 'booking' | 'cabinet',
+  phone: string,
+): Promise<CallInitiation> {
   const respPromise = page.waitForResponse(isInitiateResponse);
-  await page.locator('[data-testid="auth-method-call"]').click();
+  if (flow === 'booking') {
+    await page.locator('[data-testid="auth-method-call"]').click();
+  } else {
+    await page.locator('[data-testid="cabinet-phone-input"]').fill(phone);
+    await page.locator('[data-testid="cabinet-phone-submit"]').click();
+  }
   return parseInitiate(await respPromise);
 }
 
 /** Await an initiate response around an action the spec itself triggers
- * (e.g. the «Позвонить ещё раз» button — not the picker's method button). */
+ * (the «Обновить» refresh from a dead phase, or a launch whose wire the
+ * spec holds mid-flight to observe the launching skeleton). */
 export async function captureInitiate(page: Page): Promise<CallInitiation> {
   return parseInitiate(await page.waitForResponse(isInitiateResponse));
 }
@@ -173,6 +187,51 @@ export async function imitateDevCall(
       `[callcheck] dev-done answered HTTP ${resp.status()}: ${(await resp.text()).slice(0, 200)}`,
     );
   }
+}
+
+/**
+ * US-5b (A.4): a SECOND initiate for the same phone straight over the
+ * wire — exactly what a second tab does: the same POST the UI itself
+ * sends (canonical phone in the body, the web Origin — the route carries
+ * verify_origin, the header must be in the stack's CORS list). The
+ * upsert REPLACES the phone's live check: the page's old handle starts
+ * answering 404 on its next poll → the screen flips to the invalid
+ * phase. Underscored by the spec: invalid in e2e is proven ONLY this
+ * way — never by natural expiry.
+ */
+export async function initiateRepeat(
+  request: APIRequestContext,
+  phone: string,
+): Promise<CallInitiation> {
+  const origin = `http://127.0.0.1:${resolveWebPort()}`;
+  const resp = await request.post(
+    `${resolveBackendUrl()}/api/v1/auth/call/initiate`,
+    {
+      data: { phone },
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+    },
+  );
+  const bodyText = await resp.text();
+  if (resp.status() !== 202) {
+    throw new Error(
+      `[callcheck] repeated initiate answered HTTP ${resp.status()}: ${bodyText.slice(0, 200)}`,
+    );
+  }
+  let body: Partial<CallInitiation>;
+  try {
+    body = JSON.parse(bodyText) as Partial<CallInitiation>;
+  } catch {
+    throw new Error(
+      `[callcheck] repeated initiate 202 body is not JSON: ${bodyText.slice(0, 200)}`,
+    );
+  }
+  if (!body.handle || !body.call) {
+    // The silent staff skip — an indistinguishable empty 202 (nothing to poll).
+    throw new Error(
+      `[callcheck] repeated initiate 202 body has no handle/call: ${bodyText.slice(0, 200)}`,
+    );
+  }
+  return body as CallInitiation;
 }
 
 /**

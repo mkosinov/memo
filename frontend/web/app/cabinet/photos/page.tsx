@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Header } from "../../ui/Header";
+import { PageHeader } from "@/app/ui/PageHeader";
 import { CabinetLogin } from "../../ui/CabinetLogin";
 import { CabinetSessionCard } from "../../ui/CabinetSessionCard";
 import { CabinetNav } from "../../ui/CabinetNav";
@@ -28,8 +28,8 @@ export default function CabinetPhotosPage() {
 
   return (
     <main className="min-h-screen bg-surface">
-      <Header />
-      <div className="px-4 py-8 pt-20 max-w-2xl mx-auto">
+      <PageHeader />
+      <div className="px-4 py-8 max-w-2xl mx-auto">
         {client === null ? (
           <>
             <h1 className="text-2xl font-bold text-ink">Личный кабинет</h1>

@@ -1,11 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  within,
+  waitFor,
+  act,
+} from "@testing-library/react";
 import type { Mock } from "vitest";
 
 // ── Mock the client-branch API (#499/#593): the cabinet detects the session
 // on open and logs out via /auth/logout — keep these tests hermetic
-// (anonymous by default). The auth method registry + callcheck feed the
-// shared auth screen (#593).
+// (anonymous by default). The call wire feeds the shared auth screen; the
+// registry mock stays because AuthScreen still queries it (rev.9: the
+// cabinet form itself never reads the registry — B1, unconditional button).
 vi.mock("@memo/api-client", () => {
   class ApiError extends Error {
     constructor(
@@ -59,9 +67,9 @@ const mockedCallAuthStatus = callAuthStatus as unknown as Mock;
 
 const PHONE = "+79991234567";
 
-// A file-local client (not the shared fixture) so the registry cache can be
-// reset between tests — the login-form picker must reflect each test's own
-// registry mock, not the previous case's cached response.
+// A file-local client (not the shared fixture) — cleared between tests so
+// the auth screen's registry/status queries never see a previous case's
+// cached response.
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 });
@@ -72,11 +80,10 @@ function QueryWrapper({ children }: { children: ReactNode }) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  // Fresh registry cache per test — the picker-on-load tests override the
-  // registry mock and must not see a previous case's cached response.
   queryClient.clear();
   mockedGetMyClient.mockRejectedValue(new ApiError(401, "unauthorized"));
-  // Dev-like registry (#593): both methods available.
+  // Dev-like registry (#593): both methods available. The form never reads
+  // it (rev.9: one unconditional button) — only the auth screen queries.
   mockedGetAuthMethods.mockResolvedValue([
     { id: "sms_otp", available: true },
     { id: "call", available: true },
@@ -100,158 +107,231 @@ function renderCabinet() {
   );
 }
 
-/// Drives the anonymous cabinet through the full SMS login: phone → «Войти»
-/// → method picker → «Код по SMS» → «Отправить код» → code → «Подтвердить».
-/// Assumes the OTP request mock is already configured by the caller.
-async function loginThroughOtp(code = "123456") {
-  fireEvent.change(await screen.findByLabelText("Номер телефона"), {
-    target: { value: PHONE },
+/** Types a raw value into the masked phone input. */
+function typePhone(raw: string) {
+  fireEvent.change(screen.getByTestId("cabinet-phone-input"), {
+    target: { value: raw },
   });
-  fireEvent.click(screen.getByRole("button", { name: /войти/i }));
-
-  // The SAME auth screen as the booking form (#593) — picker first.
-  expect(await screen.findByText("Подтвердите телефон")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /Код по SMS/i }));
-
-  fireEvent.click(screen.getByRole("button", { name: /отправить код/i }));
-  fireEvent.change(await screen.findByTestId("otp-code-input"), {
-    target: { value: code },
-  });
-  fireEvent.click(screen.getByRole("button", { name: /подтвердить/i }));
 }
 
-// ── Anonymous: login form ───────────────────────────────────────
+// ── Anonymous: the one-button phone form (spec rev.9, #651) ──────
 
-describe("Cabinet page — anonymous", () => {
-  it("renders the phone login form", async () => {
+describe("Cabinet page — anonymous: the one-button phone form (rev.9)", () => {
+  it("renders the phone form with «Подтвердить звонком» — no «Войти», no method picker", async () => {
     renderCabinet();
-    expect(
-      await screen.findByLabelText("Номер телефона"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /войти/i }),
-    ).toBeInTheDocument();
+    expect(await screen.findByTestId("cabinet-phone-input")).toBeInTheDocument();
+
+    const submit = screen.getByTestId("cabinet-phone-submit");
+    expect(submit).toHaveTextContent("Подтвердить звонком");
+
+    // Rev.9: one button — the «Войти» submit and the method picker are gone.
+    expect(screen.queryByRole("button", { name: "Войти" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("auth-method-picker")).not.toBeInTheDocument();
   });
 
-  it("renders the method picker ON LOAD, before any phone input (spec rev.8)", async () => {
+  it("masks «89991234567» live into «8 999 123-45-67» (trunk-8 form kept)", async () => {
     renderCabinet();
-
-    const picker = await screen.findByTestId("auth-method-picker");
-    expect(
-      within(picker).getByRole("button", { name: /Подтвердить звонком/i }),
-    ).toBeInTheDocument();
-    expect(
-      within(picker).getByRole("button", { name: /Код по SMS/i }),
-    ).toBeInTheDocument();
-  });
-
-  it("login-form picker mirrors the registry: no call method → no call button", async () => {
-    mockedGetAuthMethods.mockResolvedValue([
-      { id: "sms_otp", available: true },
-      { id: "call", available: false },
-    ]);
-    renderCabinet();
-
-    const picker = await screen.findByTestId("auth-method-picker");
-    expect(
-      within(picker).queryByRole("button", { name: /Подтвердить звонком/i }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(picker).getByRole("button", { name: /Код по SMS/i }),
-    ).toBeInTheDocument();
-  });
-
-  it("preselected «Код по SMS» applies on «Войти»: the code step opens directly", async () => {
-    renderCabinet();
-    // Wait for the registry-backed picker, then preselect the SMS branch.
-    const picker = await screen.findByTestId("auth-method-picker");
-    fireEvent.click(
-      within(picker).getByRole("button", { name: /Код по SMS/i }),
+    await screen.findByTestId("cabinet-phone-input");
+    typePhone("89991234567");
+    expect(screen.getByTestId("cabinet-phone-input")).toHaveValue(
+      "8 999 123-45-67",
     );
-
-    fireEvent.change(screen.getByLabelText("Номер телефона"), {
-      target: { value: PHONE },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /войти/i }));
-
-    // Straight into the code step — no auth-step picker in between.
-    expect(
-      await screen.findByRole("button", { name: /Отправить код/i }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByTestId("auth-method-picker"),
-    ).not.toBeInTheDocument();
   });
 
-  it("preselected «Подтвердить звонком» applies on «Войти»: initiate + the call screen", async () => {
+  it("masks a leading «7» into «+7 999 123-45-67»", async () => {
     renderCabinet();
-    const picker = await screen.findByTestId("auth-method-picker");
-    fireEvent.click(
-      within(picker).getByRole("button", { name: /Подтвердить звонком/i }),
+    await screen.findByTestId("cabinet-phone-input");
+    typePhone("79991234567");
+    expect(screen.getByTestId("cabinet-phone-input")).toHaveValue(
+      "+7 999 123-45-67",
     );
-
-    fireEvent.change(screen.getByLabelText("Номер телефона"), {
-      target: { value: PHONE },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /войти/i }));
-
-    await screen.findByTestId("auth-call-screen");
-    expect(mockedInitiateCallAuth).toHaveBeenCalledWith(PHONE);
   });
 
-  it("no preselection → «Войти» opens the auth-step picker (прежний порядок)", async () => {
+  it("keeps «+79991234567» in the «+7 …» form", async () => {
     renderCabinet();
-    fireEvent.change(await screen.findByLabelText("Номер телефона"), {
-      target: { value: PHONE },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /войти/i }));
+    await screen.findByTestId("cabinet-phone-input");
+    typePhone("+79991234567");
+    expect(screen.getByTestId("cabinet-phone-input")).toHaveValue(
+      "+7 999 123-45-67",
+    );
+  });
 
-    expect(await screen.findByTestId("auth-method-picker")).toBeInTheDocument();
-    expect(mockedInitiateCallAuth).not.toHaveBeenCalled();
+  it("caps the national part at 10 digits («89991234567899»)", async () => {
+    renderCabinet();
+    await screen.findByTestId("cabinet-phone-input");
+    typePhone("89991234567899");
+    expect(screen.getByTestId("cabinet-phone-input")).toHaveValue(
+      "8 999 123-45-67",
+    );
+  });
+
+  it("an empty submit shows «Введите номер телефона» and marks the field aria-invalid", async () => {
+    renderCabinet();
+    const input = await screen.findByTestId("cabinet-phone-input");
+    fireEvent.click(screen.getByTestId("cabinet-phone-submit"));
+
+    const error = screen.getByTestId("cabinet-phone-error");
+    expect(error).toHaveTextContent("Введите номер телефона");
+    expect(error).toHaveAttribute("id", "cabinet-phone-error");
+    expect(error).toHaveAttribute("role", "alert");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("an invalid phone shows the format hint on submit", async () => {
+    renderCabinet();
+    const input = await screen.findByTestId("cabinet-phone-input");
+    typePhone("8 999");
+    fireEvent.click(screen.getByTestId("cabinet-phone-submit"));
+
+    expect(screen.getByTestId("cabinet-phone-error")).toHaveTextContent(
+      "Некорректный номер — введите его в формате +7 999 123-45-67",
+    );
+    expect(input).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("typing erases the field error (aria-invalid back to false)", async () => {
+    renderCabinet();
+    const input = await screen.findByTestId("cabinet-phone-input");
+    fireEvent.click(screen.getByTestId("cabinet-phone-submit")); // empty → error
+    expect(screen.getByTestId("cabinet-phone-error")).toBeInTheDocument();
+
+    typePhone("8");
+    expect(screen.queryByTestId("cabinet-phone-error")).not.toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-invalid", "false");
   });
 
   it("does not render the logged-in phone block", async () => {
     renderCabinet();
-    await screen.findByLabelText("Номер телефона");
+    await screen.findByTestId("cabinet-phone-input");
     expect(screen.queryByTestId("cabinet-phone")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /выйти/i })).not.toBeInTheDocument();
   });
 
   it("does not redirect an anonymous visitor", async () => {
     renderCabinet();
-    await screen.findByLabelText("Номер телефона");
+    await screen.findByTestId("cabinet-phone-input");
     expect(mocks.replace).not.toHaveBeenCalled();
   });
 });
 
-// ── Login flow: phone → the same OTP step as the booking form ──
+// ── Login by call (US-2, rev.9): submit → the call wire → the call screen.
+// jsdom traverses history asynchronously (the auth step pushes a marker
+// entry the browser Back consumes), so each case starts on a fresh
+// null-state entry and traversals are awaited via act + waitFor. ──
 
-describe("Cabinet page — login flow (US-5)", () => {
-  it("moves from the phone form into the «Подтвердите телефон» step with the entered phone", async () => {
-    renderCabinet();
-    fireEvent.change(await screen.findByLabelText("Номер телефона"), {
-      target: { value: PHONE },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /войти/i }));
-
-    expect(await screen.findByText("Подтвердите телефон")).toBeInTheDocument();
-    expect(screen.getByText(PHONE)).toBeInTheDocument();
+describe("Cabinet page — вход звонком (US-2, rev.9)", () => {
+  beforeEach(() => {
+    window.history.pushState(null, "", "/cabinet-us2");
   });
 
-  it("verifies the code and redirects the now-authenticated client to /cabinet/records", async () => {
-    mockedRequestOtpCode.mockResolvedValue({ dev_code: null });
-    mockedVerifyOtpCode.mockResolvedValue({ phone: PHONE, name: "Мария" });
-    mockedGetMyClient.mockRejectedValueOnce(
-      new ApiError(401, "unauthorized"),
+  it("a valid submit with «8 …» launches the call: the skeleton holds until initiate resolves, then the call screen; the wire is «+79991234567» via initiateCallAuth only", async () => {
+    let resolveInitiate!: (value: unknown) => void;
+    mockedInitiateCallAuth.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveInitiate = resolve;
+        }),
     );
-    mockedGetMyClient.mockResolvedValue({ phone: PHONE, name: "Мария" });
 
     renderCabinet();
-    await loginThroughOtp();
+    await screen.findByTestId("cabinet-phone-input");
+    typePhone("8 999 123-45-67");
+    fireEvent.click(screen.getByTestId("cabinet-phone-submit"));
 
-    expect(mockedVerifyOtpCode).toHaveBeenCalledWith(PHONE, "123456");
+    // The launching skeleton («Запускаем звонок…») covers the whole flight.
+    expect(await screen.findByTestId("auth-call-launching")).toBeInTheDocument();
+
+    // The wire: the CALL endpoint, canonical number, nothing else — a stale
+    // sms method would have gone through requestOtpCode instead.
+    expect(mockedInitiateCallAuth).toHaveBeenCalledTimes(1);
+    expect(mockedInitiateCallAuth).toHaveBeenCalledWith(PHONE);
+    expect(mockedRequestOtpCode).not.toHaveBeenCalled();
+
+    resolveInitiate({
+      handle: "handle-1",
+      call: {
+        phone: "+79995552255",
+        pretty: "+7 999 555-22-55",
+        expires_at: new Date(Date.now() + 300_000).toISOString(),
+      },
+    });
+    await screen.findByTestId("auth-call-screen");
+  });
+
+  it("submit → call screen → poll confirmed → redirect to /cabinet/records", async () => {
+    mockedCallAuthStatus.mockResolvedValue({ status: "confirmed" });
+    mockedGetMyClient
+      .mockRejectedValueOnce(new ApiError(401, "unauthorized")) // initial check
+      .mockResolvedValue({ phone: PHONE, name: "Мария" }); // post-confirm refresh
+
+    renderCabinet();
+    await screen.findByTestId("cabinet-phone-input");
+    typePhone("89991234567");
+    fireEvent.click(screen.getByTestId("cabinet-phone-submit"));
+
+    const callScreen = await screen.findByTestId("auth-call-screen");
+    expect(mockedInitiateCallAuth).toHaveBeenCalledTimes(1);
+    expect(mockedInitiateCallAuth).toHaveBeenCalledWith(PHONE);
+    expect(mockedRequestOtpCode).not.toHaveBeenCalled();
+    expect(
+      within(callScreen).getByTestId("auth-call-number"),
+    ).toHaveAttribute("href", "tel:+79995552255");
+
+    // confirmed sets the session cookie → refresh → the cabinet redirect.
     await screen.findByTestId("cabinet-checking");
-    expect(mocks.replace).toHaveBeenCalledWith("/cabinet/records");
+    await waitFor(() =>
+      expect(mocks.replace).toHaveBeenCalledWith("/cabinet/records"),
+    );
+    expect(mockedVerifyOtpCode).not.toHaveBeenCalled();
+  });
+
+  it("«Назад» from the call screen (popstate) returns to the phone form and never re-calls", async () => {
+    renderCabinet();
+    await screen.findByTestId("cabinet-phone-input");
+    typePhone("8 999 123-45-67");
+    fireEvent.click(screen.getByTestId("cabinet-phone-submit"));
+    await screen.findByTestId("auth-call-screen");
+    expect(mockedInitiateCallAuth).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      window.history.back();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("cabinet-phone-input")).toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId("auth-call-screen")).not.toBeInTheDocument();
+    // A restored-from-history entry never re-triggers the call.
+    expect(mockedInitiateCallAuth).toHaveBeenCalledTimes(1);
+    expect(mockedRequestOtpCode).not.toHaveBeenCalled();
+  });
+
+  it("«Связаться с нами» opens the static contacts panel (rev.9: no message, no copying)", async () => {
+    renderCabinet();
+    await screen.findByTestId("cabinet-phone-input");
+    typePhone("8 999 123-45-67");
+    fireEvent.click(screen.getByTestId("cabinet-phone-submit"));
+    await screen.findByTestId("auth-call-screen");
+
+    fireEvent.click(await screen.findByTestId("auth-contact-toggle"));
+    const panel = await screen.findByTestId("auth-contact-channels");
+    expect(
+      within(panel).getByRole("link", { name: "+7 999 630 09 00" }),
+    ).toHaveAttribute("href", "tel:+79996300900");
+    expect(within(panel).getByRole("link", { name: "Max" })).toHaveAttribute(
+      "href",
+      "https://max.ru/u/f9LHodD0cOJ1ba2LoN-nJvqyfZH0JkrJTeTeDgLhrGEwNb5Au9RpikY_pQ4",
+    );
+    expect(within(panel).getByRole("link", { name: "Max" })).toHaveAttribute(
+      "rel",
+      "noopener noreferrer",
+    );
+    expect(
+      within(panel).getByRole("link", { name: "Telegram" }),
+    ).toHaveAttribute("href", "https://t.me/colourmountains");
+    expect(
+      within(panel).getByRole("link", { name: "Telegram" }),
+    ).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.queryByText(/скопировать/i)).not.toBeInTheDocument();
   });
 });
 
@@ -267,50 +347,5 @@ describe("Cabinet page — logged in (redirect)", () => {
     // The section shell (phone block, nav) lives on /cabinet/records —
     // /cabinet itself stays a pure redirect frame.
     expect(screen.queryByTestId("cabinet-phone")).not.toBeInTheDocument();
-  });
-});
-
-// ── Login by call (#593): the same auth screen, the call branch ──
-
-describe("Cabinet page — вход звонком (US-2)", () => {
-  it("«Подтвердить звонком» → экран звонка → poll confirmed → redirect", async () => {
-    mockedCallAuthStatus.mockResolvedValue({ status: "confirmed" });
-    mockedGetMyClient
-      .mockRejectedValueOnce(new ApiError(401, "unauthorized")) // initial check
-      .mockResolvedValue({ phone: PHONE, name: "Мария" }); // post-confirm refresh
-
-    renderCabinet();
-    fireEvent.change(await screen.findByLabelText("Номер телефона"), {
-      target: { value: PHONE },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /войти/i }));
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Подтвердить звонком/i }),
-    );
-    const callScreen = await screen.findByTestId("auth-call-screen");
-    expect(mockedInitiateCallAuth).toHaveBeenCalledWith(PHONE);
-    expect(
-      within(callScreen).getByTestId("auth-call-number"),
-    ).toHaveAttribute("href", "tel:+79995552255");
-
-    // confirmed sets the session cookie → refresh → the cabinet redirect.
-    await screen.findByTestId("cabinet-checking");
-    await waitFor(() =>
-      expect(mocks.replace).toHaveBeenCalledWith("/cabinet/records"),
-    );
-    expect(mockedVerifyOtpCode).not.toHaveBeenCalled();
-  });
-
-  it("«Связаться» opens with the cabinet greeting", async () => {
-    renderCabinet();
-    fireEvent.change(await screen.findByLabelText("Номер телефона"), {
-      target: { value: PHONE },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /войти/i }));
-
-    fireEvent.click(await screen.findByRole("button", { name: /Связаться/i }));
-    const panel = await screen.findByTestId("auth-contact-channels");
-    expect(panel).toHaveTextContent("Здравствуйте");
   });
 });

@@ -13,8 +13,6 @@
 #     callcheck method's dev transport — the registry reports `call`
 #     available and /auth/call/dev-done exists to imitate the client's
 #     call (the callcheck specs run the whole login flow on it);
-#   - NEXT_PUBLIC_CONTACT_* are exported for the web server (#593 US-4):
-#     the «Связаться» messenger links must be baked into the bundle;
 #   - the storageState login lives in Playwright globalSetup (the donor's
 #     globalSetup does the same, minus the OTP flow).
 #
@@ -225,13 +223,7 @@ echo "[web-e2e] Seed canon snapshotted."
 # ── Start the Next.js web dev server ──────────────────────────────────────
 cd "$WEB_DIR"
 echo "[web-e2e] Starting web dev server on :$WEB_PORT..."
-# NEXT_PUBLIC_CONTACT_* (#593 US-4): the «Связаться» messenger links —
-# baked into the bundle at compile time, so they must ride the server env
-# (next dev does NOT load .env.test). Mirrors .env.test defaults; an
-# exported env var always wins over the file.
 NEXT_PUBLIC_API_URL="$NEXT_PUBLIC_API_URL" \
-NEXT_PUBLIC_CONTACT_TELEGRAM="${NEXT_PUBLIC_CONTACT_TELEGRAM:-MemoE2eAdmin}" \
-NEXT_PUBLIC_CONTACT_WHATSAPP="${NEXT_PUBLIC_CONTACT_WHATSAPP:-+79005550100}" \
   pnpm exec next dev -p "$WEB_PORT" &
 FRONTEND_PID=$!
 echo "[web-e2e] Web PID: $FRONTEND_PID"

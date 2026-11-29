@@ -7,6 +7,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — 2026-11-29
+
+### Added
+- **GH #651 — Посадка упрощённого входа в кабинет и экран звонка
+  (web)** — branch `651-cabinet-call-auth` (11 задач; 17 коммитов
+  `d8d4154d..583bc66a`, base `4121582a` = main на момент старта
+  IMPL; 50 файлов, +2477/−985; спека
+  `docs/specs/2026-11-11-auth-callcheck-design.md` — рев.9 веткой
+  (`d813252f`: источник — тело issue + 3 комментария, приоритет —
+  решения владельца > сводка панели > тело; §Фронт web рев.9,
+  машинная строка VCC переписана); план
+  `docs/plans/2026-11-29-cabinet-call-auth-651-plan.md` 11/11;
+  web-only — бэкенд, админка и api-client не тронуты): вход в кабинет
+  клиента — одна кнопка «Подтвердить звонком».
+  - Кабинет (T1/T2a/T6a `5a669b24`/`8c4d23d6`/`2635954b`):
+    `maskRuPhone` (прогрессивная RU-маска; `AsYouType` — для
+    иностранных кодов), UTC-безопасный парсер `expires_at`, константы
+    контактов захардкожены; `useCabinetAuth` — валидация с полем
+    ошибки и `rewriteTrunk8`; `CabinetLogin` — одна кнопка
+    «Подтвердить звонком» (маска, ошибка поля) без пикера методов и
+    prefetch реестра, кнопка звонка без гейта по реестру (осознанное
+    отклонение, решение владельца).
+  - История браузера (T2b `7897ce7d`): новый
+    `app/lib/cabinetAuthHistory.ts` — «Назад» с шага авторизации
+    возвращает к форме телефона, восстановленные записи никогда не
+    перезванивают (R3 детерминировано: session refresh из popstate,
+    фолбэк 1000 мс).
+  - Экран звонка рев.9 (T3/T4 `44d3e520`/`fe5a3db4`):
+    `AuthCallScreen` — tel-кнопка в primary-стиле, «Обновить» в обеих
+    мёртвых фазах, постоянный `role="status"` слот, опциональная
+    стрелка «Назад»; `AuthScreen` — call-first фрейм.
+  - Контакты (T5/T7 `dc5c7c50`/`a8685e76`): `AuthContactChannels` —
+    статичный список (телефон, Max, Telegram) без текста заявки; в
+    `BookingActivityOverlay` initiate 503/expired/404 → «Обновить»
+    без пикера; мёртвые `buildContactMessage` и сквозной
+    `contactMessage` удалены (deprecated-объявление на `AuthScreen`
+    остаётся до #648).
+  - Шапка и отступы (T8 `9530a958`/`9e04d8f9`): новый `PageHeader`
+    (шапка с состоянием гамбургер-меню), 10 страниц с шапкой в
+    потоке переведены на симметричный `py-8` без `pt-20` (6
+    публичных + 4 кабинетных, кроме главной — решение владельца);
+    якоря меню абсолютные `/#…`.
+  - Общий primary (T6b `627ddb7a`): `PRIMARY_BUTTON_CLASSES` (с
+    focus-visible ring) для `AuthScreen`/`AuthCallScreen`/
+    `CabinetLogin` — `Button` не пробрасывает `data-testid`, сабжеты —
+    сырые `<button>` с общими классами; мёртвый проп `selected`
+    пикера удалён.
+  - E2E + гигиена (T9/T10 `ace39379`/`583bc66a`): web-e2e рев.9
+    (развилка кабинет/запись в `initiateViaUi`, US-5b invalid через
+    повторный initiate, новые селекторы); мёртвые `E2E_CONTACT_*` и
+    env-контакты удалены; негативные строковые гарды юнит-тестов
+    заменены исчерпывающими по-фазными списками кнопок.
+  - Tests: web vitest весь **642/642** (66 файлов); lint **0 errors /
+    19 warnings** (все pre-existing на main); type-check clean; web
+    e2e вручную **37/37** (16 спеков, 0 failed, 0 flaky, 0 skipped —
+    web-e2e в CI нет до #652, прогон прикладывается к PR); visual
+    compliance gate **exit 0** (1/1 машинная проверка `/cabinet`;
+    4 manual-строки — стенд-проверка владельца).
+  - Status: `docs/status/2026-11-29-cabinet-call-auth-651.md`
+
 ## [Unreleased] — 2026-11-28
 
 ### Added

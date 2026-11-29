@@ -10,16 +10,6 @@ import type { Mock } from "vitest";
 vi.mock("../hooks/useCabinetAuth", () => ({
   useCabinetAuth: vi.fn(),
 }));
-// The login form's method picker (rev.8) rides react-query — hermetic idle
-// registry here; the picker itself is covered by cabinet.test.tsx.
-vi.mock("../hooks/useAuthMethods", () => ({
-  useAuthMethods: () => ({
-    methods: [],
-    availableMethods: [],
-    isPending: false,
-    unavailable: true,
-  }),
-}));
 vi.mock("../hooks/useMyPhotos", () => ({
   useMyPhotos: vi.fn(),
 }));
@@ -37,8 +27,8 @@ import {
 const mockedUseCabinetAuth = useCabinetAuth as unknown as Mock;
 const mockedUseMyPhotos = useMyPhotos as unknown as Mock;
 
-/** The login form's picker needs a QueryClient (useAuthMethods is mocked
- * above; the provider is still required by the useQuery call itself). */
+/** The section's list hook (useMyPhotos) rides react-query — the provider
+ *  is required by the useQuery call itself. */
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 function renderPage(ui: ReactNode) {
   return render(
@@ -73,7 +63,8 @@ describe("Cabinet photos page — anonymous", () => {
     expect(
       await screen.findByLabelText("Номер телефона"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /войти/i })).toBeInTheDocument();
+    const submit = screen.getByTestId("cabinet-phone-submit");
+    expect(submit).toHaveTextContent("Подтвердить звонком");
   });
 
   it("renders neither the cabinet nav nor photo cards nor session phone", async () => {

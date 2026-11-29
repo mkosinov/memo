@@ -130,9 +130,10 @@ export const CABINET_CLIENT = { phone: "+79001234567", name: "Анна Иван�
 
 /** The `useCabinetAuth` return value for the given session status — wire it
  *  with `mockedUseCabinetAuth.mockReturnValue(cabinetAuthValue(status))`.
- *  The auth-screen fields stay at their idle defaults (step `login`, no
- *  method prechoice) — the section pages only consume the anonymous/authed
- *  branch, the flows live in cabinet.test.tsx. */
+ *  The login-flow fields stay at their idle defaults (step `login`, empty
+ *  phone, no field error, no preferred method — rev.9 sets "call" only at
+ *  form submit; the cabinet has no picker) — the section pages consume the
+ *  anonymous/authed branch, the login flows live in cabinet.test.tsx. */
 export function cabinetAuthValue(status: CabinetSessionStatus) {
   return {
     session: {
@@ -143,6 +144,7 @@ export function cabinetAuthValue(status: CabinetSessionStatus) {
     step: "login" as const,
     phone: "",
     setPhone: vi.fn(),
+    phoneError: null,
     preferredMethod: null,
     setPreferredMethod: vi.fn(),
     handleLogout: vi.fn(),

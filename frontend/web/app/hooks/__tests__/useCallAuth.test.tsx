@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import type { Mock } from "vitest";
 
+// Discriminating runner TZ for the naive `expires_at` tests (#651): the
+// backend sends naive UTC, so on a +03:00 runner a plain `Date.parse` would
+// read it as local time — the mismatch is exactly what the tests catch.
+process.env.TZ = "Europe/Moscow";
+
 // ── Mock the client-branch API (#593): initiate + status poll ───────────────
 vi.mock("@memo/api-client", () => {
   class ApiError extends Error {
@@ -23,7 +28,7 @@ vi.mock("@memo/api-client", () => {
 
 import { initiateCallAuth, callAuthStatus, ApiError } from "@memo/api-client";
 import { createQueryWrapper } from "../../__tests__/fixtures/cabinet";
-import { useCallAuth } from "../useCallAuth";
+import { useCallAuth, parseExpiresAt } from "../useCallAuth";
 
 const mockedInitiate = initiateCallAuth as unknown as Mock;
 const mockedStatus = callAuthStatus as unknown as Mock;
@@ -143,6 +148,49 @@ describe("useCallAuth — initiate (#593)", () => {
       await result.current.initiate(PHONE);
     });
     expect(result.current.error).toBe("Слишком много попыток. Попробуйте позже");
+  });
+});
+
+describe("parseExpiresAt (#651: backend sends naive UTC in expires_at)", () => {
+  it("runs on a +03:00 runner (TZ precondition)", () => {
+    expect(new Date(0).getTimezoneOffset()).toBe(-180);
+  });
+
+  it("reads a naive timestamp as UTC (appends Z, not local time)", () => {
+    expect(parseExpiresAt("2026-11-29T12:00:00")).toBe(
+      Date.parse("2026-11-29T12:00:00Z"),
+    );
+  });
+
+  it("keeps an explicit offset without a double shift", () => {
+    expect(parseExpiresAt("2026-11-29T12:00:00+03:00")).toBe(
+      Date.parse("2026-11-29T12:00:00+03:00"),
+    );
+  });
+
+  it("keeps a Z-suffixed timestamp as is", () => {
+    expect(parseExpiresAt("2026-11-29T12:00:00Z")).toBe(
+      Date.parse("2026-11-29T12:00:00Z"),
+    );
+  });
+
+  it("returns NaN for garbage", () => {
+    expect(parseExpiresAt("garbage")).toBeNaN();
+  });
+});
+
+describe("useCallAuth — expires_at parsing (#651)", () => {
+  it("treats an unparseable expires_at as an already-expired window", async () => {
+    renderCallAuth();
+    mockedInitiate.mockResolvedValue({
+      handle: "handle-1",
+      call: { phone: CALL_PHONE, pretty: "+7 999 555-22-55", expires_at: "garbage" },
+    });
+    await act(async () => {
+      await result.current.initiate(PHONE);
+    });
+    await waitFor(() => expect(result.current.phase).toBe("expired"));
+    expect(result.current.secondsLeft).toBe(0);
   });
 });
 

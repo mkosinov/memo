@@ -40,6 +40,12 @@ import {
   ApiError,
 } from "@memo/api-client";
 import { createQueryWrapper } from "../../__tests__/fixtures/cabinet";
+import {
+  CONTACT_PHONE_PRETTY,
+  CONTACT_PHONE_TEL,
+  CONTACT_MAX_URL,
+  CONTACT_TELEGRAM_URL,
+} from "../../lib/contacts";
 
 const mockedGetMyClient = getMyClient as unknown as Mock;
 const mockedRequestOtpCode = requestOtpCode as unknown as Mock;
@@ -577,7 +583,7 @@ describe("BookingActivityOverlay — вход звонком (#593)", () => {
     expect(mockedRequestOtpCode).not.toHaveBeenCalled();
   });
 
-  it("shows the call screen with the honest call facts and the window timer", async () => {
+  it("shows the call screen: tel-button, honest facts without the removed duplicate hint, timer", async () => {
     renderOverlay();
 
     fillContactForm();
@@ -588,29 +594,58 @@ describe("BookingActivityOverlay — вход звонком (#593)", () => {
     );
 
     const callScreen = await screen.findByTestId("auth-call-screen");
+    // The number is the primary tel: link (RFC 3966: plus and digits in href).
+    const number = within(callScreen).getByTestId("auth-call-number");
+    expect(number).toHaveAttribute("href", "tel:+79995552255");
+    expect(number).toHaveTextContent("+7 999 555-22-55");
+    // Honest call facts; the removed heading-duplicate hint is gone.
     expect(callScreen).toHaveTextContent(/бесплатен/i);
     expect(callScreen).toHaveTextContent(/роуминг/i);
+    expect(
+      within(callScreen).queryByText(/Позвоните на этот номер/i),
+    ).not.toBeInTheDocument();
+    // The visible window timer (мм:сс).
     expect(within(callScreen).getByTestId("auth-call-timer")).toHaveTextContent(
       /^0[45]:/,
     );
-    // «Другой способ» returns to the picker.
-    fireEvent.click(screen.getByRole("button", { name: /Другой способ/i }));
-    await screen.findByTestId("auth-method-picker");
+    // The «←» arrow (backButton default) — handleAuthBack returns to the
+    // booking form; a fresh submit opens the picker again (as now).
+    fireEvent.click(screen.getByRole("button", { name: "Назад" }));
+    expect(await screen.findByText("Оформление записи")).toBeInTheDocument();
+    expect(screen.queryByTestId("auth-call-screen")).not.toBeInTheDocument();
   });
 
-  it("«Связаться» reveals the panel prefilled with the request details", async () => {
+  it("«Связаться с нами» reveals the static contact list — three links, no request text, no copy button", async () => {
     renderOverlay();
 
     fillContactForm("Иван", "+79991234567");
     increaseTariffSeats("tariff-counter-tariff-adult", 2);
     await clickSubmit();
 
-    fireEvent.click(await screen.findByRole("button", { name: /Связаться/i }));
+    fireEvent.click(await screen.findByTestId("auth-contact-toggle"));
     const panel = await screen.findByTestId("auth-contact-channels");
-    expect(panel).toHaveTextContent("Тестовое мероприятие");
-    expect(panel).toHaveTextContent("20 мая");
-    expect(panel).toHaveTextContent("+79991234567");
-    expect(panel).toHaveTextContent("Иван");
+    // Static list of three links: phone / Max / Telegram (hardcoded constants).
+    expect(within(panel).getAllByRole("link")).toHaveLength(3);
+    expect(
+      within(panel).getByRole("link", { name: CONTACT_PHONE_PRETTY }),
+    ).toHaveAttribute("href", CONTACT_PHONE_TEL);
+    expect(within(panel).getByRole("link", { name: "Max" })).toHaveAttribute(
+      "href",
+      CONTACT_MAX_URL,
+    );
+    expect(
+      within(panel).getByRole("link", { name: "Telegram" }),
+    ).toHaveAttribute("href", CONTACT_TELEGRAM_URL);
+    // The request details are NOT prefilled into the panel (rev.9).
+    expect(
+      within(panel).queryByText("Тестовое мероприятие"),
+    ).not.toBeInTheDocument();
+    expect(within(panel).queryByText("20 мая")).not.toBeInTheDocument();
+    expect(within(panel).queryByText("+79991234567")).not.toBeInTheDocument();
+    expect(within(panel).queryByText("Иван")).not.toBeInTheDocument();
+    // No copy button — the request text is not copied anymore (no buttons
+    // at all inside the static list).
+    expect(within(panel).queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("empty registry → «Вход временно недоступен» + «Связаться», no record", async () => {
@@ -631,9 +666,13 @@ describe("BookingActivityOverlay — вход звонком (#593)", () => {
     expect(mockedInitiateCallAuth).not.toHaveBeenCalled();
   });
 
-  it("initiate 503 → «Вход временно недоступен» in the step, SMS still selectable", async () => {
-    mockedInitiateCallAuth.mockRejectedValue(
-      new ApiError(503, "notification transport unavailable", "NOTIFICATION_TRANSPORT_UNAVAILABLE"),
+  it("initiate 503 → the failure frame with «Обновить»; the picker does not return", async () => {
+    mockedInitiateCallAuth.mockRejectedValueOnce(
+      new ApiError(
+        503,
+        "notification transport unavailable",
+        "NOTIFICATION_TRANSPORT_UNAVAILABLE",
+      ),
     );
     renderOverlay();
 
@@ -644,10 +683,106 @@ describe("BookingActivityOverlay — вход звонком (#593)", () => {
       await screen.findByRole("button", { name: /Подтвердить звонком/i }),
     );
 
-    expect(await screen.findByTestId("otp-step-error")).toHaveTextContent(
-      "Вход временно недоступен",
+    const errorBlock = await screen.findByTestId("otp-step-error");
+    expect(errorBlock).toHaveAttribute("role", "alert");
+    expect(errorBlock).toHaveTextContent("Вход временно недоступен");
+    // The failure frame has neither the picker nor the call number (rev.9).
+    expect(screen.queryByTestId("auth-method-picker")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("auth-call-number")).not.toBeInTheDocument();
+    expect(screen.getByTestId("auth-call-refresh")).toHaveTextContent(
+      "Обновить",
     );
-    expect(screen.getByTestId("auth-method-picker")).toBeInTheDocument();
+    expect(mockedCreateMyRecord).not.toHaveBeenCalled();
+
+    // «Обновить» — a fresh initiate of the same number; success → the call screen.
+    fireEvent.click(screen.getByTestId("auth-call-refresh"));
+    await screen.findByTestId("auth-call-screen");
+    expect(mockedInitiateCallAuth).toHaveBeenCalledTimes(2);
+    expect(mockedInitiateCallAuth).toHaveBeenLastCalledWith("+79991234567");
+    expect(screen.queryByTestId("otp-step-error")).not.toBeInTheDocument();
+  });
+
+  it("expired → «Обновить» starts a new check (new handle); confirmed → the record auto-submits", async () => {
+    // Distinct handles: the retry's poll is a fresh query key (rev.9 —
+    // новый initiate, новый хэндл и окно).
+    mockedInitiateCallAuth
+      .mockResolvedValueOnce({
+        handle: "handle-1",
+        call: {
+          phone: "+79995552255",
+          pretty: "+7 999 555-22-55",
+          expires_at: new Date(Date.now() + 300_000).toISOString(),
+        },
+      })
+      .mockResolvedValueOnce({
+        handle: "handle-2",
+        call: {
+          phone: "+79995552255",
+          pretty: "+7 999 555-22-55",
+          expires_at: new Date(Date.now() + 300_000).toISOString(),
+        },
+      });
+    mockedCallAuthStatus
+      .mockResolvedValueOnce({ status: "expired" })
+      .mockResolvedValue({ status: "confirmed" });
+    renderOverlay();
+
+    fillContactForm("Иван", "+79991234567");
+    increaseTariffSeats("tariff-counter-tariff-adult", 1);
+    await clickSubmit();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Подтвердить звонком/i }),
+    );
+
+    // The window is over: «Время вышло» through the persistent status slot,
+    // the number is gone, «Обновить» takes its place.
+    await screen.findByText("Время вышло");
+    expect(screen.getByRole("status")).toHaveTextContent("Время вышло");
+    expect(screen.queryByTestId("auth-call-number")).not.toBeInTheDocument();
+    expect(screen.getByTestId("auth-call-refresh")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("auth-call-refresh"));
+    await waitFor(() =>
+      expect(mockedInitiateCallAuth).toHaveBeenCalledTimes(2),
+    );
+
+    // The new check confirms → the pending record auto-submits, no extra click.
+    await waitFor(() => expect(mockedCreateMyRecord).toHaveBeenCalledTimes(1));
+    expect(mockedCreateMyRecord).toHaveBeenCalledWith({
+      activity_id: "act-1",
+      phone: "+79991234567",
+      comment: null,
+      visits: [{ name: null, age: null, tariff_id: "tariff-adult" }],
+    });
+    expect(await screen.findByTestId("booking-success")).toBeInTheDocument();
+  });
+
+  it("404 poll → invalid: «Обновить» is the only button on the dead screen", async () => {
+    mockedCallAuthStatus.mockRejectedValue(new ApiError(404, "Not Found"));
+    renderOverlay();
+
+    fillContactForm();
+    increaseTariffSeats("tariff-counter-tariff-adult", 1);
+    await clickSubmit();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Подтвердить звонком/i }),
+    );
+    await screen.findByTestId("auth-call-screen");
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Проверка недействительна — обновите, чтобы получить новый номер",
+    );
+    expect(screen.queryByTestId("auth-call-number")).not.toBeInTheDocument();
+    expect(screen.getByTestId("auth-call-refresh")).toHaveTextContent(
+      "Обновить",
+    );
+    // The removed routes are gone: the dead screen offers exactly the
+    // back arrow and «Обновить» — nothing else.
+    const deadScreen = screen.getByTestId("auth-call-screen");
+    const buttonNames = within(deadScreen)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    expect(buttonNames).toEqual(["Назад", "Обновить"]);
     expect(mockedCreateMyRecord).not.toHaveBeenCalled();
   });
 });

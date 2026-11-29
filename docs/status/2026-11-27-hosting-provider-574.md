@@ -122,8 +122,79 @@ Branch `574-uptime-probe-strict` (base `f3fc9300`), 2 коммита
    провалах в день до запуска — шум); `workflow_dispatch` остаётся —
    ручной прогон до go-live ожидаемо красный; возврат 2026-12-01 —
    plain uncomment, cron `5 * * * *`; строка добавлена в go-live
-   чеклист `docs/release/v1-2026-12-01.md`; `gh workflow disable` НЕ
-   использовался.
+    чеклист `docs/release/v1-2026-12-01.md`; `gh workflow disable` НЕ
+    использовался.
+
+## Follow-up 2026-11-30 — репетиционный вход memo.colourmountains.ru: исключение в map, поэтапный выпуск сертификата, гейт по memo
+
+Branch `574-rehearsal-memo-entry` (base `94afaabd` = main на момент
+старта), 4 коммита `96f974ac..b2947d38`, 5 файлов. Task 4 (ручной
+этап владельца) — в процессе, issue #574 остаётся открытой
+(результат = созданный сервер). **Решение владельца 29.11:**
+репетиционная A-запись `memo.colourmountains.ru → 111.88.83.169`
+снимает паузу провижининга БЕЗ перевода трёх главных имён — они
+держат живой сайт Tilda до go-live; `memo.` обслуживается на edge
+как есть — постоянный второй вход без канонизации (опция v1.x).
+**Почему выпуск поэтапный:** Let's Encrypt HTTP-01 валидирует каждое
+имя сертификата против сервера, куда то резолвится, — сертификат на
+4 имени до перевода DNS выпустить нельзя (старый гейт пропускал на
+VM потому, что главные имена резолвились на СТАРЫЙ сервер).
+
+1. **Edge (`96f974ac`, trivial)** — `deploy/nginx.conf`: одна запись
+   map `memo.colourmountains.ru 0;` рядом с `colourmountains.ru 0;`
+   (точный хост, без wildcard; `www` и IDN сохраняют 301). Новых
+   location/server-блоков нет; port 80, HSTS, `nginx.smoke.conf` и
+   `verify-edge.sh` не тронуты.
+2. **Провижининг (`1e82d72c` standard, комплаенс-фикс `28825ed7`;
+   two-stage review ✅)** — CLI `--cert-mode rehearsal|golive`
+   (default `rehearsal` — режим, который не может упасть на
+   непропагированных именах) и `--server-ip A.B.C.D` (env-фолбэк
+   `PROVISION_SERVER_IP`; явный — никогда не автоопределяется).
+   DNS-гейт (оба режима; ТОЛЬКО `memo.colourmountains.ru`, три
+   главных имени на него не влияют): `dig +short +time=3 +tries=1`
+   @8.8.8.8, затем @1.1.1.1 — первый ответивший с ≥1 IPv4 решает,
+   ответ обязан содержать IP сервера; иначе пауза exit 10 (IP не
+   задан / имя не резолвится / резолвится мимо — печатается observed
+   vs expected / оба резолвера недоступны); занятый port 80 в
+   rehearsal — exit 11. Rehearsal: `certbot certonly --webroot`,
+   `--cert-name colourmountains.ru`, один `-d memo.colourmountains.ru`
+   (без `--expand` — существующая линия не ужимается). Go-live: тот
+   же блок с `--expand` и `-d` ×4 (канон, `www`, IDN, `memo.`);
+   занятый port 80 — без temp-server (ACME webroot отдаёт edge);
+   пара в `/opt/memo/certs` заменяется, edge перезагружается,
+   приёмочные команды печатаются; имя линии и deploy-hook unchanged.
+3. **Доки (`b2947d38`)** — однострочные уточнения плана и спеки
+   (решения 3–4, §DNS, сценарий 1).
+
+**Команды сеанса Task 4.** Репетиция (сейчас): `sudo
+./provision-vps.sh --user <user> --pubkey <pubkey> --email <email>
+--server-ip <публичный IPv4>`. Go-live (после перевода трёх
+A-записей и ожидания публичных резолверов): то же +
+`--cert-mode golive` → SAN ×4, пара сертификатов заменена, edge
+перезагружен → деплой релизного тега.
+
+**Evidence:** сьют `deploy/provision-vps.sh.test.sh` RED `PASS 30 /
+FAIL 103` (новый сьют против неизменённого скрипта) → GREEN
+**PASS 155 / FAIL 0** (независимо перепрогнан quality-ревьюером);
+`bash -n` чисто; `deploy/verify-edge.sh` **6/6** (три прогона: coder
+×2, quality ×1); `git diff --check` чисто. Explore: ни один
+app/deploy allow-list не требует `memo.` — host-only cookies
+(`backend/src/auth/router.py:192-198`), нет TrustedHost-middleware,
+same-origin `/api` (`packages/api-client/src/client.ts`),
+`server_name _` + `Host $host`, ноль захардкоженных хостов в deploy.
+Приёмка: A ✅ (map-запись, ограничения, verify-edge) · B ✅
+(поэтапный выпуск, гейт, RED→GREEN) · C ✅ (однострочники план/спека).
+Неблокирующие замечания ревью: комментарий теста «Documentation IPs
+(RFC 5737)» неточен для `OLD_IP=132.243.191.28`; `--server-ip` не
+range-проверяет октеты (худший случай — чистая пауза exit 10).
+
+**Watch-item репетиции (CHECK, не дефект этой ветки):** в проде
+`CORS_ORIGINS` остаётся на localhost-дефолтах (ничто в deploy его
+не задаёт), а проверка login-CSRF
+(`backend/src/auth/permissions.py:126-130`) требует, чтобы
+присутствующий `Origin` был в этом списке → на сеансе Task 4
+проверить логин и POST бронирования на
+`https://memo.colourmountains.ru`.
 
 ## Верификация (финальные прогоны)
 
@@ -202,6 +273,20 @@ deploy/provision-vps.sh.test.sh
 deploy/uptime-probe.sh
 deploy/uptime-probe.sh.test.sh
 docs/release/v1-2026-12-01.md
+```
+
+Дополнительно — follow-up 2026-11-30, branch
+`574-rehearsal-memo-entry` (`git diff --name-only
+94afaabd..b2947d38` — 4 коммита фичи; исходные диапазоны выше не
+переписываются; docser-коммит поверх `b2947d38` сверх этого добавляет
+только мета-доки: этот статус-файл и CHANGELOG.md):
+
+```
+deploy/nginx.conf
+deploy/provision-vps.sh
+deploy/provision-vps.sh.test.sh
+docs/plans/2026-11-27-hosting-provider-574-plan.md
+docs/specs/2026-11-27-hosting-provider-574-design.md
 ```
 
 ## References

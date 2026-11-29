@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — 2026-11-30
+
+### Added
+- **GH #574 — Репетиционный вход memo.colourmountains.ru: исключение
+  в edge-map, поэтапный выпуск сертификата, DNS-гейт по memo** —
+  branch `574-rehearsal-memo-entry` (решение владельца 29.11:
+  A-запись `memo.colourmountains.ru → 111.88.83.169` снимает паузу
+  провижининга без перевода трёх главных имён — они держат живой
+  сайт Tilda до go-live; `memo.` — постоянный второй вход без
+  канонизации; ограничение: HTTP-01 валидирует каждое имя против
+  сервера, куда оно резолвится → сертификат на 4 имени до перевода
+  DNS невозможен → выпуск поэтапный; 4 коммита `96f974ac..b2947d38`,
+  base `94afaabd` = main, 5 файлов): edge — одна map-запись
+  `memo.colourmountains.ru 0;` рядом с каноном (точный хост, без
+  wildcard; `www`/IDN сохраняют 301; port 80, HSTS, `verify-edge.sh`
+  не тронуты); provision — `--cert-mode rehearsal|golive` (default
+  `rehearsal`) и `--server-ip` (env-фолбэк `PROVISION_SERVER_IP`),
+  DNS-гейт по одному `memo.` через 8.8.8.8 → 1.1.1.1 — ответ обязан
+  содержать IP сервера, иначе пауза exit 10; rehearsal — certbot
+  webroot с одним `-d memo.` (без `--expand`, линия не ужимается),
+  go-live — тот же блок с `--expand` и SAN ×4, пара в
+  `/opt/memo/certs` заменяется, edge перезагружается. Explore: ни
+  один allow-list приложения и деплоя не требует `memo.` (host-only
+  cookies, нет TrustedHost, same-origin `/api`, `server_name _`).
+  Tests: сьют provision RED `30/103` → GREEN **155/0** (независимый
+  перепрогон quality-ревьюера), `bash -n` чисто,
+  `deploy/verify-edge.sh` **6/6**. Watch-item репетиции (CHECK
+  сеанса Task 4): в проде `CORS_ORIGINS` — localhost-дефолты, а
+  login-CSRF (`backend/src/auth/permissions.py:126-130`) требует
+  `Origin` из списка → проверить логин/POST бронирования на
+  `https://memo.colourmountains.ru`. Status:
+  `docs/status/2026-11-27-hosting-provider-574.md`
+
 ## [Unreleased] — 2026-11-29
 
 ### Added

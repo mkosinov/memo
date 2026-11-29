@@ -294,12 +294,13 @@ class TestPureResolve:
         self, api_client
     ) -> None:
         from src.auth.permissions import resolve_authed_pure
+        from src.auth.session import SessionAudience
         from src.events import audit
 
         token = api_client.cookies.get(SESSION_COOKIE)
         assert token, "api_client must hold a memo_staff_session cookie"
 
-        authed = await resolve_authed_pure(token)
+        authed = await resolve_authed_pure(token, SessionAudience.STAFF)
 
         assert authed is not None
         assert authed.role == "admin"
@@ -307,14 +308,16 @@ class TestPureResolve:
 
     async def test_resolve_authed_pure_none_token(self) -> None:
         from src.auth.permissions import resolve_authed_pure
+        from src.auth.session import SessionAudience
 
-        assert await resolve_authed_pure(None) is None
+        assert await resolve_authed_pure(None, SessionAudience.STAFF) is None
 
     async def test_resolve_authed_pure_unknown_token(self) -> None:
         from src.auth.permissions import resolve_authed_pure
+        from src.auth.session import SessionAudience
         from src.events import audit
 
-        assert await resolve_authed_pure("no-such-token") is None
+        assert await resolve_authed_pure("no-such-token", SessionAudience.STAFF) is None
         assert audit.current_actor() is None
 
 

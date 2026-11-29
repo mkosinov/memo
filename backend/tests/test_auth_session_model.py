@@ -3,7 +3,7 @@
 Model-level tests (repo precedent: tests/test_models.py — in-memory engine,
 create_all, round-trip). Covers:
 - lifetime constants (idle 7d, absolute cap 30d, extension throttle 1h);
-- ``new_session(user_id)`` factory: urlsafe token, deadlines computed;
+- ``new_session(user_id, audience)`` factory: urlsafe token, deadlines computed;
 - Session persistence round-trip (token is the PK, user_id FK indexed);
 - the three lock-ladder columns on User (§2.11) — defaults only; the ladder
   LOGIC is Task 4 and is deliberately not tested here.
@@ -23,6 +23,7 @@ from src.auth.session import (
     EXTENSION_THROTTLE,
     IDLE_WINDOW,
     Session,
+    SessionAudience,
     new_session,
 )
 from src.db.base import Base
@@ -59,20 +60,23 @@ class TestConstants:
 
 
 class TestNewSessionFactory:
-    """``new_session(user_id)`` builds a Session with token + deadlines."""
+    """``new_session(user_id, audience)`` builds a Session with token + deadlines."""
 
     def test_token_is_urlsafe_43_chars(self) -> None:
-        s = new_session("user-1")
+        s = new_session("user-1", SessionAudience.STAFF)
         # secrets.token_urlsafe(32) → 32 bytes → 43 urlsafe chars (pads String(64))
         assert len(s.token) == 43
         assert all(c.isalnum() or c in "-_" for c in s.token)
 
     def test_tokens_are_unique(self) -> None:
-        assert new_session("user-1").token != new_session("user-1").token
+        assert (
+            new_session("user-1", SessionAudience.STAFF).token
+            != new_session("user-1", SessionAudience.STAFF).token
+        )
 
     def test_deadlines_computed(self) -> None:
         before = utc_now()
-        s = new_session("user-1")
+        s = new_session("user-1", SessionAudience.STAFF)
         after = utc_now()
         assert before <= s.created_at <= after
         assert s.last_extended_at == s.created_at
@@ -80,7 +84,7 @@ class TestNewSessionFactory:
         assert s.absolute_deadline == s.created_at + ABSOLUTE_CAP
 
     def test_user_id_set(self) -> None:
-        assert new_session("u-123").user_id == "u-123"
+        assert new_session("u-123", SessionAudience.STAFF).user_id == "u-123"
 
 
 class TestSessionPersistence:
@@ -97,7 +101,7 @@ class TestSessionPersistence:
         Base.metadata.create_all(engine)
         with ORMSession(engine) as orm:
             u = self._session_with_user(orm)
-            s = new_session(u.id)
+            s = new_session(u.id, SessionAudience.STAFF)
             orm.add(s)
             orm.flush()
 
@@ -133,7 +137,10 @@ class TestSessionPersistence:
         Base.metadata.create_all(engine)
         with ORMSession(engine) as orm:
             u = self._session_with_user(orm)
-            s1, s2 = new_session(u.id), new_session(u.id)
+            s1, s2 = (
+                new_session(u.id, SessionAudience.STAFF),
+                new_session(u.id, SessionAudience.STAFF),
+            )
             orm.add_all([s1, s2])
             orm.flush()
             assert orm.get(Session, s1.token) is not None
@@ -199,7 +206,8 @@ class TestAudienceColumn:
     The DB contract itself is proven by the migration tests
     (tests/domain_events/test_persona_migration.py); these are the
     ORM-level counterparts: ``create_all`` (dev/E2E seed path) must
-    produce the same shape, and the factory stamps a default audience.
+    produce the same shape, and :func:`new_session` stamps the
+    audience the caller states explicitly (no default — Task 2).
     """
 
     def test_audience_required_by_db(self):
@@ -236,11 +244,13 @@ class TestAudienceColumn:
         assert "staff" in checks["ck_sessions_audience"]
         assert "client" in checks["ck_sessions_audience"]
 
-    def test_new_session_defaults_audience_staff(self):
-        assert new_session("u-1").audience == "staff"
+    def test_new_session_stamps_staff_audience(self):
+        assert new_session("u-1", SessionAudience.STAFF).audience == "staff"
 
-    def test_new_session_accepts_client_audience(self):
-        assert new_session("u-1", audience="client").audience == "client"
+    def test_new_session_stamps_client_audience(self):
+        assert (
+            new_session("u-1", SessionAudience.CLIENT).audience == "client"
+        )
 
 
 class TestUserLockColumns:

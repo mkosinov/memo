@@ -136,7 +136,9 @@ async def _build_me_response(
     row = (
         await db_session.execute(
             select(User.email, Staff.first_name, Staff.last_name, Staff.avatar_url)
-            .outerjoin(Staff, User.staff_id == Staff.id)
+            # #611: the identity link lives on the card (staff.user_id,
+            # unique) — users.staff_id is gone; same card, same snapshot.
+            .outerjoin(Staff, Staff.user_id == User.id)
             .where(User.id == authed.id)
         )
     ).one_or_none()

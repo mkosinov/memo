@@ -265,12 +265,12 @@ class TestUpdateUserPhone:
     ) -> None:
         """Spec §4: cookie sessions are not tied to the phone — an edit
         never revokes them (contrast: set_password_by_link, S8)."""
-        from src.auth.session import new_session
+        from src.auth.session import SessionAudience, new_session
         from src.usecases.user import update_user_phone
 
         user = insert_user(_PHONE_A, "x", role="master")
-        db_session.add(new_session(user["id"]))
-        db_session.add(new_session(user["id"]))
+        db_session.add(new_session(user["id"], SessionAudience.STAFF))
+        db_session.add(new_session(user["id"], SessionAudience.STAFF))
         await db_session.commit()
 
         await update_user_phone(

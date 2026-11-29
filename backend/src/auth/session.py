@@ -10,9 +10,9 @@ The lifetime constants deliberately live here in the auth package, not in
 settings (G1b simplification decision).
 """
 
+import enum
 import secrets
 from datetime import datetime, timedelta
-from typing import Literal
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
@@ -25,11 +25,21 @@ IDLE_WINDOW = timedelta(days=7)          # any authenticated request extends it
 ABSOLUTE_CAP = timedelta(days=30)        # hard cap from creation → fresh login
 EXTENSION_THROTTLE = timedelta(hours=1)  # max one idle-extension write per hour
 
-# #611: which persona the session was opened as — a staff login or a
-# client login under the shared-account model. The DB enforces the domain
-# (NOT NULL + CHECK ``ck_sessions_audience``); Task 2 replaces the
-# temporary default in :func:`new_session` with explicit call sites.
-SessionAudience = Literal["staff", "client"]
+
+class SessionAudience(enum.StrEnum):
+    """#611: which persona the session was opened as.
+
+    ``staff`` — the password login (``POST /api/v1/auth/login``) issues it;
+    ``client`` — the client-login finalizer (:func:`src.usecases.client_login.
+    finalize_client_login`, where OTP verify and call confirm converge)
+    issues it. One account may hold sessions of BOTH audiences at once; the
+    guards pass the expected audience by their cookie name and the resolver
+    refuses a mismatch with zero side effects. The DB enforces the domain
+    (NOT NULL + CHECK ``ck_sessions_audience``).
+    """
+
+    STAFF = "staff"
+    CLIENT = "client"
 
 
 class Session(Base):
@@ -44,21 +54,21 @@ class Session(Base):
     user_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id"), index=True,
     )
-    # #611: persona of the login that created the row ('staff' / 'client').
-    audience: Mapped[str] = mapped_column(String(16), nullable=False)
+    # #611: persona of the login that created the row (SessionAudience).
+    audience: Mapped[SessionAudience] = mapped_column(String(16), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime)
     last_extended_at: Mapped[datetime] = mapped_column(DateTime)
     idle_deadline: Mapped[datetime] = mapped_column(DateTime)      # last_extended_at + IDLE_WINDOW
     absolute_deadline: Mapped[datetime] = mapped_column(DateTime)  # created_at + ABSOLUTE_CAP
 
 
-def new_session(user_id: str, audience: SessionAudience = "staff") -> Session:
+def new_session(user_id: str, audience: SessionAudience) -> Session:
     """Build a fresh Session row for ``user_id`` with computed deadlines.
 
-    The ``audience`` default is TEMPORARY (#611 sequencing): staff callers
-    keep working unchanged between tasks; Task 2 makes the argument
-    explicit at every call site (the client-login finalizer passes
-    ``'client'``).
+    ``audience`` is REQUIRED (#611): the issuing site stamps the persona
+    explicitly — the staff password login passes
+    :attr:`SessionAudience.STAFF`, the client-login finalizer
+    :attr:`SessionAudience.CLIENT`.
     """
     now = utc_now()
     return Session(

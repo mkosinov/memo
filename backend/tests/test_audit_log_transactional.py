@@ -159,10 +159,11 @@ def actor(real_user):
 class TestResolveAuthedActor:
     async def test_valid_session_stages_actor(self, api_client) -> None:
         from src.auth.permissions import SESSION_COOKIE, resolve_authed
+        from src.auth.session import SessionAudience
 
         token = api_client.cookies.get(SESSION_COOKIE)
         assert token, "api_client must hold a memo_staff_session cookie"
-        authed = await resolve_authed(token)
+        authed = await resolve_authed(token, SessionAudience.STAFF)
         assert authed is not None
 
         staged = audit.current_actor()
@@ -170,14 +171,16 @@ class TestResolveAuthedActor:
 
     async def test_unknown_token_stages_no_actor(self) -> None:
         from src.auth.permissions import resolve_authed
+        from src.auth.session import SessionAudience
 
-        assert await resolve_authed("no-such-token") is None
+        assert await resolve_authed("no-such-token", SessionAudience.STAFF) is None
         assert audit.current_actor() is None
 
     async def test_none_token_stages_no_actor(self) -> None:
         from src.auth.permissions import resolve_authed
+        from src.auth.session import SessionAudience
 
-        assert await resolve_authed(None) is None
+        assert await resolve_authed(None, SessionAudience.STAFF) is None
         assert audit.current_actor() is None
 
 

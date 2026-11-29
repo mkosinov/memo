@@ -113,12 +113,18 @@ def _combined_account() -> dict:
 
 
 def _staff_login(client, phone: str, password: str) -> str:
-    """Password login → the staff session token from the jar."""
+    """Password login → the staff session token from THIS response.
+
+    ``resp.cookies`` (this response's set-cookie only), not the jar: a
+    second login on a jar that already carries a manually set staff
+    cookie would leave two same-name cookies (manual vs extracted
+    domain) and ``client.cookies.get`` would raise CookieConflict.
+    """
     resp = client.post(LOGIN_URL, json={"phone": phone, "password": password})
     assert resp.status_code == 200, (
         f"staff login failed: {resp.status_code}: {resp.text}"
     )
-    token = client.cookies.get(STAFF_COOKIE)
+    token = resp.cookies.get(STAFF_COOKIE)
     assert token, "staff login must set the staff cookie"
     return token
 
@@ -135,7 +141,7 @@ def _client_otp_login(client, phone: str) -> str:
     assert code, f"dev transport must surface dev_code ({phone}): {req.text}"
     resp = client.post(OTP_VERIFY_URL, json={"phone": phone, "code": code})
     assert resp.status_code == 200, resp.text
-    token = client.cookies.get(CLIENT_COOKIE)
+    token = resp.cookies.get(CLIENT_COOKIE)  # this response's cookie only
     assert token, "otp verify must set the client cookie"
     return token
 

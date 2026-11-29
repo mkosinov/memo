@@ -46,7 +46,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from src.auth.permissions import CLIENT_SESSION_COOKIE
-from src.auth.session import ABSOLUTE_CAP, new_session
+from src.auth.session import ABSOLUTE_CAP, SessionAudience, new_session
 from src.core.config import settings
 from src.models.enums import UserRole
 from src.models.user import User
@@ -163,7 +163,10 @@ async def finalize_client_login(
     :func:`set_client_session_cookie` AFTER the caller's commit.
     """
     user = await find_or_create_client_user(db_session, phone)
-    session = new_session(user.id)
+    # #611: the client-login finalizer issues a CLIENT-audience session
+    # (OTP verify and call confirm converge here — the single issuance
+    # site for the client persona).
+    session = new_session(user.id, SessionAudience.CLIENT)
     db_session.add(session)
     return user, session.token
 

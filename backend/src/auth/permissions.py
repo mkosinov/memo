@@ -30,6 +30,7 @@ from sqlalchemy import select
 # resolves dependency signatures via get_type_hints at registration time.
 from starlette.requests import Request
 
+from src.auth.session import SessionAudience
 from src.core.config import settings
 from src.db import db_manager
 from src.errors import ErrorCode, ErrorDetail
@@ -88,7 +89,14 @@ class AuthedUser:
     # Defaults so existing principals/tests construct unchanged; the
     # client cabinet (GET /api/v1/my/client) and the #499 booking owner
     # resolve their card through it, never from request data.
+    # #611 Task 5.2: remove — consumers move to Client.user_id (the
+    # resolver loads the card link anyway).
     client_id: str | None = None
+    # #611: the persona the session was opened as ('staff' / 'client') —
+    # what the issuer stamped on the row, carried on the principal so
+    # the audience guards branch on it. Defaults STAFF so existing
+    # staff-principal constructions (tests, callers) stay unchanged.
+    audience: SessionAudience = SessionAudience.STAFF
 
 
 async def verify_fetch_metadata(request: Request) -> None:
@@ -174,7 +182,9 @@ def _forbidden() -> HTTPException:
     )
 
 
-async def resolve_authed_pure(token: str | None) -> AuthedUser | None:
+async def resolve_authed_pure(
+    token: str | None, expected_audience: SessionAudience,
+) -> AuthedUser | None:
     """Resolve a session token into an ``AuthedUser`` — no side effects.
 
     #584 §6: the single resolution core (sliding window, lazy expiry,
@@ -183,6 +193,12 @@ async def resolve_authed_pure(token: str | None) -> AuthedUser | None:
     wrapper below and the combined whoami guard both build on this
     core, so there is exactly one resolution shape and no drift
     between the consumers.
+
+    #611: the caller states the EXPECTED audience (the guards derive
+    it from their cookie name) — a token of the other audience is the
+    plain ``None`` (401 AUTH_UNAUTHORIZED) with zero DB writes; the
+    check runs inside :meth:`AuthService.resolve` BEFORE the
+    expired-row delete and the idle extension.
     """
     if token is None:
         return None
@@ -191,10 +207,14 @@ async def resolve_authed_pure(token: str | None) -> AuthedUser | None:
     from src.auth.service import get_auth_service
 
     async with db_manager.async_session() as db_session:
-        return await get_auth_service().resolve(db_session, token)
+        return await get_auth_service().resolve(
+            db_session, token, expected_audience
+        )
 
 
-async def resolve_authed(token: str | None) -> AuthedUser | None:
+async def resolve_authed(
+    token: str | None, expected_audience: SessionAudience
+) -> AuthedUser | None:
     """Resolve a session token into an ``AuthedUser`` AND stage the actor.
 
     The shared resolution for ``require_session`` (strict: raises 401 on
@@ -203,7 +223,9 @@ async def resolve_authed(token: str | None) -> AuthedUser | None:
     per-request cache — one resolve pair per request, the N+1 guard on
     the activities list keeps it honest). The resolve itself is
     :func:`resolve_authed_pure` above — this wrapper only adds the
-    journal seam, so the two can never drift apart.
+    journal seam, so the two can never drift apart. The ``expected_audience``
+    passes through untouched: a mismatching token is ``None`` (no staging,
+    no writes — the audience check precedes everything).
 
     GH #344 (spec §4.1): a successful resolve ALSO stages the request's
     audit actor (``user_id`` + ``roles`` contextvar; #584 widened the
@@ -214,7 +236,7 @@ async def resolve_authed(token: str | None) -> AuthedUser | None:
     data. No author → the ``@transactional`` audit insertion is skipped
     (seeds/CLI/anonymous are not journaled, spec §12).
     """
-    authed = await resolve_authed_pure(token)
+    authed = await resolve_authed_pure(token, expected_audience)
     if authed is not None:
         # LAZY import — cycle hazard: a top-level import would form
         # audit → scope → permissions → audit (see the WARNING in
@@ -232,11 +254,13 @@ async def require_session(request: Request) -> AuthedUser:
     expired/archived session — the frontend treats all three as "no
     session" and redirects to login (spec §5).
 
-    #499 (spec §3): deliberately UNCHANGED — reads only
-    ``memo_staff_session`` and checks no role; client-session separation
-    lives in ``require_client_session`` below.
+    #499 (spec §3): deliberately reads only ``memo_staff_session``; #611
+    resolves it with the STAFF audience — a client-audience token under
+    this cookie is ``None`` (401) before any write.
     """
-    authed = await resolve_authed(request.cookies.get(SESSION_COOKIE))
+    authed = await resolve_authed(
+        request.cookies.get(SESSION_COOKIE), SessionAudience.STAFF
+    )
     if authed is None:
         raise _unauthorized()
     return authed
@@ -247,14 +271,16 @@ async def require_client_session(request: Request) -> AuthedUser:
 
     #499 (spec §3/§4.3): same session rows, same resolve core (sliding
     window, lazy expiry, archived-account refusal) — but ONLY the client
-    cookie name is read (a staff ``memo_staff_session`` is invisible
-    here) and the resolved role must be ``client`` (a staff token copied
-    into the client cookie name resolves, then fails the role barrier).
-    Both cross-presentation shapes are the SAME 401
-    ``AUTH_UNAUTHORIZED`` as no session at all. The staff resolver above
-    stays untouched.
+    cookie name is read AND (#611) the expected audience is CLIENT, so a
+    staff-audience token copied into the client cookie name does not
+    even resolve. The role barrier below stays for now (#611 subtask 3
+    removes it — the audience match already covers the cross-presentation
+    shape). Both refusal shapes are the SAME 401 ``AUTH_UNAUTHORIZED``
+    as no session at all. The staff resolver above stays untouched.
     """
-    authed = await resolve_authed(request.cookies.get(CLIENT_SESSION_COOKIE))
+    authed = await resolve_authed(
+        request.cookies.get(CLIENT_SESSION_COOKIE), SessionAudience.CLIENT
+    )
     if authed is None or authed.role != UserRole.CLIENT.value:
         raise _unauthorized()
     return authed
@@ -329,19 +355,22 @@ async def require_any_session(request: Request) -> WhoamiIdentities:
     """The combined «кто я» guard (#584, spec §4.1/§6) — whoami ONLY.
 
     Two PURE resolves (``resolve_authed_pure`` — no actor staging inside
-    the resolve), each reading only its own cookie name; the role list
-    is composed with symmetric audience filters (a role enters the list
-    only via a valid cookie of its own audience — cross-presented tokens
-    resolve but contribute nothing). Empty list → the shared 401.
+    the resolve), each reading only its own cookie name and expecting its
+    own audience (#611: staff cookie → STAFF, client cookie → CLIENT —
+    a cross-presented token of the other audience is ``None``, not a
+    resolve that «contributes nothing»); the role list is composed with
+    symmetric audience filters. Empty list → the shared 401.
 
     Then exactly ONE actor record (decision 2026-11-13): the primary
     account — the staff one when its cookie resolved, else the client
     one — carrying the FULL resolved role list. The losing probe never
     creates its own record.
     """
-    staff = await resolve_authed_pure(request.cookies.get(SESSION_COOKIE))
+    staff = await resolve_authed_pure(
+        request.cookies.get(SESSION_COOKIE), SessionAudience.STAFF
+    )
     client = await resolve_authed_pure(
-        request.cookies.get(CLIENT_SESSION_COOKIE)
+        request.cookies.get(CLIENT_SESSION_COOKIE), SessionAudience.CLIENT
     )
 
     staff_side = await _resolved_staff_roles(staff) if staff is not None else ()
@@ -380,13 +409,16 @@ async def _require_staff_session(request: Request) -> AuthedUser:
     principal.
 
     Mirrors :func:`require_client_session` (the twin barrier on the other
-    audience): only ``SESSION_COOKIE`` is read AND the resolved role must
-    be a staff role — a client token cross-presented under the staff
-    cookie name resolves, then fails the role barrier with the SAME 401
-    ``AUTH_UNAUTHORIZED`` as no cookie at all (spec §4.3: «нет валидной
-    куки сотрудника → 401 единым конвертом»).
+    audience): only ``SESSION_COOKIE`` is read, resolved with the STAFF
+    audience (#611), AND the resolved role must be a staff role — a
+    client token cross-presented under the staff cookie name fails the
+    audience match with the SAME 401 ``AUTH_UNAUTHORIZED`` as no cookie
+    at all (spec §4.3: «нет валидной куки сотрудника → 401 единым
+    конвертом»).
     """
-    authed = await resolve_authed(request.cookies.get(SESSION_COOKIE))
+    authed = await resolve_authed(
+        request.cookies.get(SESSION_COOKIE), SessionAudience.STAFF
+    )
     if authed is None or authed.role not in (
         UserRole.ADMIN.value,
         UserRole.MASTER.value,

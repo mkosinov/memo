@@ -133,21 +133,15 @@ def _client_user(_password_hashes):
 
 
 def _insert_user(phone: str, role: str, password_hash: str, staff_id: str | None = None) -> dict:
-    """Direct-SQL user insert (conftest ``_user`` fixture pattern)."""
-    import uuid as _uuid
+    """Direct user insert (the shared conftest factory, #611 shape).
 
-    user_id = str(_uuid.uuid4())
-    _query_db(
-        "INSERT INTO users (id, phone, password_hash, role, staff_id, "
-        "email_is_confirmed, phone_is_confirmed, is_active, created_at, updated_at) "
-        "VALUES (:id, :phone, :hash, :role, :staff_id, 0, 0, 1, "
-        "datetime('now'), datetime('now'))",
-        {
-            "id": user_id, "phone": phone, "hash": password_hash,
-            "role": role, "staff_id": staff_id,
-        },
-    )
-    return {"id": user_id, "phone": phone}
+    ``users`` no longer carries ``staff_id`` — the identity link lives on
+    the card (``staff.user_id``), so the staff link rides the factory's
+    ``master_id=`` compat alias.
+    """
+    from tests.conftest import insert_user
+
+    return insert_user(phone, password_hash, role=role, master_id=staff_id)
 
 
 def _query_db(sql: str, params: dict | None = None) -> None:

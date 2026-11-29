@@ -139,6 +139,35 @@ def _table_ddl(path: Path, table: str) -> str:
         con.close()
 
 
+def _fk_targets(path: Path, tables: tuple[str, ...]) -> dict[str, dict[str, str]]:
+    """{table: {from_column: referenced_table}} from PRAGMA foreign_key_list."""
+    con = sqlite3.connect(path)
+    try:
+        return {
+            table: {
+                row[3]: row[2]
+                for row in con.execute(f"PRAGMA foreign_key_list({table})")
+            }
+            for table in tables
+        }
+    finally:
+        con.close()
+
+
+def _alembic_tmp_tables(path: Path) -> list[str]:
+    """Table names a batch recreate may have forgotten to clean up."""
+    con = sqlite3.connect(path)
+    try:
+        return [
+            row[0]
+            for row in con.execute(
+                "SELECT name FROM sqlite_master WHERE name LIKE '_alembic_tmp_%'"
+            )
+        ]
+    finally:
+        con.close()
+
+
 def _run(path: Path, sql: str, params: tuple = ()) -> None:
     con = sqlite3.connect(path)
     try:
@@ -364,6 +393,21 @@ def _assert_migrated_state(path: Path) -> None:
         for name in ("uq_users_phone", "uq_users_email"):
             assert name in users_ddl, f"named constraint {name} lost on users"
 
+        # FK targets survive the batch recreations: the cards reference
+        # users, sessions keeps its owner FK, users itself is FK-free
+        # (both persona link FKs died with their columns)
+        fks = _fk_targets(path, ("sessions", "staff", "clients", "users"))
+        assert fks["sessions"] == {"user_id": "users"}, f"sessions FKs: {fks['sessions']}"
+        assert fks["staff"] == {"user_id": "users"}, f"staff FKs: {fks['staff']}"
+        assert fks["clients"] == {"user_id": "users"}, f"clients FKs: {fks['clients']}"
+        assert fks["users"] == {}, (
+            f"users must be FK-free at head, got: {fks['users']}"
+        )
+
+        # batch mode leaves no scratch tables behind
+        leftovers = _alembic_tmp_tables(path)
+        assert not leftovers, f"batch scratch tables left behind: {leftovers}"
+
         # the unique is enforced: a second staff row with the same user_id is rejected
         with pytest.raises(sqlite3.IntegrityError):
             con.execute(
@@ -505,6 +549,19 @@ def test_downgrade_restores_original_schema(mig_db: MigDB) -> None:
         "fk_users_client_id_clients",
     ):
         assert name in users_ddl, f"named constraint {name} not restored on users"
+
+    # FK targets restored exactly: users carries the two persona links
+    # back, sessions keeps its owner FK, the cards are FK-free again —
+    # and the batch recreations left no scratch tables behind
+    fks = _fk_targets(mig_db.path, ("sessions", "staff", "clients", "users"))
+    assert fks["users"] == {"staff_id": "staff", "client_id": "clients"}, (
+        f"users FK targets not restored: {fks['users']}"
+    )
+    assert fks["sessions"] == {"user_id": "users"}, f"sessions FKs: {fks['sessions']}"
+    assert fks["staff"] == {}, f"staff must be FK-free at OLD_HEAD: {fks['staff']}"
+    assert fks["clients"] == {}, f"clients must be FK-free at OLD_HEAD: {fks['clients']}"
+    leftovers = _alembic_tmp_tables(mig_db.path)
+    assert not leftovers, f"batch scratch tables left behind: {leftovers}"
 
 
 def test_downgrade_stops_when_role_null_without_client_link(mig_db: MigDB) -> None:

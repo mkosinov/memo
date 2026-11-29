@@ -6,9 +6,10 @@ carry a seeded DB PAST it (a preflight revision, then expand /
 backfill / contract, each with a working downgrade):
 
 * preflight — the chain's FIRST revision stops loudly on any of the
-  four unrepresentable user states (NULL / unknown ``users.role``,
-  duplicate staff / client links, ``role='client'`` with a staff link),
-  leaves the DB untouched and names the offending user ids;
+  unrepresentable states (NULL / unknown ``users.role``, duplicate
+  staff / client links, ``role='client'`` with a staff link, sessions
+  whose owner user is gone), leaves the DB untouched and names the
+  offending user ids / session tokens;
 * upgrade — identity links move onto the cards (``staff.user_id`` /
   ``clients.user_id``), sessions get a NOT NULL ``audience``
   ('staff'/'client', enforced by a CHECK), client-only users end with
@@ -40,8 +41,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from alembic import command
 from alembic.config import Config
+
+from alembic import command
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -65,6 +67,11 @@ TOK_ADMIN, TOK_MASTER, TOK_CLIENT, TOK_BOTH = (
     "tok-client",
     "tok-both",
 )
+
+#: an orphan-session staging pair: ``u-orphan`` is deliberately NEVER
+#: inserted — the session below points at a user that does not exist
+#: (possible only in legacy DBs written with FK enforcement off).
+U_ORPHAN, TOK_ORPHAN = "u-orphan", "tok-orphan"
 
 #: token → (owner user id, expected session audience after the migration).
 SESSION_AUDIENCES = {
@@ -430,7 +437,7 @@ def test_identity_links_and_session_audiences_migrate(mig_db: MigDB) -> None:
     _assert_migrated_state(mig_db.path)
 
 
-# ── 2–6. preflight stops on each of the four violations
+# ── 2–7. preflight stops on each of the six unrepresentable states
 
 
 def _expect_preflight_stop(mig: MigDB, needles: list[str]) -> None:
@@ -501,6 +508,14 @@ def test_preflight_stops_on_client_role_with_staff_link(mig_db: MigDB) -> None:
         phone="+79990000907", email="mixed@example.test",
     )
     _expect_preflight_stop(mig_db, ["u-mixed"])
+
+
+def test_preflight_stops_on_orphan_session(mig_db: MigDB) -> None:
+    """A session whose user_id has no matching users.id (possible only
+    in legacy DBs written with FK OFF) cannot be classified — preflight
+    stops and names the session token + the orphan user id."""
+    _insert_session(mig_db.path, TOK_ORPHAN, U_ORPHAN)  # raw sqlite3: FK off, INSERT succeeds
+    _expect_preflight_stop(mig_db, [TOK_ORPHAN, U_ORPHAN])
 
 
 # ── 7–9. downgrade: restoration and its hard stops

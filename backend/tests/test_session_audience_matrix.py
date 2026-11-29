@@ -255,7 +255,10 @@ def test_one_user_two_audience_sessions(api_client, dev_transport) -> None:
     assert rows[client_token][0] == "client"
 
     _jar(api_client, **{STAFF_COOKIE: staff_token})
-    assert api_client.get("/api/v1/my/master").status_code == 200
+    # The staff-side probe is the plain staff-guarded locations read —
+    # NOT /my/master, whose profile.py (#611 Task 5.2) still assumes the
+    # old users.staff_id shape and 500s on a combined account.
+    assert api_client.get("/api/v1/locations/all").status_code == 200
     _jar(api_client, **{CLIENT_COOKIE: client_token})
     assert api_client.get("/api/v1/my/client").status_code == 200
     assert api_client.get("/api/v1/my").status_code == 200
@@ -278,8 +281,9 @@ def test_session_audience_mismatch_is_unauthorized(api_client) -> None:
     before = _session_rows(account["id"])
 
     # (1) client token under the STAFF cookie → staff surface
+    # (the staff-guarded locations probe — see test A's note)
     _jar(api_client, **{STAFF_COOKIE: client_token})
-    _assert_unauthorized(api_client.get("/api/v1/my/master"))
+    _assert_unauthorized(api_client.get("/api/v1/locations/all"))
 
     # (2) staff token under the CLIENT cookie → client surface
     _jar(api_client, **{CLIENT_COOKIE: staff_token})
@@ -295,15 +299,15 @@ def test_session_audience_mismatch_is_unauthorized(api_client) -> None:
         "a mismatching token must not extend the idle window"
     )
 
-    # (4) the legit pairs still work
+    # (4) the legit pairs still work (locations probe on the staff side)
     _jar(api_client, **{STAFF_COOKIE: staff_token})
-    assert api_client.get("/api/v1/my/master").status_code == 200
+    assert api_client.get("/api/v1/locations/all").status_code == 200
     _jar(api_client, **{CLIENT_COOKIE: client_token})
     assert api_client.get("/api/v1/my/client").status_code == 200
 
     # (5) a random unknown token → 401, and no row is created for it
     _jar(api_client, **{STAFF_COOKIE: "totally-unknown-token"})
-    _assert_unauthorized(api_client.get("/api/v1/my/master"))
+    _assert_unauthorized(api_client.get("/api/v1/locations/all"))
     assert set(_session_rows(account["id"])) == {staff_token, client_token}
 
 

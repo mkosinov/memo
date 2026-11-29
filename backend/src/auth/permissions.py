@@ -79,7 +79,10 @@ class AuthedUser:
 
     id: str
     phone: str
-    role: str
+    # #611: ``None`` = a client-only persona (the shared-account model —
+    # the client persona is the ABSENCE of a staff role). Carried as-is;
+    # an empty string must never leak into audit actors or scope.
+    role: str | None
     # GH #266 D10: internal principal renamed master_id → staff_id (the
     # card FK); the login response shape is UNCHANGED (wire keeps
     # master_id until the frontend migrates).
@@ -243,7 +246,7 @@ async def resolve_authed(
         # src/events/audit.py).
         from src.events.audit import set_actor
 
-        set_actor(user_id=authed.id, roles=[authed.role])
+        set_actor(user_id=authed.id, roles=[authed.role] if authed.role else [])
     return authed
 
 
@@ -273,15 +276,23 @@ async def require_client_session(request: Request) -> AuthedUser:
     window, lazy expiry, archived-account refusal) — but ONLY the client
     cookie name is read AND (#611) the expected audience is CLIENT, so a
     staff-audience token copied into the client cookie name does not
-    even resolve. The role barrier below stays for now (#611 subtask 3
-    removes it — the audience match already covers the cross-presentation
-    shape). Both refusal shapes are the SAME 401 ``AUTH_UNAUTHORIZED``
-    as no session at all. The staff resolver above stays untouched.
+    even resolve.
+
+    #611 subtask 3: the ``User.role == client`` barrier is GONE — the
+    guard's requirements are exactly what the CLIENT-audience resolve
+    enforces: audience=client + an active user + a Client-card link
+    (``clients.user_id``, checked inside :meth:`AuthService.resolve`
+    before ANY write). A combined account's staff role (admin/master)
+    does not block its client persona; a client-only user has
+    ``role=None`` and qualifies through its card. Any failure — no
+    cookie, unknown/expired row, audience mismatch, no card, archived
+    user — is the SAME 401 ``AUTH_UNAUTHORIZED`` as no session at all.
+    The staff guards keep their admin/master contract unchanged.
     """
     authed = await resolve_authed(
         request.cookies.get(CLIENT_SESSION_COOKIE), SessionAudience.CLIENT
     )
-    if authed is None or authed.role != UserRole.CLIENT.value:
+    if authed is None:
         raise _unauthorized()
     return authed
 
@@ -374,6 +385,11 @@ async def require_any_session(request: Request) -> WhoamiIdentities:
     )
 
     staff_side = await _resolved_staff_roles(staff) if staff is not None else ()
+    # #611: a resolved client principal carries ``role: str | None`` —
+    # the ``==`` comparison is None-safe (no crash for a client-only
+    # persona, whose role is NULL). The full composition redesign —
+    # which client principals contribute ``"client"`` to the whoami
+    # list — is #611 Task 5.4's; this stays None-safe only.
     client_side = (
         (UserRole.CLIENT.value,)
         if client is not None and client.role == UserRole.CLIENT.value

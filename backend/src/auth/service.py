@@ -628,8 +628,11 @@ class AuthService:
         commit (the plain 401 ``AUTH_UNAUTHORIZED`` carries nothing).
 
         Also returns ``None`` for unknown tokens, lazily-deleted expired
-        rows, and sessions whose user has been archived since login. A
-        valid, audience-matching row whose ``last_extended_at`` is older
+        rows, sessions whose user has been archived since login, and —
+        for the CLIENT audience (#611) — tokens of users with no
+        Client-card link (the card is part of the client token's
+        validity; the refusal happens before ANY write). A valid,
+        audience-matching row whose ``last_extended_at`` is older
         than ``EXTENSION_THROTTLE`` gets its idle window slid forward,
         never past the absolute cap (at most one extension write per
         hour — §2.2).
@@ -644,6 +647,25 @@ class AuthService:
         # before the idle extension, before anything is written.
         if row.audience != expected_audience:
             return None
+
+        # #611: for the CLIENT audience the Client-card link is part of
+        # the token's validity — the guard's contract is audience +
+        # active user + a card, so a card-less user's client token is
+        # ``None`` BEFORE the expired-row delete and the idle extension
+        # (zero writes, like an audience mismatch: the refusal must not
+        # slide the window). STAFF needs no card (an admin without a
+        # staff card keeps working as today). The loaded id doubles as
+        # the principal's ``client_id`` — handed to ``_to_authed`` so
+        # the CLIENT path never repeats the lookup.
+        client_card_id: str | None = None
+        if expected_audience is SessionAudience.CLIENT:
+            client_card_id = (
+                await db_session.execute(
+                    select(Client.id).where(Client.user_id == row.user_id)
+                )
+            ).scalar_one_or_none()
+            if client_card_id is None:
+                return None
 
         now = utc_now()
         if row.idle_deadline <= now or row.absolute_deadline <= now:
@@ -668,7 +690,9 @@ class AuthService:
             row.idle_deadline = min(now + IDLE_WINDOW, row.absolute_deadline)
             await db_session.commit()
 
-        return await self._to_authed(db_session, user, row.audience)
+        return await self._to_authed(
+            db_session, user, row.audience, client_card_id=client_card_id
+        )
 
     # ─── internals ────────────────────────────────────────────────────────
 
@@ -677,6 +701,7 @@ class AuthService:
         db_session: AsyncSession,
         user: User,
         audience: SessionAudience,
+        client_card_id: str | None = None,
     ) -> AuthedUser:
         """Map the ORM user to the guard-injectable principal (§3.5).
 
@@ -685,29 +710,38 @@ class AuthService:
         indexed) and ``client_id`` TEMPORARILY from ``clients.user_id``
         (#611 Task 5.2 removes the field — consumers move to
         ``Client.user_id``). One indexed scalar lookup per card — no N+1.
+        ``client_card_id`` is the CLIENT-audience resolve's own card
+        lookup (the resolve required and loaded it before any write) —
+        reused here so that path never repeats the query.
         """
         staff_id = (
             await db_session.execute(
                 select(Staff.id).where(Staff.user_id == user.id)
             )
         ).scalar_one_or_none()
-        client_id = (
+        client_id = client_card_id or (
             await db_session.execute(
                 select(Client.id).where(Client.user_id == user.id)
             )
         ).scalar_one_or_none()
-        # #611: ``User.role`` is NULL for a client-only persona. ``or ""``
-        # keeps the principal's ``role: str`` contract and its consumers
-        # unchanged: the empty string matches no role literal, and
-        # ``ROLE_PERMISSIONS`` misses it — role-less principal, empty
-        # permission set (the plan's «role None → empty»).
-        role = user.role or ""
+        # #611: ``User.role`` is NULL for a client-only persona — the
+        # principal carries ``role: str | None`` AS-IS (no empty-string
+        # normalisation: ``""`` must never leak into audit actors or
+        # scope). A NULL role matches no ``ROLE_PERMISSIONS`` entry —
+        # role-less principal, empty permission set (the plan's
+        # «role None → empty»).
+        role = user.role
+        permissions = (
+            ROLE_PERMISSIONS.get(role, frozenset())
+            if role is not None
+            else frozenset()
+        )
         return AuthedUser(
             id=user.id,
             phone=user.phone,
             role=role,
             staff_id=staff_id,
-            permissions=ROLE_PERMISSIONS.get(role, frozenset()),
+            permissions=permissions,
             # #499 (spec §3): the client-card link rides the principal so
             # client-surface endpoints resolve their card server-side.
             client_id=client_id,

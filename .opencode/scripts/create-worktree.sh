@@ -92,27 +92,20 @@ else
   done < <(list_pnpm_package_dirs)
 fi
 
-# --- Python -----------------------------------------------------------------
+# --- Backend (uv) ------------------------------------------------------------
+# Python lives in backend/ (pyproject.toml + uv.lock). A root-level file check
+# never fires for this repo, so the backend env must be provisioned explicitly.
 
 cd "$WORKTREE_DIR"
 
-if [ -f "requirements.txt" ] || [ -f "pyproject.toml" ] || [ -f "setup.py" ]; then
-  echo "Python project detected, creating venv..."
-  python3 -m venv .venv
-  source .venv/bin/activate
-
-  if [ -f "requirements.txt" ]; then
-    pip install -r requirements.txt --quiet
-    echo "Installed requirements.txt"
-  elif [ -f "pyproject.toml" ]; then
-    pip install -e . --quiet 2>/dev/null || poetry install --quiet 2>/dev/null
-    echo "Installed pyproject.toml dependencies"
-  elif [ -f "setup.py" ]; then
-    pip install -e . --quiet
-    echo "Installed setup.py dependencies"
+if [ -f "backend/uv.lock" ]; then
+  echo "Backend project detected, syncing uv environment (incl. dev extras)..."
+  if ! (cd backend && uv sync --extra dev); then
+    echo "❌ uv sync failed in backend. Worktree is in a partial state."
+    echo "   Manual fix:  cd $WORKTREE_DIR/backend && uv sync --extra dev"
+    exit 1
   fi
-
-  deactivate
+  echo "✓ backend/.venv ready (pytest included)"
 fi
 
 echo ""

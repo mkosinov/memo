@@ -1,12 +1,12 @@
 # Auth — Domain Rules
 
 ## Description
-Staff authentication for the API and the admin app. Users (roles `admin` / `master`) log in by **phone + password**; the server keeps sessions in the DB and identifies the caller by an opaque `HttpOnly` cookie. Permissions are derived from the role by a code-defined matrix — no DB tables for roles.
+Staff authentication for the API and the admin app. Users (staff roles `admin` / `master`) log in by **phone + password**; the server keeps sessions in SQL and identifies the caller by an opaque `HttpOnly` cookie. Each session stores its app audience (`staff` or `client`); permissions inside the staff app are derived from the staff role by a code-defined matrix — no DB tables for roles.
 
-Клиентская аутентификация (роль `client`, вход по коду на телефон) спроектирована в #499 — см. раздел «Клиентская аутентификация».
+Клиентская аутентификация (персона `client`, вход с подтверждением телефона) спроектирована в #499/#593 и уточнена в #611 — см. раздел «Клиентская аутентификация».
 
 ## Roles & Permissions
-Two staff roles exist (`UserRole`, `backend/src/models/enums.py`): `admin`, `master`. Третья роль — `client` (#499, спека) — в матрице НЕ участвует: отсутствие роли в матрице даёт пустой набор прав (`ROLE_PERMISSIONS.get(role, frozenset())`), см. «Клиентская аутентификация».
+Two staff roles exist (`UserRole`, `backend/src/models/enums.py`): `admin`, `master`. Client is a session audience/persona, not a value of `User.role` and not an entry in `ROLE_PERMISSIONS`; access to client endpoints requires a valid client-audience session and a linked Client card.
 
 | Entity | admin | master |
 |---|---|---|
@@ -46,20 +46,20 @@ Two independent lines: (1) JSON-only API + CORS with credentials restricted to l
 
 ### Change password (#262)
 - `POST /api/v1/auth/change-password` `{current_password, new_password}` — session required; `current_password` verified first (wrong → 401 `AUTH_INVALID_CREDENTIALS`, timing parity as in login); the new password follows the rules above (422 `PASSWORD_POLICY`).
-- On success (204): the **current session stays**, **all other sessions of the user are deleted** (other devices must re-login).
+- On success (204): the **current staff session stays**, **all other sessions of the user are deleted across both audiences** (other staff and client sessions must re-login).
 - Does not feed the login lockout ladder (an authenticated user changing their own password; the ladder guards anonymous login brute-force).
 
 ### Одноразовая ссылка установки пароля (#348)
 - Пароль учётки задаёт только владелец — по одноразовой ссылке. Выдаёт ссылку админ (`POST /api/v1/users/{id}/password-link` → `{token, expires_at}`, ссылку админ передаёт сотруднику сам — каналы доставки, issue #398); поглощает ссылку публичный эндпоинт `POST /api/v1/auth/password-setup` (полномочие — сам токен), выбор экрана на странице — по проверке `POST /api/v1/auth/password-setup/validate`.
 - Ссылка **одноразовая**, живёт **24 часа** (параметр сценария выдачи); работает **только последняя выданная** — выдача удаляет все прежние токены пользователя, а «один живой токен на учётку» гарантирует частичный уникальный индекс. В БД хранится **SHA-256 дайджест** токена, сырой токен — только в ссылке, передаваемой **фрагментом** URL (`#token=`).
-- Установка перепроверяет активность учётки; при успехе: новый хэш, **сброс всей лестницы блокировок** (включая жёсткую — раньше снималась только sqladmin'ом), **отзыв всех сессий** пользователя. Все отказные пути отвечают одинаково («Ссылка недействительна или истекла», тайминговая чёткость как при входе) и считаются в счётчик неудач по IP.
+- Установка перепроверяет активность учётки; при успехе: новый хэш, **сброс всей лестницы блокировок** (включая жёсткую — раньше снималась только sqladmin'ом), **отзыв всех сессий обеих аудиторий** пользователя. Все отказные пути отвечают одинаково («Ссылка недействительна или истекла», тайминговая чёткость как при входе) и считаются в счётчик неудач по IP.
 - Аудит: **выдача** (автор — админ) и **смена телефона** журналируются; публичная **установка** — нет («нет автора → нет записи», #344): событие восстанавливается по связке выдача → использование токена.
 - Учётка может существовать **без пароля** (`password_hash` NULL): вход невозможен с обычным «неверные учётные данные» (тайминговая чёткость), пока владелец не задаст пароль по ссылке.
 - Правка телефона учётки (админ, `PATCH /api/v1/users/{id}`) сессии не отзывает (cookie-сессии не завязаны на телефон); уникальность — по точной строке, без нормализации.
 
 ## Per-master data scoping (#263)
 
-Поверх матрицы роль `master` получает **серверный скоуп «только своё»** (спека `docs/specs/2026-09-10-master-role-design.md`). Якорь — `master_key`: masters-строка учётки (`users.staff_id` → `masters.staff_id`, post-#266). Правила:
+Поверх матрицы роль `master` получает **серверный скоуп «только своё»** (спека `docs/specs/2026-09-10-master-role-design.md`). Якорь — `master_key`: masters-строка Staff-карточки (`staff.user_id` → `masters.staff_id`, post-#611; `masters.staff_id` — также id карточки Staff). Правила:
 
 - **Всё через записи**: активность — своя по `activity.master_id`; запись/визит/посетитель/оплата — через свою активность записи; фото — привязано к своей активности; клиент — есть запись клиента к своей активности. **Исключение**: поиск по номеру телефона (`?phone=`, `/get?phone=`) — по всем активным клиентам, ответ маскирован.
 - **Пустой скоуп ≠ нет скоупа**: мастер без masters-строки видит заведомо пустое множество — никогда «всё студии».
@@ -68,15 +68,16 @@ Two independent lines: (1) JSON-only API + CORS with credentials restricted to l
 - **Маска контактов** в каждом клиент-содержащем ответе для роли master: `phone` → последние 4 цифры (`+7 909 •••-••-1234`), `email` → `null`; имя и канал видны. Полный номер — только ключ поиска, не данные ответа.
 - Фронт-скрытие меню/кнопок — косметика; защита — сервер (D9 спеки).
 
-## Клиентская аутентификация (#499 — спека, Gate B OK 2026-10-21; внедрение — IMPL)
+## Клиентская аутентификация (#499/#593; shared-account model #611)
 
-- Роль `client` в `UserRole`, **вне** матрицы `ROLE_PERMISSIONS` (инвариант-тест матрицы «ровно admin + master» не меняется); клиентские эндпоинты авторизуются фактом клиентской сессии, не правами.
-- `User → optional 1:1 Client` (`client_id`, unique, nullable) — зеркалит `staff_id`. Учётка создаётся **только** потоком OTP-подтверждения телефона: `user(role=client, phone)` + карточка клиента «найди-или-создай по точному телефону» (активные; при дублях — первая активная). `users.phone` уникален — конкурентные `verify` идемпотентны (конфликт вставки → перечитать и продолжить). При успехе выставляется `phone_is_confirmed = true`; строка `UserSettings` создаётся в той же транзакции (правило #319).
-- **Инвариант «клиентская учётка без пароля»**: `password-setup` отклоняет роль `client`; `/auth/login` отказывает роли `client` (двойной рубеж поверх null-guard без-парольного входа).
+- `User.role` хранит только staff-роли `admin`/`master` или `NULL` для client-only учётки. Клиентская персона определяется связью `Client.user_id` и валидной сессией audience `client`; слово `client` остаётся в ответе `/my.roles`, но не в `UserRole`.
+- Связи обеих персон находятся на карточках: `Staff.user_id` и `Client.user_id` — nullable unique FK. Одна User может быть связана с одной карточкой каждого типа; `users.phone` остаётся уникальным. Клиентский вход повторно использует User по точному телефону, в том числе staff-User, и не создаёт второй учётки. Если карточка клиента ещё не привязана, выбирается первая активная несвязанная карточка с точным телефоном в стабильном порядке, иначе создаётся новая; существующая связь другой User не перезаписывается.
+- Client-only User создаётся с `role=NULL`, без пароля, с подтверждённым телефоном. Любая существующая активная User, включая client-only `role=NULL`, может запросить и подтвердить клиентский OTP или звонок; silent-skip остаётся только для неактивной User. Клиентская аутентификация не меняет существующую staff-роль или пароль. Парольный вход разрешён активной User со staff-ролью и паролем; client-only User не получает staff-доступ.
+- Конкурентные `verify` идемпотентны: одна User и одна связь User↔Client, конфликт уникального телефона или user_id разрешается перечитыванием победившей записи в транзакции. При успехе `phone_is_confirmed = true`; строка `UserSettings` создаётся в той же транзакции (правило #319).
 - Подтверждение телефона: таблица `otp_codes` — один код на телефон (ротация отправкой), код 6 цифр, TTL 5 минут, `code_hash` = HMAC-SHA-256 с серверным перцем (вне БД, сравнение за постоянное время); успешная проверка **атомарно поглощает код** (одноразовость). Лимиты — одно окно 15 минут (in-memory, паттерн счётчиков неудач входа): 5 отправок/телефон, 20/IP, 5 разных номеров/IP, 5 неудачных вводов/телефон (ротация кода бюджет попыток не сбрасывает); отказы `verify` — в IP-счётчик.
-- Эндпоинты: `POST /api/v1/auth/otp/request` — **всегда 202** на валидный номер (телефон сотрудника не отличается: код молча не отправляется и не пишется — оракула перечисления нет); `POST /api/v1/auth/otp/verify` → клиентская сессия. Обе точки — Origin-сверка против CORS-списка при наличии заголовка (несовпадение → 403).
+- Эндпоинты: `POST /api/v1/auth/otp/request` — **всегда 202** на валидный номер; для активной staff-User код теперь отправляется в том же клиентском потоке. `POST /api/v1/auth/otp/verify` → client-сессия. Вход звонком также принимает staff-номер: способ входа выбирается внутри клиентского потока. Существующая анти-энумерация сохраняется. Обе точки — Origin-сверка против CORS-списка при наличии заголовка (несовпадение → 403).
 - Транспорт кода **fail-closed**: без настроенного транспорта — 503 `NOTIFICATION_TRANSPORT_UNAVAILABLE` в любом окружении; dev-транспорт и `dev_code` в ответе — только при точном `ENV == "development"`, сырой код в логи не пишется. Реальный транспорт — система оповещений #476.
-- Клиентская сессия: та же таблица/механика (sliding 7/30, отзыв удалением строки), **отдельная cookie** `memo_client_session` (сосуществует с `memo_staff_session` — кука сотрудника переименована с `memo_session`, #584, пара кук зеркалит аудитории — в одном браузере); резолверы читают каждый своё имя cookie + проверяют роль — перекрёстное предъявление даёт 401. `GET /api/v1/my/client` → `{phone, name}`. Выход — общий `POST /api/v1/auth/logout`: удаляет предъявленные строки (предъявлены обе куки → умирают обе сессии) и очищает **обе** куки; idempotent — совсем без куки тоже 204.
+- Staff- и client-сессии хранятся в SQL `sessions` с `user_id` и обязательной `audience` (`staff`/`client`), сроками и случайным токеном. Выдающий поток задаёт audience явно. Cookie `memo_staff_session` и `memo_client_session` передают только токен; гарды сверяют ожидаемую audience с SQL-строкой. Перекрёстное предъявление даёт 401 и не продлевает сессию. Redis не является хранилищем сессий. `GET /api/v1/my/client` → `{phone, name}`. Выход — общий `POST /api/v1/auth/logout`: удаляет только строки токенов, пришедших в запросе (предъявлены обе куки → умирают обе сессии), и очищает **обе** куки; idempotent — совсем без куки тоже 204.
 - Бронирование: `POST /api/v1/my/client/records` (#584: прежний плоский `/my/records` переехал под ветку клиента) — строгая схема `MyRecordCreate` (`extra="forbid"`; из провода нет `client_id`/`visitor_id`/`price`/`custom_price`/`notify`), владелец только из сессии, цена визита сервером из `tariff_id` (обязателен, если у услуги есть тарифы — нулевая цена платной услуги недостижима; без тарифов — 0), 1–20 визитов, наследует проверки создания (404 активность, 409 вместимость), анти-спам 20 записей/40 визитов за 15 минут на учётку. Спека: `docs/specs/2026-10-20-web-client-auth-booking-design.md`.
 
 ## Методы авторизации клиента (#593 — спека, Gate B OK 2026-11-11; внедрение — IMPL)
@@ -89,13 +90,13 @@ Two independent lines: (1) JSON-only API + CORS with credentials restricted to l
 
 ## «Кто я» и ветки /my (#584 — ADR-015)
 
-- `GET /api/v1/my` — универсальный «кто я» для **любой** сессии. Комбинированный гард резолвит **обе** куки, каждую **чисто** (резолв без побочной записи актёра в журнал — резолв и журналирование разделены); пустой список ролей (ни одной валидной куки) → 401. Ответ `MyWhoamiResponse` `{id, phone, email, roles}`: данные первичной учётки + список ролей (`email` клиентской учётки → `null`). Роль попадает в список только при валидной куке «своей» аудитории: `admin` — кука сотрудника + роль учётки `admin`; `master` — кука сотрудника + роль `master` **или** наличие мастер-секции; `client` — клиентская кука. Список ролей = допуск веток. Актёр журнала — **одна запись**: первичная учётка (сотрудника, если его кука валидна, иначе клиентская) со **всеми** резолвнутыми ролями списком, staff-first (см. `audit_log.md`).
+- `GET /api/v1/my` — универсальный «кто я» для **любой** сессии. Комбинированный гард резолвит **обе** куки, каждую **чисто** (резолв без побочной записи актёра в журнал — резолв и журналирование разделены); пустой список ролей (ни одной валидной куки) → 401. Ответ `MyWhoamiResponse` `{id, phone, email, roles}`: данные первичной учётки + список ролей. Роль попадает в список только при совпадении SQL audience: `admin` — staff-сессия + роль `admin`; `master` — staff-сессия + роль `master` **или** наличие мастер-секции; `client` — client-сессия + связанная Client-карточка. Список ролей = допуск веток. Актёр журнала — **одна запись**: первичная учётка (сотрудника, если его cookie валидна, иначе клиентская) со **всеми** резолвнутыми ролями списком, staff-first (см. `audit_log.md`).
 - Ветка клиента `/api/v1/my/client/*` — гард `require_client_session`; ветки сотрудника `/api/v1/my/master` и `/api/v1/my/admin` — **статические префиксы**, одни и те же обработчики (допуск — матрица в `staff.md`); настройки — под всеми тремя ветками, корневого `/my/settings` нет (`user_settings.md`). Прежний `GET /api/v1/auth/me` удалён (404): права и мастер-снапшот сотрудника — в стафф-ветках (`profile.md`).
 
 ## Sessions
-- Server-side row `sessions(token, user_id, created_at, last_extended_at, idle_deadline, absolute_deadline)`; cookie `memo_staff_session` (переименована с `memo_session`, #584 ADR-015) carries only the random token: `HttpOnly`, `SameSite=Lax`, `Secure` in production, `Path=/`.
+- Server-side row `sessions(token, user_id, audience, created_at, last_extended_at, idle_deadline, absolute_deadline)`; `audience` is required and constrained to `staff` or `client`. Sessions are stored in SQL, not Redis. Cookie `memo_staff_session` (переименована с `memo_session`, #584 ADR-015) and `memo_client_session` carry only the random token: `HttpOnly`, `SameSite=Lax`, `Secure` in production, `Path=/`. The matching guard validates the stored audience before extending the session.
 - Lifetime: **sliding** — idle window 7 days (any authenticated request extends it; written at most once per hour) + **absolute cap 30 days** from creation, then a fresh login. Cookie Max-Age = the cap; the row governs validity.
-- Login rotates: any session presented in the login request is deleted before the new one is created.
+- Staff login rotates only the presented staff-audience session before creating a new staff session; coexisting client sessions are preserved. Client login does not rotate sessions: existing client sessions on other devices and any staff session remain valid (#593).
 - Logout deletes the row → instant revocation. Admin force-logout = delete `sessions` rows via sqladmin or archive the user.
 - Multiple sessions per user allowed; archived (soft-deleted) users cannot log in and are not resolved.
 - Unknown phone and wrong password give the same error and the same timing profile (dummy-hash verify when the user is missing — no user enumeration).
@@ -103,7 +104,7 @@ Two independent lines: (1) JSON-only API + CORS with credentials restricted to l
 
 ## User lifecycle
 - First admin: CLI `python -m src.cli create-user` (no default passwords in the public repo). Production bootstrap: deploy → migrate → CLI → login. CLI-сценарий и sqladmin сохраняют прямое задание пароля — служебные поверхности разработчика, не пользовательский флоу (#348).
-- Дальнейшие сотрудники: учётка создаётся из блока «Учётка» карточки сотрудника **без пароля** — телефон (+ роль по шаблону должностей #263 или вручную); затем админ выдаёт одноразовую ссылку установки пароля и передаёт её сотруднику (#348). sqladmin остаётся служебной поверхностью разработчика (там же сброс блокировки вручную).
+- Дальнейшие сотрудники: учётка создаётся или повторно используется из блока «Учётка» карточки сотрудника **без начального пароля** — телефон (+ staff-роль по шаблону должностей #263 или вручную); если User с этим точным уникальным телефоном уже есть как client-only, она связывается с Staff-карточкой. Затем админ выдаёт одноразовую ссылку установки пароля и передаёт её сотруднику (#348). sqladmin остаётся служебной поверхностью разработчика (там же сброс блокировки вручную).
 - Роль при создании учётки из карточки сотрудника и при смене должностей **авто-подставляется должностью** (шаблоны #263, D10): должность «мастер» → `role=master`, «админ» → `role=admin`; несколько должностей — старшая (admin > master); прочие должности роль не трогают; ручная правка остаётся. Подстановка — UX-удобство: доступ по-прежнему один `users.role` + матрица выше.
 - Dev seed: demo admin + demo master, dev-only.
 - Creating a user always creates its `UserSettings` row (guaranteed child record, GH #319): the `create_user` scenario and the staff-card «Учётка» flow do it in the same transaction; the seed creates both rows directly.
@@ -140,7 +141,7 @@ Two independent lines: (1) JSON-only API + CORS with credentials restricted to l
 | DELETE | /api/v1/my/{master,admin,client}/settings/{settings_id} | сессия своей ветки | сброс настроек к дефолтам — см. `user_settings.md` (#584) |
 
 ## Relationships
-- User → optional 1:1 Staff (`staff_id` FK; бывш. `master_id` — реструктуризация #266: учётка привязывается к карточке сотрудника любой роли).
-- User → optional 1:1 Client (`client_id` FK; #499, спека — клиентская учётка привязывается к карточке клиента).
-- Session → belongs to User (hard-deleted rows).
+- Staff → optional 1:1 User (`staff.user_id`, unique nullable FK; бывшая связь #266 инвертирована в #611).
+- Client → optional 1:1 User (`clients.user_id`, unique nullable FK; бывшая связь #499 инвертирована в #611). Одна User может иметь обе связи.
+- Session → belongs to User and stores its app audience (hard-deleted rows).
 - UserSettings → addressed by the **session** user only: the `user_id` query parameter is removed (own-only since #247, breaking change).

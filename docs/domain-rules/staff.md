@@ -43,7 +43,7 @@ Staff — карточка каждого сотрудника студии (м�
 ## Сценарные операции (решение #266, D6 — без скрытых эффектов)
 
 - **Увольнение** (`POST /staff/{id}/archive`): чекбоксы в теле, предвыбранные: `archive_master` (показывается только при живой активной master-строке), `archive_user` (при наличии учётки). Снял галку — связь осталась, см. флаги.
-- **Создание карточки** (`POST /api/v1/staff`): флаги «создать учётку (телефон + пароль)» и «сделать мастером (специальность + цвет)».
+- **Создание карточки** (`POST /api/v1/staff`): флаги «создать или связать учётку по телефону» и «сделать мастером (специальность + цвет)». Уже существующая User с тем же точным уникальным телефоном связывается с карточкой, а не дублируется; пароль задаётся по правилам `auth.md`.
 
 ## API Endpoints
 
@@ -87,7 +87,7 @@ Staff — карточка каждого сотрудника студии (м�
 
 ## Relationships
 - Staff → 0..1 Master (расписание; master.staff_id unique)
-- Staff → 0..1 User (учётка; `users.staff_id` — бывш. `master_id`)
+- Staff → 0..1 User (учётка; nullable unique `staff.user_id`). Одна User также может быть связана с одной Client-карточкой.
 - Staff ↔ Positions (M2M staff_positions)
 - Master → has many Activities (`activities.master_id` → master.staff_id), has many Tags (M2M `master_tags`)
 
@@ -103,7 +103,7 @@ Response-схемы staff и master exposing `archived: bool` вместо `is_a
 Удаление секции остаётся только явным `master: null` (заблокировано занятиями, D7).
 
 ## Response field: `has_user` (T8)
-`StaffResponse.has_user: bool` — наличие учётки: существует ЛЮБАЯ строка `users` со `staff_id` (без учёта `is_active`). Заархивированная учётка тоже считается наличием — чекбокс D6 «Архивировать учётку» показывается «при наличии учётки», а применяется только к активной связи (логика карточки фронта).
+`StaffResponse.has_user: bool` — наличие учётки: у Staff-карточки задан `user_id` (без учёта `User.is_active`). Заархивированная учётка тоже считается наличием — чекбокс D6 «Архивировать учётку» показывается при наличии связи, а применяется только к активной User. Если User общая с клиентской карточкой, этот чекбокс деактивирует учётку и отзывает сессии обеих аудиторий.
 
 ## Archive & delete semantics (GH #207 + #266)
 
@@ -115,7 +115,7 @@ Staff — archive-aware сущность (одна из 5). PUT/PATCH не пр�
 |---|---|---|---|
 | **activities** (через masters-строку) | NOT NULL | **block** | N/A — `allowed_actions: []`; занятие нельзя оставить без мастера |
 | **masters** (1:0..1) | — | **cascade** (auto, ON DELETE CASCADE на FK) | auto — при отсутствии занятий masters-строка удаляется вместе с карточкой |
-| **users** (staff_id) | nullable | **cascade** (auto) | auto — учётка hard-deleted в той же транзакции (профиль без учётки = сирота; прежнее правило мастеров) |
+| **User** (staff.user_id) | nullable | **conditional unlink/delete** (auto) | auto — Staff-связь снимается. Если User связана с Client-карточкой, учётка, профиль, настройки и обе аудитории сессий сохраняются; если это была последняя карточка, сценарий явно снимает staff.user_id, удаляет все sessions и профиль/настройки, затем User и карточку в той же транзакции |
 | **master_tags** (join) | NOT NULL PK | **cascade** (auto) | auto |
 | **staff_positions** (join) | NOT NULL PK | **cascade** (auto) | auto — связи должностей сносятся с карточкой |
 

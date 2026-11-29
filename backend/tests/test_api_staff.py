@@ -17,7 +17,7 @@ import uuid as _uuid
 
 import pytest
 
-from tests.conftest import query_db
+from tests.conftest import insert_user, query_db
 
 pytestmark = pytest.mark.api
 
@@ -1568,6 +1568,9 @@ class TestStaffListQueryCount:
 
     Mirror of ``TestServicesListQueryCount``: seed 3 cards (with and
     without sections), measure, add 3 more, measure again — equal.
+    #611: one card carries a LINKED ACCOUNT, so the per-page account
+    block (the staff.user_id inverse join, ``_account_blocks``) is on
+    the measured path too — still batched, never per-row.
     """
 
     def test_list_query_count_constant_across_row_counts(
@@ -1593,7 +1596,18 @@ class TestStaffListQueryCount:
                         master={"specialty_ids": [spec["id"]], "color": "#111111"},
                     ),
                 )
-            api_client.post("/api/v1/staff", json=_create_payload(first_name="Без0"))
+            # #611: link a login account onto the bare card so the list
+            # assembles a real account block (users join + live-token
+            # lookup) inside BOTH measured rounds.
+            bare_card = api_client.post(
+                "/api/v1/staff", json=_create_payload(first_name="Без0")
+            ).json()
+            insert_user(
+                f"+7999{_uuid.uuid4().hex[:7]}",
+                "x",
+                role="master",
+                master_id=bare_card["id"],
+            )
             counter["n"] = 0  # measure ONLY the list request
             resp = api_client.get("/api/v1/staff?per_page=50")
             assert resp.status_code == 200, resp.text

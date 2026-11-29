@@ -30,6 +30,7 @@ from sqlalchemy import select
 from src.auth.passwords import PasswordPolicyError, verify_password
 from src.db.base import Base
 from src.db.database import DBManager
+from src.models.staff import Staff
 from src.models.user import User
 from src.models.user_settings import UserSettings
 
@@ -51,7 +52,15 @@ class TestCreateUserScenario:
         )
         assert user.phone == "+79990000099"
         assert user.role == "admin"
-        assert user.staff_id is None
+        # #611: the identity link lives ON THE CARD (``staff.user_id``);
+        # CLI bootstrap links no card — the inverse link must not
+        # reference the new account.
+        card_id = (
+            await db_session.execute(
+                select(Staff.id).where(Staff.user_id == user.id)
+            )
+        ).scalar_one_or_none()
+        assert card_id is None
 
         stored = (
             await db_session.execute(

@@ -23,7 +23,7 @@ import uuid as _uuid
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.domain.deletion import BlockingDepsError
 from src.models.activity import Activity
@@ -110,8 +110,14 @@ async def _add_user(db_session: Any, staff_id: str, **kwargs: Any) -> User:
         "role": "admin",
     }
     defaults.update(kwargs)
-    user = User(staff_id=staff_id, **defaults)
+    user = User(**defaults)
     db_session.add(user)
+    await db_session.flush()
+    # #611: the card→account link lives ON THE CARD (staff.user_id) —
+    # the old ``User(staff_id=...)`` kwarg is gone with the column.
+    await db_session.execute(
+        update(Staff).where(Staff.id == staff_id).values(user_id=user.id)
+    )
     await db_session.flush()
     return user
 
@@ -138,7 +144,9 @@ async def _link_position(db_session: Any, staff_id: str, position_id: str) -> No
 
 async def _role_of(db_session: Any, staff_id: str) -> str:
     return (await db_session.execute(
-        select(User.role).where(User.staff_id == staff_id)
+        select(User.role)
+        .join(Staff, Staff.user_id == User.id)
+        .where(Staff.id == staff_id)
     )).scalar_one()
 
 

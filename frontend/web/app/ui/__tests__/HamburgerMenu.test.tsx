@@ -36,10 +36,22 @@ describe("HamburgerMenu", () => {
   });
 
   it("renders all items as links", () => {
+    // B3 (spec rev.9 #651): anchors point at main-page sections absolutely,
+    // so they resolve from any page, not only from /.
+    const expectedHrefs: Record<string, string> = {
+      "Услуги": "/#services",
+      "Студии": "/#studios",
+      "Пленэр": "/#plein-air",
+      "Корпоративы": "/#corporate",
+      "Магазин": "/#shop",
+      "О нас": "/#about",
+      "Личный кабинет": "/cabinet",
+    };
     render(<HamburgerMenu isOpen onClose={vi.fn()} />);
     for (const item of menuItems) {
       const link = screen.getByText(item).closest("a");
       expect(link).toBeInTheDocument();
+      expect(link).toHaveAttribute("href", expectedHrefs[item]);
     }
   });
 

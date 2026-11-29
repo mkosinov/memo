@@ -7,12 +7,12 @@ export interface HamburgerMenuProps {
 }
 
 const menuItems = [
-  { label: "Услуги", href: "#services" },
-  { label: "Студии", href: "#studios" },
-  { label: "Пленэр", href: "#plein-air" },
-  { label: "Корпоративы", href: "#corporate" },
-  { label: "Магазин", href: "#shop" },
-  { label: "О нас", href: "#about" },
+  { label: "Услуги", href: "/#services" },
+  { label: "Студии", href: "/#studios" },
+  { label: "Пленэр", href: "/#plein-air" },
+  { label: "Корпоративы", href: "/#corporate" },
+  { label: "Магазин", href: "/#shop" },
+  { label: "О нас", href: "/#about" },
   { label: "Личный кабинет", href: "/cabinet" },
 ];
 

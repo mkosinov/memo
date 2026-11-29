@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Header } from "../ui/Header";
+import { PageHeader } from "@/app/ui/PageHeader";
 import { CabinetLogin } from "../ui/CabinetLogin";
 import { useCabinetAuth } from "../hooks/useCabinetAuth";
 
@@ -24,8 +24,8 @@ export default function CabinetPage() {
 
   return (
     <main className="min-h-screen bg-surface">
-      <Header />
-      <div className="px-4 py-8 pt-20 max-w-md mx-auto">
+      <PageHeader />
+      <div className="px-4 py-8 max-w-md mx-auto">
         <h1 className="text-2xl font-bold text-ink">Личный кабинет</h1>
 
         {auth.session.status === "anonymous" || auth.session.status === "error" ? (

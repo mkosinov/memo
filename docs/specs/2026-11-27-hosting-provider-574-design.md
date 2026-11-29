@@ -51,7 +51,7 @@
 
 ### Хост-пути и env (уже требуются деплой-скриптом из main)
 
-- `/opt/memo/env/production.env` (0600, рендерится из GitHub Secrets на каждом деплое); **обязательное значение `ENV=production`** — от него зависит Secure-флаг сессионной куки (`secure=settings.ENV == "production"`).
+- `/opt/memo/env/production.env` (0600, рендерится деплой-воркфлоу на каждом деплое); **обязательное значение `ENV=production`** — от него зависит Secure-флаг сессионной куки (`secure=settings.ENV == "production"`); вшито литералом в payload деплой-воркфлоу, отдельного секрета не требует.
 - `/opt/memo/data` (SQLite + WAL, chown 1001:1001);
 - `/opt/memo/media` (+ `media/public`);
 - `/opt/memo/certs` (fullchain.pem + privkey.pem, ro-маунт в edge), `/opt/memo/acme`.

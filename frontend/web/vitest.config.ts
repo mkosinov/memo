@@ -19,6 +19,10 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./"),
       "@memo/api-client": path.resolve(__dirname, "../../packages/api-client/src/index.ts"),
       "@memo/domain": path.resolve(__dirname, "../../packages/domain/src/index.ts"),
+      // Longer key FIRST: vite string aliases prefix-match at '/' boundaries,
+      // so '@memo/phone' would swallow '@memo/phone/components' otherwise.
+      "@memo/phone/components": path.resolve(__dirname, "../../packages/phone/src/components.ts"),
+      "@memo/phone": path.resolve(__dirname, "../../packages/phone/src/index.ts"),
     },
   },
 });

@@ -33,6 +33,12 @@
       ],
       "@memo/api-client": [
         "../../packages/api-client/src/index.ts"
+      ],
+      "@memo/phone": [
+        "../../packages/phone/src/index.ts"
+      ],
+      "@memo/phone/components": [
+        "../../packages/phone/src/components.ts"
       ]
     }
   },

@@ -22,6 +22,7 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@memo/api-client": "workspace:*",
     "@memo/domain": "workspace:*",
+    "@memo/phone": "workspace:*",
     "@tanstack/react-query": "^5.100.14",
     "libphonenumber-js": "^1.13.4",
     "lucide-react": "^1.21.0",

@@ -3,16 +3,17 @@
 Above the role matrix (``permissions.py``) the ``master`` role gets a
 server-side «only mine» scope (spec
 docs/specs/2026-09-10-master-role-design.md D1): the anchor is
-``master_key`` = the account's masters row (``users.staff_id`` →
-``masters.staff_id``, post-#266) — exactly the value
+``master_key`` = the account's masters row (``staff.user_id`` →
+``masters.staff_id``, post-#611 — the identity link lives ON the staff
+card; ``masters.staff_id`` is also the card's id) — exactly the value
 ``activities.master_id`` references, so the later filters are plain
 ``activity.master_id == master_key`` joins.
 
 Rules (D1, domain rules «Per-master data scoping»):
 
 * **admin → no scope**: ``master_key=None`` means «no filter»;
-* **master with a masters row → scoped**: one select users → masters
-  yields the key; the scope ignores ``masters.is_active`` (the
+* **master with a masters row → scoped**: one select users → staff →
+  masters yields the key; the scope ignores ``masters.is_active`` (the
   schedule flag) — an ARCHIVED masters row keeps the key alive so
   history stays visible;
 * **master without a masters row → EMPTY scope, not «no filter»**:
@@ -51,7 +52,7 @@ from src.auth.permissions import (
 from src.db import db_manager
 from src.models.enums import UserRole
 from src.models.master import Master
-from src.models.user import User
+from src.models.staff import Staff
 
 # Sentinel master_key for «master without a masters row» (and, defensively,
 # unknown roles): an unfilterable context that still carries a master_key,
@@ -72,10 +73,14 @@ class ScopeContext:
     * ``EMPTY_SCOPE_KEY`` — master without a masters row: filter by a key
       that matches nothing (deliberately empty result set);
     * any other value — the master's own key (``masters.staff_id``).
+
+    ``role`` mirrors the principal's staff role — ``None`` for a
+    client-only persona (#611); the scope resolution treats it like any
+    non-admin/non-master role (the empty sentinel).
     """
 
     user_id: str
-    role: str
+    role: str | None
     master_key: str | None = None
 
     @property
@@ -107,23 +112,26 @@ async def resolve_scope(db_session: AsyncSession, authed: AuthedUser) -> ScopeCo
     """Build the scope context for an authenticated principal.
 
     Admin → context without scope, no query. Master → ONE select joining
-    users → masters for the account's masters row; found → its
-    ``staff_id`` (regardless of ``masters.is_active``), missing → the
-    empty-scope sentinel. Any other role → the sentinel (never unfiltered).
+    users → staff → masters for the account's masters row (the identity
+    link lives on the staff card: ``staff.user_id`` — post-#611); found →
+    its ``staff_id`` (regardless of ``masters.is_active``), missing → the
+    empty-scope sentinel. Any other role (including ``None`` — a
+    client-only persona) → the sentinel (never unfiltered).
     """
     if authed.role == UserRole.ADMIN.value:
         return ScopeContext(user_id=authed.id, role=authed.role, master_key=None)
 
     master_key: str | None = EMPTY_SCOPE_KEY
     if authed.role == UserRole.MASTER.value:
-        # One select users → masters: ``masters.staff_id`` is BOTH the
-        # masters PK and the FK to staff.id, so ``User.staff_id`` joins it
-        # directly — the intermediate staff hop adds nothing to the key.
+        # One select users → staff → masters: the card owns the login
+        # (``staff.user_id``, unique), the masters extension rides the
+        # card 1:0..1, and ``masters.staff_id`` is BOTH the masters PK
+        # and the card's id — the value ``activities.master_id`` holds.
         row = (
             await db_session.execute(
                 select(Master.staff_id)
-                .join(User, User.staff_id == Master.staff_id)
-                .where(User.id == authed.id)
+                .join(Staff, Staff.id == Master.staff_id)
+                .where(Staff.user_id == authed.id)
                 .limit(1)
             )
         ).scalar_one_or_none()

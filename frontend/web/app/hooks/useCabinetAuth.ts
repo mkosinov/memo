@@ -48,7 +48,9 @@ export interface CabinetAuth {
   setPhone: (phone: string) => void;
   /** The phone-field error from the last submit — the field shows it to the user. */
   phoneError: string | null;
-  /** The login-form preselection — the call (spec rev.9: always "call"). */
+  /** The auth-screen method — the cabinet signs in by call only (rev.9:
+   *  the form sets "call" at submit; there is no picker and no sms path in
+   *  the cabinet). */
   preferredMethod: PreferredAuthMethod | null;
   setPreferredMethod: (method: PreferredAuthMethod | null) => void;
   /** Phone-form submit: rewrites a trunk-«8» number, validates — advances
@@ -109,7 +111,6 @@ export function useCabinetAuth(): CabinetAuth {
       return;
     }
     setPhone(normalized);
-    setPhoneError(null);
     setStep("auth");
     // R1: the marker entry the browser Back will consume to return here.
     pushCabinetAuthMarker();

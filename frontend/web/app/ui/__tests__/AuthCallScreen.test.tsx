@@ -116,7 +116,7 @@ describe("AuthCallScreen — экран звонка (#651)", () => {
     renderScreen();
 
     expect(screen.getByTestId("auth-call-status")).toBeInTheDocument();
-    expect(screen.getByTestId("auth-call-status")).toHaveTextContent("");
+    expect(screen.getByTestId("auth-call-status")).toBeEmptyDOMElement();
   });
 
   it("disables «Обновить» while the refresh initiate is in flight (both dead phases)", () => {
@@ -129,12 +129,28 @@ describe("AuthCallScreen — экран звонка (#651)", () => {
   });
 
   it("never offers the removed picker routes in any phase", () => {
+    // rev.9: the exhaustive button set per phase — any reintroduced picker
+    // route breaks the exact list. The tel number is an <a> link, not a
+    // button, so it never appears here.
+    const expectedButtons: Record<CallPhase, string[]> = {
+      calling: [],
+      expired: ["Обновить"],
+      invalid: ["Обновить"],
+    };
+    const buttonNames = () =>
+      screen
+        .queryAllByRole("button")
+        .map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim());
     for (const phase of ["calling", "expired", "invalid"] as CallPhase[]) {
       const view = renderScreen({ phase });
-      expect(screen.queryByText("Позвонить ещё раз")).not.toBeInTheDocument();
-      expect(screen.queryByText("Начать заново")).not.toBeInTheDocument();
+      expect(buttonNames()).toEqual(expectedButtons[phase]);
       view.unmount();
     }
+
+    // With the back arrow enabled, «Назад» joins the set (top bar first).
+    const withBack = renderScreen({ phase: "expired", onBack: vi.fn() });
+    expect(buttonNames()).toEqual(["Назад", "Обновить"]);
+    withBack.unmount();
   });
 
   it("renders no back arrow without onBack", () => {

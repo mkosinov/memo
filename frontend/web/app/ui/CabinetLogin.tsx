@@ -6,12 +6,6 @@ import { PRIMARY_BUTTON_CLASSES } from "./primary-button";
 import type { CabinetAuth } from "../hooks/useCabinetAuth";
 import { maskRuPhone } from "@/app/lib/model/domain/phones";
 
-/** deprecated до #648 — rev.9 made the «Связаться с нами» panel a static
- * contact list that ignores the message; CabinetLogin keeps passing it
- * until #648 removes the prop. */
-const CABINET_CONTACT_MESSAGE =
-  "Здравствуйте! Не удаётся войти в личный кабинет — помогите, пожалуйста.";
-
 export interface CabinetLoginProps {
   auth: CabinetAuth;
 }
@@ -38,7 +32,6 @@ export function CabinetLogin({ auth }: CabinetLoginProps) {
       <div className="mt-6">
         <AuthScreen
           phone={auth.phone}
-          contactMessage={CABINET_CONTACT_MESSAGE}
           otp={auth.otp}
           onSmsVerify={auth.verifyCode}
           onCallConfirmed={auth.handleAuthConfirmed}

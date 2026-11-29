@@ -239,7 +239,7 @@ describe("AuthScreen — провал initiate (рев.9: рамка с ошиб
 });
 
 describe("AuthScreen — 404 на опросе → invalid → «Обновить»", () => {
-  it("404 poll → the dead screen with «Обновить», no «Начать заново»", async () => {
+  it("404 poll → the dead screen's exact button set («Обновить», no picker routes)", async () => {
     mockedStatus.mockRejectedValue(new ApiError(404, "Not Found"));
     renderScreen();
 
@@ -251,7 +251,14 @@ describe("AuthScreen — 404 на опросе → invalid → «Обновит�
     const refresh = await screen.findByRole("button", { name: "Обновить" });
     expect(refresh).toHaveAttribute("data-testid", "auth-call-refresh");
     await screen.findByText(/Проверка недействительна/);
-    expect(screen.queryByText("Начать заново")).not.toBeInTheDocument();
+    // rev.9: the exhaustive button set of the dead frame — the header
+    // arrow, «Обновить», the bottom-bar contact toggle; any reintroduced
+    // picker route breaks the exact list.
+    expect(
+      screen
+        .queryAllByRole("button")
+        .map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim()),
+    ).toEqual(["Назад", "Обновить", "Связаться с нами"]);
   });
 
   it("while «Обновить» is in flight from a dead phase — the message stays, the button is disabled", async () => {

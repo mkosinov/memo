@@ -4,7 +4,7 @@
  *
  * WEB adaptation of the admin donor (frontend/admin/e2e/globalSetup.ts).
  * Deviations from the donor, each forced by the client-auth flow:
- *   - the login is the #523 OTP flow (phone → code → verify), not a
+ *   - the login is the #523 OTP flow (phone → SMS code → verify), not a
  *     password POST; the code is read DIRECTLY from the test DB
  *     (fixtures/otp-code.ts — the spec's "SQL-хелперы по образцу
  *     seed-ids" requirement), NOT from the response's dev_code echo;

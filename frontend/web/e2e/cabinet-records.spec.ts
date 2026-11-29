@@ -95,9 +95,13 @@ test.describe('#513 С5 — anonymous on a cabinet section', () => {
   test('shows the login form and no data on /cabinet/records', async ({ page }) => {
     await page.goto('/cabinet/records');
 
-    // The #523 login form — phone + «Войти».
-    await expect(page.locator('#phone')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Войти' })).toBeVisible();
+    // The rev.9 login form (#651): phone input + «Подтвердить звонком»
+    // (no «Войти» anymore).
+    await expect(page.locator('[data-testid="cabinet-phone-input"]')).toBeVisible();
+    await expect(page.locator('[data-testid="cabinet-phone-submit"]')).toBeVisible();
+    await expect(page.locator('[data-testid="cabinet-phone-submit"]')).toHaveText(
+      'Подтвердить звонком',
+    );
 
     // And NO data: no cards, no section nav, no session phone.
     await expect(page.locator('[data-testid="my-record-card"]')).toHaveCount(0);

@@ -13,11 +13,23 @@ import { OTP_UNAVAILABLE_MESSAGE, OTP_FAILURE_MESSAGE } from "./useOtpLogin";
  * initiate → the call screen (number + countdown) → ~4 s status poll until a
  * terminal state. The poll result BEATS the countdown: `confirmed` applies
  * even after the local window display ran out (the last-second call). A 404
- * (handle consumed/replaced) is the `invalid` dead end — «Начать заново».
+ * (handle consumed/replaced) is the `invalid` dead end — «Обновить».
  */
 
 /** Poll cadence (#593 §Фронт web): «опрос ~4 с». */
 const POLL_INTERVAL_MS = 4000;
+
+/**
+ * Parse the API `expires_at` (#651). The backend sends naive UTC (no zone
+ * suffix), which `Date.parse` would read as LOCAL time — the «время вышло
+ * сразу» bug on any non-UTC client. Naive strings get a `Z` appended;
+ * explicit offsets (`+03:00`) and `Z` suffixes pass through untouched.
+ * Unparseable garbage yields `NaN` (the caller treats the window as over).
+ */
+export function parseExpiresAt(iso: string): number {
+  const hasZone = /[zZ]|[+-]\d\d:\d\d$/.test(iso);
+  return Date.parse(hasZone ? iso : `${iso}Z`);
+}
 
 /** Phases of the call branch; `calling` is the live call screen. */
 export type CallAuthPhase =
@@ -25,8 +37,8 @@ export type CallAuthPhase =
   | "initiating" // initiate request in flight
   | "calling" // call screen: number, countdown, poll on
   | "confirmed" // session cookie is set — caller continues the flow
-  | "expired" // window ran out (countdown or poll) — «Позвонить ещё раз»
-  | "invalid"; // 404: handle consumed/replaced — «Начать заново»
+  | "expired" // window ran out (countdown or poll) — «Обновить»
+  | "invalid"; // 404: handle consumed/replaced — «Обновить»
 
 /** The active check as the call screen renders it. */
 export interface CallAuthInfo {
@@ -58,7 +70,7 @@ export interface CallAuth {
   secondsLeft: number | null;
   /** Canonicalize + initiate. Resolves false → `error` is set. */
   initiate: (phone: string) => Promise<boolean>;
-  /** «Позвонить ещё раз»: a fresh initiate of the same phone (new handle+window). */
+  /** «Обновить»: a fresh initiate of the same phone (new handle+window). */
   retry: () => Promise<boolean>;
   /** Back to the picker: drop the check, stop polling. */
   reset: () => void;
@@ -158,7 +170,10 @@ export function useCallAuth(): CallAuth {
         handle: res.handle,
         phone: res.call.phone,
         pretty: res.call.pretty,
-        expiresAt: Date.parse(res.call.expires_at),
+        // Naive-UTC / explicit-offset parsing (#651); NaN (garbage) → 0,
+        // i.e. the window is already over — `now >= 0` flips to `expired`
+        // on the first countdown tick and `secondsLeft` reads 0.
+        expiresAt: parseExpiresAt(res.call.expires_at) || 0,
       });
       setPhase("calling");
       return true;

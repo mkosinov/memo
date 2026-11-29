@@ -309,6 +309,30 @@ class UserService:
         return rowcount
 
 
+    async def clear_role(self, db_session: AsyncSession, user_id: str) -> int:
+        """Strip the staff role from the account (#611 spec §3.4).
+
+        The Staff-card hard delete of a COMBINED account: the departing
+        employee's role must not survive on the account that keeps its
+        client persona (spec: deleting the Staff card removes its staff
+        role from the remaining User) — ``role`` becomes NULL (the
+        client persona is the absence of a staff role; Task 5). A no-op
+        when the role is already NULL. Only when the LAST card dies is
+        this not needed — the whole account goes with it.
+
+        Returns the rowcount; marks ``"users"`` only when a row changed.
+        """
+        result = await db_session.execute(
+            update(User)
+            .where(User.id == user_id, User.role.is_not(None))
+            .values(role=None)
+        )
+        rowcount = int(cast("Any", result).rowcount)
+        if rowcount:
+            mark_changed("users")
+        return rowcount
+
+
 @lru_cache
 def get_user_service() -> UserService:
     """Returns a singleton UserService over the shared BaseRepository."""

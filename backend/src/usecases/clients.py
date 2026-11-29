@@ -244,13 +244,18 @@ async def delete_client(
     # too (mark by dispatch fact, like the nullify marks above).
     mark_changed("visits")
 
-    # ── Phase 8: users cascade — the #499 client account dies with the
-    #    card (the staff-edge mirror; settings + the live client session
-    #    + profiles deleted first — their FKs carry no usable ondelete).
-    #    The GH #327 Client rule: cascade deps are scenario phases, NOT
-    #    CASCADE_HANDLERS dispatch. ``users`` is marked by REAL ROWCOUNT
-    #    (not dispatch fact): the #345 event-grid pin covers the
-    #    account-free commit, and archive_staff set the rowcount
+    # ── Phase 8: users cascade — CONDITIONAL since #611 (spec §3.4): the
+    #    account link lives ON THE CARD (``clients.user_id``). A surviving
+    #    Staff card keeps the account untouched (role, settings, BOTH
+    #    session rows — the client surface closes on its own: the
+    #    resolver demands a live Client-card link; the #499 archive-proof
+    #    asymmetry). The LAST linked card tears the account down in this
+    #    scenario's ONE transaction (sessions → profiles → settings →
+    #    User; setup tokens die by their own CASCADE, audit rows keep
+    #    with user_id nulled). GH #327: Client cascade deps are scenario
+    #    phases, NOT CASCADE_HANDLERS dispatch. ``users`` is marked by
+    #    REAL ROWCOUNT (not dispatch fact): the #345 event-grid pin covers
+    #    the account-free commit, and archive_staff set the rowcount
     #    precedent — an account-free delete publishes no "users". ─────
     deleted_users = await _h_cascade_client_users(client_service, db_session, id)
     if deleted_users:

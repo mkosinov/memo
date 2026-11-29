@@ -49,7 +49,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.models.activity import Activity
 from src.models.location import Location
@@ -102,14 +102,20 @@ async def _add_master_ext(db_session: Any, staff_id: str, **kwargs: Any) -> Mast
 
 
 async def _add_user(db_session: Any, staff_id: str, **kwargs: Any) -> User:
+    """#611: the identity link lives ON THE CARD (``staff.user_id``) —
+    insert the account, then point the card at it (the FK order)."""
     defaults: dict[str, Any] = {
         "phone": f"+7999{_uuid.uuid4().hex[:7]}",
         "password_hash": "x",
         "role": "admin",
     }
     defaults.update(kwargs)
-    user = User(staff_id=staff_id, **defaults)
+    user = User(**defaults)
     db_session.add(user)
+    await db_session.flush()
+    await db_session.execute(
+        update(Staff).where(Staff.id == staff_id).values(user_id=user.id)
+    )
     await db_session.flush()
     return user
 
@@ -277,7 +283,8 @@ async def test_delete_with_resolutions_cascades_all(db_session) -> None:
         select(Master).where(Master.staff_id == staff_id)
     )).scalar_one_or_none() is None
     assert (await db_session.execute(
-        select(User).where(User.staff_id == staff_id)
+        select(User.id).join(Staff, Staff.user_id == User.id)
+        .where(Staff.id == staff_id)
     )).scalar_one_or_none() is None
     assert (await db_session.execute(
         select(master_tags).where(master_tags.c.master_id == staff_id)
@@ -490,7 +497,8 @@ async def test_atomicity_mid_cascade_failure_rolls_back_everything(
         "the masters extension must survive a mid-cascade failure"
     )
     assert (await db_session.execute(
-        select(User).where(User.staff_id == staff_id)
+        select(User.id).join(Staff, Staff.user_id == User.id)
+        .where(Staff.id == staff_id)
     )).scalar_one_or_none() is not None, (
         "the account (deleted BEFORE the boom) must be rolled back"
     )

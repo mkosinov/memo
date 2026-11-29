@@ -24,7 +24,7 @@ import uuid as _uuid
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.models.master import Master
 from src.models.staff import Staff
@@ -56,21 +56,28 @@ async def _add_master_ext(db_session: Any, staff_id: str, **kwargs: Any) -> Mast
 
 
 async def _add_user(db_session: Any, staff_id: str, **kwargs: Any) -> User:
+    """#611: the identity link lives ON THE CARD (``staff.user_id``) —
+    insert the account, then point the card at it (the FK order)."""
     defaults: dict[str, Any] = {
         "phone": f"+7999{_uuid.uuid4().hex[:7]}",
         "password_hash": "x",
         "role": "admin",
     }
     defaults.update(kwargs)
-    user = User(staff_id=staff_id, **defaults)
+    user = User(**defaults)
     db_session.add(user)
+    await db_session.flush()
+    await db_session.execute(
+        update(Staff).where(Staff.id == staff_id).values(user_id=user.id)
+    )
     await db_session.flush()
     return user
 
 
 async def _flags(db_session: Any, staff_id: str) -> tuple[bool, bool | None, bool | None]:
     """(staff.is_active, masters.is_active, users.is_active) — fresh column
-    scalars, immune to identity-map staleness."""
+    scalars, immune to identity-map staleness. #611: the account resolves
+    through the CARD link (``staff.user_id``)."""
     staff_active = (await db_session.execute(
         select(Staff.is_active).where(Staff.id == staff_id)
     )).scalar_one()
@@ -78,7 +85,9 @@ async def _flags(db_session: Any, staff_id: str) -> tuple[bool, bool | None, boo
         select(Master.is_active).where(Master.staff_id == staff_id)
     )).scalar_one_or_none()
     user_active = (await db_session.execute(
-        select(User.is_active).where(User.staff_id == staff_id)
+        select(User.is_active)
+        .join(Staff, Staff.user_id == User.id)
+        .where(Staff.id == staff_id)
     )).scalar_one_or_none()
     return staff_active, master_active, user_active
 

@@ -499,7 +499,13 @@ async def delete_staff(
     verification and calls the CORE on the staff service instance (an
     UNdecorated call — canon rule 5 forbids only nested decorated ones).
     The FK matrix (domain/deletion.py) is untouched: activities block;
-    users / masters / master_tags / staff_positions auto-cascade.
+    users / masters / master_tags / staff_positions auto-cascade. #611
+    (spec §3.4): the users cascade is CONDITIONAL on the card link
+    (``staff.user_id``) — a surviving Client card keeps the account
+    (staff sessions revoked, staff role stripped, client persona
+    intact); the last linked card tears the whole account down in THIS
+    scenario's ONE transaction (sessions → profile → settings → User →
+    the card).
 
     The ROUTE keeps transport (GH #345 §4.1 — the tags/records family):
     the form 422s (``expected_state_required`` /
@@ -566,7 +572,7 @@ async def delete_staff(
     #    row is touched. Auto deps (users/masters/master_tags/
     #    staff_positions) are exempt; the blocked ``activities`` node IS
     #    verified — its id-collector (GH #345 Task 1) is the race gate
-    #    «занятие появилось за окно у чистого на момент диалога». ──────
+    #    «занятие появилось за окно у чистого на момент диалога». ──────  # noqa: RUF003
     from src.domain.deletion import (
         StaleDependenciesError,
         collect_dependencies,

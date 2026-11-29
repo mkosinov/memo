@@ -544,17 +544,28 @@ class AuthService:
 
     @staticmethod
     async def revoke_user_sessions(
-        db_session: AsyncSession, user_id: str
+        db_session: AsyncSession,
+        user_id: str,
+        audience: SessionAudience | None = None,
     ) -> int:
         """Delete EVERY session row of the user — flush, no commit.
 
         The #348 set-password-by-link block (S8): the scenario owns the
         transaction, this owner method only executes the bulk delete.
         Returns the rowcount (0 = nothing revoked — not an error).
+
+        #611 (spec §3.4): the optional ``audience`` narrows the sweep to
+        ONE persona — the Staff-card hard delete revokes only the
+        STAFF-audience rows (a departing employee leaves no live staff
+        access; the client persona, its sessions and its login
+        survive). ``None`` (the default) keeps the S8 whole-account
+        sweep (setup link, and the #611 last-card teardown where the
+        account itself dies).
         """
-        result = await db_session.execute(
-            sa_delete(Session).where(Session.user_id == user_id)
-        )
+        condition = Session.user_id == user_id
+        if audience is not None:
+            condition = condition & (Session.audience == audience.value)
+        result = await db_session.execute(sa_delete(Session).where(condition))
         return int(cast("Any", result).rowcount)
 
     # ─── change password (#262, spec §4 + D6) ─────────────────────────────

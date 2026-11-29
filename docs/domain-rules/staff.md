@@ -115,7 +115,7 @@ Staff — archive-aware сущность (одна из 5). PUT/PATCH не пр�
 |---|---|---|---|
 | **activities** (через masters-строку) | NOT NULL | **block** | N/A — `allowed_actions: []`; занятие нельзя оставить без мастера |
 | **masters** (1:0..1) | — | **cascade** (auto, ON DELETE CASCADE на FK) | auto — при отсутствии занятий masters-строка удаляется вместе с карточкой |
-| **User** (staff.user_id) | nullable | **conditional unlink/delete** (auto) | auto — Staff-связь снимается. Если User связана с Client-карточкой, учётка, профиль, настройки и обе аудитории сессий сохраняются; если это была последняя карточка, сценарий явно снимает staff.user_id, удаляет все sessions и профиль/настройки, затем User и карточку в той же транзакции |
+| **User** (staff.user_id) | nullable | **conditional unlink/delete** (auto) | auto — Staff-связь снимается; дополнительно отзываются все staff-сессии этой User (уход сотрудника не оставляет живой staff-доступ) и снимается staff-роль (`users.role` → NULL; клиентская связь, client-сессии и client-вход сохраняются). Если User связана с Client-карточкой, учётка, профиль, настройки и оставшиеся (client) сессии сохраняются; если это была последняя карточка, сценарий явно снимает staff.user_id, удаляет все sessions и профиль/настройки, затем User и карточку в той же транзакции (отдельное снятие роли не требуется) |
 | **master_tags** (join) | NOT NULL PK | **cascade** (auto) | auto |
 | **staff_positions** (join) | NOT NULL PK | **cascade** (auto) | auto — связи должностей сносятся с карточкой |
 

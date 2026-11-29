@@ -97,6 +97,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   plain uncomment, cron `5 * * * *`; строка добавлена в go-live
   чеклист `docs/release/v1-2026-12-01.md`; `gh workflow disable` не
   использовался (тот же status-док).
+- **GH #616 — Не-секретный конфиг деплоя через GitHub Variables (`vars.*`)**
+  (решение владельца 29.11: транспортные/config-значения — не секреты;
+  small, two-stage review ✅, `bece21e1`): в `.github/workflows/deploy.yml`
+  источник пяти имён — `BUSINESS_TIMEZONE`, `CALLCHECK_TRANSPORT`,
+  `LOG_LEVEL`, `NOTIFICATION_ENABLED`, `OTP_TRANSPORT` — переведён с
+  `secrets.*` на `vars.*` (в GitHub Environment они были задвоены:
+  секрет + переменная). Меняется только источник: незаданная переменная
+  рендерится пустой ровно как пустой секрет раньше. Секреты — только
+  учётные данные (`DEPLOY_SSH_*` без churn до релиза, `SECRET_KEY`,
+  `OTP_PEPPER`, `SMSRU_CALLCHECK_API_KEY`, `TELEGRAM_*`); шапка workflow
+  и спека §3.3 (рев.6, поправка 29.11) синхронизированы.
 
 ## [Unreleased] — 2026-11-28
 

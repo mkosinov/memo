@@ -11,8 +11,8 @@
 #            writer), scp deploy.sh + render-env.sh + docker-compose.prod.yml
 #            FROM THE RELEASE CHECKOUT (the deploy files always match the
 #            deployed version), render /opt/memo/env/production.env from
-#            GitHub Secrets (render-env.sh, payload over ssh stdin — never
-#            argv) and run deploy.sh on the VPS.
+#            GitHub Secrets and Variables (render-env.sh, payload over ssh
+#            stdin — never argv) and run deploy.sh on the VPS.
 #
 # Registry namespace: `vars.REGISTRY_PREFIX` repo variable, default
 # `ghcr.io/<owner>/<repo>` lowercased. The default MUST stay byte-equal to the
@@ -22,17 +22,26 @@
 # uppercase paths — the repo path is already lowercase, the tr keeps the
 # workflow robust.
 #
-# Secrets (spec §3.3 rev.6): environment `production` gates the deploy trio
-# DEPLOY_SSH_HOST / DEPLOY_SSH_USER / DEPLOY_SSH_KEY (VPS access) and
-# REGISTRY_TOKEN (read:packages PAT, needed only when the images are
-# private; deploy.sh skips registry login when it is empty). App secrets are
-# REPO secrets named exactly like their env keys (SECRET_KEY, OTP_PEPPER, …
-# — see the `render prod env` step): the deploy job forwards them to
-# render-env.sh over ssh stdin — never argv, never disk on the runner —
-# which renders /opt/memo/env/production.env on the VPS (atomic, 0600).
-# REGISTRY_TOKEN likewise reaches the deploy invocation only via ssh stdin
-# (consumed remotely via `$(cat)` into the environment) — never in any
-# argv. GITHUB_TOKEN (packages: write) pushes the images in `build`.
+# Secrets (spec §3.3 rev.6): environment `production` gates the deploy
+# trio DEPLOY_SSH_HOST / DEPLOY_SSH_USER / DEPLOY_SSH_KEY (VPS access;
+# HOST/USER are transport values but stay secrets until after the
+# release — no churn before go-live) and REGISTRY_TOKEN (read:packages
+# PAT, needed only when the images are private; deploy.sh skips
+# registry login when it is empty). SECRETS ARE CREDENTIALS ONLY: the
+# deploy trio, REGISTRY_TOKEN and the app keys named exactly like
+# their env keys (SECRET_KEY, OTP_PEPPER, SMSRU_CALLCHECK_API_KEY,
+# TELEGRAM_*, … — see the `render prod env` step). Non-secret deploy
+# config goes through repository/environment VARIABLES (vars.*,
+# owner decision 2026-11-29): BUSINESS_TIMEZONE, CALLCHECK_TRANSPORT,
+# LOG_LEVEL, NOTIFICATION_ENABLED, OTP_TRANSPORT — an unset variable
+# renders as an empty value exactly like an unset secret did (source
+# change only, zero behaviour change). The deploy job forwards the app
+# values to render-env.sh over ssh stdin — never argv, never disk on
+# the runner — which renders /opt/memo/env/production.env on the VPS
+# (atomic, 0600). REGISTRY_TOKEN likewise reaches the deploy invocation
+# only via ssh stdin (consumed remotely via `$(cat)` into the
+# environment) — never in any argv. GITHUB_TOKEN (packages: write)
+# pushes the images in `build`.
 
 name: Deploy
 
@@ -191,18 +200,22 @@ jobs:
       REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
       DEPLOY_TAG: ${{ needs.build.outputs.tag }}
       MEMO_REGISTRY_PREFIX: ${{ needs.build.outputs.registry-prefix }}
-      # App secrets (spec §3.3 rev.6): repo secrets named EXACTLY like the
-      # env keys — the `render prod env` step forwards them to render-env.sh
-      # on the VPS. Empty secrets are OMITTED from the payload there: an
-      # empty `KEY=` line would override the app default with empty.
+      # App values (spec §3.3 rev.6, owner decision 2026-11-29):
+      # secrets are credentials only; non-secret deploy config comes
+      # from repository/environment Variables (vars.*): BUSINESS_TIMEZONE,
+      # LOG_LEVEL, OTP_TRANSPORT, CALLCHECK_TRANSPORT, NOTIFICATION_ENABLED.
+      # Keys are named EXACTLY like the env keys — the `render prod env`
+      # step forwards them to render-env.sh on the VPS. Empty values
+      # (unset secret OR unset variable) are OMITTED from the payload:
+      # an empty `KEY=` line would override the app default with empty.
       SECRET_KEY: ${{ secrets.SECRET_KEY }}
       OTP_PEPPER: ${{ secrets.OTP_PEPPER }}
-      BUSINESS_TIMEZONE: ${{ secrets.BUSINESS_TIMEZONE }}
-      LOG_LEVEL: ${{ secrets.LOG_LEVEL }}
-      OTP_TRANSPORT: ${{ secrets.OTP_TRANSPORT }}
-      CALLCHECK_TRANSPORT: ${{ secrets.CALLCHECK_TRANSPORT }}
+      BUSINESS_TIMEZONE: ${{ vars.BUSINESS_TIMEZONE }}
+      LOG_LEVEL: ${{ vars.LOG_LEVEL }}
+      OTP_TRANSPORT: ${{ vars.OTP_TRANSPORT }}
+      CALLCHECK_TRANSPORT: ${{ vars.CALLCHECK_TRANSPORT }}
       SMSRU_CALLCHECK_API_KEY: ${{ secrets.SMSRU_CALLCHECK_API_KEY }}
-      NOTIFICATION_ENABLED: ${{ secrets.NOTIFICATION_ENABLED }}
+      NOTIFICATION_ENABLED: ${{ vars.NOTIFICATION_ENABLED }}
       REDIS_URL: ${{ secrets.REDIS_URL }}
       # Telegram relay account (backend/src/core/config.py contract);
       # TELEGRAM_SEND_PAUSE / TELEGRAM_DAILY_CAP are tuning knobs with

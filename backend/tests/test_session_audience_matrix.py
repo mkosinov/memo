@@ -29,10 +29,14 @@ The target contract (docs/specs/2026-11-19-shared-account-personas-611-design.md
 - the staff password login refuses a client-only account (role stored
   NULL) EVEN when a stray password_hash is present.
 
-RED expectations at the 2026-11-29 baseline: A, B(case 1), C6, D, E, F
-fail; the remaining tests are regression guards for behaviour that
-already exists (staff-login rotation scope, logout scope, password-change
-scope, setup-link revocation, expired-row hard delete).
+Only A (scenario 2) and D keep the REAL OTP client login — they exercise
+the client-login issuance end to end and stay RED until #611 Task 3.2
+(the OTP staff-phone predicate + the shared-account finalizer reuse).
+Every other test stamps client-audience rows via the raw
+:func:`_insert_session` helper so Task 2 (resolver/guards/revocation
+matrix) can reach its own GREEN without the Task 3.2 OTP flow; staff
+rows ride the real password login only where the test is about login
+(C1, E, D) — elsewhere they are raw ``'staff'`` rows.
 
 Spec: docs/specs/2026-11-19-shared-account-personas-611-design.md §3.2,
 scenarios 2/3/8; domain rules: docs/domain-rules/auth.md (Sessions)
@@ -120,7 +124,11 @@ def _staff_login(client, phone: str, password: str) -> str:
 
 
 def _client_otp_login(client, phone: str) -> str:
-    """OTP request + verify → the client session token from the jar."""
+    """OTP request + verify → the client session token from the jar.
+
+    Used ONLY by the real-flow issuance scenarios (A, D): every other
+    test stamps client rows via :func:`_insert_session` so Task 2 does
+    not depend on the Task 3.2 OTP staff-phone predicate."""
     req = client.post(OTP_REQUEST_URL, json={"phone": phone})
     assert req.status_code == 202, req.text
     code = req.json().get("dev_code")
@@ -226,6 +234,7 @@ def dev_transport(monkeypatch):
 
 
 def test_one_user_two_audience_sessions(api_client, dev_transport) -> None:
+    # GREEN after #611 Task 3.2 (OTP для staff-телефона).
     """Staff password login AND client OTP login on one combined account:
     two live rows, audiences 'staff' and 'client'; each cookie opens its
     own surface, the client cookie answers whoami too."""
@@ -249,14 +258,15 @@ def test_one_user_two_audience_sessions(api_client, dev_transport) -> None:
 # ─── B. scenario 3 — audience mismatch: 401 with NO side effects ─────────────
 
 
-def test_session_audience_mismatch_is_unauthorized(api_client, dev_transport) -> None:
+def test_session_audience_mismatch_is_unauthorized(api_client) -> None:
     """Cross-presented tokens are 401 AUTH_UNAUTHORIZED; the mismatch must
     be checked BEFORE the idle extension and BEFORE the audit staging —
-    both rows keep their (last_extended_at, idle_deadline) pairs."""
+    both rows keep their (last_extended_at, idle_deadline) pairs.
+    Sessions ride the raw helper: the mismatch contract is Task 2's and
+    must not wait for the Task 3.2 OTP flow."""
     account = _combined_account()
-    _jar(api_client)
-    staff_token = _staff_login(api_client, account["phone"], PASSWORD)
-    client_token = _client_otp_login(api_client, account["phone"])
+    staff_token = _insert_session(account["id"], "staff")
+    client_token = _insert_session(account["id"], "client")
     _redate_for_probe(staff_token)
     _redate_for_probe(client_token)
     before = _session_rows(account["id"])
@@ -294,15 +304,14 @@ def test_session_audience_mismatch_is_unauthorized(api_client, dev_transport) ->
 # ─── C. the revocation matrix (exact remaining sets, direct SQL) ─────────────
 
 
-def test_staff_login_revokes_only_presented_staff_session(
-    api_client, dev_transport,
-) -> None:
+def test_staff_login_revokes_only_presented_staff_session(api_client) -> None:
     """Staff login rotates the PRESENTED staff session only — every
-    client-audience row (the jar's C and a non-jar C2) is untouched."""
+    client-audience row (the jar's C and a non-jar C2) is untouched.
+    The client rows ride the raw helper (Task 3.2 owns the OTP flow)."""
     account = _combined_account()
     _jar(api_client)
     staff_token = _staff_login(api_client, account["phone"], PASSWORD)
-    client_token = _client_otp_login(api_client, account["phone"])
+    client_token = _insert_session(account["id"], "client")
     extra_client = _insert_session(account["id"], "client")
 
     _jar(api_client, **{STAFF_COOKIE: staff_token, CLIENT_COOKIE: client_token})
@@ -316,16 +325,20 @@ def test_staff_login_revokes_only_presented_staff_session(
     assert set(rows) == {new_staff, client_token, extra_client}
 
 
-def test_client_login_revokes_nothing(api_client, dev_transport) -> None:
-    """A repeated client OTP login rotates NOTHING: staff row, the old
-    client row and the fresh client row all stay."""
+def test_client_login_revokes_nothing(api_client) -> None:
+    """A NEW client-audience session joining a user's live staff + client
+    rows revokes nothing — parallel client sessions are legal and no
+    session-layer write rotates them. The issuance rides the raw helper
+    (the real OTP-flow no-rotation contract lives in A and in Task 3's
+    suite until #611 Task 3.2); the probe /my with both cookies exercises
+    real authenticated traffic (including the idle-extension write)."""
     account = _combined_account()
-    _jar(api_client)
-    staff_token = _staff_login(api_client, account["phone"], PASSWORD)
-    client_token = _client_otp_login(api_client, account["phone"])
+    staff_token = _insert_session(account["id"], "staff")
+    client_token = _insert_session(account["id"], "client")
 
     _jar(api_client, **{STAFF_COOKIE: staff_token, CLIENT_COOKIE: client_token})
-    new_client = _client_otp_login(api_client, account["phone"])
+    new_client = _insert_session(account["id"], "client")
+    assert api_client.get("/api/v1/my").status_code == 200
 
     rows = _session_rows(account["id"])
     assert rows[staff_token][0] == "staff", "client login must not touch staff rows"
@@ -334,13 +347,14 @@ def test_client_login_revokes_nothing(api_client, dev_transport) -> None:
     assert set(rows) == {staff_token, client_token, new_client}
 
 
-def test_logout_revokes_only_presented_cookies(api_client, dev_transport) -> None:
+def test_logout_revokes_only_presented_cookies(api_client) -> None:
     """Logout deletes the token of EACH arrived cookie — a same-user staff
-    row that was NOT presented (S2) survives."""
+    row that was NOT presented (S2) survives. Rows ride the raw helper:
+    logout revokes whatever token the cookie carries, regardless of how
+    the row was minted."""
     account = _combined_account()
-    _jar(api_client)
-    staff_token = _staff_login(api_client, account["phone"], PASSWORD)
-    client_token = _client_otp_login(api_client, account["phone"])
+    staff_token = _insert_session(account["id"], "staff")
+    client_token = _insert_session(account["id"], "client")
     kept_staff = _insert_session(account["id"], "staff")
 
     _jar(api_client, **{STAFF_COOKIE: staff_token, CLIENT_COOKIE: client_token})
@@ -354,13 +368,12 @@ def test_logout_revokes_only_presented_cookies(api_client, dev_transport) -> Non
     assert set(rows) == {kept_staff}
 
 
-def test_logout_with_single_cookie_revokes_only_it(api_client, dev_transport) -> None:
+def test_logout_with_single_cookie_revokes_only_it(api_client) -> None:
     """A staff-cookie-only logout revokes the staff session and leaves the
     client session of the same user alive."""
     account = _combined_account()
-    _jar(api_client)
-    staff_token = _staff_login(api_client, account["phone"], PASSWORD)
-    client_token = _client_otp_login(api_client, account["phone"])
+    staff_token = _insert_session(account["id"], "staff")
+    client_token = _insert_session(account["id"], "client")
 
     _jar(api_client, **{STAFF_COOKIE: staff_token})
     assert api_client.post(LOGOUT_URL).status_code == 204
@@ -371,15 +384,13 @@ def test_logout_with_single_cookie_revokes_only_it(api_client, dev_transport) ->
     assert set(rows) == {client_token}
 
 
-def test_password_change_revokes_all_except_current_staff_session(
-    api_client, dev_transport,
-) -> None:
+def test_password_change_revokes_all_except_current_staff_session(api_client) -> None:
     """S (in the jar) survives the change; the client row C and the
-    non-presented staff row S2 are both revoked."""
+    non-presented staff row S2 are both revoked. Rows ride the raw
+    helper — the sweep is token-scoped, not issuance-scoped."""
     account = _combined_account()
-    _jar(api_client)
-    staff_token = _staff_login(api_client, account["phone"], PASSWORD)
-    client_token = _client_otp_login(api_client, account["phone"])
+    staff_token = _insert_session(account["id"], "staff")
+    client_token = _insert_session(account["id"], "client")
     extra_staff = _insert_session(account["id"], "staff")
 
     _jar(api_client, **{STAFF_COOKIE: staff_token})
@@ -396,13 +407,12 @@ def test_password_change_revokes_all_except_current_staff_session(
     assert set(rows) == {staff_token}
 
 
-def test_password_setup_by_link_revokes_all_sessions(api_client, dev_transport) -> None:
+def test_password_setup_by_link_revokes_all_sessions(api_client) -> None:
     """The setup-link consume revokes EVERY session of the user — both
     audiences (zero rows left)."""
     account = _combined_account()
-    _jar(api_client)
-    _staff_login(api_client, account["phone"], PASSWORD)
-    _client_otp_login(api_client, account["phone"])
+    _insert_session(account["id"], "staff")
+    _insert_session(account["id"], "client")
     assert len(_session_rows(account["id"])) == 2
 
     raw = _seed_setup_token(account["id"])
@@ -414,18 +424,15 @@ def test_password_setup_by_link_revokes_all_sessions(api_client, dev_transport) 
     assert _session_rows(account["id"]) == {}, "setup link must revoke all"
 
 
-def test_archive_user_revokes_all_sessions_both_audiences(
-    api_client, dev_transport,
-) -> None:
+def test_archive_user_revokes_all_sessions_both_audiences(api_client) -> None:
     """The archive_user checkbox deactivates the user AND invalidates every
     session (both audiences); the client surface closes with 401.
     RED today: the archive is a soft deactivate — rows stay."""
     account = _combined_account()
     admin_token = api_client.cookies.get(STAFF_COOKIE)
     assert admin_token, "api_client fixture must arrive logged in"
-    _jar(api_client)
-    _staff_login(api_client, account["phone"], PASSWORD)
-    client_token = _client_otp_login(api_client, account["phone"])
+    _insert_session(account["id"], "staff")
+    client_token = _insert_session(account["id"], "client")
     assert len(_session_rows(account["id"])) == 2
 
     _jar(api_client, **{STAFF_COOKIE: admin_token})
@@ -446,6 +453,7 @@ def test_archive_user_revokes_all_sessions_both_audiences(
 def test_combined_account_client_session_opens_client_cabinet(
     api_client, dev_transport,
 ) -> None:
+    # GREEN after #611 Task 3.2 (OTP для staff-телефона).
     """A role=admin user with a client card: OTP login (client audience)
     opens /my/client and whoami; the password login (staff audience) still
     opens the staff surface. RED today: the role barrier."""

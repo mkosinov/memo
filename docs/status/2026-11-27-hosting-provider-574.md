@@ -81,6 +81,50 @@
    `.github/workflows/deploy.yml`, `deploy/docker-compose.prod.yml`,
    `deploy/Dockerfile.backend`).
 
+## Follow-up 2026-11-29 — план-пробел Task 2: ложно-зелёная проба на 302, schedule выключен до go-live
+
+Branch `574-uptime-probe-strict` (base `f3fc9300`), 2 коммита
+`3fea6c7a..6dead7e3`, 4 файла. Task 4 (ручной этап владельца) —
+в процессе, issue #574 остаётся открытой (результат = созданный
+сервер). **Дефект (найден 29.11):** проба T2
+`curl -fsS --max-time 30` выходит 0 на любом HTTP < 400, а домен
+сейчас отвечает 302 → лендинг Tilda — все 3 плановых прогона на main
+были ложно зелёными, письмо о провале не ушло ни разу; после go-live
+проба не заметила бы откат DNS на Tilda.
+
+1. **Фикс пробы (`3fea6c7a`, standard, two-stage review ✅)** —
+   логика пробы вынесена в новый `deploy/uptime-probe.sh`: exit 0
+   ТОЛЬКО для HTTP 200 с маркером `"status"\s*:\s*"ok"` в теле;
+   редиректы никогда не следуются; `--max-time 30` и URL unchanged;
+   печатает `HTTP <code>`; транспортная ошибка → ненулевой выход.
+   `.github/workflows/uptime.yml` — `actions/checkout@v4` + запуск
+   `bash deploy/uptime-probe.sh`. Hermetic-сьют
+   `deploy/uptime-probe.sh.test.sh` (новый) гоняет реальный скрипт
+   против локальных python3-стабов на 127.0.0.1 — **22 passed /
+   0 failed**, `bash -n` чисто; RED-базлайн против старой команды:
+   302 → exit 0, 200-без-маркера → exit 0 (тест воспроизводит
+   дефект). Evidence — статус → код выхода:
+
+   | стаб-ответ | stdout | exit |
+   | --- | --- | --- |
+   | 200 `{"status":"ok","db":"connected"}` | `HTTP 200` | 0 |
+   | 200 `{"status": "ok"}` (пробелы вокруг двоеточия) | `HTTP 200` | 0 |
+   | 200 `{"status":"ok","db":"disconnected"}` | `HTTP 200` | 0 — только liveness, состояние БД вне зоны пробы |
+   | 302 → Location на 200-стаб | `HTTP 302` + stderr «expected status 200, got 302 — redirects are not followed» | 1 |
+   | 404 | `HTTP 404` | 1 |
+   | 500 | `HTTP 500` | 1 |
+   | 200 HTML без маркера | `HTTP 200` + stderr «health marker … missing» | 1 |
+   | connection refused | `HTTP 000` + stderr curl + «curl transport error (curl exit 7)» | 1 |
+
+2. **Решение владельца 29.11 (`6dead7e3`, trivial, architect
+   spot-check ✅)** — `schedule:` в `uptime.yml` закомментирован
+   в-файле с явным маркером: выключен до go-live (≈24 письма о
+   провалах в день до запуска — шум); `workflow_dispatch` остаётся —
+   ручной прогон до go-live ожидаемо красный; возврат 2026-12-01 —
+   plain uncomment, cron `5 * * * *`; строка добавлена в go-live
+   чеклист `docs/release/v1-2026-12-01.md`; `gh workflow disable` НЕ
+   использовался.
+
 ## Верификация (финальные прогоны)
 
 | Проверка | Результат |
@@ -118,15 +162,18 @@
   редирект на main), 5 приёмочных сценариев спеки +
   `certbot renew --dry-run --run-deploy-hooks`; снапшот-перед-релизом
   уходит в ранбук #619.
-- **Uptime-воркфлоу красный ежечасно** с мержа до go-live (принято
-  планом); опция — отключить schedule до go-live.
+- **Uptime-воркфлоу**: ежечасная краснота с мержа до go-live снята
+  решением владельца 29.11 — `schedule:` закомментирован до go-live,
+  возврат 2026-12-01 (см. follow-up выше); ручной
+  `workflow_dispatch`-прогон до go-live ожидаемо красный.
 - **Неблокирующие замечания ревью** `deploy/provision-vps.sh(.test.sh)`:
   сценарий с падающим certbot-шимом (ассерт STARTED→STOPPED
   temp-server); `bash -n` сгенерированного хука; дублирование прозы
   header ↔ `usage()`; внятная ошибка при наличии docker CLI без
   compose-плагина; python3-шим оставляет один осиротевший `sleep`.
 - **Кандидат**: подключить `deploy/*.test.sh` в CI (сейчас ни один из
-  них не гоняется в CI).
+  них не гоняется в CI; follow-up 29.11 добавил сиблинга
+  `deploy/uptime-probe.sh.test.sh` — тоже вне CI).
 
 ## PR-заметки
 
@@ -144,6 +191,17 @@
 deploy/nginx.conf
 deploy/provision-vps.sh
 deploy/provision-vps.sh.test.sh
+```
+
+Дополнительно — follow-up 2026-11-29, branch `574-uptime-probe-strict`
+(`git diff --name-only f3fc9300..6dead7e3`; исходный диапазон выше не
+переписывается):
+
+```
+.github/workflows/uptime.yml
+deploy/uptime-probe.sh
+deploy/uptime-probe.sh.test.sh
+docs/release/v1-2026-12-01.md
 ```
 
 ## References

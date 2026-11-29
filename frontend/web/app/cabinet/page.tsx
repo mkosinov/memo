@@ -8,8 +8,9 @@ import { useCabinetAuth } from "../hooks/useCabinetAuth";
 
 /**
  * «Личный кабинет» entry (#523 shell + #513 Task 7): anonymous — the
- * phone → code login (the SAME «Подтвердите телефон» step as the booking
- * form); authenticated — a redirect to the first section, /cabinet/records.
+ * phone → auth login (spec rev.9 #651: one button — a call; an invalid
+ * phone surfaces in the field); authenticated — a redirect to the first
+ * section, /cabinet/records.
  */
 export default function CabinetPage() {
   const auth = useCabinetAuth();

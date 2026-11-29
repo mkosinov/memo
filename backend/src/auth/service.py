@@ -654,9 +654,10 @@ class AuthService:
         # ``None`` BEFORE the expired-row delete and the idle extension
         # (zero writes, like an audience mismatch: the refusal must not
         # slide the window). STAFF needs no card (an admin without a
-        # staff card keeps working as today). The loaded id doubles as
-        # the principal's ``client_id`` — handed to ``_to_authed`` so
-        # the CLIENT path never repeats the lookup.
+        # staff card keeps working as today). The card itself is NOT
+        # carried on the principal (#611 Task 5.2 removed the temporary
+        # ``client_id``) — consumers look it up by the inverse link
+        # ``Client.user_id == principal.id`` when they need it.
         client_card_id: str | None = None
         if expected_audience is SessionAudience.CLIENT:
             client_card_id = (
@@ -690,9 +691,7 @@ class AuthService:
             row.idle_deadline = min(now + IDLE_WINDOW, row.absolute_deadline)
             await db_session.commit()
 
-        return await self._to_authed(
-            db_session, user, row.audience, client_card_id=client_card_id
-        )
+        return await self._to_authed(db_session, user, row.audience)
 
     # ─── internals ────────────────────────────────────────────────────────
 
@@ -701,27 +700,20 @@ class AuthService:
         db_session: AsyncSession,
         user: User,
         audience: SessionAudience,
-        client_card_id: str | None = None,
     ) -> AuthedUser:
         """Map the ORM user to the guard-injectable principal (§3.5).
 
-        #611: the card links are resolved from the cards' reverse
-        identity columns — ``staff_id`` from ``staff.user_id`` (unique,
-        indexed) and ``client_id`` TEMPORARILY from ``clients.user_id``
-        (#611 Task 5.2 removes the field — consumers move to
-        ``Client.user_id``). One indexed scalar lookup per card — no N+1.
-        ``client_card_id`` is the CLIENT-audience resolve's own card
-        lookup (the resolve required and loaded it before any write) —
-        reused here so that path never repeats the query.
+        #611: the staff card link is resolved from the card's reverse
+        identity column — ``staff_id`` from ``staff.user_id`` (unique,
+        indexed). One indexed scalar lookup — no N+1. The CLIENT card is
+        NOT carried (#611 Task 5.2 removed the temporary ``client_id``
+        compat field): the client-audience resolve already verified the
+        card's existence, and consumers read the link themselves
+        (``services.my_reads.session_client_id``).
         """
         staff_id = (
             await db_session.execute(
                 select(Staff.id).where(Staff.user_id == user.id)
-            )
-        ).scalar_one_or_none()
-        client_id = client_card_id or (
-            await db_session.execute(
-                select(Client.id).where(Client.user_id == user.id)
             )
         ).scalar_one_or_none()
         # #611: ``User.role`` is NULL for a client-only persona — the
@@ -742,9 +734,6 @@ class AuthService:
             role=role,
             staff_id=staff_id,
             permissions=permissions,
-            # #499 (spec §3): the client-card link rides the principal so
-            # client-surface endpoints resolve their card server-side.
-            client_id=client_id,
             # #611: the persona the session was opened as.
             audience=audience,
         )

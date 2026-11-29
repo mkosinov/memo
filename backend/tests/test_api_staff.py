@@ -35,7 +35,11 @@ def _staff_flags(staff_id: str) -> tuple[int, int | None, int | None]:
     master = query_db(
         f"SELECT is_active FROM masters WHERE staff_id='{staff_id}'"
     )
-    user = query_db(f"SELECT is_active FROM users WHERE staff_id='{staff_id}'")
+    # #611: the account link lives ON the card — join staff.user_id.
+    user = query_db(
+        f"SELECT u.is_active FROM users u JOIN staff s ON s.user_id = u.id "
+        f"WHERE s.id='{staff_id}'"
+    )
     return (
         staff[0]["is_active"],
         master[0]["is_active"] if master else None,
@@ -134,9 +138,10 @@ class TestStaffCrud:
             ),
         )
         assert resp.status_code == 201, resp.text
+        # #611: the account link is the card's user_id (inverse read).
         users = query_db(
-            "SELECT phone, role, staff_id FROM users "
-            "WHERE phone='+79995556677'"
+            "SELECT u.phone, u.role, s.id AS staff_id FROM users u "
+            "JOIN staff s ON s.user_id = u.id WHERE u.phone='+79995556677'"
         )
         assert len(users) == 1
         assert users[0]["role"] == "master"  # card WITH master section
@@ -783,11 +788,16 @@ class TestStaffArchiveRestore:
         created = api_client.post(
             "/api/v1/staff", json=_create_payload(master=MASTER_SECTION)
         ).json()
+        user_id = f"{_uuid.uuid4()}"
         query_db(
-            f"INSERT INTO users (id, phone, password_hash, role, staff_id, "
+            f"INSERT INTO users (id, phone, password_hash, role, "
             f"email_is_confirmed, phone_is_confirmed, is_active, created_at, updated_at) "
-            f"VALUES ('{_uuid.uuid4()}', '+79997778899', 'x', 'master', "
-            f"'{created['id']}', 0, 0, 1, datetime('now'), datetime('now'))"
+            f"VALUES ('{user_id}', '+79997778899', 'x', 'master', "
+            f"0, 0, 1, datetime('now'), datetime('now'))"
+        )
+        # #611: the link lives ON the card (staff.user_id).
+        query_db(
+            f"UPDATE staff SET user_id = '{user_id}' WHERE id = '{created['id']}'"
         )
 
         resp = api_client.post(f"/api/v1/staff/{created['id']}/archive", json={})
@@ -813,11 +823,16 @@ class TestStaffArchiveRestore:
     def test_archive_respects_unchecked_user_flag(self, api_client) -> None:
         """S6: unchecked «архив учётки» — вход остаётся разрешён."""
         created = api_client.post("/api/v1/staff", json=_create_payload()).json()
+        user_id = f"{_uuid.uuid4()}"
         query_db(
-            f"INSERT INTO users (id, phone, password_hash, role, staff_id, "
+            f"INSERT INTO users (id, phone, password_hash, role, "
             f"email_is_confirmed, phone_is_confirmed, is_active, created_at, updated_at) "
-            f"VALUES ('{_uuid.uuid4()}', '+79997778898', 'x', 'admin', "
-            f"'{created['id']}', 0, 0, 1, datetime('now'), datetime('now'))"
+            f"VALUES ('{user_id}', '+79997778898', 'x', 'admin', "
+            f"0, 0, 1, datetime('now'), datetime('now'))"
+        )
+        # #611: the link lives ON the card (staff.user_id).
+        query_db(
+            f"UPDATE staff SET user_id = '{user_id}' WHERE id = '{created['id']}'"
         )
 
         resp = api_client.post(
@@ -1857,15 +1872,20 @@ class TestMastersArchivedVisibility:
 
 
 def _seed_user(staff_id: str, *, is_active: int = 1, phone: str | None = None) -> str:
-    """Insert a linked users row directly; return its id."""
+    """Insert a linked users row directly; return its id.
+
+    #611: the link lives ON the card — the user row carries no
+    ``staff_id``; ``staff.user_id`` is set in a follow-up UPDATE.
+    """
     user_id = f"{_uuid.uuid4()}"
     phone = phone or f"+7999{_uuid.uuid4().hex[:7]}"
     query_db(
-        f"INSERT INTO users (id, phone, password_hash, role, staff_id, "
+        f"INSERT INTO users (id, phone, password_hash, role, "
         f"email_is_confirmed, phone_is_confirmed, is_active, created_at, updated_at) "
         f"VALUES ('{user_id}', '{phone}', 'x', 'admin', "
-        f"'{staff_id}', 0, 0, {is_active}, datetime('now'), datetime('now'))"
+        f"0, 0, {is_active}, datetime('now'), datetime('now'))"
     )
+    query_db(f"UPDATE staff SET user_id = '{user_id}' WHERE id = '{staff_id}'")
     return user_id
 
 
@@ -2134,10 +2154,14 @@ class TestDeleteCascadesUserSettings:
         user_id = str(_uuid.uuid4())
         settings_id = str(_uuid.uuid4())
         query_db(
-            f"INSERT INTO users (id, phone, password_hash, role, staff_id, "
+            f"INSERT INTO users (id, phone, password_hash, role, "
             f"email_is_confirmed, phone_is_confirmed, is_active, created_at, updated_at) "
             f"VALUES ('{user_id}', '+7999{_uuid.uuid4().int % 10**10:010d}', 'x', 'master', "
-            f"'{created['id']}', 0, 0, 1, datetime('now'), datetime('now'))"
+            f"0, 0, 1, datetime('now'), datetime('now'))"
+        )
+        # #611: the link lives ON the card (staff.user_id).
+        query_db(
+            f"UPDATE staff SET user_id = '{user_id}' WHERE id = '{created['id']}'"
         )
         query_db(
             f"INSERT INTO user_settings (id, user_id, theme, language, "
@@ -2167,10 +2191,14 @@ class TestDeleteCascadesUserSettings:
         ).json()
         user_id = str(_uuid.uuid4())
         query_db(
-            f"INSERT INTO users (id, phone, password_hash, role, staff_id, "
+            f"INSERT INTO users (id, phone, password_hash, role, "
             f"email_is_confirmed, phone_is_confirmed, is_active, created_at, updated_at) "
             f"VALUES ('{user_id}', '+7999{_uuid.uuid4().int % 10**10:010d}', 'x', 'master', "
-            f"'{created['id']}', 0, 0, 1, datetime('now'), datetime('now'))"
+            f"0, 0, 1, datetime('now'), datetime('now'))"
+        )
+        # #611: the link lives ON the card (staff.user_id).
+        query_db(
+            f"UPDATE staff SET user_id = '{user_id}' WHERE id = '{created['id']}'"
         )
         query_db(
             f"INSERT INTO user_settings (id, user_id, theme, language, "
@@ -2206,10 +2234,14 @@ class TestDeleteCascadesUserSettings:
         user_id = str(_uuid.uuid4())
         settings_id = str(_uuid.uuid4())
         query_db(
-            f"INSERT INTO users (id, phone, password_hash, role, staff_id, "
+            f"INSERT INTO users (id, phone, password_hash, role, "
             f"email_is_confirmed, phone_is_confirmed, is_active, created_at, updated_at) "
             f"VALUES ('{user_id}', '+7999{_uuid.uuid4().int % 10**10:010d}', 'x', 'master', "
-            f"'{created['id']}', 0, 0, 1, datetime('now'), datetime('now'))"
+            f"0, 0, 1, datetime('now'), datetime('now'))"
+        )
+        # #611: the link lives ON the card (staff.user_id).
+        query_db(
+            f"UPDATE staff SET user_id = '{user_id}' WHERE id = '{created['id']}'"
         )
         query_db(
             f"INSERT INTO user_settings (id, user_id, theme, language, "

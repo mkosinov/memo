@@ -28,7 +28,7 @@ from sqlalchemy import select
 
 # ``Request`` MUST stay a runtime import (not TYPE_CHECKING): FastAPI
 # resolves dependency signatures via get_type_hints at registration time.
-from starlette.requests import Request
+from starlette.requests import Request  # noqa: TC002 — runtime FastAPI DI hints
 
 from src.auth.session import SessionAudience
 from src.core.config import settings
@@ -88,13 +88,11 @@ class AuthedUser:
     # master_id until the frontend migrates).
     staff_id: str | None
     permissions: frozenset[str]
-    # #499 (spec §3): optional 1:1 client-card link — mirrors staff_id.
-    # Defaults so existing principals/tests construct unchanged; the
-    # client cabinet (GET /api/v1/my/client) and the #499 booking owner
-    # resolve their card through it, never from request data.
-    # #611 Task 5.2: remove — consumers move to Client.user_id (the
-    # resolver loads the card link anyway).
-    client_id: str | None = None
+    # #611 Task 5.2: the temporary ``client_id`` compat field is GONE —
+    # the principal carries the AUDIENCE; the client card is looked up
+    # by the inverse link ``Client.user_id == principal.id`` (the single
+    # canonical lookup: ``services.my_reads.session_client_id``), reusing
+    # the Task-2 guard/resolver contract — no parallel mechanism.
     # #611: the persona the session was opened as ('staff' / 'client') —
     # what the issuer stamped on the row, carried on the principal so
     # the audience guards branch on it. Defaults STAFF so existing

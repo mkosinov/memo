@@ -13,6 +13,8 @@ Covered:
   lock fields / internal links never appear);
 - role composition: staff-only (``[master]`` / ``[admin]`` / admin with
   a master section → both), client-only (``[client]``), both cookies;
+  and #611: a COMBINED account (one user, both cards) — ``roles`` follow
+  the session audiences, never ``users.role``;
 - invalid (garbage) cookie: contributes no role but does not force 401
   while the OTHER cookie is valid; empty list (no valid cookie at all,
   anonymous, archived user, cross-presented tokens) → 401;
@@ -41,6 +43,19 @@ WHOAMI_URL = "/api/v1/my"
 
 
 # ─── helpers (conftest direct-SQL pattern, cf. test_client_session_api) ────────
+
+
+def _client_card(phone: str) -> str:
+    """Direct-SQL client card → id (the matrix-suite pattern). The client
+    guard requires the ``clients.user_id`` link — a card-less account has
+    no client persona at all."""
+    card_id = secrets.token_hex(16)
+    query_db_params(
+        "INSERT INTO clients (id, name, phone, is_active, created_at, updated_at) "
+        "VALUES (:id, :name, :phone, 1, datetime('now'), datetime('now'))",
+        {"id": card_id, "name": "Кто-я-клиент", "phone": phone},
+    )
+    return card_id
 
 
 def _staff_card(with_section: bool) -> str:
@@ -105,19 +120,22 @@ def _staff_account(
 
 
 def _client_account(phone: str) -> dict:
-    """A passwordless client-role account (client accounts carry no email)."""
-    return insert_user(phone, None, role="client")
+    """A client-only account (#611: role NULL — the persona is the card +
+    the session audience) with its linked Client card."""
+    card_id = _client_card(phone)
+    return insert_user(phone, None, role=None, client_id=card_id)
 
 
-def _session_token(user_id: str) -> str:
-    """Mint a live session row directly (the #499 fixture pattern)."""
+def _session_token(user_id: str, audience: str = "staff") -> str:
+    """Mint a live session row directly with an EXPLICIT audience (#611:
+    the ``audience`` column is NOT NULL — the matrix-suite pattern)."""
     token = secrets.token_urlsafe(32)
     query_db_params(
-        "INSERT INTO sessions (token, user_id, created_at, last_extended_at, "
-        "idle_deadline, absolute_deadline) VALUES "
-        "(:t, :u, datetime('now'), datetime('now'), "
+        "INSERT INTO sessions (token, user_id, audience, created_at, "
+        "last_extended_at, idle_deadline, absolute_deadline) VALUES "
+        "(:t, :u, :a, datetime('now'), datetime('now'), "
         "datetime('now', '+6 days'), datetime('now', '+29 days'))",
-        {"t": token, "u": user_id},
+        {"t": token, "u": user_id, "a": audience},
     )
     return token
 
@@ -198,7 +216,7 @@ class TestWhoamiContract:
 
     def test_client_only_roles_and_null_email(self, api_client) -> None:
         user = _client_account("+79995550205")
-        _jar(api_client, client=_session_token(user["id"]))
+        _jar(api_client, client=_session_token(user["id"], audience="client"))
 
         resp = api_client.get(WHOAMI_URL)
 
@@ -215,7 +233,7 @@ class TestWhoamiContract:
         _jar(
             api_client,
             staff=_session_token(staff["id"]),
-            client=_session_token(client["id"]),
+            client=_session_token(client["id"], audience="client"),
         )
 
         body = api_client.get(WHOAMI_URL).json()
@@ -223,6 +241,78 @@ class TestWhoamiContract:
         assert sorted(body["roles"]) == ["client", "master"]
         assert body["id"] == staff["id"]  # primary account is staff-first
         assert body["phone"] == staff["phone"]
+
+
+# ─── #611 ruling: ONE user, BOTH cards — roles follow the session audience ─────
+
+
+class TestCombinedAccountRoles:
+    """#611 (spec §3.2): «В GET /api/v1/my клиентская роль попадает в
+    roles только через client-сессию; admin/master — только через
+    staff-сессию». One user holding BOTH cards (``staff.user_id`` +
+    ``clients.user_id``): the whoami ``roles`` list is composed from the
+    SESSION AUDIENCES, never from ``User.role`` — the regression «roles
+    содержит client при client-сессии» on a combined account."""
+
+    def _combined(self, phone: str) -> dict:
+        """A passwordless master-role account with both cards linked."""
+        card_id = _client_card(phone)
+        staff_id = _staff_card(with_section=True)
+        return insert_user(
+            phone, None, role="master", master_id=staff_id, client_id=card_id
+        )
+
+    def test_client_session_on_combined_account_yields_client(
+        self, api_client
+    ) -> None:
+        """REGRESSION: a client session on a combined account yields
+        ``roles == ['client']`` — the staff role on ``users.role`` does
+        not leak into a client-audience request."""
+        user = self._combined("+79995550216")
+        _jar(api_client, client=_session_token(user["id"], audience="client"))
+
+        resp = api_client.get(WHOAMI_URL)
+
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["id"] == user["id"]
+        assert body["roles"] == ["client"]
+
+    def test_staff_session_on_same_account_yields_staff_roles(
+        self, api_client
+    ) -> None:
+        """The same account under the staff cookie: the staff roles exactly
+        as today, and no ``'client'`` entry without a client session."""
+        user = self._combined("+79995550217")
+        _jar(api_client, staff=_session_token(user["id"]))
+
+        resp = api_client.get(WHOAMI_URL)
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["roles"] == ["master"]
+
+    def test_both_sessions_on_one_account_yield_both_roles(
+        self, api_client, monkeypatch
+    ) -> None:
+        """Both cookies of the SAME account: staff role + ``'client'``
+        (staff-first order), one actor record for the single account."""
+        user = self._combined("+79995550218")
+        calls = _spy_set_actor(monkeypatch)
+        _jar(
+            api_client,
+            staff=_session_token(user["id"]),
+            client=_session_token(user["id"], audience="client"),
+        )
+
+        resp = api_client.get(WHOAMI_URL)
+
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["id"] == user["id"]
+        assert list(body["roles"]) == ["master", "client"]
+        assert len(calls) == 1
+        assert calls[0]["user_id"] == user["id"]
+        assert list(calls[0]["roles"]) == ["master", "client"]
 
 
 # ─── Invalid cookies / empty list → 401 (spec §4.1, §7 scenario 6) ────────────
@@ -243,7 +333,7 @@ class TestWhoamiRejections:
         """An invalid cookie contributes no role but does not force 401."""
         user = _client_account("+79995550208")
         _jar(api_client, staff=secrets.token_urlsafe(32),
-             client=_session_token(user["id"]))
+             client=_session_token(user["id"], audience="client"))
 
         resp = api_client.get(WHOAMI_URL)
 
@@ -281,7 +371,7 @@ class TestWhoamiRejections:
     def test_client_token_in_staff_cookie_only_401(self, api_client) -> None:
         """Ditto for a client token presented via the staff cookie name."""
         client = _client_account("+79995550211")
-        _jar(api_client, staff=_session_token(client["id"]))
+        _jar(api_client, staff=_session_token(client["id"], audience="client"))
 
         assert api_client.get(WHOAMI_URL).status_code == 401
 
@@ -334,7 +424,7 @@ class TestActorStaging:
         _jar(
             api_client,
             staff=_session_token(staff["id"]),
-            client=_session_token(client["id"]),
+            client=_session_token(client["id"], audience="client"),
         )
 
         resp = api_client.get(WHOAMI_URL)
@@ -349,7 +439,7 @@ class TestActorStaging:
     ) -> None:
         client = _client_account("+79995550214")
         calls = _spy_set_actor(monkeypatch)
-        _jar(api_client, client=_session_token(client["id"]))
+        _jar(api_client, client=_session_token(client["id"], audience="client"))
 
         resp = api_client.get(WHOAMI_URL)
 

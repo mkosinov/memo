@@ -134,9 +134,22 @@ def _staff_account(
     return user
 
 
+def _client_card(phone: str) -> str:
+    """Direct-SQL client card → id (the whoami-suite pattern)."""
+    card_id = secrets.token_hex(16)
+    query_db_params(
+        "INSERT INTO clients (id, name, phone, is_active, created_at, updated_at) "
+        "VALUES (:id, :name, :phone, 1, datetime('now'), datetime('now'))",
+        {"id": card_id, "name": "Клиент-ветки", "phone": phone},
+    )
+    return card_id
+
+
 def _client_account(phone: str) -> dict:
-    """A passwordless client-role account (the other cookie audience)."""
-    return insert_user(phone, None, role="client")
+    """A client-only account (#611: role NULL — the persona is the card +
+    the session audience) with its linked Client card."""
+    card_id = _client_card(phone)
+    return insert_user(phone, None, role=None, client_id=card_id)
 
 
 def _session_token(user_id: str, audience: str = "staff") -> str:

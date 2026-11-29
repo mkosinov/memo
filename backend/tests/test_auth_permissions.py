@@ -105,16 +105,17 @@ class TestRolePermissions:
         assert ROLE_PERMISSIONS.get("client", set()) == set()
         assert has_permission(set(), "records:read") is False
 
-    def test_client_role_exists_outside_matrix(self) -> None:
-        """#499 (spec §3): the third role ``client`` exists in UserRole but
-        deliberately has NO matrix entry — client endpoints authorize by the
-        client-session fact, not permissions; the defensive ``.get`` lookup
-        yields the empty set. The «exactly admin + master» invariant above
-        is what keeps this honest."""
-        assert hasattr(UserRole, "CLIENT"), "UserRole.CLIENT missing"
-        assert UserRole.CLIENT.value == "client"
-        assert UserRole.CLIENT.value not in ROLE_PERMISSIONS
-        assert ROLE_PERMISSIONS.get(UserRole.CLIENT.value, frozenset()) == frozenset()
+    def test_client_role_removed_from_enum(self) -> None:
+        """#611 (spec §3.1): the ``client`` VALUE is deleted from
+        ``UserRole`` — a client account is a User WITHOUT a staff role
+        (``role is NULL``), identified by its session audience, never by
+        ``User.role``. The word stays in the /my ``roles`` list (an
+        audience persona, not a role); the matrix keeps exactly
+        admin + master."""
+        assert not hasattr(UserRole, "CLIENT"), "UserRole.CLIENT must be deleted"
+        assert {member.value for member in UserRole} == {"admin", "master"}
+        assert "client" not in ROLE_PERMISSIONS
+        assert ROLE_PERMISSIONS.get("client", frozenset()) == frozenset()
 
 
 class TestHasPermission:

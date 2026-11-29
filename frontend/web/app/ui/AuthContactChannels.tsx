@@ -1,106 +1,55 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { telegramLink, whatsappLink } from "@/app/lib/contacts";
+import {
+  CONTACT_PHONE_PRETTY,
+  CONTACT_PHONE_TEL,
+  CONTACT_MAX_URL,
+  CONTACT_TELEGRAM_URL,
+} from "@/app/lib/contacts";
 
 export interface AuthContactChannelsProps {
-  /** The prefilled message: booking — the request details; cabinet — a greeting. */
-  message: string;
+  /**
+   * deprecated, до #648 — accepted for call-site compatibility, ignored.
+   */
+  message?: string;
 }
 
-/** Copied-feedback lifetime; the badge is cosmetic, not a spec surface. */
-const COPIED_FEEDBACK_MS = 2500;
-
 /**
- * The «Связаться» panel (#593 §Фронт web): the message text, «Скопировать
- * текст» (the universal fallback — messenger text-prefill reliability varies
- * between clients), and the administrator's messengers. An empty contact
- * hides its button; both empty → no messenger buttons at all (the text and
- * the copy button remain — the empty-registry client can still reach out).
+ * The «Связаться с нами» panel (#651): a static contact list — phone, Max,
+ * Telegram — pinned by constants in `@/app/lib/contacts` until the
+ * env-driven contacts card (#648) replaces them.
  */
-export function AuthContactChannels({ message }: AuthContactChannelsProps) {
-  const [feedback, setFeedback] = useState<"idle" | "copied" | "failed">("idle");
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
-    },
-    [],
-  );
-
-  const tg = telegramLink(message);
-  const wa = whatsappLink(message);
-
-  const flashFeedback = (kind: "copied" | "failed") => {
-    setFeedback(kind);
-    if (timerRef.current !== null) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => setFeedback("idle"), COPIED_FEEDBACK_MS);
-  };
-
-  const handleCopy = async () => {
-    // A MISSING clipboard API must read as failure: `clipboard?.writeText`
-    // resolves (undefined) when absent (non-secure http) — the success badge
-    // would lie. On any failure the message text stays selectable (the
-    // manual fallback), so we only swap the feedback.
-    const write = navigator.clipboard?.writeText?.bind(navigator.clipboard);
-    if (write === undefined) {
-      flashFeedback("failed");
-      return;
-    }
-    try {
-      await write(message);
-      flashFeedback("copied");
-    } catch {
-      flashFeedback("failed");
-    }
-  };
-
+export function AuthContactChannels(_: AuthContactChannelsProps) {
   return (
     <div
       data-testid="auth-contact-channels"
       className="rounded-lg border border-[#E0E0E1] bg-[#F5F5F4] p-4 space-y-3"
     >
-      <p className="text-sm text-[#1a1a1a] whitespace-pre-line">{message}</p>
+      <p className="text-sm font-medium text-[#1a1a1a]">Всегда на связи:</p>
 
       <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          onClick={() => void handleCopy()}
-          data-testid="auth-contact-copy"
-          className={
-            feedback === "failed"
-              ? "text-sm text-[#C8503C]"
-              : "text-sm text-[#004D56] underline underline-offset-2 hover:opacity-80 transition"
-          }
+        <a
+          href={CONTACT_PHONE_TEL}
+          className="rounded-lg bg-[#004D56] px-4 py-1.5 text-sm font-medium text-white transition hover:bg-[#006670]"
         >
-          {feedback === "copied"
-            ? "Скопировано"
-            : feedback === "failed"
-              ? "Не удалось скопировать — скопируйте текст вручную"
-              : "Скопировать текст"}
-        </button>
-
-        {wa !== null && (
-          <a
-            href={wa}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="rounded-lg bg-[#25D366] px-4 py-1.5 text-sm font-medium text-white transition hover:opacity-90"
-          >
-            WhatsApp
-          </a>
-        )}
-        {tg !== null && (
-          <a
-            href={tg}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="rounded-lg bg-[#229ED9] px-4 py-1.5 text-sm font-medium text-white transition hover:opacity-90"
-          >
-            Telegram
-          </a>
-        )}
+          {CONTACT_PHONE_PRETTY}
+        </a>
+        <a
+          href={CONTACT_MAX_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="rounded-lg bg-[#004D56] px-4 py-1.5 text-sm font-medium text-white transition hover:bg-[#006670]"
+        >
+          Max
+        </a>
+        <a
+          href={CONTACT_TELEGRAM_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="rounded-lg bg-[#229ED9] px-4 py-1.5 text-sm font-medium text-white transition hover:opacity-90"
+        >
+          Telegram
+        </a>
       </div>
     </div>
   );

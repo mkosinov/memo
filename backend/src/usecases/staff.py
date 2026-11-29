@@ -40,7 +40,9 @@ OF CHANGE inside the owner blocks (row written / rowcount > 0), pinned
 as the pre-refactor oracle by ``tests/usecases/test_staff_*.py``:
 
 - ``create_staff`` — {staff} + masters (section sent) +
-  staff_positions (non-empty set) + users (account checkbox);
+  staff_positions (non-empty set) + users (account checkbox wrote: a
+  fresh row OR a reused client-only account's role assignment; a pure
+  reuse with the staff role kept publishes no users mark);
 - ``update_staff`` / ``patch_staff`` — {staff} + the same conditionals
   for the parts actually written;
 - ``archive_staff`` — {staff} + masters/users per checkbox AND a real
@@ -193,12 +195,15 @@ async def create_staff(db_session: AsyncSession, data: StaffCreate) -> StaffResp
     4. account checkbox (create-only, D6): role from
        :func:`resolve_account_role` (explicit → position template → the
        #247 master-section fallback); ``UserService.create_staff_account``
-       validates the phone (shared #348 validator) and inserts the row
-       PASSWORDLESS (``password_hash`` NULL — the owner sets it via the
-       one-time link), then the GH #319 UserSettings defaults row lands
-       in the SAME transaction (``UserSettingsService.insert_defaults``
-       — composed HERE: the users row owner writes no foreign tables,
-       canon rule 1).
+       validates the phone and REUSES an existing User with the same
+       phone (#611: client-only → gains the staff role with
+       password/settings untouched; an existing staff role survives; a
+       phone held by a foreign staff card → ``PhoneTakenError`` —
+       rollback silence) or inserts the row PASSWORDLESS; the scenario
+       writes the card link (``staff.user_id`` — canon rule 1), then the
+       GH #319 UserSettings defaults row lands in the SAME transaction
+       (``UserSettingsService.insert_defaults`` — a no-op when the
+       reused account already has its row).
 
     NOTE: call as ``create_staff(db_session=..., data=...)`` — see
     the module docstring for the calling convention.
@@ -235,15 +240,20 @@ async def create_staff(db_session: AsyncSession, data: StaffCreate) -> StaffResp
             data.position_ids,
             has_master_section=data.master is not None,
         )
-        # #348 (spec §4): the account lands PASSWORDLESS — the shared
-        # phone validator + the explicit duplicate probe live INSIDE the
-        # owner block.
+        # #348/#611: the account lands PASSWORDLESS — the shared phone
+        # validator lives INSIDE the owner block, and an existing User
+        # with the same phone is REUSED (client-only → gains the staff
+        # role; a foreign staff card's phone → PhoneTakenError). The
+        # card link (``staff.user_id``) is THIS scenario's write — the
+        # users row owner writes no foreign tables (canon rule 1);
+        # setting the same value again is a no-op (idempotent re-save).
         user = await get_user_service().create_staff_account(
             db_session,
             staff_id=staff.id,
             phone=account.phone,
             role=role,
         )
+        staff.user_id = user.id
         # GH #319: guaranteed child record — the UserSettings defaults
         # row in the SAME transaction (composition lives HERE in the
         # scenario: the users row owner writes no foreign tables — canon

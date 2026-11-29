@@ -16,8 +16,12 @@ one-time link, #348 spec §4).
 
 The role selection (position template D10, GH #263) moved here from
 ``StaffService`` as the pure function :func:`resolve_account_role`.
-``users.staff_id`` is UNIQUE (one account per card), so every operation
-writes «by card» — no set semantics needed.
+#611: the card→account link lives ON THE CARD (``staff.user_id``, unique
+nullable FK — one account per card), so the «by card» operations resolve
+the account through that column; the link WRITE itself belongs to the
+composing scenario (the users row owner writes no foreign tables —
+canon rule 1). Staff is READ here for the #611 holder probe: a phone
+held by a foreign staff card never re-links.
 
 GH #319 integration (main): the low-level row ops ``get_by_phone`` /
 ``create_row`` of the former main-only ``UserService`` are merged into
@@ -36,6 +40,7 @@ from sqlalchemy import select, update
 from src.domain.phones import PhoneTakenError, validate_phone
 from src.events.emitter import mark_changed
 from src.models.enums import UserRole
+from src.models.staff import Staff
 from src.models.user import User
 from src.repositories.generic import BaseRepository, get_base_repository
 
@@ -182,37 +187,63 @@ class UserService:
         phone: str,
         role: UserRole,
     ) -> User:
-        """Insert a PASSWORDLESS login account linked to the staff card.
+        """Insert OR REUSE the login account behind the staff card.
 
-        #348 (spec §4): the admin never invents or sees the account
-        password — the row lands with ``password_hash`` NULL and the
-        owner sets it later via the one-time setup link (``usecases/
-        password_setup.py``, Task 2). The phone runs through the SHARED
-        domain validator (:func:`src.domain.phones.validate_phone`), and
-        an EXPLICIT exact-string duplicate probe raises
-        :class:`PhoneTakenError` BEFORE any write — the composite path
-        previously surfaced duplicates only through the global DB
-        IntegrityError handler. Flush, no commit; the created row is a
-        fact → ``mark_changed("users")`` unconditionally.
+        #348 (spec §4): a fresh account lands PASSWORDLESS —
+        ``password_hash`` NULL, the owner sets it later via the one-time
+        setup link. #611 («одна учётка, две персоны»): a User with the
+        same exact unique phone is REUSED, not duplicated —
 
-        ONLY the ``users`` row (canon rule 1 — the row owner never
-        writes foreign tables). The GH #319 UserSettings guarantee is
-        composed by the ``create_staff`` scenario (``usecases/staff.py``)
-        right after this block — the same pattern as the ``create_user``
-        scenario (``usecases/user.py``).
+        * a client-only user (``role`` NULL — the Task 3 client-login
+          shape) gains the staff role in place; ``password_hash``,
+          ``is_active`` and the settings row are untouched;
+        * an existing staff role survives (the request's role never
+          overwrites it);
+        * a phone held by a FOREIGN staff card (``staff.user_id`` →
+          another card) raises :class:`PhoneTakenError` BEFORE any
+          write — the DB stays untouched (no second user, no link
+          move);
+        * the card→user link itself is NOT written here — it lives on
+          the card (``staff.user_id``) and is set by the composing
+          ``create_staff`` scenario (canon rule 1); re-saving the SAME
+          link is idempotent.
+
+        The phone runs through the SHARED domain validator
+        (:func:`src.domain.phones.validate_phone`). Flush, no commit;
+        a written row (insert or role assignment) is a fact →
+        ``mark_changed("users")``; a pure reuse (role kept) publishes
+        nothing. ONLY the ``users`` row is written (canon rule 1 — the
+        row owner never writes foreign tables; Staff is only READ for
+        the holder probe). The GH #319 UserSettings guarantee is
+        composed by the ``create_staff`` scenario right after this
+        block (``insert_defaults`` — a no-op when the reused user
+        already has its row).
         """
         phone = validate_phone(phone)
-        if await self.get_by_phone(db_session, phone) is not None:
+        user = await self.get_by_phone(db_session, phone)
+        if user is None:
+            user = User(
+                phone=phone,
+                password_hash=None,
+                role=role.value,
+            )
+            db_session.add(user)
+            await db_session.flush()
+            mark_changed("users")
+            return user
+
+        # #611 reuse branch — the phone is taken by an existing account.
+        holder_id = (
+            await db_session.execute(
+                select(Staff.id).where(Staff.user_id == user.id)
+            )
+        ).scalar_one_or_none()
+        if holder_id is not None and holder_id != staff_id:
             raise PhoneTakenError(phone)
-        user = User(
-            phone=phone,
-            password_hash=None,
-            role=role.value,
-            staff_id=staff_id,
-        )
-        db_session.add(user)
-        await db_session.flush()
-        mark_changed("users")
+        if user.role is None:
+            user.role = role.value
+            await db_session.flush()
+            mark_changed("users")
         return user
 
     async def set_role_by_staff(
@@ -221,11 +252,15 @@ class UserService:
         """Set the linked account's role (by card, active-flag ignored —
         same semantics as the former ``_apply_role_template``).
 
-        Returns the rowcount; marks ``"users"`` only when a row changed.
+        #611: the account resolves through the CARD link
+        (``staff.user_id``). Returns the rowcount; marks ``"users"`` only
+        when a row changed.
         """
         result = await db_session.execute(
             update(User)
-            .where(User.staff_id == staff_id)
+            .where(
+                User.id.in_(select(Staff.user_id).where(Staff.id == staff_id)),
+            )
             .values(role=role.value)
         )
         rowcount = int(cast("Any", result).rowcount)
@@ -240,11 +275,16 @@ class UserService:
 
         The D6 dismissal checkbox semantics: an already-archived account
         is untouched (an archive call never silently restores anything).
-        Returns the rowcount; marks ``"users"`` only when a row changed.
+        #611: the account resolves through the CARD link
+        (``staff.user_id``). Returns the rowcount; marks ``"users"`` only
+        when a row changed.
         """
         result = await db_session.execute(
             update(User)
-            .where(User.staff_id == staff_id, User.is_active)
+            .where(
+                User.id.in_(select(Staff.user_id).where(Staff.id == staff_id)),
+                User.is_active,
+            )
             .values(is_active=False)
         )
         rowcount = int(cast("Any", result).rowcount)

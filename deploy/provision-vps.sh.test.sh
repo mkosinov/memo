@@ -474,6 +474,7 @@ check 'T1: gate queried memo. via 8.8.8.8'       jhas '@8\.8\.8\.8 memo\.colourm
 check 'T3: at least 8 NEXT MANUAL STEP lines on run 1' steps_ge 8
 check 'T3b: output names the rehearsal HTTPS entry'    grep -Fq 'https://memo.colourmountains.ru' "$OUT"
 check 'T3b: output names the owner GO-LIVE re-run'     grep -q -- '--cert-mode golive' "$OUT"
+check 'T3b: GO-LIVE step ends with the release-tag deploy' grep -Fq 'deploy the release tag' "$OUT"
 
 check 'T10: /opt/memo exists'                    test -d "$SCEN_DIR/opt/memo"
 check 'T10: env dir'                             test -d "$SCEN_DIR/opt/memo/env"
@@ -581,6 +582,7 @@ run_provision --user deploy
 
 check 'G3: exit code is exactly 10'             test "$RC" -eq 10
 check 'G3: NO certbot certonly'                 jhasnt '^certbot certonly'
+check 'G3: NO DNS query before the pause'       jhasnt '^dig '
 check 'G3: output contains the --server-ip hint' grep -q -- '--server-ip' "$OUT"
 check 'G3: output mentions PROVISION_SERVER_IP' grep -Fq 'PROVISION_SERVER_IP' "$OUT"
 

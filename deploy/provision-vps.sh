@@ -56,7 +56,7 @@
 #          --server-ip <VM public IPv4>
 #   AT GO-LIVE (owner flips the three A records to this VM first) — the same
 #   lineage is EXPANDED to SAN ×4 via --expand; the pair in /opt/memo/certs
-#   is replaced and edge is reloaded:
+#   is replaced and edge is reloaded → deploy the release tag:
 #     sudo ./provision-vps.sh --user deploy --pubkey <pubkey> --email <email> \
 #          --server-ip <VM public IPv4> --cert-mode golive
 #
@@ -618,7 +618,7 @@ block7_cert_rehearsal() {
   ensure_cert_copies
   log "bootstrap pair copied to $CERTS_DIR (fullchain.pem 0644, privkey.pem 0600)"
   next_step "rehearse the whole stack with live HTTPS at https://$GATE_DOMAIN (SAN: 1 name) — deploy via the release workflow / ./deploy.sh"
-  next_step "GO-LIVE (owner): flip the three A records (@, www, xn--b1acfa3biol7a6ce.xn--p1ai → $server_ip) in the Yandex panel → wait until public resolvers return the new IP → RE-RUN: deploy/provision-vps.sh --cert-mode golive --server-ip $server_ip (same --user/--pubkey/--email) → the certificate expands to 4 names (SAN ×4), the pair in $CERTS_DIR is replaced, edge is reloaded"
+  next_step "GO-LIVE (owner): flip the three A records (@, www, xn--b1acfa3biol7a6ce.xn--p1ai → $server_ip) in the Yandex panel → wait until public resolvers return the new IP → RE-RUN: deploy/provision-vps.sh --cert-mode golive --server-ip $server_ip (same --user/--pubkey/--email) → the certificate expands to 4 names (SAN ×4), the pair in $CERTS_DIR is replaced, edge is reloaded → deploy the release tag"
 }
 
 # Stage 2: go-live — expand the SAME lineage to SAN ×4 (--expand is

@@ -1,11 +1,17 @@
 """User ORM model."""
 
-from datetime import datetime
+from __future__ import annotations
+
+from datetime import datetime  # noqa: TC003 — ORM resolves Mapped[datetime] at runtime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, Integer, SmallInteger, String
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.models.abstract import AbstractModelSoftDelete
+
+if TYPE_CHECKING:
+    from src.models.staff import Staff
 
 
 class User(AbstractModelSoftDelete):
@@ -30,3 +36,11 @@ class User(AbstractModelSoftDelete):
     failed_login_attempts: Mapped[int] = mapped_column(Integer, default=0)
     lock_level: Mapped[int] = mapped_column(SmallInteger, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # #611: the identity links live ON THE CARDS (``staff.user_id`` /
+    # ``clients.user_id`` — nullable unique FKs); this is the read-only
+    # one-to-one projection of the staff card linked to the account
+    # (unique FK ⇒ at most one). Consumers: ``UserAccountResponse.staff_id``
+    # and the SQLAdmin UserAdmin card column. ``viewonly`` — the link is
+    # WRITTEN only by the card-owning flows (spec #611 §3.1); SQLAlchemy
+    # must never flush it from this side.
+    staff_card: Mapped[Staff | None] = relationship("Staff", uselist=False, viewonly=True)

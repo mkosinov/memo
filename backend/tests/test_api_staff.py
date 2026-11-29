@@ -1823,7 +1823,9 @@ class TestMastersArchivedVisibility:
     def test_all_status_archived_returns_archived_only(
         self, api_client
     ) -> None:
-        acting = self._create_master(api_client)
+        # An active master exists too — the archived filter must exclude it
+        # (the call seeds it; the id itself is unused, hence no binding).
+        self._create_master(api_client)
         archived = self._create_master(api_client)
         self._archive(api_client, archived["id"])
 

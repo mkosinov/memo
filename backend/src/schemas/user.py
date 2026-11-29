@@ -38,13 +38,21 @@ class UserPhonePatch(BaseModel):
 
 class UserAccountResponse(BaseModel):
     """Account projection (spec §5): ``{id, phone, role, staff_id,
-    password_is_set, is_active}``."""
+    password_is_set, is_active}``.
+
+    #611 (spec §3.1): ``role`` is nullable — ``admin`` / ``master`` /
+    ``null`` (client-only account: the persona lives on the linked
+    Client card, not in ``users.role``). ``staff_id`` is NOT a stored
+    column anymore — it is projected by the caller from the inverse
+    link (``staff.user_id``, the card→account feedback), ``None`` when
+    the account has no staff card. The wire shape is unchanged.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
     id: str
     phone: str
-    role: str
+    role: str | None
     staff_id: str | None = None
     is_active: bool
     # Source attribute for the derived flag — never on the wire.

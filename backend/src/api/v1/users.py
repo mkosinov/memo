@@ -34,6 +34,7 @@ from src.schemas.user import (
     UserAccountResponse,
     UserPhonePatch,
 )
+from src.services.user import get_user_service
 from src.usecases.password_setup import (
     AccountDeactivatedError,
     issue_password_link,
@@ -79,6 +80,11 @@ async def patch_user(
     (``PHONE_INVALID``), probes exact-string uniqueness (``PHONE_TAKEN``),
     journals the masked diff and skips a same-string no-op. Sessions are
     NOT revoked (cookie sessions are not tied to the phone).
+
+    The response is the account projection (spec #611 §3.1) assembled
+    EXPLICITLY: ``staff_id`` is not a stored column anymore — it is read
+    from the inverse link (``staff.user_id``, one scalar SELECT on the
+    unique indexed column; single-account read, no N+1 surface).
     """
     try:
         user = await update_user_phone(
@@ -92,7 +98,14 @@ async def patch_user(
         raise _domain_error(ErrorCode.PHONE_INVALID, str(exc)) from exc
     if user is None:
         raise _user_not_found()
-    return UserAccountResponse.model_validate(user)
+    return UserAccountResponse(
+        id=user.id,
+        phone=user.phone,
+        role=user.role,
+        staff_id=await get_user_service().get_staff_card_id(session, user.id),
+        is_active=user.is_active,
+        password_hash=user.password_hash,
+    )
 
 
 @router.post("/{user_id}/password-link", response_model=PasswordLinkResponse)

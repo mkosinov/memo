@@ -136,6 +136,22 @@ class UserService:
         """
         return await session.get(User, user_id)
 
+    async def get_staff_card_id(
+        self, session: AsyncSession, user_id: str
+    ) -> str | None:
+        """#611: the id of THE staff card linked to the account, or None.
+
+        The response projection ``UserAccountResponse.staff_id`` — the
+        identity link lives ON THE CARD (``staff.user_id``, unique
+        indexed FK ⇒ at most one row), so the projection is a single
+        scalar SELECT by that column; callers project one account per
+        request (PATCH /users/{id}) — no per-row query is possible.
+        """
+        result = await session.execute(
+            select(Staff.id).where(Staff.user_id == user_id)
+        )
+        return result.scalar_one_or_none()
+
     async def apply_password_reset(
         self,
         db_session: AsyncSession,

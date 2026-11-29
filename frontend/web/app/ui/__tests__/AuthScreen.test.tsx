@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import type { Mock } from "vitest";
 
-// ── Mock the client-branch API (#593): registry, callcheck, OTP ─────────────
+// ── Mock the client-branch API (#593/#651): registry, callcheck, OTP ────────
 vi.mock("@memo/api-client", () => {
   class ApiError extends Error {
     constructor(
@@ -53,17 +53,29 @@ function initiateResponse(handle = "handle-1") {
   };
 }
 
-/** Wires the real useOtpLogin into the screen (the parents' pattern). */
+/** A pending initiate: the screen stays in the launching skeleton until the
+ * test resolves it manually. */
+let resolvePendingInitiate: ((value: unknown) => void) | null = null;
+
+function pendingInitiate(): Promise<unknown> {
+  return new Promise((resolve) => {
+    resolvePendingInitiate = resolve;
+  });
+}
+
+/** Wires the real useOtpLogin into the screen (the parents' pattern).
+ * No contactMessage — deprecated in rev.9 (#648 removes the prop). */
 function Harness(props: Partial<React.ComponentProps<typeof AuthScreen>>) {
   const otp = useOtpLogin();
   return (
     <AuthScreen
       phone={props.phone ?? PHONE}
-      contactMessage={props.contactMessage ?? "Текст заявки: МК, 2 гостя"}
       otp={otp}
       onSmsVerify={props.onSmsVerify ?? vi.fn()}
       onCallConfirmed={props.onCallConfirmed ?? vi.fn()}
       onBack={props.onBack ?? vi.fn()}
+      backButton={props.backButton}
+      initialMethod={props.initialMethod}
     />
   );
 }
@@ -79,6 +91,7 @@ function renderScreen(props: Partial<React.ComponentProps<typeof AuthScreen>> = 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resolvePendingInitiate = null;
   // Dev-like registry: both methods on.
   mockedGetAuthMethods.mockResolvedValue([
     { id: "sms_otp", available: true },
@@ -89,8 +102,8 @@ beforeEach(() => {
   mockedRequestOtpCode.mockResolvedValue({});
 });
 
-describe("AuthScreen — единый экран авторизации (#593)", () => {
-  it("renders the picker from the registry with the «Связаться» entry always visible", async () => {
+describe("AuthScreen — форма записи (initialMethod null): пикер + нижняя полоса", () => {
+  it("renders the picker from the registry; the contact entry is «Связаться с нами»", async () => {
     renderScreen();
 
     await screen.findByTestId("auth-method-picker");
@@ -98,18 +111,18 @@ describe("AuthScreen — единый экран авторизации (#593)",
       screen.getByRole("button", { name: /Подтвердить звонком/i }),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Код по SMS/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Связаться/i })).toBeInTheDocument();
+    const toggle = screen.getByTestId("auth-contact-toggle");
+    expect(toggle).toHaveTextContent("Связаться с нами");
   });
 
-  it("reveals the contact panel with the prefilled message on «Связаться»", async () => {
-    renderScreen({ contactMessage: "Заявка: МК «Акрил», 20 мая, 14:00, 2 гостя" });
+  it("«Связаться с нами» reveals the contact panel (no prefilled message)", async () => {
+    renderScreen();
 
-    fireEvent.click(await screen.findByRole("button", { name: /Связаться/i }));
-    const panel = await screen.findByTestId("auth-contact-channels");
-    expect(panel).toHaveTextContent("МК «Акрил», 20 мая, 14:00, 2 гостя");
+    fireEvent.click(await screen.findByTestId("auth-contact-toggle"));
+    expect(await screen.findByTestId("auth-contact-channels")).toBeInTheDocument();
   });
 
-  it("empty registry → «Вход временно недоступен» + «Связаться», no method buttons", async () => {
+  it("empty registry → «Вход временно недоступен» + «Связаться с нами», no method buttons", async () => {
     mockedGetAuthMethods.mockResolvedValue([
       { id: "sms_otp", available: false },
       { id: "call", available: false },
@@ -120,8 +133,12 @@ describe("AuthScreen — единый экран авторизации (#593)",
     expect(
       screen.queryByRole("button", { name: /Подтвердить звонком/i }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Код по SMS/i })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Связаться/i })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Код по SMS/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("auth-contact-toggle")).toHaveTextContent(
+      "Связаться с нами",
+    );
   });
 
   it("hides the call button when the registry marks it unavailable", async () => {
@@ -137,9 +154,7 @@ describe("AuthScreen — единый экран авторизации (#593)",
     ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Код по SMS/i })).toBeInTheDocument();
   });
-});
 
-describe("AuthScreen — ветка звонка (#593)", () => {
   it("«Подтвердить звонком» initiates with the canonical phone and shows the call screen", async () => {
     renderScreen({ phone: "+7 (999) 123-45-67" });
 
@@ -165,22 +180,28 @@ describe("AuthScreen — ветка звонка (#593)", () => {
     await waitFor(() => expect(onCallConfirmed).toHaveBeenCalledTimes(1));
   });
 
-  it("«Другой способ» returns to the picker from the call screen", async () => {
-    renderScreen();
+  it("the call screen's back arrow (default backButton) calls onBack", async () => {
+    const onBack = vi.fn();
+    renderScreen({ onBack });
 
     fireEvent.click(
       await screen.findByRole("button", { name: /Подтвердить звонком/i }),
     );
     await screen.findByTestId("auth-call-screen");
 
-    fireEvent.click(screen.getByRole("button", { name: /Другой способ/i }));
-    await screen.findByTestId("auth-method-picker");
-    expect(screen.queryByTestId("auth-call-screen")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Назад" }));
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
+});
 
-  it("initiate 503 → the existing step-error channel shows «Вход временно недоступен»", async () => {
+describe("AuthScreen — провал initiate (рев.9: рамка с ошибкой + «Обновить», без пикера)", () => {
+  it("503 → the call frame with the step-local error and «Обновить»; the picker is gone", async () => {
     mockedInitiate.mockRejectedValue(
-      new ApiError(503, "notification transport unavailable", "NOTIFICATION_TRANSPORT_UNAVAILABLE"),
+      new ApiError(
+        503,
+        "notification transport unavailable",
+        "NOTIFICATION_TRANSPORT_UNAVAILABLE",
+      ),
     );
     renderScreen();
 
@@ -189,22 +210,145 @@ describe("AuthScreen — ветка звонка (#593)", () => {
     );
 
     const errorBlock = await screen.findByTestId("otp-step-error");
+    expect(errorBlock).toHaveAttribute("role", "alert");
     expect(errorBlock).toHaveTextContent("Вход временно недоступен");
-    // Still on the picker — the client can pick the other method or contact.
-    expect(screen.getByTestId("auth-method-picker")).toBeInTheDocument();
+    expect(screen.queryByTestId("auth-method-picker")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("auth-call-number")).not.toBeInTheDocument();
+    expect(screen.getByTestId("auth-call-refresh")).toHaveTextContent("Обновить");
   });
 
-  it("404 poll → «Проверка недействительна» + «Начать заново» back to the picker", async () => {
+  it("«Обновить» re-initiates with the same number; success → the call screen", async () => {
+    mockedInitiate
+      .mockRejectedValueOnce(
+        new ApiError(503, "notification transport unavailable"),
+      )
+      .mockResolvedValueOnce(initiateResponse());
+    renderScreen();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Подтвердить звонком/i }),
+    );
+    await screen.findByTestId("otp-step-error");
+
+    fireEvent.click(screen.getByTestId("auth-call-refresh"));
+    await screen.findByTestId("auth-call-screen");
+    expect(mockedInitiate).toHaveBeenCalledTimes(2);
+    expect(mockedInitiate).toHaveBeenLastCalledWith(PHONE);
+    expect(screen.queryByTestId("otp-step-error")).not.toBeInTheDocument();
+  });
+});
+
+describe("AuthScreen — 404 на опросе → invalid → «Обновить»", () => {
+  it("404 poll → the dead screen with «Обновить», no «Начать заново»", async () => {
     mockedStatus.mockRejectedValue(new ApiError(404, "Not Found"));
     renderScreen();
 
     fireEvent.click(
       await screen.findByRole("button", { name: /Подтвердить звонком/i }),
     );
-    await screen.findByText("Проверка недействительна");
+    await screen.findByTestId("auth-call-screen");
 
-    fireEvent.click(screen.getByRole("button", { name: /Начать заново/i }));
-    await screen.findByTestId("auth-method-picker");
+    const refresh = await screen.findByRole("button", { name: "Обновить" });
+    expect(refresh).toHaveAttribute("data-testid", "auth-call-refresh");
+    await screen.findByText(/Проверка недействительна/);
+    expect(screen.queryByText("Начать заново")).not.toBeInTheDocument();
+  });
+
+  it("while «Обновить» is in flight from a dead phase — the message stays, the button is disabled", async () => {
+    mockedStatus.mockRejectedValue(new ApiError(404, "Not Found"));
+    mockedInitiate
+      .mockResolvedValueOnce(initiateResponse())
+      .mockImplementationOnce(pendingInitiate);
+    renderScreen();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Подтвердить звонком/i }),
+    );
+    await screen.findByTestId("auth-call-screen");
+    await screen.findByText(/Проверка недействительна/);
+
+    fireEvent.click(screen.getByTestId("auth-call-refresh"));
+
+    // The retry initiate is still pending: the screen remembers the last
+    // dead phase (invalid) — same message, disabled button.
+    expect(screen.getByText(/Проверка недействительна/)).toBeInTheDocument();
+    expect(screen.getByTestId("auth-call-refresh")).toBeDisabled();
+  });
+});
+
+describe("AuthScreen — initialMethod=\"call\" (кабинет, рев.9: одна кнопка)", () => {
+  it("no picker frame at all: the launching skeleton renders while the initiate is pending, then the call screen", async () => {
+    mockedInitiate.mockImplementation(pendingInitiate);
+    renderScreen({ initialMethod: "call" });
+
+    // First synchronous render: no picker even for a frame.
+    expect(screen.queryByTestId("auth-method-picker")).not.toBeInTheDocument();
+    expect(screen.getByTestId("auth-call-launching")).toHaveTextContent(
+      "Запускаем звонок…",
+    );
+    expect(mockedInitiate).toHaveBeenCalledTimes(1);
+
+    resolvePendingInitiate?.(initiateResponse());
+    await screen.findByTestId("auth-call-screen");
+    expect(
+      screen.queryByTestId("auth-call-launching"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("backButton={false}: no «Назад» arrow in the skeleton nor on the call screen; the bar's «← Вернуться к вводу телефона» calls onBack", async () => {
+    mockedInitiate.mockImplementation(pendingInitiate);
+    const onBack = vi.fn();
+    renderScreen({ initialMethod: "call", backButton: false, onBack });
+
+    // Skeleton frame.
+    expect(screen.getByTestId("auth-call-launching")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Назад" }),
+    ).not.toBeInTheDocument();
+    const backToPhone = screen.getByTestId("auth-back-to-phone");
+    expect(backToPhone).toHaveTextContent("← Вернуться к вводу телефона");
+
+    resolvePendingInitiate?.(initiateResponse());
+    await screen.findByTestId("auth-call-screen");
+
+    // Call screen frame.
+    expect(
+      screen.queryByRole("button", { name: "Назад" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("auth-back-to-phone")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("auth-back-to-phone"));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("default backButton: the arrow is present, the bar's «← Вернуться к вводу телефона» is not", async () => {
+    mockedInitiate.mockImplementation(pendingInitiate);
+    renderScreen({ initialMethod: "call" });
+
+    expect(screen.getByRole("button", { name: "Назад" })).toBeInTheDocument();
+    expect(screen.queryByTestId("auth-back-to-phone")).not.toBeInTheDocument();
+    expect(screen.getByTestId("auth-contact-toggle")).toBeInTheDocument();
+  });
+});
+
+describe("toScreenPhase — hook phase → screen phase (рев.9)", () => {
+  it("passes the terminal dead ends through", () => {
+    expect(toScreenPhase("expired")).toBe("expired");
+    expect(toScreenPhase("invalid")).toBe("invalid");
+  });
+
+  it("maps a retry-initiate in flight onto the LAST dead view", () => {
+    // Default: expired.
+    expect(toScreenPhase("initiating")).toBe("expired");
+    // The screen remembered the invalid dead end.
+    expect(toScreenPhase("initiating", "invalid")).toBe("invalid");
+    expect(toScreenPhase("initiating", "expired")).toBe("expired");
+  });
+
+  it("renders the live screen for calling AND confirmed (the last frame before the parent continues)", () => {
+    expect(toScreenPhase("calling")).toBe("calling");
+    expect(toScreenPhase("confirmed")).toBe("calling");
+    expect(toScreenPhase("idle")).toBe("calling");
   });
 });
 
@@ -239,24 +383,7 @@ describe("AuthScreen — ветка SMS (#593: остаётся рабочей)"
   });
 });
 
-describe("toScreenPhase — hook phase → screen phase (#593)", () => {
-  it("passes the terminal dead ends through", () => {
-    expect(toScreenPhase("expired")).toBe("expired");
-    expect(toScreenPhase("invalid")).toBe("invalid");
-  });
-
-  it("maps a retry-initiate in flight onto the expired view (disabled button)", () => {
-    expect(toScreenPhase("initiating")).toBe("expired");
-  });
-
-  it("renders the live screen for calling AND confirmed (the last frame before the parent continues)", () => {
-    expect(toScreenPhase("calling")).toBe("calling");
-    expect(toScreenPhase("confirmed")).toBe("calling");
-    expect(toScreenPhase("idle")).toBe("calling");
-  });
-});
-
-describe("AuthScreen — выход (#593)", () => {
+describe("AuthScreen — выход", () => {
   it("the picker's back arrow calls onBack (to the booking form / phone form)", async () => {
     const onBack = vi.fn();
     renderScreen({ onBack });

@@ -14,25 +14,69 @@ import type { AuthCallScreenPhase } from "./AuthCallScreen";
 /** Internal branch of the auth screen. */
 type AuthView = "picker" | "sms" | "call";
 
-/** Maps the call hook's phase onto the screen's render phases.
+/** Maps the call hook's phase onto the screen's render phases (rev.9).
  *
  * - the dead ends pass through;
- * - a retry-initiate in flight keeps the EXPIRED view (its «Позвонить ещё
- *   раз» button goes disabled) until the new check lands;
+ * - a retry-initiate in flight keeps the LAST dead view (`previousDead` —
+ *   its «Обновить» button goes disabled and the message does not change)
+ *   until the new check lands;
  * - everything else — `calling`, and `confirmed`/`idle` for their single
  *   frame before the parent continues its flow — renders the live screen.
  */
-export function toScreenPhase(phase: CallAuthPhase): AuthCallScreenPhase {
+export function toScreenPhase(
+  phase: CallAuthPhase,
+  previousDead: "expired" | "invalid" = "expired",
+): AuthCallScreenPhase {
   if (phase === "expired" || phase === "invalid") return phase;
-  if (phase === "initiating") return "expired";
+  if (phase === "initiating") return previousDead;
   return "calling";
+}
+
+/** The primary-button face shared by the error frame's «Обновить» (Button.tsx
+ * primary + lg classes; the component takes no testid, so the frame reuses
+ * its class set directly). */
+const PRIMARY_BUTTON_CLASSES = [
+  "rounded-lg font-medium transition w-full",
+  "bg-[#004D56] text-white hover:bg-[#006670]",
+  "px-6 py-3 text-lg",
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004D56]",
+].join(" ");
+
+/** The call-frame header (rev.9): the «←» arrow only when the caller wants
+ * it (booking form — yes; cabinet login passes backButton=false — its way
+ * back is the bar's «← Вернуться к вводу телефона»), + the call title. */
+function CallFrameHeader({
+  backButton,
+  onBack,
+}: {
+  backButton: boolean;
+  onBack: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-3 mb-6">
+      {backButton && (
+        <button
+          type="button"
+          onClick={onBack}
+          className="text-[#555555] hover:text-[#1a1a1a] text-xl transition"
+          aria-label="Назад"
+        >
+          ←
+        </button>
+      )}
+      <h2 className="text-xl font-semibold text-[#1a1a1a]">
+        Подтвердите телефон звонком
+      </h2>
+    </div>
+  );
 }
 
 export interface AuthScreenProps {
   /** The phone being confirmed (existing field's value; normalized per method). */
   phone: string;
-  /** «Связаться» prefilled text: booking — the request details; cabinet — a greeting. */
-  contactMessage: string;
+  /** @deprecated rev.9 — the contact panel no longer takes a prefilled
+   * message; the callers still pass it until #648 removes the prop. */
+  contactMessage?: string;
   /** The SMS-branch hook instance (useOtpLogin from the caller — shared wiring). */
   otp: OtpLogin;
   /** The SMS code step's verify — the caller continues its own flow. */
@@ -41,27 +85,36 @@ export interface AuthScreenProps {
   onCallConfirmed: () => void;
   /** Back to the caller's surface (booking form / cabinet phone form). */
   onBack: () => void;
-  /** A prechosen method applied at mount (spec rev.8 — the cabinet login
-   * form's picker): "sms" opens the code step, "call" initiates at once.
-   * null/undefined (default) → the method picker, as before. */
+  /** The «←» arrow on the call frame (rev.9): the booking form keeps it
+   * (default true); the cabinet login passes false — the bar's «← Вернуться
+   * к вводу телефона» takes over. */
+  backButton?: boolean;
+  /** A prechosen method applied at mount (rev.9 — the cabinet login passes
+   * "call": one button, the picker never renders): "sms" opens the code
+   * step, "call" initiates at once. null/undefined (default) → the method
+   * picker, as in the booking form. */
   initialMethod?: "sms" | "call" | null;
 }
 
 /**
- * The single client-auth screen (#593 §Фронт web) shared by the booking form
- * (BookingActivityOverlay's `auth` step) and the cabinet login: the method
- * picker (honest registry), the SMS-code branch (the existing OtpStep), the
- * call-check branch (AuthCallScreen with its poll), and the always-available
- * «Связаться» panel. The two call sites differ ONLY in context: the
- * prefilled contact message and the post-`confirmed` continuation.
+ * The single client-auth screen (#593 §Фронт web, rev.9) shared by the
+ * booking form (BookingActivityOverlay's `auth` step: the method picker,
+ * `backButton` on) and the cabinet login (one call button: `initialMethod`
+ * "call", `backButton` off — the next task wires it). The call branch has
+ * three frames in `view === "call"`: the launching skeleton («Запускаем
+ * звонок…») while no check exists yet, the error frame with «Обновить» on a
+ * transport refusal (the picker does NOT return), and AuthCallScreen for a
+ * live check. The bottom bar («Связаться с нами», plus «← Вернуться к вводу
+ * телефона» without `backButton`) is present on every view: who cannot log
+ * in still reaches the administrator.
  */
 export function AuthScreen({
   phone,
-  contactMessage,
   otp,
   onSmsVerify,
   onCallConfirmed,
   onBack,
+  backButton = true,
   initialMethod = null,
 }: AuthScreenProps) {
   const registry = useAuthMethods();
@@ -69,8 +122,10 @@ export function AuthScreen({
   // Destructured for the stable-callback deps below (the `call` object is a
   // fresh literal every render; `initiate` itself is ref-stable in the hook).
   const { initiate: initiateCallCheck, retry: retryCallCheck } = call;
+  // rev.9: the prechosen call method skips the picker — the initial view IS
+  // the call frame, so the picker never renders (not even one frame).
   const [view, setView] = useState<AuthView>(
-    initialMethod === "sms" ? "sms" : "picker",
+    initialMethod === "call" ? "call" : initialMethod === "sms" ? "sms" : "picker",
   );
   const [contactOpen, setContactOpen] = useState(false);
 
@@ -88,15 +143,30 @@ export function AuthScreen({
     }
   }, [call.phase, call.call, onCallConfirmed]);
 
+  // The LAST dead phase, for toScreenPhase: while a retry «Обновить» is in
+  // flight the screen keeps showing it (the message does not change, the
+  // button is disabled) instead of snapping to a default dead view.
+  const lastDeadRef = useRef<"expired" | "invalid">("expired");
+  if (call.phase === "expired" || call.phase === "invalid") {
+    lastDeadRef.current = call.phase;
+  }
+
+  // An initiate has run at least once → «Обновить» can use the hook's retry
+  // (same number); before that (unreachable through the UI — the error frame
+  // implies a prior attempt), a full select with the prop phone.
+  const everInitiatedRef = useRef(false);
+
   const handleSelectCall = useCallback(async () => {
-    const ok = await initiateCallCheck(phone);
-    if (ok) setView("call");
-    // A refusal keeps the picker with the step-local error (503/429/422 —
-    // the server's structured text via the existing channel).
+    // rev.9: the view moves to the call frame at once (the launching
+    // skeleton covers the flight); a transport refusal lands on the frame's
+    // error + «Обновить» — the picker does not return.
+    everInitiatedRef.current = true;
+    setView("call");
+    await initiateCallCheck(phone);
   }, [initiateCallCheck, phone]);
 
-  // The prechosen call method (cabinet login form, rev.8): applied once at
-  // mount — a refusal lands on the picker with the error, same as a click.
+  // The prechosen call method (rev.9, cabinet login): applied once at mount —
+  // the initial view is already "call", the skeleton covers the flight.
   const autoInitiatedRef = useRef(false);
   useEffect(() => {
     if (initialMethod !== "call" || autoInitiatedRef.current) return;
@@ -104,29 +174,62 @@ export function AuthScreen({
     void handleSelectCall();
   }, [initialMethod, handleSelectCall]);
 
+  const handleCallRefresh = useCallback(() => {
+    if (!everInitiatedRef.current) {
+      void handleSelectCall();
+      return;
+    }
+    void retryCallCheck();
+  }, [handleSelectCall, retryCallCheck]);
+
   const backToPicker = () => {
     call.reset();
     setView("picker");
   };
 
-  // The call screen lives only with an active check; a failed «Позвонить ещё
-  // раз» drops back to the picker with the error.
-  const showCall = view === "call" && call.call !== null;
-  const showSms = view === "sms" && !showCall;
-
   return (
     <div>
-      {showCall && call.call !== null ? (
+      {view === "call" && call.call !== null ? (
         <AuthCallScreen
           phone={call.call.phone}
           pretty={call.call.pretty}
           secondsLeft={call.secondsLeft}
-          phase={toScreenPhase(call.phase)}
+          phase={toScreenPhase(call.phase, lastDeadRef.current)}
           initiating={call.phase === "initiating"}
           onRetry={() => void retryCallCheck()}
-          onBack={onBack}
+          onBack={backButton ? onBack : undefined}
         />
-      ) : showSms ? (
+      ) : view === "call" && call.error !== null ? (
+        /* The transport-refusal frame (rev.9): the call screen's frame with
+           the step-local error; «Обновить» re-initiates with the same number. */
+        <div>
+          <CallFrameHeader backButton={backButton} onBack={onBack} />
+          <p
+            data-testid="otp-step-error"
+            role="alert"
+            className="text-sm text-[#C8503C] mb-4"
+          >
+            {call.error}
+          </p>
+          <button
+            type="button"
+            data-testid="auth-call-refresh"
+            onClick={handleCallRefresh}
+            className={PRIMARY_BUTTON_CLASSES}
+          >
+            Обновить
+          </button>
+        </div>
+      ) : view === "call" ? (
+        /* The launching skeleton (rev.9): same frame, no check yet — the
+           initiate is in flight (or about to start). */
+        <div data-testid="auth-call-launching">
+          <CallFrameHeader backButton={backButton} onBack={onBack} />
+          <p className="text-sm text-[#555555]" role="status">
+            Запускаем звонок…
+          </p>
+        </div>
+      ) : view === "sms" ? (
         <OtpStep
           phone={phone}
           requesting={otp.stage === "requesting"}
@@ -166,32 +269,38 @@ export function AuthScreen({
             onSelectCall={() => void handleSelectCall()}
             onSelectSms={() => setView("sms")}
           />
-
-          {call.error && (
-            <p
-              data-testid="otp-step-error"
-              className="text-sm text-[#C8503C] mt-4"
-              role="alert"
-            >
-              {call.error}
-            </p>
-          )}
         </div>
       )}
 
-      {/* «Связаться» — always on the auth screen (#593): who cannot log in
-          still reaches the administrator. */}
-      <div className="mt-6 pt-6 border-t border-[#E0E0E1]">
+      {/* The bottom bar (rev.9) — on every view: back to the phone form
+          (cabinet, backButton={false}) and the always-available «Связаться
+          с нами» panel (#593). */}
+      <div className="mt-6 pt-6 border-t border-[#E0E0E1] flex items-center gap-4">
+        {!backButton && (
+          <button
+            type="button"
+            data-testid="auth-back-to-phone"
+            onClick={onBack}
+            className="text-sm text-[#555555] hover:text-[#1a1a1a] transition"
+          >
+            ← Вернуться к вводу телефона
+          </button>
+        )}
         <button
           type="button"
+          data-testid="auth-contact-toggle"
           onClick={() => setContactOpen((prev) => !prev)}
-          className="text-sm text-[#004D56] underline underline-offset-2 hover:opacity-80 transition"
+          className="ml-auto text-sm text-[#004D56] underline underline-offset-2 hover:opacity-80 transition"
           aria-expanded={contactOpen}
         >
-          Связаться
+          Связаться с нами
         </button>
-        {contactOpen && <div className="mt-3"><AuthContactChannels message={contactMessage} /></div>}
       </div>
+      {contactOpen && (
+        <div className="mt-3">
+          <AuthContactChannels />
+        </div>
+      )}
     </div>
   );
 }

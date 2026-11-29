@@ -6,9 +6,11 @@ Integration (TestClient + stub provider) coverage of spec §Эндпоинты
 - validation: the phone must be the CANONICAL ``+7XXXXXXXXXX`` string —
   anything else answers 422 ``PHONE_INVALID`` BEFORE the gates and the
   provider (a typo must not hide behind a 503);
-- staff numbers: the silent skip — an indistinguishable 202 with no
-  check created, no provider call, no journal row (the SHARED predicate
-  of the OTP path: staff accounts and archived client accounts);
+- the silent skip narrows (#611) to INACTIVE accounts only (the SHARED
+  predicate of the OTP path): an INACTIVE User's phone answers an
+  indistinguishable 202 with no check created, no provider call, no
+  journal row; an ACTIVE staff number initiates like any other number
+  (same gates, same 202 body shape — anti-enumeration holds);
 - transport fail-closed: ``CALLCHECK_TRANSPORT`` off / unknown / ``dev``
   outside development → 503 ``NOTIFICATION_TRANSPORT_UNAVAILABLE``,
   nothing written;
@@ -262,16 +264,59 @@ class TestValidation:
         assert stub_provider.create_calls == []
 
 
-# ─── the silent staff skip (shared predicate with the OTP path) ───────────────
+# ─── the silent skip: INACTIVE accounts only (shared predicate, OTP path) ─────
 
 
-class TestStaffSkip:
-    def test_staff_phone_indistinguishable_202(
+class TestInactiveSkip:
+    def test_active_staff_phone_initiates_normally(
         self, api_client, stub_provider
     ) -> None:
-        """A staff phone: 202, but no check exists — no provider call, no
-        row, no journal, no enumeration oracle (§Эндпоинты)."""
+        """An ACTIVE staff phone is NOT skipped (#611): a call-check is
+        initiated for it exactly as for an unknown number — provider
+        called, row + journal written — and the 202 body keeps the SAME
+        shape (handle + call), so the answer stays indistinguishable
+        from an unknown number (anti-enumeration, §Эндпоинты)."""
         insert_user(PHONE, "some-hash", role="master")
+
+        resp = _initiate(api_client)
+        assert resp.status_code == 202, resp.text
+        body = resp.json()
+        handle = body["handle"]
+        assert len(handle) == 32
+        assert set(handle) <= HEX_DIGITS
+        assert body["call"]["phone"] == STUB_CALL_PHONE
+
+        # The body shape is the unknown-number shape — no account leak.
+        unknown_resp = _initiate(api_client, phone=_distinct_phone(1))
+        assert unknown_resp.status_code == 202
+        assert set(body) == set(unknown_resp.json())
+
+        assert len(stub_provider.create_calls) == 2
+        rows = _call_rows()
+        assert len(rows) == 1
+        assert rows[0]["handle_hash"] == hash_handle(handle)
+        assert len(_attempt_rows()) == 1
+
+    def test_active_staff_phone_normal_gates_apply(
+        self, api_client, stub_provider
+    ) -> None:
+        """An ACTIVE staff phone spends the phone budget like any other
+        active number — the 6th initiate for it answers the usual 429."""
+        insert_user(PHONE, "some-hash", role="admin")
+        for _ in range(5):
+            assert _initiate(api_client).status_code == 202
+        resp = _initiate(api_client)
+        assert resp.status_code == 429
+        assert resp.json()["detail"]["code"] == ErrorCode.AUTH_LOCKED_OUT.value
+
+    def test_inactive_staff_phone_still_silent_skip(
+        self, api_client, stub_provider
+    ) -> None:
+        """An INACTIVE staff account keeps the silence: 202, but no
+        check — no provider call, no row, no journal, no enumeration
+        oracle (the shared predicate's retained class)."""
+        user = insert_user(PHONE, "some-hash", role="master")
+        query_db(f"UPDATE users SET is_active = 0 WHERE id = '{user['id']}'")
 
         resp = _initiate(api_client)
         assert resp.status_code == 202, resp.text
@@ -294,12 +339,14 @@ class TestStaffSkip:
         assert stub_provider.create_calls == []
         assert _call_rows() == []
 
-    def test_staff_skip_does_not_touch_gates(
+    def test_inactive_skip_does_not_touch_gates(
         self, api_client, stub_provider
     ) -> None:
-        """The skip precedes the gates — a staff probe must not spend the
-        phone budget (nor be rate-limited: silent means silent)."""
-        insert_user(PHONE, "some-hash", role="admin")
+        """The retained skip precedes the gates — probing an inactive
+        phone must not spend the phone budget (nor be rate-limited:
+        silent means silent)."""
+        user = insert_user(PHONE, "some-hash", role="admin")
+        query_db(f"UPDATE users SET is_active = 0 WHERE id = '{user['id']}'")
         for _ in range(7):
             assert _initiate(api_client).status_code == 202
         assert stub_provider.create_calls == []

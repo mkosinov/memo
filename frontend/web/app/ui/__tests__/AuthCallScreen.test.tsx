@@ -9,38 +9,47 @@ function renderScreen(
 ) {
   return render(
     <AuthCallScreen
-      phone={props.phone ?? "+79995552255"}
-      pretty={props.pretty ?? "+7 999 555-22-55"}
+      phone={props.phone ?? "+79991234567"}
+      pretty={props.pretty ?? "+7 999 123-45-67"}
       secondsLeft={props.secondsLeft ?? 240}
       phase={props.phase ?? ("calling" as CallPhase)}
       initiating={props.initiating ?? false}
       onRetry={props.onRetry ?? vi.fn()}
-      onRestart={props.onRestart ?? vi.fn()}
-      onOtherMethod={props.onOtherMethod ?? vi.fn()}
+      onBack={props.onBack}
     />,
   );
 }
 
-describe("AuthCallScreen — экран звонка (#593)", () => {
-  it("renders the number as a tel: link: digits+plus in href, pretty visible text", () => {
+describe("AuthCallScreen — экран звонка (#651)", () => {
+  it("renders the number as the primary tel: link: digits+plus in href, phone svg, pretty visible text", () => {
+    renderScreen();
+
+    const link = screen.getByRole("link", { name: "+7 999 123-45-67" });
+    expect(link).toHaveAttribute("href", "tel:+79991234567");
+    expect(link).toHaveAttribute("data-testid", "auth-call-number");
+    expect(link).toHaveTextContent("+7 999 123-45-67");
+    const svg = link.querySelector("svg");
+    expect(svg).not.toBeNull();
+    expect(svg).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("styles the tel: link as the primary button with a focus-visible ring", () => {
     renderScreen();
 
     const link = screen.getByTestId("auth-call-number");
-    expect(link).toHaveAttribute("href", "tel:+79995552255");
-    expect(link).toHaveTextContent("+7 999 555-22-55");
-    expect(screen.getByTestId("auth-call-screen")).toContainElement(link);
+    expect(link.className).toContain("bg-[#004D56]");
+    expect(link.className).toContain("focus-visible:ring-2");
+    expect(link.className).toContain("focus-visible:outline-none");
   });
 
-  it("shows the honest call facts (free incl. roaming/abroad, beep, dropped & not charged)", () => {
+  it("shows the honest call facts, without the removed heading-duplicate hint", () => {
     renderScreen();
 
     const screenEl = screen.getByTestId("auth-call-screen");
     expect(screenEl).toHaveTextContent(/бесплатен/i);
     expect(screenEl).toHaveTextContent(/роуминг/i);
-    expect(screenEl).toHaveTextContent(/зарубежн/i);
-    expect(screenEl).toHaveTextContent(/сообщени/i);
-    expect(screenEl).toHaveTextContent(/сброс/i);
     expect(screenEl).toHaveTextContent(/тарифицир/i);
+    expect(screen.queryByText(/Позвоните на этот номер/i)).not.toBeInTheDocument();
   });
 
   it("shows the remaining window as мм:сс", () => {
@@ -49,64 +58,98 @@ describe("AuthCallScreen — экран звонка (#593)", () => {
     expect(screen.getByTestId("auth-call-timer")).toHaveTextContent("04:00");
   });
 
-  it("keeps the per-second countdown OUT of aria-live (no screen-reader spam)", () => {
-    renderScreen({ secondsLeft: 240 });
-
-    // The ticking text must not announce every second; state transitions
-    // («Время вышло» / «Проверка недействительна») announce via role="status".
-    const timerBlock = screen.getByTestId("auth-call-timer").parentElement;
-    expect(timerBlock).not.toHaveAttribute("aria-live");
-    expect(screen.getByTestId("auth-call-timer")).not.toHaveAttribute("aria-live");
-  });
-
   it("pads the timer below one minute", () => {
     renderScreen({ secondsLeft: 5 });
 
     expect(screen.getByTestId("auth-call-timer")).toHaveTextContent("00:05");
   });
 
-  it("links back to the picker via «Другой способ»", () => {
-    const onOtherMethod = vi.fn();
-    renderScreen({ onOtherMethod });
+  it("keeps the per-second countdown OUT of aria-live (no role/aria-live on the timer)", () => {
+    renderScreen({ secondsLeft: 240 });
 
-    fireEvent.click(screen.getByRole("button", { name: /Другой способ/i }));
-    expect(onOtherMethod).toHaveBeenCalledTimes(1);
+    const timer = screen.getByTestId("auth-call-timer");
+    expect(timer).not.toHaveAttribute("aria-live");
+    expect(timer).not.toHaveAttribute("role");
+    expect(timer.parentElement).not.toHaveAttribute("aria-live");
+    expect(timer.parentElement).not.toHaveAttribute("role");
+    expect(timer).not.toHaveAttribute("data-testid", "auth-call-status");
   });
 
-  it("expired → «Время вышло» + «Позвонить ещё раз» + «Связаться» entry stays", () => {
+  it("expired: the number is gone, «Обновить» takes its place and retries", () => {
     const onRetry = vi.fn();
     renderScreen({ phase: "expired", onRetry });
 
-    expect(screen.getByText("Время вышло")).toBeInTheDocument();
-    const retry = screen.getByRole("button", { name: /Позвонить ещё раз/i });
-    fireEvent.click(retry);
+    expect(screen.queryByTestId("auth-call-number")).not.toBeInTheDocument();
+    const refresh = screen.getByRole("button", { name: "Обновить" });
+    expect(refresh).toHaveAttribute("data-testid", "auth-call-refresh");
+    fireEvent.click(refresh);
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it("invalid (404) → «Проверка недействительна» + «Начать заново»", () => {
-    const onRestart = vi.fn();
-    renderScreen({ phase: "invalid", onRestart });
+  it("invalid: the number is gone, «Обновить» takes its place and retries", () => {
+    const onRetry = vi.fn();
+    renderScreen({ phase: "invalid", onRetry });
 
-    expect(screen.getByText("Проверка недействительна")).toBeInTheDocument();
-    const restart = screen.getByRole("button", { name: /Начать заново/i });
-    fireEvent.click(restart);
-    expect(onRestart).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("auth-call-number")).not.toBeInTheDocument();
+    const refresh = screen.getByRole("button", { name: "Обновить" });
+    expect(refresh).toHaveAttribute("data-testid", "auth-call-refresh");
+    fireEvent.click(refresh);
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the call number visible in terminal states (the client may still dial)", () => {
+  it("expired: «Время вышло» reads through the persistent status slot", () => {
     renderScreen({ phase: "expired" });
 
-    expect(screen.getByTestId("auth-call-number")).toHaveAttribute(
-      "href",
-      "tel:+79995552255",
+    expect(screen.getByRole("status")).toHaveTextContent("Время вышло");
+    expect(screen.getByTestId("auth-call-status")).toHaveTextContent("Время вышло");
+  });
+
+  it("invalid: the refresh message reads through the persistent status slot", () => {
+    renderScreen({ phase: "invalid" });
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Проверка недействительна — обновите, чтобы получить новый номер",
     );
   });
 
-  it("disables «Позвонить ещё раз» while a retry initiate is in flight", () => {
-    renderScreen({ phase: "expired", initiating: true });
+  it("keeps ONE persistent status slot in calling — empty", () => {
+    renderScreen();
+
+    expect(screen.getByTestId("auth-call-status")).toBeInTheDocument();
+    expect(screen.getByTestId("auth-call-status")).toHaveTextContent("");
+  });
+
+  it("disables «Обновить» while the refresh initiate is in flight (both dead phases)", () => {
+    const expired = renderScreen({ phase: "expired", initiating: true });
+    expect(screen.getByRole("button", { name: "Обновить" })).toBeDisabled();
+    expired.unmount();
+
+    renderScreen({ phase: "invalid", initiating: true });
+    expect(screen.getByRole("button", { name: "Обновить" })).toBeDisabled();
+  });
+
+  it("never offers the removed picker routes in any phase", () => {
+    for (const phase of ["calling", "expired", "invalid"] as CallPhase[]) {
+      const view = renderScreen({ phase });
+      expect(screen.queryByText("Позвонить ещё раз")).not.toBeInTheDocument();
+      expect(screen.queryByText("Начать заново")).not.toBeInTheDocument();
+      view.unmount();
+    }
+  });
+
+  it("renders no back arrow without onBack", () => {
+    renderScreen();
 
     expect(
-      screen.getByRole("button", { name: /Позвонить ещё раз/i }),
-    ).toBeDisabled();
+      screen.queryByRole("button", { name: "Назад" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders the back arrow with onBack and calls it on click", () => {
+    const onBack = vi.fn();
+    renderScreen({ onBack });
+
+    fireEvent.click(screen.getByRole("button", { name: "Назад" }));
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 });

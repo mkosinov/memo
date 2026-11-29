@@ -124,8 +124,7 @@ export function AuthScreen({
           phase={toScreenPhase(call.phase)}
           initiating={call.phase === "initiating"}
           onRetry={() => void retryCallCheck()}
-          onRestart={backToPicker}
-          onOtherMethod={backToPicker}
+          onBack={onBack}
         />
       ) : showSms ? (
         <OtpStep

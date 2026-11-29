@@ -4,10 +4,10 @@ Two entry points called by the auth router (the HTTP mapping — 202 /
 503 / 401 / cookie — lives there, the flow lives here):
 
 * :func:`request_otp_code` — fail-closed transport resolution (no
-  transport → :class:`OtpTransportUnavailableError`), the §4.2 staff
-  silence (a phone held by a staff account — or an archived client
-  account, which could never log in — gets NO code row and NO send,
-  indistinguishable from success), then the Task 2 ``issue`` (rotation,
+  transport → :class:`OtpTransportUnavailableError`), the §4.2 silence
+  (#611: the ONLY silent class is an INACTIVE User — an active phone,
+  staff or client-only, receives a code; the skip is indistinguishable
+  from success), then the Task 2 ``issue`` (rotation,
   send limits) and the transport hand-off.
 * :func:`verify_otp_login` — the Task 2 ``verify`` (HMAC + TTL + attempt
   gates, ATOMIC code absorption in this transaction), then the §3
@@ -36,7 +36,6 @@ from sqlalchemy import select
 
 from src.auth.otp_service import get_otp_service
 from src.auth.otp_transport import OtpTransportUnavailableError, get_otp_transport
-from src.models.enums import UserRole
 from src.models.user import User
 from src.usecases.client_login import finalize_client_login
 
@@ -68,23 +67,25 @@ async def phone_unavailable_for_client_login(
 ) -> bool:
     """True when the phone must never receive a client code (§4.2).
 
-    Two shapes, one silent answer: a STAFF account (``admin``/``master``
-    — «телефон сотрудника», regardless of its active flag: the unique
-    string is occupied) and an ARCHIVED client account (the resolver
-    refuses archived accounts, so the login could never resolve). Both
-    skip code generation and the transport entirely — the 202 is
-    byte-identical to a real send, no enumeration oracle.
+    #611 narrowed the silent class to exactly ONE shape: an INACTIVE
+    account — a User row with this phone whose ``is_active`` is false
+    (an archived account could never resolve a login, so the code would
+    be dead weight — and the silence keeps the archive state
+    un-enumerable). Any ACTIVE user — staff (admin/master), client-only
+    (role NULL), unknown phone — receives a code and re-enters as the
+    client persona («одна учётка — две персоны»). Skip and real send
+    answer the same byte-identical 202 — no enumeration oracle.
 
     Public since #593: the callcheck initiate path shares this EXACT
     predicate for its own silent 202 (spec §Эндпоинты — «тот же
     предикат, что и в запросе кода»); one rule, one home.
     """
     row = (
-        await db_session.execute(select(User.role, User.is_active).where(User.phone == phone))
+        await db_session.execute(select(User.is_active).where(User.phone == phone))
     ).first()
     if row is None:
         return False
-    return row.role != UserRole.CLIENT.value or not row.is_active
+    return not row.is_active
 
 
 async def request_otp_code(
@@ -93,7 +94,7 @@ async def request_otp_code(
     phone: str,
     client_ip: str,
 ) -> str | None:
-    """Issue (and deliver) a code; ``None`` = the silent staff skip.
+    """Issue (and deliver) a code; ``None`` = the silent inactive skip.
 
     Raises :class:`OtpTransportUnavailableError` BEFORE any work when no
     transport is configured (fail-closed — the code is neither written

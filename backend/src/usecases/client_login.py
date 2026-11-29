@@ -7,10 +7,13 @@ one helper, two (and later more) confirmation methods — ``otp/verify``
 
 The finalizer contract (spec §Финализация):
 
-- **find-or-create the client account by phone** — reuse the
-  ``role=client`` account or create ``user(role=client, phone)`` + the
-  client card (active-only exact-phone find-or-create, first active on
-  duplicates) + the ``UserSettings`` defaults row (GH #319 — same
+- **find-or-create the client account by phone** — reuse the ACTIVE
+  account for the exact unique phone, whatever its role (#611: a staff
+  holder re-enters as the client persona — only ``phone_is_confirmed``
+  is stamped), or create ``user(role=NULL, phone)`` + the client card
+  (active-only exact-phone find-or-create, first active on duplicates,
+  linked via ``clients.user_id`` — a card held by another user is never
+  stolen) + the ``UserSettings`` defaults row (GH #319 — same
   transaction), and stamp ``phone_is_confirmed = true`` (idempotent);
 - **the session row** joins the CALLER's transaction — for ``call/status``
   that is what makes the consume atomic with the finalization;
@@ -48,7 +51,8 @@ from sqlalchemy.exc import IntegrityError
 from src.auth.permissions import CLIENT_SESSION_COOKIE
 from src.auth.session import ABSOLUTE_CAP, SessionAudience, new_session
 from src.core.config import settings
-from src.models.enums import UserRole
+from src.events.emitter import mark_changed
+from src.models.client import Client
 from src.models.user import User
 from src.services.client import get_client_service
 from src.services.user_settings import UserSettingsService
@@ -68,18 +72,22 @@ async def _reuse_client_user(
     db_session: AsyncSession,
     phone: str,
 ) -> User | None:
-    """The client account for this phone, if one exists (re-login).
+    """The ACTIVE account for this exact phone — ANY role (#611).
 
-    A successful confirmation always stamps ``phone_is_confirmed = true``
-    (#499 §3) — idempotent on an already-confirmed account. The lookup
-    is role-scoped: a staff holder can never surface here (request-side
-    silence means no check exists for its phone in the first place).
+    Phone is UNIQUE, so the hit is at most one row. The lookup is
+    deliberately role-agnostic: an active staff account (admin/master)
+    re-enters onto its OWN row as the client persona and a client-only
+    (role NULL) account re-enters the same way. On a hit ONLY
+    ``phone_is_confirmed`` is stamped (#499 §3, idempotent) — the role,
+    ``password_hash``, settings rows and any live staff session are
+    untouched. An inactive (archived) row is invisible: the request-side
+    predicate never issues its phone a code in the first place.
     """
     user = (
         await db_session.execute(
             select(User).where(
                 User.phone == phone,
-                User.role == UserRole.CLIENT.value,
+                User.is_active == True,  # noqa: E712
             )
         )
     ).scalar_one_or_none()
@@ -88,33 +96,82 @@ async def _reuse_client_user(
     return user
 
 
+async def _link_card_without_stealing(
+    db_session: AsyncSession,
+    user: User,
+    phone: str,
+    card: Client,
+) -> None:
+    """Link ``card`` to ``user`` — or fall back to a fresh card (#611).
+
+    The one link column is ``clients.user_id``. A card already held by
+    ANOTHER user keeps its link — this user gets a fresh card instead
+    (the phone lookup cannot serve two owners; the UNIQUE index would
+    reject the steal anyway).
+    """
+    if card.user_id is not None and card.user_id != user.id:
+        card = Client(phone=phone, name="Гость", channel="whatsapp")
+        db_session.add(card)
+        await db_session.flush()
+        mark_changed("clients")
+    card.user_id = user.id
+
+
+async def _bind_client_card(
+    db_session: AsyncSession,
+    user: User,
+    phone: str,
+) -> None:
+    """Own-card priority for the reused account (#611).
+
+    A user that ALREADY owns a card (``clients.user_id == user.id``)
+    keeps it — no phone lookup, no new card, no writes beyond the
+    re-confirmed flag. Only a card-less user picks the phone's active
+    card up (find-or-create) and gets it linked.
+    """
+    own = (
+        await db_session.execute(
+            select(Client).where(Client.user_id == user.id).limit(1)
+        )
+    ).scalar_one_or_none()
+    if own is not None:
+        return
+    card = await get_client_service().get_or_create_active_by_phone(db_session, phone)
+    await _link_card_without_stealing(db_session, user, phone, card)
+
+
 async def _create_client_user(
     db_session: AsyncSession,
     phone: str,
 ) -> User:
-    """:#499 §3: card + passwordless client account + settings, atomically.
+    """#499 §3: card + passwordless client account + settings, atomically.
 
     The card comes from the active-only exact-phone find-or-create
-    (duplicates → first active under the stable sort). The account is
-    ``role=client``, ``password_hash=NULL`` (the invariant — client
-    accounts never hold a password), linked to the card, confirmed.
-    The whole create runs inside a SAVEPOINT: a concurrent confirm of
-    the same new phone wins the unique ``users.phone`` — the savepoint
-    rolls back ONLY this insert block (the caller's transaction — an
-    OTP-code absorption or a callcheck consume — stays intact), the
-    winner's account is re-read and returned (the idempotent-login rule).
+    (duplicates → first active under the stable sort) and is linked via
+    ``card.user_id`` — a card already held by another user is never
+    stolen (a fresh card is created instead). The account is client-only
+    ``role=NULL`` (#611 — the client persona is the absence of a staff
+    role), ``password_hash=NULL`` (the invariant — client accounts never
+    hold a password), confirmed. The whole create runs inside a
+    SAVEPOINT: a concurrent confirm of the same new phone wins the
+    unique ``users.phone`` — the savepoint rolls back ONLY this insert
+    block (the caller's transaction — an OTP-code absorption or a
+    callcheck consume — stays intact), the winner's account is re-read
+    and returned (the idempotent-login rule); the loser then proceeds to
+    issue its own client session on the winner's account.
     """
     try:
         async with db_session.begin_nested():
             card = await get_client_service().get_or_create_active_by_phone(db_session, phone)
             user = User(
                 phone=phone,
-                role=UserRole.CLIENT.value,
-                client_id=card.id,
+                role=None,
                 phone_is_confirmed=True,
             )
             db_session.add(user)
             await db_session.flush()  # materializes user.id (the create_row pattern)
+
+            await _link_card_without_stealing(db_session, user, phone, card)
 
             # GH #319: the guaranteed child row in the SAME transaction —
             # after the user flush, so the FK target exists (the
@@ -125,7 +182,7 @@ async def _create_client_user(
             await db_session.execute(
                 select(User).where(
                     User.phone == phone,
-                    User.role == UserRole.CLIENT.value,
+                    User.is_active == True,  # noqa: E712
                 )
             )
         ).scalar_one()
@@ -140,12 +197,15 @@ async def find_or_create_client_user(
     """The §3 account flow alone: reuse-or-create, confirmed.
 
     Shared by every confirmation method; safe to call repeatedly
-    (idempotent at the account level).
+    (idempotent at the account level). The reuse branch honors the
+    own-card priority (#611): an existing account without a card picks
+    the phone's active card up and links it; a card-owner keeps its own.
     """
     user = await _reuse_client_user(db_session, phone)
-    if user is None:
-        user = await _create_client_user(db_session, phone)
-    return user
+    if user is not None:
+        await _bind_client_card(db_session, user, phone)
+        return user
+    return await _create_client_user(db_session, phone)
 
 
 async def finalize_client_login(

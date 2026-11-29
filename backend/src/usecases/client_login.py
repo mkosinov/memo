@@ -29,12 +29,19 @@ The finalizer contract (spec §Финализация):
 
 The concurrent same-phone insert (a rare cross-method race: an OTP verify
 and a call confirm in the same instant) loses the unique-``users.phone``
-race inside a SAVEPOINT — the outer transaction (the caller's atomic
-consume/absorb) survives untouched, the winner's account is re-read and
-reused: both methods mint their own session, exactly one account row.
-(The pre-#593 code rolled the WHOLE session back and then resurrected
-the OTP-code delete; the savepoint reaches the same end state — the code
-stays consumed, one account — without caller-specific surgery.)
+race — or the SQLite WAL write-lock upgrade («database is locked») —
+inside a SAVEPOINT: the loser drops the conflict (full transaction
+rollback in the locked shape — the snapshot is unsalvageable), re-reads
+the winner's account, resolves the card own-first (same card), and mints
+its own session. The outer transaction (the caller's atomic
+consume/absorb) survives untouched in the unique-conflict shape, and the
+in-process per-phone lock (``_PHONE_LOGIN_LOCKS`` — single-process
+deployment) keeps the two confirms from racing in the first place: both
+methods end with their own session, exactly one account row, one bound
+card. (The pre-#593 code rolled the WHOLE session back and then
+resurrected the OTP-code delete; the savepoint reaches the same end
+state — the code stays consumed, one account — without caller-specific
+surgery.)
 
 Spec: docs/specs/2026-11-11-auth-callcheck-design.md §Финализация
 Domain rules: docs/domain-rules/auth.md («Клиентская аутентификация (#499)»,
@@ -43,10 +50,11 @@ Domain rules: docs/domain-rules/auth.md («Клиентская аутентиф
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from src.auth.permissions import CLIENT_SESSION_COOKIE
 from src.auth.session import ABSOLUTE_CAP, SessionAudience, new_session
@@ -66,6 +74,26 @@ __all__ = [
     "find_or_create_client_user",
     "set_client_session_cookie",
 ]
+
+# #611 Task 3: in-process per-phone serialization of the find-or-create
+# section. The deployment is ONE uvicorn process on ONE SQLite file, so
+# two parallel confirmations of the same phone serialize HERE instead of
+# colliding at the ``users.phone`` unique index. The DB constraints stay
+# the hard guard (multi-process would defeat the lock) and the insert-
+# conflict corridor below still exists for the residual cross-connection
+# interleaving (the lock is released before the caller's commit). One
+# lock object per phone ever seen — a few hundred bytes each; phones are
+# finite in practice.
+_PHONE_LOGIN_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _phone_login_lock(phone: str) -> asyncio.Lock:
+    """The per-phone lock instance — created on first use, never removed
+    (removal would let two tasks hold different locks for one phone)."""
+    lock = _PHONE_LOGIN_LOCKS.get(phone)
+    if lock is None:
+        lock = _PHONE_LOGIN_LOCKS.setdefault(phone, asyncio.Lock())
+    return lock
 
 
 async def _reuse_client_user(
@@ -178,16 +206,39 @@ async def _create_client_user(
             # create_user order).
             await UserSettingsService.insert_defaults(db_session, user.id)
     except IntegrityError:
-        winner = (
-            await db_session.execute(
-                select(User).where(
-                    User.phone == phone,
-                    User.is_active == True,  # noqa: E712
-                )
+        pass  # the loser corridor below (savepoint rolled back by the CM)
+    except OperationalError as exc:
+        # #611: the WAL write-lock shape — the loser's read snapshot
+        # predates the winner's commit, so the INSERT upgrade fails with
+        # SQLITE_BUSY[_SNAPSHOT] («database is locked»), which
+        # ``busy_timeout`` does not retry. SQLite prescribes a FULL
+        # rollback for it (the transaction's snapshot is unsalvageable —
+        # a savepoint-only rollback would keep hiding the winner), so
+        # the outer transaction is dropped here before the re-read. The
+        # production callers cannot carry their own writes into this
+        # branch: SQLite has a single writer, so a caller that already
+        # absorbed/consumed (OTP verify, call confirm) holds the write
+        # lock — its competitor never gets this far.
+        if "database is locked" not in str(exc).lower():
+            raise
+        await db_session.rollback()
+    else:
+        return user
+    # ── the loser corridor (both failure shapes) ──
+    # Re-read the winner's account and resolve the card the way the
+    # winner did — own card first, else bind per the #611 rule — so
+    # ``finalize_client_login`` issues the client session on the SAME
+    # card. The unique constraints guarantee the row is there.
+    winner = (
+        await db_session.execute(
+            select(User).where(
+                User.phone == phone,
+                User.is_active == True,  # noqa: E712
             )
-        ).scalar_one()
-        return winner
-    return user
+        )
+    ).scalar_one()
+    await _bind_client_card(db_session, winner, phone)
+    return winner
 
 
 async def find_or_create_client_user(
@@ -200,12 +251,19 @@ async def find_or_create_client_user(
     (idempotent at the account level). The reuse branch honors the
     own-card priority (#611): an existing account without a card picks
     the phone's active card up and links it; a card-owner keeps its own.
+
+    The whole section is serialized per phone (#611 — see
+    ``_PHONE_LOGIN_LOCKS``): on the single-process deployment two
+    parallel confirmations of the same phone take the find-or-create
+    turn by turn; the DB constraints and the insert-conflict corridor in
+    ``_create_client_user`` remain the hard guards.
     """
-    user = await _reuse_client_user(db_session, phone)
-    if user is not None:
-        await _bind_client_card(db_session, user, phone)
-        return user
-    return await _create_client_user(db_session, phone)
+    async with _phone_login_lock(phone):
+        user = await _reuse_client_user(db_session, phone)
+        if user is not None:
+            await _bind_client_card(db_session, user, phone)
+            return user
+        return await _create_client_user(db_session, phone)
 
 
 async def finalize_client_login(

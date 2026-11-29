@@ -2,6 +2,7 @@
 
 import type { FormEvent } from "react";
 import { AuthScreen } from "./AuthScreen";
+import { PRIMARY_BUTTON_CLASSES } from "./primary-button";
 import type { CabinetAuth } from "../hooks/useCabinetAuth";
 import { maskRuPhone } from "@/app/lib/model/domain/phones";
 
@@ -81,13 +82,13 @@ export function CabinetLogin({ auth }: CabinetLoginProps) {
         )}
       </div>
 
-      {/* Primary button face identical to <Button variant="primary" size="lg"
-          className="w-full"> — the component takes no data-testid passthrough,
-          so the class set is inlined (same as AuthScreen/AuthCallScreen). */}
+      {/* Primary button face — the shared auth constant (Button.tsx
+          primary + lg + w-full + focus ring); the component takes no
+          data-testid passthrough, hence the raw button. */}
       <button
         type="submit"
         data-testid="cabinet-phone-submit"
-        className="rounded-lg font-medium transition bg-[#004D56] text-white hover:bg-[#006670] px-6 py-3 text-lg w-full"
+        className={PRIMARY_BUTTON_CLASSES}
       >
         Подтвердить звонком
       </button>

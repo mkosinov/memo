@@ -1,5 +1,7 @@
 "use client";
 
+import { PRIMARY_BUTTON_CLASSES } from "./primary-button";
+
 /** Terminal/live phases the screen renders; `confirmed` unmounts it. */
 export type AuthCallScreenPhase = "calling" | "expired" | "invalid";
 
@@ -27,16 +29,6 @@ export function formatWindow(seconds: number): string {
   const ss = seconds % 60;
   return `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
 }
-
-/** The primary-button face shared by the tel: link and the refresh button
- * (Button.tsx primary + lg classes; the component itself is button-only,
- * so links reuse its class set). */
-const PRIMARY_BUTTON_CLASSES = [
-  "rounded-lg font-medium transition w-full",
-  "bg-[#004D56] text-white hover:bg-[#006670]",
-  "px-6 py-3 text-lg",
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004D56]",
-].join(" ");
 
 /**
  * The «подтвердите звонком» screen (#593 §Фронт web, #651): in `calling` —

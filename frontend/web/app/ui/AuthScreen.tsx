@@ -5,6 +5,7 @@ import { AuthMethodPicker } from "./AuthMethodPicker";
 import { AuthCallScreen } from "./AuthCallScreen";
 import { AuthContactChannels } from "./AuthContactChannels";
 import { OtpStep } from "./OtpStep";
+import { PRIMARY_BUTTON_CLASSES } from "./primary-button";
 import { useAuthMethods } from "@/app/hooks/useAuthMethods";
 import { useCallAuth } from "@/app/hooks/useCallAuth";
 import type { CallAuth, CallAuthPhase } from "@/app/hooks/useCallAuth";
@@ -31,16 +32,6 @@ export function toScreenPhase(
   if (phase === "initiating") return previousDead;
   return "calling";
 }
-
-/** The primary-button face shared by the error frame's «Обновить» (Button.tsx
- * primary + lg classes; the component takes no testid, so the frame reuses
- * its class set directly). */
-const PRIMARY_BUTTON_CLASSES = [
-  "rounded-lg font-medium transition w-full",
-  "bg-[#004D56] text-white hover:bg-[#006670]",
-  "px-6 py-3 text-lg",
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004D56]",
-].join(" ");
 
 /** The call-frame header (rev.9): the «←» arrow only when the caller wants
  * it (booking form — yes; cabinet login passes backButton=false — its way

@@ -12,7 +12,8 @@ on:
     - cron: "5 * * * *"
   workflow_dispatch: {}
 
-# Least privilege: the probe only runs curl, nothing else.
+# Least privilege: read-only checkout of this repo to run the probe script;
+# nothing else.
 permissions:
   contents: read
 
@@ -25,6 +26,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      # Single production domain, hardcoded on purpose — no variable needed.
+      - name: Check out the probe script
+        uses: actions/checkout@v4
+
+      # The probe expects HTTP 200 with the health marker ("status":"ok"),
+      # never follows redirects; any other answer — 3xx/4xx/5xx, transport
+      # error or a marker-less 200 — fails the run (turns it red).
       - name: Probe production health endpoint
-        run: curl -fsS --max-time 30 https://colourmountains.ru/api/v1/health
+        run: bash deploy/uptime-probe.sh

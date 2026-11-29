@@ -11,8 +11,8 @@
 #            writer), scp deploy.sh + render-env.sh + docker-compose.prod.yml
 #            FROM THE RELEASE CHECKOUT (the deploy files always match the
 #            deployed version), render /opt/memo/env/production.env from
-#            GitHub Secrets (render-env.sh, payload over ssh stdin — never
-#            argv) and run deploy.sh on the VPS.
+#            GitHub Secrets and Variables (render-env.sh, payload over ssh
+#            stdin — never argv) and run deploy.sh on the VPS.
 #
 # Registry namespace: `vars.REGISTRY_PREFIX` repo variable, default
 # `ghcr.io/<owner>/<repo>` lowercased. The default MUST stay byte-equal to the

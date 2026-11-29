@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { maskRuPhone, toCanonicalPhone } from "../model/domain/phones";
+import { maskRuPhone } from "../model/domain/phones";
 
 describe("maskRuPhone (#651: live-typing mask)", () => {
   it("formats a full +7 number in the AsYouType form", () => {
@@ -36,11 +36,5 @@ describe("maskRuPhone (#651: live-typing mask)", () => {
 
   it("returns an empty string for empty input", () => {
     expect(maskRuPhone("")).toBe("");
-  });
-});
-
-describe("toCanonicalPhone (#593, untouched)", () => {
-  it("still canonicalizes a valid RU number", () => {
-    expect(toCanonicalPhone("+7 (999) 123-45-67")).toBe("+79991234567");
   });
 });

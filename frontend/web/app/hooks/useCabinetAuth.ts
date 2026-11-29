@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { logout } from "@memo/api-client";
 import { isValidPhoneNumber } from "libphonenumber-js";
 import { useClientSession } from "./useClientSession";
@@ -8,6 +8,11 @@ import type { ClientSession } from "./useClientSession";
 import { useOtpLogin } from "./useOtpLogin";
 import type { OtpLogin } from "./useOtpLogin";
 import { maskRuPhone } from "@/app/lib/model/domain/phones";
+import {
+  pushCabinetAuthMarker,
+  isCabinetAuthMarker,
+  extinguishCabinetAuthMarker,
+} from "@/app/lib/cabinetAuthHistory";
 
 /** The method ids the auth screen knows (registry `AuthMethod.id` minus the
  * `sms_otp` wire name — the UI calls it «sms»). */
@@ -69,6 +74,24 @@ export function useCabinetAuth(): CabinetAuth {
   const [preferredMethod, setPreferredMethod] =
     useState<PreferredAuthMethod | null>(null);
 
+  /** The live step for the popstate handler (registered once at mount) —
+   *  a closure would see only the mount-time value. */
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  /** R3: an auth confirmation is in flight — popstate must not reset anything. */
+  const authDoneRef = useRef(false);
+  /** R3: the refresh deferred until the marker-absorbing popstate arrives. */
+  const pendingRefreshRef = useRef(false);
+  /** R3 fallback: fires the refresh if popstate never came. */
+  const refreshFallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearRefreshFallback = () => {
+    if (refreshFallbackRef.current !== null) {
+      clearTimeout(refreshFallbackRef.current);
+      refreshFallbackRef.current = null;
+    }
+  };
+
   /** Every input clears the field error — typing means the phone is being fixed. */
   const setPhone = (value: string) => {
     setPhoneState(value);
@@ -88,18 +111,39 @@ export function useCabinetAuth(): CabinetAuth {
     setPhone(normalized);
     setPhoneError(null);
     setStep("auth");
+    // R1: the marker entry the browser Back will consume to return here.
+    pushCabinetAuthMarker();
   };
 
   const backToPhone = () => {
     otp.reset();
     setPhoneError(null);
     setStep("login");
+    // R4: eat the marker entry itself. The reset above is synchronous, so the
+    // popstate lands on step «login» and keeps hands off the state.
+    if (isCabinetAuthMarker(window.history.state)) {
+      window.history.back();
+    }
   };
 
   /** The call branch confirmed (#593): the status poll already set the
-   * client-session cookie — refresh and let the redirect take over. */
+   *  client-session cookie — refresh and let the redirect take over. */
   const handleAuthConfirmed = () => {
-    void session.refresh();
+    authDoneRef.current = true;
+    if (isCabinetAuthMarker(window.history.state)) {
+      // R3: absorb the marker entry first, refresh from the popstate — the
+      // page redirect (a router.replace) then can't outrun the traversal.
+      pendingRefreshRef.current = true;
+      window.history.back();
+      refreshFallbackRef.current = setTimeout(() => {
+        refreshFallbackRef.current = null;
+        if (!pendingRefreshRef.current) return;
+        pendingRefreshRef.current = false;
+        void session.refresh();
+      }, 1000);
+    } else {
+      void session.refresh();
+    }
   };
 
   const verifyCode = async (code: string) => {
@@ -109,12 +153,47 @@ export function useCabinetAuth(): CabinetAuth {
 
   const handleLogout = async () => {
     await logout();
+    authDoneRef.current = false;
     otp.reset();
     setPhoneState("");
     setPhoneError(null);
     setStep("login");
     void session.refresh();
   };
+
+  // R5: a marker without a live auth step (F5 on the auth screen) is dead —
+  // extinguish it; then own the history traversals (R2/R3) while mounted.
+  useEffect(() => {
+    extinguishCabinetAuthMarker();
+    const onPopState = (event: PopStateEvent) => {
+      // R3 first: the auth-confirmed traversal only delivers the refresh —
+      // nothing may reset while the redirect is being armed.
+      if (authDoneRef.current) {
+        if (pendingRefreshRef.current) {
+          pendingRefreshRef.current = false;
+          clearRefreshFallback();
+          void session.refresh();
+        }
+        return;
+      }
+      // R2: Back out of the auth screen → the phone form, otp state dropped.
+      if (stepRef.current === "auth") {
+        otp.reset();
+        setPhoneError(null);
+        setStep("login");
+        return;
+      }
+      // R2 «Вперёд» onto a stale marker: extinguish it, stay on the form.
+      if (isCabinetAuthMarker(event.state)) {
+        extinguishCabinetAuthMarker();
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+      clearRefreshFallback();
+    };
+  }, [otp.reset, session.refresh]);
 
   return {
     session,

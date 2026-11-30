@@ -38,20 +38,27 @@
 #   GOLIVE-1 port 80 busy (running edge serves the ACME webroot) + a
 #       pre-existing memo-only lineage + an old pair in /opt/memo/certs:
 #       NO temp server; certbot --expand with the exact 4-name -d list; the
-#       pair is REPLACED; docker exec edge nginx -t + reload journaled
+#       pair is REPLACED; edge looked up by its compose label and reloaded
+#       BY ID (docker exec <id> nginx -t + reload; never a bare name)
 #   GOLIVE-2 port 80 free: temp server starts before certbot, stops after
-#   GOLIVE-3 edge not running: no docker exec, "not running" note, exit 0
+#   GOLIVE-3 edge not running (zero label matches): no docker exec,
+#       "not running" note, exit 0
 #   GOLIVE-4 the gate applies in golive mode too (wrong IP → exit 10)
+#   GOLIVE-5 TWO edge containers on the label → exit EXACTLY 1, loud ERROR
+#       ("refusing to guess"), NO docker exec; pair already replaced
 #   T7  usage: missing --user / unknown option / --help / new flags documented
-#   T8  deploy hook: mode 0755, re-copies BOTH files from live/, contains the
-#       exact docker exec reload command, not rewritten on run 2
+#   T8  deploy hook: mode 0755, re-copies BOTH files from live/, resolves
+#       edge by its compose label and reloads the resolved id, not rewritten
+#       on run 2; the resolution tail is EXECUTED against the shims (one id
+#       → reload; zero/two ids → rc 1 + loud ERROR, no exec)
 #   T9  cert copies: REGULAR files (live/ symlinks dereferenced), key 0600
 #   T10 host paths: 8 dirs; chown 1001:1001 data; deploy-user chown env+deploy
 #
 # Shims journal MUTATIONS only: read-only probes (id, dig, ss, `swapon
 # --show`, `snap list`, docker inspect/--version, `certbot --version`,
 # is-enabled/is-active) read the state dir and stay out of the journal
-# (docker exec IS journaled — reloading edge is a mutation), so T2's
+# (docker exec IS journaled — reloading edge is a mutation — and docker ps
+# IS journaled: the label-lookup shape is asserted), so T2's
 # "nothing re-executed" is precise. Positive controls (ufw/ln lines ARE
 # re-journaled on run 2) guard against a false pass from a crashed script.
 #
@@ -222,14 +229,21 @@ exit 0
 EOF
 
 # docker: --version / compose version fail until apt-get installed docker-ce;
-# inspect answers from the edge_running state (GOLIVE edge-reload branches);
-# exec IS journaled — reloading edge nginx is a mutation
+# inspect answers from the edge_running state; ps prints ids from the
+# edge_ids state (the compose-label lookup, one id per line, absent = zero
+# matches) and IS journaled — its exact shape is asserted; exec IS journaled
+# — reloading edge nginx is a mutation
 cat > "$BIN/docker" <<'EOF'
 S=${STUB_STATE:?}; J=${JOURNAL:?}
 if [ "${1:-}" = inspect ]; then
   if [ -f "$S/edge_running" ]; then printf 'true\n'; exit 0; fi
   printf 'Error: No such object: edge\n' >&2
   exit 1
+fi
+if [ "${1:-}" = ps ]; then
+  printf '%s\n' "docker $*" >> "$J"
+  [ -f "$S/edge_ids" ] && command -p cat "$S/edge_ids"
+  exit 0
 fi
 if [ "${1:-}" = exec ]; then
   printf '%s\n' "docker $*" >> "$J"
@@ -499,7 +513,10 @@ check 'T8: hook exists'                          test -f "$HOOK"
 check 'T8: hook mode 0755'                       mode_is "$HOOK" 755
 check 'T8: hook copies live fullchain.pem'       file_has "$HOOK" '/etc/letsencrypt/live/colourmountains.ru/fullchain.pem'
 check 'T8: hook copies live privkey.pem'         file_has "$HOOK" '/etc/letsencrypt/live/colourmountains.ru/privkey.pem'
-check 'T8: hook contains the exact reload cmd'   file_has "$HOOK" 'docker exec edge nginx -t && docker exec edge nginx -s reload'
+check 'T8: hook passes bash -n'                  bash -n "$HOOK"
+check 'T8: hook resolves edge by compose label'  file_has "$HOOK" 'label=com.docker.compose.service=edge'
+check 'T8: hook reloads the resolved id'         file_has "$HOOK" 'docker exec "$cid" nginx -t && docker exec "$cid" nginx -s reload'
+check_not 'T8: hook NEVER execs a bare edge name' file_has "$HOOK" 'docker exec edge '
 check '(extra) sudoers 90-deploy mode 0440'      mode_is "$SCEN_DIR/etc/sudoers.d/90-deploy" 440
 check '(extra) sudoers grants NOPASSWD'          file_has "$SCEN_DIR/etc/sudoers.d/90-deploy" 'deploy ALL=(ALL) NOPASSWD:ALL'
 check '(extra) authorized_keys installed'        file_has "$SCEN_DIR/home_root/deploy/.ssh/authorized_keys" "$KEY"
@@ -523,6 +540,40 @@ check 'T2: no docker-ce install'                     jhasnt 'apt-get .*docker-ce
 check 'T2: no sshd reload'                           jhasnt '^systemctl reload ssh'
 check 'T2: no sshd -t'                               jhasnt '^sshd -t'
 check 'T8: hook NOT rewritten on run 2'              jhasnt 'tee .*memo-edge-reload\.sh'
+
+# — T8b: the hook's resolution tail EXECUTED against the shims (hermetic):
+# everything from the first ^cid= line to EOF (the runtime part after the
+# copy_pair lines), run with the same strict flags the hook itself sets.
+sed -n '/^cid=/,$p' "$HOOK" > "$SCEN_DIR/hook-tail.sh"
+hook_exec() { # $1 = edge_ids content ('' = file absent → zero matches); sets HK_RC/HK_OUT
+  rm -f "$SCEN_DIR/state/edge_ids"
+  if [ -n "$1" ]; then printf '%s\n' "$1" > "$SCEN_DIR/state/edge_ids"; fi
+  : > "$SCEN_DIR/state/hook-journal.log"
+  HK_OUT=$SCEN_DIR/hook-out.log
+  set +e
+  env PATH="$BIN:$PATH" \
+      JOURNAL="$SCEN_DIR/state/hook-journal.log" \
+      STUB_STATE="$SCEN_DIR/state" \
+      bash -euo pipefail "$SCEN_DIR/hook-tail.sh" >"$HK_OUT" 2>&1
+  HK_RC=$?
+  set -e
+}
+
+hook_exec ''
+check 'T8b: zero ids → rc 1'                      test "$HK_RC" -eq 1
+check 'T8b: zero ids → loud ERROR'                grep -Fq 'ERROR:' "$HK_OUT"
+check 'T8b: zero ids → ERROR names the label'     grep -Fq 'com.docker.compose.service=edge' "$HK_OUT"
+check 'T8b: zero ids → NO docker exec'            test "$(grep -Ec '^docker exec' "$SCEN_DIR/state/hook-journal.log" || true)" -eq 0
+
+hook_exec "$(printf 'deploy-edge-1\ndeploy-edge-2')"
+check 'T8b: two ids → rc 1'                       test "$HK_RC" -eq 1
+check 'T8b: two ids → loud exactly-one ERROR'     grep -Fq 'exactly one' "$HK_OUT"
+check 'T8b: two ids → NO docker exec'             test "$(grep -Ec '^docker exec' "$SCEN_DIR/state/hook-journal.log" || true)" -eq 0
+
+hook_exec 'deploy-edge-1'
+check 'T8b: one id → rc 0'                        test "$HK_RC" -eq 0
+check 'T8b: one id → nginx -t journaled'          grep -Eq '^docker exec deploy-edge-1 nginx -t$' "$SCEN_DIR/state/hook-journal.log"
+check 'T8b: one id → reload journaled'            grep -Eq '^docker exec deploy-edge-1 nginx -s reload$' "$SCEN_DIR/state/hook-journal.log"
 
 # =============================================================================
 # Scenario B — T4 lock-out guard: no --pubkey, no ~/.ssh/authorized_keys.
@@ -661,11 +712,12 @@ check 'T6: NO certbot certonly'                 jhasnt '^certbot certonly'
 check 'T6: temp server never started'           jhasnt 'python3 -m http.server'
 
 # =============================================================================
-# Scenario GOLIVE-1 — go-live with port 80 BUSY (the running edge serves the
+# Scenario GOLIVE1 — go-live with port 80 BUSY (the running edge serves the
 # ACME webroot): a pre-existing memo-only lineage + an OLD pair in
-# /opt/memo/certs + edge "running" (docker shim). NO temp server; certbot
-# --expand with the exact 4-name -d list; the pair is REPLACED; edge nginx
-# -t + reload journaled; exit 0; acceptance text mentions subjectAltName.
+# /opt/memo/certs + exactly ONE edge container on the compose label (docker
+# shim). NO temp server; certbot --expand with the exact 4-name -d list; the
+# pair is REPLACED; edge looked up by the label and reloaded BY ID (never
+# the bare service name); exit 0; acceptance text mentions subjectAltName.
 # =============================================================================
 new_scenario GOLIVE1
 mkdir -p "$SCEN_DIR/home/.ssh" "$SCEN_DIR/opt/memo/certs"
@@ -674,7 +726,10 @@ seed_lineage "$SCEN_DIR"
 printf 'OLD-PAIR-FULLCHAIN\n' > "$SCEN_DIR/opt/memo/certs/fullchain.pem"
 printf 'OLD-PAIR-PRIVKEY\n'   > "$SCEN_DIR/opt/memo/certs/privkey.pem"
 printf 'LISTEN 0 4096 0.0.0.0:80 0.0.0.0:*\n' > "$SCEN_DIR/state/ss_ltn"
+# edge_running = legacy shim knob (the pre-label inspect path; the label
+# lookup ignores it) — kept so the "never the bare name" guard stays honest
 : > "$SCEN_DIR/state/edge_running"
+printf 'deploy-edge-1\n' > "$SCEN_DIR/state/edge_ids"
 printf '%s\n' "$GATE_IP" > "$SCEN_DIR/state/dig_answer"
 run_provision --user deploy --server-ip "$GATE_IP" --cert-mode golive
 
@@ -686,8 +741,12 @@ check 'GOLIVE-1: fullchain REPLACED with the new lineage' file_has "$SCEN_DIR/op
 check_not 'GOLIVE-1: old pair content GONE'     file_has "$SCEN_DIR/opt/memo/certs/fullchain.pem" 'OLD-PAIR-FULLCHAIN'
 check 'GOLIVE-1: privkey REPLACED'              file_has "$SCEN_DIR/opt/memo/certs/privkey.pem" 'ARCHIVE-PRIVKEY-1'
 check 'GOLIVE-1: privkey mode 0600'             mode_is "$SCEN_DIR/opt/memo/certs/privkey.pem" 600
-check 'GOLIVE-1: edge nginx -t journaled'       jhas '^docker exec edge nginx -t$'
-check 'GOLIVE-1: edge reload journaled'         jhas '^docker exec edge nginx -s reload$'
+check 'GOLIVE-1: edge looked up by compose label' \
+  jhas '^docker ps -q --filter label=com\.docker\.compose\.service=edge$'
+check 'GOLIVE-1: edge nginx -t journaled (by id)'    jhas '^docker exec deploy-edge-1 nginx -t$'
+check 'GOLIVE-1: edge reload journaled (by id)'      jhas '^docker exec deploy-edge-1 nginx -s reload$'
+check 'GOLIVE-1: bare edge name NEVER exec-ed'       jhasnt '^docker exec edge '
+check 'GOLIVE-1: no docker inspect fallback'         jhasnt '^docker inspect '
 check 'GOLIVE-1: acceptance text mentions subjectAltName' grep -Fq 'subjectAltName' "$OUT"
 
 # =============================================================================
@@ -734,6 +793,28 @@ run_provision --user deploy --server-ip "$GATE_IP" --cert-mode golive
 check 'GOLIVE-4: exit code is exactly 10'       test "$RC" -eq 10
 check 'GOLIVE-4: NO certbot certonly'           jhasnt '^certbot certonly'
 check 'GOLIVE-4: output shows both IPs'         grep -Fq "$OLD_IP" "$OUT" && grep -Fq "$GATE_IP" "$OUT"
+
+# =============================================================================
+# Scenario GOLIVE5 — TWO edge containers match the compose label: ambiguous
+# state → exit EXACTLY 1, loud ERROR ("refusing to guess"), NO docker exec
+# at all; the pair was already replaced (copy_cert precedes the lookup).
+# Port 80 busy (like GOLIVE1) so no temp server is involved.
+# =============================================================================
+new_scenario GOLIVE5
+mkdir -p "$SCEN_DIR/home/.ssh" "$SCEN_DIR/opt/memo/certs"
+printf '%s\n' "$KEY" > "$SCEN_DIR/home/.ssh/authorized_keys"
+seed_lineage "$SCEN_DIR"
+printf 'OLD-PAIR-FULLCHAIN\n' > "$SCEN_DIR/opt/memo/certs/fullchain.pem"
+printf 'LISTEN 0 4096 0.0.0.0:80 0.0.0.0:*\n' > "$SCEN_DIR/state/ss_ltn"
+printf 'deploy-edge-1\ndeploy-edge-2\n' > "$SCEN_DIR/state/edge_ids"
+printf '%s\n' "$GATE_IP" > "$SCEN_DIR/state/dig_answer"
+run_provision --user deploy --server-ip "$GATE_IP" --cert-mode golive
+
+check 'GOLIVE-5: exit code is exactly 1'        test "$RC" -eq 1
+check 'GOLIVE-5: loud ERROR refuses to guess'   grep -Fq 'refusing to guess which edge container to reload' "$OUT"
+check 'GOLIVE-5: lookup used the compose label' jhas '^docker ps -q --filter label=com\.docker\.compose\.service=edge$'
+check 'GOLIVE-5: NO docker exec at all'         jhasnt '^docker exec'
+check 'GOLIVE-5: pair replaced BEFORE the abort' file_has "$SCEN_DIR/opt/memo/certs/fullchain.pem" 'ARCHIVE-FULLCHAIN-1'
 
 # =============================================================================
 # Scenario E — (extra) preflight: non-Ubuntu host → exit 2, nothing done.

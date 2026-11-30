@@ -34,6 +34,13 @@
 # script never writes the env file; the preflight below only verifies the
 # file exists.
 #
+# .env note: every run ALSO refreshes .env in this script's own directory
+# (right after the exports below) with the two compose interpolation
+# variables — MEMO_IMAGE_TAG + MEMO_REGISTRY_PREFIX, no secrets. It serves
+# MANUAL compose commands on the host: compose reads .env from the project
+# dir automatically, and export > .env precedence means a stale .env never
+# affects the deploy itself.
+#
 # Operator pre-reqs (deploy/Dockerfile.backend header, runbook #619):
 #   /opt/memo/env/production.env, /opt/memo/data, /opt/memo/media exist;
 #   the edge bind sources /opt/memo/{media/public,acme,certs} (+ the TLS
@@ -45,7 +52,7 @@
 #   0  success — stack up + /api/v1/health answered 2xx
 #   1  usage / preflight — bad tag, compose CLI missing, python3 missing,
 #      operator pre-req paths absent (env file, volume dirs, edge bind
-#      sources / TLS pair)
+#      sources / TLS pair), cannot write .env in the deploy dir
 #   2  migration failure (alembic upgrade head) — stack NOT started; the
 #      previous release keeps running untouched
 #   3  health timeout — stack is UP but never answered 2xx in time;
@@ -101,6 +108,29 @@ esac
 # Compose interpolates both (same defaults baked into the compose file).
 export MEMO_IMAGE_TAG="$tag"
 export MEMO_REGISTRY_PREFIX="$REGISTRY_PREFIX"
+
+# Refresh .env in the deploy dir (same values as the exports above) for
+# MANUAL compose commands on the host (`docker compose exec/config/logs/
+# ps` without MEMO_IMAGE_TAG in the environment): compose picks .env up
+# from the project dir automatically. Precedence is export > .env — the
+# deploy itself runs with the exported values, so a stale .env can never
+# affect it. The file holds NO secrets (release tag + public registry
+# prefix only), unlike /opt/memo/env/production.env (rendered by
+# render-env.sh, mode 0600, consumed through compose env_file). The write
+# is atomic — temp file in the SAME directory (mktemp template; /tmp on a
+# different filesystem would make mv non-atomic) + mv rename, so compose
+# never sees a partial file. Mode 0644 is umask-independent and matches
+# the other scp'ed deploy files; owner stays the invoking user (no chown,
+# no sudo). Any failure is LOUD: temp removed, exit 1, stack untouched.
+env_tmp=$(mktemp -- "$SCRIPT_DIR/.env.XXXXXX") ||
+  die 1 "cannot write $SCRIPT_DIR/.env — mktemp failed; manual compose commands would miss MEMO_IMAGE_TAG"
+if ! { printf 'MEMO_IMAGE_TAG=%s\nMEMO_REGISTRY_PREFIX=%s\n' \
+         "$tag" "$REGISTRY_PREFIX" > "$env_tmp" \
+       && chmod 0644 -- "$env_tmp" \
+       && mv -f -- "$env_tmp" "$SCRIPT_DIR/.env"; }; then
+  rm -f -- "$env_tmp" 2>/dev/null || :
+  die 1 "cannot write $SCRIPT_DIR/.env — temp write/chmod/mv failed; manual compose commands would miss MEMO_IMAGE_TAG"
+fi
 
 # Through edge — the only service publishing host ports (80): the wait
 # then covers the whole nginx → backend → DB chain. Port 80 serves this

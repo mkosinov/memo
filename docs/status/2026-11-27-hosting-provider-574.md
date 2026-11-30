@@ -214,6 +214,13 @@ files»: ufw `limit 22/tcp` на VPS — keyscan ×5 + ssh = 6 НОВЫХ
 `deploy.yml` (этот PR); перезапуск — новый тег на main после мержа
 (`gh run rerun` переиспользует старый файл workflow).
 
+**Обновление 2026-11-30 (ветка `574-deploy-refresh-env`, коммит
+`2738f8e9`, Refs #574):** деплой теперь при каждом прогоне обновляет
+`/opt/memo/deploy/.env` (`MEMO_IMAGE_TAG` + `MEMO_REGISTRY_PREFIX`,
+0644, без секретов) — ручные compose-команды на VPS резолвят образы;
+dry-run-сьют `deploy.sh` 58/58. Task 4 продолжается, issue #574
+остаётся открытой.
+
 ## Верификация (финальные прогоны)
 
 | Проверка | Результат |

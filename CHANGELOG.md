@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased] — 2026-11-30
 
 ### Added
+- **GH #574 — `/opt/memo/deploy/.env` обновляется при каждом деплое** —
+  `deploy.sh` атомарно (temp + mv в том же каталоге) записывает
+  `MEMO_IMAGE_TAG` + `MEMO_REGISTRY_PREFIX` (0644, без секретов) сразу
+  после экспорта переменных: ручные `docker compose exec/config/logs/ps`
+  на VPS резолвят образы без явной переменной (compose подхватывает
+  `.env` автоматически; приоритет `export` > `.env` — деплой всегда
+  побеждает устаревший файл); ошибка записи — громкий выход 1 до команд
+  docker; dry-run-сьют 52 → 58; шапка скрипта + спека #616 §3.3; branch
+  `574-deploy-refresh-env` (решение владельца 30.11 — до этого файл на
+  VM писался вручную).
 - feat: единый пакет `@memo/phone` — единое поле телефона со словарём 9 стран
   в админке и web (строгая полнота, pristine без изменений; тайпед-поиск —
   только форма записи), backend `initiate` принимает 9 стран в строгом

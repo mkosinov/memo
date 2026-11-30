@@ -28,6 +28,9 @@ dependencies = [
     # GH #593 — the sms.ru callcheck provider client (src/auth/smsru_client.py):
     # the first production outbound HTTP call; per-call AsyncClient with a timeout.
     "httpx>=0.27.0",
+    # GH #650 — the Hawk client (Sentry-compatible error tracking, spec §5):
+    # optional feature — HAWK_DSN unset → the SDK is never initialized.
+    "sentry-sdk>=3.0.1",
 ]
 
 [project.optional-dependencies]
@@ -124,6 +127,14 @@ disallow_untyped_defs = false
 # it — TelegramClientLike — carries the contract).
 [[tool.mypy.overrides]]
 module = "telethon.*"
+ignore_missing_imports = true
+
+# GH #650 — sentry-sdk follows the telethon pattern (spec §5.2): treat
+# the import as Any rather than failing the import check (the wrapper
+# seam around it — the Task 3 error_tracking module — carries the
+# contract).
+[[tool.mypy.overrides]]
+module = "sentry_sdk.*"
 ignore_missing_imports = true
 
 # ── Pytest ───────────────────────────────────────────────────────────

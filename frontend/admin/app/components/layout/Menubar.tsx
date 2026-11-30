@@ -477,9 +477,13 @@ export function Menubar() {
       <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : ''} p-6 border-b border-white/10`}>
         {/* GH #301: next/image with intrinsic 400×55 (actual PNG size) — the
             CSS keeps governing the rendered box (collapsed: 24px wide, else
-            max-height 32px), width/height only fix the aspect-ratio for CLS. */}
+            max-height 32px), width/height only fix the aspect-ratio for CLS.
+            GH #673: the prod bake sets basePath=/admin, and prod images run
+            unoptimized (relative API URL) — next/image does NOT auto-prefix
+            src with basePath there, so the prefix is explicit. Dev leaves the
+            var unset: the URL stays /logo-white.png. */}
         <Image
-          src="/logo-white.png"
+          src={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}/logo-white.png`}
           alt="Colour Mountains"
           width={400}
           height={55}

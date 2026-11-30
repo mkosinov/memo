@@ -112,6 +112,13 @@ class Settings(BaseSettings):
     # prod env contract (§3.3) never sets it — sqladmin is unavailable
     # on prod; enabling anywhere is a separate decision.
     SQLADMIN_ENABLED: bool = False
+    # ── Error tracking (GH #650, spec §5.2) ──────────────────────────────
+    # The Hawk DSN (Sentry-compatible tracker). Optional by design:
+    # unset → tracking stays off and startup is untouched — NO fail-fast
+    # validator (the deliberate contrast with the mandatory callcheck
+    # transport pairing above). SecretStr: never surfaces in
+    # repr/logs/errors.
+    HAWK_DSN: SecretStr | None = None
 
     @model_validator(mode="after")
     def _force_notification_off_in_testing(self) -> "Settings":

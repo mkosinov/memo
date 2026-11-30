@@ -32,6 +32,9 @@ dependencies = [
     # / in-country validity for the 9 dictionary countries. Ships py.typed +
     # .pyi — no mypy override needed.
     "phonenumbers>=9.0.0",
+    # GH #650 — the Hawk client (Sentry-compatible error tracking, spec §5):
+    # optional feature — HAWK_DSN unset → the SDK is never initialized.
+    "sentry-sdk>=3.0.1",
 ]
 
 [project.optional-dependencies]
@@ -104,6 +107,10 @@ known-first-party = ["src"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["RUF001", "RUF002", "RUF003"]
 "scripts/generate_telegram_session.py" = ["RUF001"]
+# GH #650 — the Hawk event titles in src/error_tracking.py are spec-mandated
+# Russian constants («Запуск проверки звонком недоступен» …): the Hawk
+# grouping key, the same domain-data class as the tests/** literals.
+"src/error_tracking.py" = ["RUF001"]
 
 # ── Mypy ─────────────────────────────────────────────────────────────
 [tool.mypy]
@@ -128,6 +135,14 @@ disallow_untyped_defs = false
 # it — TelegramClientLike — carries the contract).
 [[tool.mypy.overrides]]
 module = "telethon.*"
+ignore_missing_imports = true
+
+# GH #650 — sentry-sdk follows the telethon pattern (spec §5.2): treat
+# the import as Any rather than failing the import check (the wrapper
+# seam around it — the Task 3 error_tracking module — carries the
+# contract).
+[[tool.mypy.overrides]]
+module = "sentry_sdk.*"
 ignore_missing_imports = true
 
 # ── Pytest ───────────────────────────────────────────────────────────

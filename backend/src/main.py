@@ -46,6 +46,7 @@ from src.auth.router import router as auth_router
 from src.core.config import settings
 from src.db.migrate import run_alembic_upgrade
 from src.domain.errors import UnknownSortKeyError
+from src.error_tracking import init_from_env
 from src.errors import ErrorCode, ErrorDetail
 from src.events import emitter
 from src.events.hub import hub
@@ -331,5 +332,9 @@ def create_app() -> FastAPI:
 
     return app
 
+
+# GH #650 — early Hawk init (spec §5.1 canon: before the app exists).
+# No HAWK_DSN → silent no-op; a broken DSN → warning, startup never breaks.
+init_from_env(settings)
 
 app = create_app()

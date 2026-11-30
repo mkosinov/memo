@@ -30,18 +30,19 @@
 # registry login when it is empty). SECRETS ARE CREDENTIALS ONLY: the
 # deploy trio, REGISTRY_TOKEN and the app keys named exactly like
 # their env keys (SECRET_KEY, OTP_PEPPER, SMSRU_CALLCHECK_API_KEY,
-# TELEGRAM_*, … — see the `render prod env` step). Non-secret deploy
-# config goes through repository/environment VARIABLES (vars.*,
+# HAWK_DSN, TELEGRAM_*, … — see the `render prod env` step). Non-secret
+# deploy config goes through repository/environment VARIABLES (vars.*,
 # owner decision 2026-11-29): BUSINESS_TIMEZONE, CALLCHECK_TRANSPORT,
-# LOG_LEVEL, NOTIFICATION_ENABLED, OTP_TRANSPORT — an unset variable
-# renders as an empty value exactly like an unset secret did (source
-# change only, zero behaviour change). The deploy job forwards the app
-# values to render-env.sh over ssh stdin — never argv, never disk on
-# the runner — which renders /opt/memo/env/production.env on the VPS
-# (atomic, 0600). REGISTRY_TOKEN likewise reaches the deploy invocation
-# only via ssh stdin (consumed remotely via `$(cat)` into the
-# environment) — never in any argv. GITHUB_TOKEN (packages: write)
-# pushes the images in `build`.
+# CORS_ORIGINS, LOG_LEVEL, NOTIFICATION_ENABLED, OTP_TRANSPORT — an
+# unset variable renders as an empty value exactly like an unset
+# secret did (source change only, zero behaviour change). The deploy
+# job forwards the app values to render-env.sh over ssh stdin — never
+# argv, never disk on the runner — which renders
+# /opt/memo/env/production.env on the VPS (atomic, 0600).
+# REGISTRY_TOKEN likewise reaches the deploy invocation only via ssh
+# stdin (consumed remotely via `$(cat)` into the environment) — never
+# in any argv. GITHUB_TOKEN (packages: write) pushes the images in
+# `build`.
 
 name: Deploy
 
@@ -203,11 +204,12 @@ jobs:
       # App values (spec §3.3 rev.6, owner decision 2026-11-29):
       # secrets are credentials only; non-secret deploy config comes
       # from repository/environment Variables (vars.*): BUSINESS_TIMEZONE,
-      # LOG_LEVEL, OTP_TRANSPORT, CALLCHECK_TRANSPORT, NOTIFICATION_ENABLED.
-      # Keys are named EXACTLY like the env keys — the `render prod env`
-      # step forwards them to render-env.sh on the VPS. Empty values
-      # (unset secret OR unset variable) are OMITTED from the payload:
-      # an empty `KEY=` line would override the app default with empty.
+      # LOG_LEVEL, OTP_TRANSPORT, CALLCHECK_TRANSPORT, NOTIFICATION_ENABLED,
+      # CORS_ORIGINS. Keys are named EXACTLY like the env keys — the
+      # `render prod env` step forwards them to render-env.sh on the VPS.
+      # Empty values (unset secret OR unset variable) are OMITTED from
+      # the payload: an empty `KEY=` line would override the app default
+      # with empty.
       SECRET_KEY: ${{ secrets.SECRET_KEY }}
       OTP_PEPPER: ${{ secrets.OTP_PEPPER }}
       BUSINESS_TIMEZONE: ${{ vars.BUSINESS_TIMEZONE }}
@@ -215,8 +217,14 @@ jobs:
       OTP_TRANSPORT: ${{ vars.OTP_TRANSPORT }}
       CALLCHECK_TRANSPORT: ${{ vars.CALLCHECK_TRANSPORT }}
       SMSRU_CALLCHECK_API_KEY: ${{ secrets.SMSRU_CALLCHECK_API_KEY }}
+      # Error-tracking DSN (Sentry format, #650): the secret exists in the
+      # environment; the app starts reading it only after #650 — forwarding
+      # now is harmless prep.
       HAWK_DSN: ${{ secrets.HAWK_DSN }}
       NOTIFICATION_ENABLED: ${{ vars.NOTIFICATION_ENABLED }}
+      # Comma-separated allowed origins; the login-CSRF check requires the
+      # request Origin to be listed (unset → localhost-only app default).
+      CORS_ORIGINS: ${{ vars.CORS_ORIGINS }}
       REDIS_URL: ${{ secrets.REDIS_URL }}
       # Telegram relay account (backend/src/core/config.py contract);
       # TELEGRAM_SEND_PAUSE / TELEGRAM_DAILY_CAP are tuning knobs with
@@ -266,10 +274,11 @@ jobs:
       # on that, it simply prints nothing.
       #
       # emit KEY VALUE — append "KEY=VALUE" only when VALUE is non-empty:
-      # render-env passes values through verbatim, and an empty repo secret
-      # must NOT become `KEY=` (it would override the app default with
-      # empty). Values are written raw via printf '%s=%s\n' — no quoting.
-      # The fixed literals are always present.
+      # render-env passes values through verbatim, and an empty value
+      # (unset secret or variable) must NOT become `KEY=` (it would
+      # override the app default with empty). Values are written raw via
+      # printf '%s=%s\n' — no quoting. The fixed literals are always
+      # present.
       - name: render prod env
         run: |
           emit() {
@@ -288,6 +297,7 @@ jobs:
             emit SMSRU_CALLCHECK_API_KEY "${SMSRU_CALLCHECK_API_KEY}"
             emit HAWK_DSN "${HAWK_DSN}"
             emit NOTIFICATION_ENABLED "${NOTIFICATION_ENABLED}"
+            emit CORS_ORIGINS "${CORS_ORIGINS}"
             emit REDIS_URL "${REDIS_URL}"
             emit TELEGRAM_API_ID "${TELEGRAM_API_ID}"
             emit TELEGRAM_API_HASH "${TELEGRAM_API_HASH}"

@@ -119,6 +119,35 @@ describe('Menubar', () => {
     expect(logo.getAttribute('srcset')).toContain('/_next/image');
   });
 
+  // GH #673: the prod bake sets NEXT_PUBLIC_BASE_PATH=/admin; the logo src
+  // must carry the prefix explicitly (unoptimized next/image does not add
+  // basePath to src). In this optimized-mode test env the rendered src is
+  // the default-loader URL — assert the prefixed path reached its url param.
+  it('prefixes the logo src with NEXT_PUBLIC_BASE_PATH when set', () => {
+    const prev = process.env.NEXT_PUBLIC_BASE_PATH;
+    process.env.NEXT_PUBLIC_BASE_PATH = '/admin';
+    try {
+      renderWithProviders();
+      const logo = screen.getByRole('img', { name: 'Colour Mountains' });
+      expect(logo.getAttribute('src')).toContain('url=%2Fadmin%2Flogo-white.png');
+    } finally {
+      if (prev === undefined) delete process.env.NEXT_PUBLIC_BASE_PATH;
+      else process.env.NEXT_PUBLIC_BASE_PATH = prev;
+    }
+  });
+
+  it('keeps the logo src unprefixed without NEXT_PUBLIC_BASE_PATH (dev)', () => {
+    const prev = process.env.NEXT_PUBLIC_BASE_PATH;
+    delete process.env.NEXT_PUBLIC_BASE_PATH;
+    try {
+      renderWithProviders();
+      const logo = screen.getByRole('img', { name: 'Colour Mountains' });
+      expect(logo.getAttribute('src')).toContain('url=%2Flogo-white.png');
+    } finally {
+      if (prev !== undefined) process.env.NEXT_PUBLIC_BASE_PATH = prev;
+    }
+  });
+
   it('renders navigation links (Расписание, Записи, Клиенты)', () => {
     renderWithProviders();
     expect(screen.getByRole('link', { name: 'Расписание' })).toBeInTheDocument();

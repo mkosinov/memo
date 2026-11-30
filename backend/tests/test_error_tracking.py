@@ -179,6 +179,33 @@ class TestBeforeSendScrubs:
         assert "[phone]" in blob
         assert _MASKED in blob, "the masked form must not be destroyed by the scrub"
 
+    def test_before_send_spares_hex_strings(self) -> None:
+        """Hex strings (``ip_hash`` is the primary payload) survive the scrub
+        even when they embed an 8-prefixed 11-digit run with hex neighbours —
+        a digit run inside hex is NOT a phone (GH #650 review, iteration 2).
+        """
+        from src import error_tracking
+
+        # 64-hex with the review's false-positive run «b6a853468734245e49f».
+        ip_hash = "3f7a1c9e5b8d2f460a1bb6a853468734245e49fc4d5e6f7a8b9c0d1e2f3a4b56"
+        assert len(ip_hash) == 64
+        assert set(ip_hash) <= set("0123456789abcdef")
+        hex_left_touch = "f89991234567"  # phone-shaped run, hex letter on ONE side
+
+        transport = _CountingTransport()
+        error_tracking.init_from_env(_settings(_DSN), transport=transport)
+
+        sentry_sdk.capture_message(
+            "hex probe",
+            level="info",
+            extras={"ip_hash": ip_hash, "hex_left_touch": hex_left_touch},
+        )
+
+        assert len(transport.events) == 1
+        extras = transport.events[0]["extra"]
+        assert extras["ip_hash"] == ip_hash, "the hash must survive unchanged"
+        assert extras["hex_left_touch"] == hex_left_touch
+
     def test_before_send_drops_event_when_scrub_fails(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -74,8 +74,13 @@ RATE_LIMIT_WINDOW_SECONDS = 60.0
 _PHONE_PLACEHOLDER = "[phone]"
 # Russian phone shapes: ``+7XXXXXXXXXX`` / ``8XXXXXXXXXX`` with optional
 # spaces, dashes and parentheses between the digit groups. Masked phones
-# (``+• ••• •••-45-67``) have < 10 digits and never match.
-_PHONE_PATTERN = re.compile(r"(?:\+7|8)[\s\-()]*(?:\d[\s\-()]*){10}")
+# (``+• ••• •••-45-67``) have < 10 digits and never match. The hex-boundary
+# lookarounds keep digit runs INSIDE hex strings (``ip_hash`` is 64-hex)
+# intact: an 8-prefixed 11-digit run with hex neighbours is not a phone
+# (GH #650 review, iteration 2).
+_PHONE_PATTERN = re.compile(
+    r"(?<![0-9a-fA-F])(?:\+7|8)[\s\-()]*(?:\d[\s\-()]*){10}(?![0-9a-fA-F])"
+)
 
 _rate_limit_lock = threading.Lock()
 _rate_limit_stamps: deque[float] = deque()

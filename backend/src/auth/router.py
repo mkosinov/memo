@@ -47,6 +47,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 
 from src.auth.callcheck_provider import (
+    CallcheckPhoneRejectedError,
     CallcheckProviderError,
     DevCallcheckProvider,
     get_callcheck_transport,
@@ -520,14 +521,19 @@ async def call_initiate(
     ``countries.ts``; RU and KZ share the ``+7`` calling code, so the
     ISO region is derived from the number itself) — anything else
     answers 422 ``PHONE_INVALID`` BEFORE the gates and the provider (a
-    typo must not hide behind a 503). A staff phone is silently skipped
+    typo must not hide behind a 503). The SAME 422 ``PHONE_INVALID``
+    answers a PROVIDER refusal on a concrete number (the sms.ru ``add``
+    202 «номер указан неверно», #649): the number passed validation,
+    the round-trip was paid — the usecase charges the per-IP budget
+    for it like a failed attempt, and the client sees the existing
+    initiate error screen. A staff phone is silently skipped
     (the shared ``otp/request`` predicate — the 202 body is the empty
     object, no check exists, no enumeration oracle). Without a
-    configured transport — or on ANY provider failure — the endpoint is
-    fail-closed 503 ``NOTIFICATION_TRANSPORT_UNAVAILABLE``: nothing is
-    written, no budget is spent. Success answers the RAW one-time
-    ``handle`` (only its digest is persisted) and the ``call`` block
-    whose ``phone`` is the SERVICE number, strictly ``+7…`` (some
+    configured transport — or on ANY other provider failure — the
+    endpoint is fail-closed 503 ``NOTIFICATION_TRANSPORT_UNAVAILABLE``:
+    nothing is written, no budget is spent. Success answers the RAW
+    one-time ``handle`` (only its digest is persisted) and the ``call``
+    block whose ``phone`` is the SERVICE number, strictly ``+7…`` (some
     operators reject the plus-less form, especially from abroad; the
     service number never goes multi-country — only the client's own
     phone did, #649).
@@ -543,6 +549,12 @@ async def call_initiate(
             phone=phone,
             client_ip=_client_ip(request),
         )
+    except CallcheckPhoneRejectedError as exc:
+        # #649: the provider refused THIS number («номер указан
+        # неверно») after it passed validation — the SAME client error
+        # screen as the validation 422 (the refusal was already charged
+        # to the per-IP budget by the usecase).
+        raise _phone_invalid("Номер указан неверно") from exc
     except (CallcheckUnavailableError, CallcheckProviderError) as exc:
         raise _transport_unavailable() from exc
 

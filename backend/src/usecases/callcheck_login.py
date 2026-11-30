@@ -19,7 +19,10 @@ the mirror of :func:`src.usecases.otp_login.request_otp_code`:
   ``created`` journal row), committed here; only THEN are the gate
   windows registered — a provider failure consumes no budget (the
   deliberate deviation from ``otp_service.issue``, where the send is
-  counted before the transport call; #593 spec §Эндпоинты).
+  counted before the transport call; #593 spec §Эндпоинты). The #649
+  exception: the concrete-number refusal (``CallcheckPhoneRejectedError``
+  — the sms.ru ``add`` 202) is charged to the per-IP budget BEFORE it
+  propagates (the router maps it to 422 ``PHONE_INVALID``).
 
 #593 Task 4 adds the STATUS flow (:func:`poll_auth_call_status`) — the
 mirror of ``verify_otp_login``: resolve the one-time handle (None → the
@@ -69,9 +72,11 @@ from src.auth.callcheck_gates import (
     call_initiate_gate,
     call_status_debounce_allows,
     register_call_initiate,
+    register_call_phone_rejected,
 )
 from src.auth.callcheck_provider import (
     CALLCHECK_WINDOW_SECONDS,
+    CallcheckPhoneRejectedError,
     CallcheckProviderError,
     CallcheckStatus,
     get_callcheck_transport,
@@ -158,10 +163,13 @@ async def initiate_auth_call(
     Raises :class:`CallcheckUnavailableError` BEFORE any work when no
     transport is configured (fail-closed), 429/503 from the §Гейты
     gates, and :class:`CallcheckProviderError` on any provider failure
-    (the router maps both failure families to the single 503 — nothing
-    is written, no budget is spent). The caller (router) validates the
-    canonical phone BEFORE calling this — the 422 fires before gates
-    and provider.
+    (the router maps the generic family to the single 503 — nothing is
+    written, no budget is spent). EXCEPTION (#649): the concrete-number
+    refusal (:class:`CallcheckPhoneRejectedError` — the sms.ru ``add``
+    202) is first charged to the per-IP budget (a paid round-trip must
+    not be free) and the router maps it to 422 ``PHONE_INVALID``. The
+    caller (router) validates the canonical phone BEFORE calling this —
+    the 422 fires before gates and provider.
     """
     transport = get_callcheck_transport()
     if transport is None:
@@ -174,7 +182,14 @@ async def initiate_auth_call(
     if gate is not None:
         raise gate
 
-    created = await transport.create(phone, _provider_ip(client_ip))
+    try:
+        created = await transport.create(phone, _provider_ip(client_ip))
+    except CallcheckPhoneRejectedError:
+        # #649: the refusal reached the provider — the paid round-trip
+        # is charged to the per-IP budget (like a failed attempt), then
+        # the seam error propagates (the router → 422 PHONE_INVALID).
+        register_call_phone_rejected(phone, client_ip)
+        raise
 
     handle = await get_callcheck_store().save_initiated(
         db_session,

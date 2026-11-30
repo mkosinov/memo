@@ -73,6 +73,20 @@ class CallcheckProviderError(Exception):
     request body and NO api key (spec §Клиент провайдера)."""
 
 
+class CallcheckPhoneRejectedError(CallcheckProviderError):
+    """The provider refused the CONCRETE number (#649): the sms.ru
+    ``add`` answered the overall code 202 «номер указан неверно» for a
+    number that already passed local validation.
+
+    A SUBCLASS of the normalized failure — every existing
+    ``except CallcheckProviderError`` handler keeps working. The router
+    catches THIS first and answers 422 ``PHONE_INVALID`` (the same code
+    the initiate validation error shows — the client screen is
+    unchanged), and the usecase charges the per-IP budget for the paid
+    round-trip (:func:`src.auth.callcheck_gates.register_call_phone_rejected`).
+    The message stays numeric-only (§Клиент провайдера)."""
+
+
 class CallcheckProvider(Protocol):
     """A phone-verification-by-call provider (spec §Клиент провайдера).
 

@@ -14,7 +14,12 @@ Implements the :class:`CallcheckProvider` seam against
   402 → expired (string or number tolerated alike);
 - ANY failure — HTTP ≠ 2xx, ``status_code`` ≠ 100, unknown
   ``check_status``, timeout, network, malformed body — raises
-  :class:`CallcheckProviderError`; the message carries numeric codes
+  :class:`CallcheckProviderError`; EXCEPTION (#649): the ``add``
+  overall code 202 «номер указан неверно» (the provider refused THIS
+  number after it passed local validation) raises the subclass
+  :class:`CallcheckPhoneRejectedError` — the router answers it with
+  422 ``PHONE_INVALID`` and the usecase charges per-IP budget;
+  the message carries numeric codes
   only, never the request body, the phone, the ip or the api key
   (§Клиент провайдера).
 
@@ -37,6 +42,7 @@ import httpx
 
 from src.auth.callcheck_provider import (
     CALLCHECK_WINDOW_SECONDS,
+    CallcheckPhoneRejectedError,
     CallcheckProviderError,
     CallcheckStatus,
     CheckCreated,
@@ -66,7 +72,9 @@ _NON_DIGIT = re.compile(r"\D+")
 
 
 def _to_api_phone(phone: str) -> str:
-    """Canonical ``+7XXXXXXXXXX`` → the API form ``7XXXXXXXXXX``."""
+    """Canonical E.164 ``+…`` → the API form WITHOUT the «+» — uniform
+    for every dictionary country (#649): «79255070602» (RU),
+    «375291234567» (BY), «77011234567» (KZ). No 11-digit assumption."""
     return phone[1:] if phone.startswith("+") else phone
 
 
@@ -196,6 +204,15 @@ class SmsRuClient:
         if code != 100:
             # The overall provider code ≠ 100 — a refused request
             # (bad key, bad phone format, quota…). Numeric only.
+            # EXCEPTION (#649): the ``add`` code 202 «номер указан
+            # неверно» is the concrete-number refusal — a distinct
+            # seam subclass so the router answers 422 PHONE_INVALID
+            # (not the 503 family) and the usecase charges the
+            # per-IP budget for the paid round-trip.
+            if path == "add" and code == 202:
+                raise CallcheckPhoneRejectedError(
+                    "sms.ru callcheck add failed: provider code 202"
+                )
             raise _fail(path, f"provider code {code} != 100")
 
         duration_ms = (time.monotonic() - started) * 1000

@@ -99,6 +99,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     exit 0. Status:
     `docs/status/2026-11-30-shared-account-personas-611.md`
 
+### Changed
+- **GH #574 — go-live prep: `CORS_ORIGINS` и `HAWK_DSN` в прод-payload
+  деплоя** (small; по образцу #657): в `.github/workflows/deploy.yml`
+  env/emit-список рендера `/opt/memo/env/production.env` дополнен
+  двумя именами — `CORS_ORIGINS` (`vars.CORS_ORIGINS`, значение уже
+  задано в окружении `production`: без него login-CSRF отклонял бы
+  POST с канон-доменов, см. watch-item репетиции выше) и `HAWK_DSN`
+  (`secrets.HAWK_DSN`, секрет существует — безвредная подготовка:
+  приложение начнёт читать его с #650). Пустые значения по-прежнему
+  опускаются `emit`-ом; шапка workflow и спека §3.3 (#616)
+  синхронизированы.
+
 ## [Unreleased] — 2026-11-29
 
 ### Added

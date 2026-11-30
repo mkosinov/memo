@@ -73,7 +73,8 @@
 4. **Deploy-hook (закрытый зазор плана)**: продления certbot обновляют
    только `/etc/letsencrypt`; бинд-маунт-копия в `/opt/memo/certs`
    обновляется самим хуком (dereference + атомарная замена) перед
-   `docker exec edge nginx -t && docker exec edge nginx -s reload`.
+   `docker exec edge nginx -t && docker exec edge nginx -s reload`
+   (с 30.11 контейнер находится по compose-метке — см. обновление ниже).
 5. `/opt/memo/deploy` создаётся и отдаётся deploy-пользователю
    (GitHub Actions кладёт туда deploy-скрипты по scp); права:
    `env` + `deploy` → deploy-пользователь, `data` + `media(+public)` →
@@ -220,6 +221,22 @@ files»: ufw `limit 22/tcp` на VPS — keyscan ×5 + ssh = 6 НОВЫХ
 0644, без секретов) — ручные compose-команды на VPS резолвят образы;
 dry-run-сьют `deploy.sh` 58/58. Task 4 продолжается, issue #574
 остаётся открытой.
+
+**Обновление 2026-11-30 (ветка `574-edge-reload-by-label`, коммит
+`eb8312a3`, Refs #574):** дефект репетиции 30.11 — certbot deploy-hook
+и ветка golive обращались к контейнеру `edge` по имени сервиса
+(реальное имя `deploy-edge-1`, compose-проект `deploy`) →
+`No such container: edge`: продление сертификата проходит, reload
+nginx — нет; в golive пара копируется без reload. Исправлено (OK
+владельца 30.11): контейнер находится по метке
+`com.docker.compose.service=edge` (`docker ps -q --filter …`),
+ноль/несколько совпадений — громкий отказ без угадывания имени
+(в golive «ноль» = edge не запущен — некритично, как раньше). Сьют
+`deploy/provision-vps.sh.test.sh` RED `PASS 159 / FAIL 17` → GREEN
+**PASS 176 / FAIL 0** (quality-ревьюер перепрогнал). После мержа
+(Task 4): перекопировать скрипт на VM, повторить rehearsal-режим
+(идемпотентно — hook перезапишется), `sudo -n certbot renew --dry-run
+--run-deploy-hooks --no-random-sleep-on-renew`.
 
 ## Верификация (финальные прогоны)
 

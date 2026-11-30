@@ -179,6 +179,10 @@ Blocks (each idempotent, each prints the next manual step):
     golive: --expand to SAN ×4 + replace /opt/memo/certs + reload edge
   8 certbot deploy hook: re-copy certs into /opt/memo/certs + reload edge
 
+  edge (blocks 7 golive reload + 8 hook) is resolved by its compose label
+  com.docker.compose.service=edge — compose names the container
+  <project>-edge-1 (deploy-edge-1 on this VM), never the bare service name.
+
 NOT here (manual steps): VM creation, DNS A records (go-live flip included),
 GitHub secrets, the deploy itself. /opt/memo/env/production.env is rendered
 per deploy by deploy/render-env.sh from GitHub Secrets — never by this script.
@@ -653,14 +657,25 @@ block7_cert_golive() {
   copy_cert "$LE_LIVE/fullchain.pem" "$CERTS_DIR/fullchain.pem" 0644
   copy_cert "$LE_LIVE/privkey.pem" "$CERTS_DIR/privkey.pem" 0600
   log "pair replaced in $CERTS_DIR (fullchain.pem 0644, privkey.pem 0600)"
-  if docker inspect -f '{{.State.Running}}' edge 2>/dev/null | grep -q true; then
-    if docker exec edge nginx -t && docker exec edge nginx -s reload; then
+  # edge is resolved by its compose label, never a guessed name — compose
+  # names the container <project>-edge-1 (deploy-edge-1 on this VM). Zero
+  # matches = edge down (a supported go-live path); several = refuse to guess.
+  local ps_out n_cids cid
+  ps_out=$(docker ps -q --filter 'label=com.docker.compose.service=edge') \
+    || die 1 "docker ps failed — cannot resolve the edge container by its compose label"
+  n_cids=$(printf '%s\n' "$ps_out" | grep -c . || true)
+  if [ "$n_cids" -gt 1 ]; then
+    die 1 "expected exactly one edge container with label com.docker.compose.service=edge, got $n_cids ($(printf '%s' "$ps_out" | tr '\n' ' ')) — refusing to guess which edge container to reload"
+  fi
+  if [ "$n_cids" -eq 0 ]; then
+    log 'edge is not running — nothing to reload now; the deploy hook reloads it on renewals'
+  else
+    cid=$ps_out
+    if docker exec "$cid" nginx -t && docker exec "$cid" nginx -s reload; then
       log 'edge nginx reloaded with the expanded certificate'
     else
       log 'edge reload failed (nginx -t or reload) — continuing; the deploy hook reloads edge on renewals'
     fi
-  else
-    log 'edge is not running — nothing to reload now; the deploy hook reloads it on renewals'
   fi
   next_step "verify go-live: openssl x509 -in $CERTS_DIR/fullchain.pem -noout -ext subjectAltName (expect 4 names: colourmountains.ru, www.colourmountains.ru, xn--b1acfa3biol7a6ce.xn--p1ai, $GATE_DOMAIN) · certbot renew --dry-run --run-deploy-hooks · https://colourmountains.ru answers HTTP 200 (spec scenario 1)"
 }
@@ -700,7 +715,21 @@ trap 'rm -f /opt/memo/certs/.fullchain.pem.new.* /opt/memo/certs/.privkey.pem.ne
 copy_pair /etc/letsencrypt/live/colourmountains.ru/fullchain.pem /opt/memo/certs/fullchain.pem 0644
 copy_pair /etc/letsencrypt/live/colourmountains.ru/privkey.pem /opt/memo/certs/privkey.pem 0600
 
-docker exec edge nginx -t && docker exec edge nginx -s reload
+# edge is resolved by its compose label — compose names the container
+# <project>-edge-1 (deploy-edge-1 on this VM), never the bare service name.
+# Zero or several matches → loud failure (certbot reports a failed hook).
+cid=$(docker ps -q --filter 'label=com.docker.compose.service=edge') \
+  || { echo "memo-edge-reload: ERROR: docker ps failed — nginx NOT reloaded" >&2; exit 1; }
+n=$(printf '%s' "$cid" | grep -c . || true)
+if [ "$n" -eq 0 ]; then
+  echo "memo-edge-reload: ERROR: no running container with label com.docker.compose.service=edge — nginx NOT reloaded" >&2
+  exit 1
+fi
+if [ "$n" -gt 1 ]; then
+  echo "memo-edge-reload: ERROR: expected exactly one edge container, got $n: $(printf '%s' "$cid" | tr '\n' ' ') — nginx NOT reloaded" >&2
+  exit 1
+fi
+docker exec "$cid" nginx -t && docker exec "$cid" nginx -s reload
 HOOK
 )
   if [ -f "$HOOK_PATH" ] && [ "$(cat -- "$HOOK_PATH")" = "$content" ]; then

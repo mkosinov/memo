@@ -23,17 +23,28 @@ Integration (TestClient + stub provider) coverage of spec §Эндпоинты
   the add moment + the window constant;
 - the client IP is format-validated before the provider hand-off
   (malformed → ``None``, never passed through);
-- Origin-vs-CORS line (the OTP-route posture).
+- Origin-vs-CORS line (the OTP-route posture);
+- ring B (GH #650): the three capture points of the initiate path —
+  provider error / no transport (503) → ``capture_callcheck_unavailable``
+  at the router mapping; the global ceiling (503) → the same capture
+  tagged ``gate=global-cap`` at the gates; 429 gate refusals →
+  ``capture_callcheck_rate_limit`` tagged with the tripped gate; a 422
+  and the silent staff 202 capture NOTHING; the real-payload test
+  asserts tags/extras positively and raw PII negatively (string search).
 
 Spec: docs/specs/2026-11-11-auth-callcheck-design.md §Эндпоинты, §Гейты
+Spec: docs/specs/2026-11-29-error-tracking-hawk-650-design.md §5.3, §6
 Domain rules: docs/domain-rules/auth.md «Методы авторизации клиента (#593)»
 """
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
+from typing import Any
 
 import pytest
+from sentry_sdk.transport import Transport
 
 from src.auth.callcheck import hash_handle, hash_ip
 from src.auth.callcheck_provider import (
@@ -42,6 +53,7 @@ from src.auth.callcheck_provider import (
     CallcheckStatus,
     CheckCreated,
 )
+from src.auth.scope import mask_phone
 from src.errors import ErrorCode
 from src.util.utc import utc_now
 from tests.conftest import insert_user, query_db
@@ -70,6 +82,67 @@ def _clear_call_gates():
     gates._COUNTERS.clear()
     gates._PHONES_PER_IP.clear()
     gates._GLOBAL = None
+
+
+@pytest.fixture(autouse=True)
+def _isolated_sdk():
+    """Ring A's isolation (GH #650): the global SDK client and the
+    ``error_tracking`` module state reset around every test — no leakage
+    with ``-n auto`` (the real-payload test installs a stub transport;
+    the rest of the file must not see it)."""
+    from src import error_tracking
+
+    error_tracking.reset()
+    yield
+    error_tracking.reset()
+
+
+class _CountingTransport(Transport):
+    """Ring A's synchronous stub: records every event that survives the
+    full pipeline (before_send included) — no worker thread, the
+    assertions of the real-payload test stay deterministic."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.events: list[dict[str, Any]] = []
+
+    def capture_envelope(self, envelope: Any) -> None:
+        for item in envelope.items:
+            event = item.get_event()
+            if event is not None:
+                self.events.append(dict(event))
+
+
+class _CaptureSpy:
+    """Records capture-wrapper calls as positional-argument tuples."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+
+    def __call__(self, *args: Any) -> None:
+        self.calls.append(args)
+
+
+def _spy_capture(monkeypatch: pytest.MonkeyPatch, target: str) -> _CaptureSpy:
+    """Spy on a capture name AT ITS CALL SITE (the importing module).
+
+    ``raising=False`` keeps the RED stage honest: while a capture point
+    does not exist yet the spy binds nothing and the test fails on its
+    "capture not called" assertion, not on a monkeypatch error.
+    """
+    spy = _CaptureSpy()
+    monkeypatch.setattr(target, spy, raising=False)
+    return spy
+
+
+_HAWK_DSN = "https://probe-key@hawk.example.com/1"  # probe value, never a secret
+
+
+def _hawk_settings():
+    """A standalone Settings WITH a HAWK_DSN (no .env interference)."""
+    from src.core.config import Settings
+
+    return Settings(_env_file=None, ENV="testing", HAWK_DSN=_HAWK_DSN)
 
 
 class StubCallcheckProvider:
@@ -267,10 +340,20 @@ class TestValidation:
 
 class TestStaffSkip:
     def test_staff_phone_indistinguishable_202(
-        self, api_client, stub_provider
+        self, api_client, stub_provider, monkeypatch
     ) -> None:
         """A staff phone: 202, but no check exists — no provider call, no
-        row, no journal, no enumeration oracle (§Эндпоинты)."""
+        row, no journal, no enumeration oracle (§Эндпоинты). Not an
+        event either (GH #650 §5.3: the silent 202 captures nothing)."""
+        unavailable_router = _spy_capture(
+            monkeypatch, "src.auth.router.capture_callcheck_unavailable"
+        )
+        unavailable_gates = _spy_capture(
+            monkeypatch, "src.auth.callcheck_gates.capture_callcheck_unavailable"
+        )
+        rate_limit = _spy_capture(
+            monkeypatch, "src.auth.callcheck_gates.capture_callcheck_rate_limit"
+        )
         insert_user(PHONE, "some-hash", role="master")
 
         resp = _initiate(api_client)
@@ -279,6 +362,8 @@ class TestStaffSkip:
         assert stub_provider.create_calls == []
         assert _call_rows() == []
         assert _attempt_rows() == []
+        for spy in (unavailable_router, unavailable_gates, rate_limit):
+            assert spy.calls == [], "the silent staff skip is not an event"
 
     def test_archived_client_account_same_silence(
         self, api_client, stub_provider
@@ -560,3 +645,193 @@ class TestOriginLine:
     ) -> None:
         resp = api_client.post(INITIATE_URL, json={"phone": PHONE})
         assert resp.status_code == 202
+
+
+# ─── ring B (GH #650): the initiate-path capture points (spec §5.3/§6) ────────
+
+
+class TestInitiateCaptureRingB:
+    """Spec §6 tests 6–12: every failure class captures AT ITS OWN POINT,
+    with impersonal arguments only (``mask_phone`` + ``hash_ip`` — the
+    same mask as the logs, the same hash as the gates)."""
+
+    RAW_IP = "testclient"  # the starlette TestClient host
+
+    def test_initiate_provider_error_captures_event(
+        self, api_client, monkeypatch
+    ) -> None:
+        """Scenario 1: a provider failure → 503 + the «unavailable»
+        event (the router mapping point), no gate tag."""
+        from src.usecases import callcheck_login
+
+        monkeypatch.setattr(
+            callcheck_login,
+            "get_callcheck_transport",
+            lambda: StubCallcheckProvider(fail=True),
+        )
+        unavailable = _spy_capture(
+            monkeypatch, "src.auth.router.capture_callcheck_unavailable"
+        )
+        rate_limit = _spy_capture(
+            monkeypatch, "src.auth.callcheck_gates.capture_callcheck_rate_limit"
+        )
+
+        resp = _initiate(api_client)
+
+        assert resp.status_code == 503
+        assert unavailable.calls == [(mask_phone(PHONE), hash_ip(self.RAW_IP))]
+        assert rate_limit.calls == [], "a provider failure is NOT a rate-limit event"
+
+    def test_initiate_no_transport_captures_event(
+        self, api_client, monkeypatch
+    ) -> None:
+        """Scenario 2: no transport (fail-closed) → 503 + the SAME event
+        class (the same router mapping point), no gate tag."""
+        from src.core.config import settings
+
+        monkeypatch.setattr(settings, "CALLCHECK_TRANSPORT", "")
+        unavailable = _spy_capture(
+            monkeypatch, "src.auth.router.capture_callcheck_unavailable"
+        )
+        rate_limit = _spy_capture(
+            monkeypatch, "src.auth.callcheck_gates.capture_callcheck_rate_limit"
+        )
+
+        resp = _initiate(api_client)
+
+        assert resp.status_code == 503
+        assert unavailable.calls == [(mask_phone(PHONE), hash_ip(self.RAW_IP))]
+        assert rate_limit.calls == []
+
+    def test_global_cap_captures_event(
+        self, api_client, stub_provider, monkeypatch
+    ) -> None:
+        """Scenario 3: the global ceiling → 503 + the «unavailable»
+        event tagged ``gate=global-cap`` (the gates raise point)."""
+        from src.auth import callcheck_gates as gates
+
+        monkeypatch.setattr(gates, "CALL_INITIATE_GLOBAL_CAP", 3)
+        unavailable = _spy_capture(
+            monkeypatch, "src.auth.callcheck_gates.capture_callcheck_unavailable"
+        )
+        rate_limit = _spy_capture(
+            monkeypatch, "src.auth.callcheck_gates.capture_callcheck_rate_limit"
+        )
+        for n in range(3):
+            assert _initiate(api_client, phone=_distinct_phone(n)).status_code == 202
+
+        resp = _initiate(api_client, phone=_distinct_phone(9))
+
+        assert resp.status_code == 503
+        assert unavailable.calls == [
+            (mask_phone(_distinct_phone(9)), hash_ip(self.RAW_IP), "global-cap")
+        ]
+        assert rate_limit.calls == [], "the ceiling is an availability failure, not a 429"
+
+    def test_rate_limit_captures_event_with_gate_tag(
+        self, api_client, stub_provider, monkeypatch
+    ) -> None:
+        """Scenario 5: the 6th initiate per phone → 429 + the
+        rate-limit event tagged ``gate=phone``."""
+        rate_limit = _spy_capture(
+            monkeypatch, "src.auth.callcheck_gates.capture_callcheck_rate_limit"
+        )
+        unavailable_gates = _spy_capture(
+            monkeypatch, "src.auth.callcheck_gates.capture_callcheck_unavailable"
+        )
+        unavailable_router = _spy_capture(
+            monkeypatch, "src.auth.router.capture_callcheck_unavailable"
+        )
+        for _ in range(5):
+            assert _initiate(api_client).status_code == 202
+
+        resp = _initiate(api_client)
+
+        assert resp.status_code == 429
+        assert rate_limit.calls == [
+            (mask_phone(PHONE), hash_ip(self.RAW_IP), "phone")
+        ]
+        assert unavailable_gates.calls == []
+        assert unavailable_router.calls == [], "a 429 is not an availability event"
+
+    def test_phone_invalid_no_event(self, api_client, stub_provider, monkeypatch) -> None:
+        """Spec test 10: a non-canonical phone (422) captures NOTHING —
+        validation failures are not events (spec §5.3)."""
+        spies = [
+            _spy_capture(monkeypatch, "src.auth.router.capture_callcheck_unavailable"),
+            _spy_capture(
+                monkeypatch, "src.auth.callcheck_gates.capture_callcheck_unavailable"
+            ),
+            _spy_capture(
+                monkeypatch, "src.auth.callcheck_gates.capture_callcheck_rate_limit"
+            ),
+        ]
+
+        resp = _initiate(api_client, phone="9995552255")
+
+        assert resp.status_code == 422
+        for spy in spies:
+            assert spy.calls == [], "a validation 422 is not an event"
+
+    def test_capture_event_tags_and_context(
+        self, api_client, stub_provider, monkeypatch
+    ) -> None:
+        """Spec test 11 / scenario 6: a REAL event through the real
+        wrapper (a stub transport instead of the network). Positive:
+        the fingerprint, the ``gate``/``environment`` tags, the masked
+        phone and the 64-hex IP hash. Negative: the fixture's RAW phone
+        and raw IP occur NOWHERE in the serialized payload."""
+        from src import error_tracking
+        from src.error_tracking import RATE_LIMIT_FINGERPRINT
+
+        transport = _CountingTransport()
+        error_tracking.init_from_env(_hawk_settings(), transport=transport)
+
+        for _ in range(5):
+            assert _initiate(api_client).status_code == 202
+        assert _initiate(api_client).status_code == 429
+
+        assert len(transport.events) == 1, "exactly one real event"
+        event = transport.events[0]
+
+        assert event["fingerprint"] == [RATE_LIMIT_FINGERPRINT]
+        tags = event["tags"]
+        assert tags["gate"] == "phone"
+        assert tags["environment"] == "testing"
+
+        extras = event["extra"]
+        assert extras["masked_phone"] == mask_phone(PHONE)
+        ip_hash = extras["ip_hash"]
+        assert len(ip_hash) == 64
+        assert set(ip_hash) <= HEX_DIGITS
+
+        blob = json.dumps(event, ensure_ascii=False, default=str)
+        assert PHONE not in blob, "the raw phone must occur nowhere in the payload"
+        assert self.RAW_IP not in blob, "the raw IP must occur nowhere in the payload"
+
+    def test_repeat_failures_share_fingerprint(self, api_client, monkeypatch) -> None:
+        """Scenario 4: five provider failures in a row → five captures
+        through the SAME wrapper with IDENTICAL arguments — one Hawk
+        group, no alert spam (the constant title is the wrapper's)."""
+        from src.usecases import callcheck_login
+
+        monkeypatch.setattr(
+            callcheck_login,
+            "get_callcheck_transport",
+            lambda: StubCallcheckProvider(fail=True),
+        )
+        unavailable = _spy_capture(
+            monkeypatch, "src.auth.router.capture_callcheck_unavailable"
+        )
+        rate_limit = _spy_capture(
+            monkeypatch, "src.auth.callcheck_gates.capture_callcheck_rate_limit"
+        )
+
+        for _ in range(5):
+            assert _initiate(api_client).status_code == 503
+
+        assert len(unavailable.calls) == 5
+        assert len(set(unavailable.calls)) == 1, (
+            "same fingerprint class + same impersonal arguments — a stable key"
+        )
+        assert rate_limit.calls == []

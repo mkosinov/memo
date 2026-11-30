@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useCallback } from 'react';
-import { parsePhoneNumberFromString } from 'libphonenumber-js/min';
+import { parseStoredPhone, phoneIsComplete } from '@memo/phone';
 import PhoneInput, { type PickedClient } from '@/app/components/shared/PhoneInput';
 import { getClientsPaged, ChannelSchema } from '@memo/api-client';
 import type { Channel } from '@memo/api-client';
@@ -147,8 +147,11 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
         showToast('Выберите страну из списка');
         return; // nothing fetched, nothing created
       }
-      // Completeness guard (GH #221 §2 decision 11 / #414 §Форматирование):
-      // the lifted compact must parse as a complete valid number before
+      // Completeness guard (GH #221 §2 decision 11 / #414 §Форматирование;
+      // GH #649 — the package's parseStoredPhone + phoneIsComplete, the app
+      // owns no phone-library code here): the lifted compact must parse as a
+      // complete valid number OF ITS OWN country (parsed from the «+» —
+      // a valid KZ/BY record passes; no hardcoded default country) before
       // anything is fetched or created (the compact is country-bound by
       // construction — a '' lift is the no-country/pick state). Picked
       // clients are never validated (stored data).
@@ -156,7 +159,7 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
       // #221 (spec §10 — write paths untouched) and must keep working; the
       // guard targets TYPED-BUT-INCOMPLETE numbers only (its message says
       // «возможно, он введён не полностью»).
-      if (phone.trim() && !parsePhoneNumberFromString(phone, 'RU')?.isValid()) {
+      if (phone.trim() && !phoneIsComplete(parseStoredPhone(phone))) {
         showToast('Проверьте номер телефона — возможно, он введён не полностью');
         return; // nothing fetched, nothing created
       }

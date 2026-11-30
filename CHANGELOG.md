@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased] — 2026-11-30
 
 ### Added
+- feat: единый пакет `@memo/phone` — единое поле телефона со словарём 9 стран
+  в админке и web (строгая полнота, pristine без изменений; тайпед-поиск —
+  только форма записи), backend `initiate` принимает 9 стран в строгом
+  каноническом E.164 (#649, branch `649-shared-phone-package`)
 - **GH #574 — Репетиционный вход memo.colourmountains.ru: исключение
   в edge-map, поэтапный выпуск сертификата, DNS-гейт по memo** —
   branch `574-rehearsal-memo-entry` (решение владельца 29.11:

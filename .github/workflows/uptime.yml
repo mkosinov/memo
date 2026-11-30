@@ -1,7 +1,8 @@
 # Uptime probe (GH #574, spec decision 7 — minimal monitoring floor): external
 # check of the production health endpoint, run from GitHub-hosted runners
 # (outside Russia — availability does not depend on mobile whitelisting
-# regimes). The hourly schedule is DISABLED until go-live (2026-12-01, owner
+# regimes). The hourly schedule is DISABLED until go-live (2026-12-03 12:00
+# MSK — moved from 2026-12-01 by owner decision 2026-11-30; disabled by owner
 # decision 2026-11-29); manual workflow_dispatch remains. A failed probe
 # turns the run red and GitHub notifies the repo owner by email — that is
 # the whole alerting path.
@@ -11,7 +12,8 @@ name: Uptime probe
 on:
   # Schedule DISABLED until go-live by owner decision 2026-11-29 (≈24 failure
   # emails a day before the launch is noise); manual workflow_dispatch stays.
-  # RESTORE on 2026-12-01 (go-live day) by uncommenting the block below —
+  # RESTORE on 2026-12-03 (go-live day, 12:00 MSK — moved from 2026-12-01 by
+  # owner decision 2026-11-30) by uncommenting the block below —
   # cron "5 * * * *" (a plain uncomment, the original lines are kept intact).
   # schedule:
   #   # Hourly at minute 5; GitHub Actions cron is UTC.
@@ -29,7 +31,7 @@ jobs:
     # workflow_dispatch run before go-live is expected RED: the domain
     # currently answers HTTP 302 (a Tilda landing redirect) and the probe
     # requires HTTP 200 with the health marker. After the schedule is
-    # restored on 2026-12-01 the hourly runs are expected green.
+    # restored on 2026-12-03 (go-live day) the hourly runs are expected green.
     name: Health probe (colourmountains.ru)
     runs-on: ubuntu-24.04
     timeout-minutes: 5

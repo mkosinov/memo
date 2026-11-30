@@ -583,7 +583,8 @@ async def delete_staff(
     #    row is touched. Auto deps (users/masters/master_tags/
     #    staff_positions) are exempt; the blocked ``activities`` node IS
     #    verified — its id-collector (GH #345 Task 1) is the race gate
-    #    «занятие появилось за окно у чистого на момент диалога». ──────  # noqa: RUF003
+    #    «занятие появилось за окно, пока карточка была чистой
+    #    на момент диалога». ──────
     from src.domain.deletion import (
         StaleDependenciesError,
         collect_dependencies,

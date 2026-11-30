@@ -33,7 +33,7 @@ async def db_manager():
 async def _users(manager: DBManager) -> list[tuple]:
     async with manager.async_session() as session:
         result = await session.execute(
-            text("SELECT phone, role, staff_id, is_active FROM users ORDER BY phone")
+            text("SELECT phone, role, is_active FROM users ORDER BY phone")
         )
         return result.all()
 
@@ -46,17 +46,26 @@ async def test_seed_creates_staff_users(db_manager: DBManager) -> None:
 
     rows = await _users(db_manager)
     # The master account links to the first seeded staff card (sort_order 0 —
-    # «Ольга Середа»); staff ids are UUIDs (GH #491), so resolve it by order.
+    # «Ольга Середа») via the CARD-side link (#611: staff.user_id);
+    # staff ids are UUIDs (GH #491), so resolve it by order.
     async with db_manager.async_session() as session:
-        first_staff_id = (
+        first_staff_user_id = (
             await session.execute(
-                text("SELECT id FROM staff ORDER BY sort_order LIMIT 1")
+                text("SELECT user_id FROM staff ORDER BY sort_order LIMIT 1")
+            )
+        ).scalar_one()
+        master_user_id = (
+            await session.execute(
+                text("SELECT id FROM users WHERE phone = '+79990000002'")
             )
         ).scalar_one()
     assert rows == [
-        ("+79990000001", "admin", None, 1),
-        ("+79990000002", "master", first_staff_id, 1),
+        ("+79990000001", "admin", 1),
+        ("+79990000002", "master", 1),
     ]
+    assert first_staff_user_id == master_user_id, (
+        "the master account owns the first seeded card (staff.user_id)"
+    )
 
 
 async def test_seed_staff_passwords_hash_verified(db_manager: DBManager) -> None:

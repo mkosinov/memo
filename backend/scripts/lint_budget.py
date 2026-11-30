@@ -117,7 +117,7 @@ RUFF_BUDGET: dict[str, int] = {
     "RUF059": 9,
     "RUF100": 3,
     "SIM115": 2,
-    "SIM118": 2,
+    "SIM118": 0,
     "TC001": 5,
     "TC002": 12,
     "TC003": 6,

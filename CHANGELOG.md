@@ -107,6 +107,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   опускаются `emit`-ом; шапка workflow и спека §3.3 (#616)
   синхронизированы.
 
+### Fixed
+- **GH #574 — SSH-мультиплексирование в deploy job: ufw `limit 22/tcp`
+  на VPS отклонял 6+ подключений за 30 с (keyscan ×5 + ssh) — keyscan
+  только ed25519, ControlMaster/ControlPersist на все ssh/scp job-а**
+
 ## [Unreleased] — 2026-11-29
 
 ### Added

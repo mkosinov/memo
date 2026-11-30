@@ -2224,6 +2224,43 @@ async def _unlink_or_delete_account(
     return 1
 
 
+async def revoke_sessions_for_staff_archive(
+    session: AsyncSession,
+    staff_id: str,
+) -> int:
+    """#611 spec §3.4 — the ``archive_user`` checkbox's session sweep.
+
+    The archive Staff scenario (``usecases.staff.archive_staff``) pairs
+    the account deactivation (``UserService.deactivate_active_by_staff``)
+    with a WHOLE-ACCOUNT session revocation: «User деактивируется и все
+    её сессии обеих аудиторий становятся недействительными». This is the
+    soft counterpart of :func:`_unlink_or_delete_account` — the account
+    row itself STAYS (a deactivated User keeps its settings, profile and
+    cards), so there is no conditional last-card logic here: the sweep is
+    keyed by the card link (``staff.user_id``) and silently no-ops for a
+    card without an account.
+
+    The client access of the deactivated User closes fully WITHOUT extra
+    writes: the guards already refuse to resolve an inactive User and the
+    OTP/call delivery skips its phone — with every session row gone there
+    is no way in until reactivation. Uses the S8 whole-account sweep
+    (``audience=None`` — both audiences), the same mechanism the
+    password-setup link uses; runs inside the scenario's
+    ``@transactional`` boundary (flush, no commit). Returns the rowcount
+    (0 = nothing revoked — not an error).
+    """
+    user_id = (
+        await session.execute(select(Staff.user_id).where(Staff.id == staff_id))
+    ).scalar_one_or_none()
+    if user_id is None:
+        # A card without an account — nothing to revoke (the D6 archive
+        # of a bare card stays a person-only action).
+        return 0
+    from src.auth.service import get_auth_service  # LAZY — cycle discipline
+
+    return await get_auth_service().revoke_user_sessions(session, user_id)
+
+
 async def _h_cascade_master_users(
     _self: GenericService[Any, Any, Any],
     session: AsyncSession,

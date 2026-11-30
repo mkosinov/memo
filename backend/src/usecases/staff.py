@@ -434,7 +434,11 @@ async def archive_staff(
        .archive_active_extension`` (rowcount over ACTIVE rows only — an
        already-archived section is untouched, never resurrected);
     3. ``archive_user`` checkbox → ``UserService
-       .deactivate_active_by_staff`` (same rowcount semantics).
+       .deactivate_active_by_staff`` (same rowcount semantics) + the
+       whole-account session sweep ``revoke_sessions_for_staff_archive``
+       (#611 spec §3.4 — EVERY session of the account, both audiences,
+       dies with the deactivation; the flag OFF keeps the previous
+       contract: the account stays active, sessions intact).
 
     Unchecked links keep their flags (D3 — no hidden cascades, nothing
     silently restores). Grid: {staff} + masters/users by real rowcount.
@@ -476,6 +480,13 @@ async def archive_staff(
         await get_master_service().archive_active_extension(db_session, id)
     if archive_user:
         await get_user_service().deactivate_active_by_staff(db_session, id)
+        # #611 spec §3.4: the deactivation closes BOTH audiences — every
+        # session of the account dies with it (the S8 whole-account
+        # sweep; the guards already refuse an inactive User and the code
+        # delivery skips its phone, so no way in until reactivation).
+        from src.domain.deletion import revoke_sessions_for_staff_archive
+
+        await revoke_sessions_for_staff_archive(db_session, id)
     await db_session.flush()
     return True
 

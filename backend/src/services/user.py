@@ -294,6 +294,13 @@ class UserService:
         #611: the account resolves through the CARD link
         (``staff.user_id``). Returns the rowcount; marks ``"users"`` only
         when a row changed.
+
+        #611 spec §3.4: the ``archive_staff`` scenario pairs this
+        deactivation with the whole-account session sweep
+        (``domain.deletion.revoke_sessions_for_staff_archive`` — every
+        session, both audiences). The sweep's write stays OUT of this
+        owner (sessions belong to the auth service — canon rule 1); this
+        method remains the pure ``users``-row flip.
         """
         result = await db_session.execute(
             update(User)

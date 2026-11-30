@@ -3,15 +3,10 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { HamburgerMenu } from "../HamburgerMenu";
 
 describe("HamburgerMenu", () => {
-  const menuItems = [
-    "Услуги",
-    "Студии",
-    "Пленэр",
-    "Корпоративы",
-    "Магазин",
-    "О нас",
-    "Личный кабинет",
-  ];
+  // #683: menu reduced to «Главная» + «Личный кабинет»; section anchors
+  // return one by one as their pages appear.
+  const menuItems = ["Главная", "Личный кабинет"];
+  const hiddenItems = ["Услуги", "Студии", "Пленэр", "Корпоративы", "Магазин", "О нас"];
 
   it("does not render when isOpen is false", () => {
     const { container } = render(
@@ -36,15 +31,8 @@ describe("HamburgerMenu", () => {
   });
 
   it("renders all items as links", () => {
-    // B3 (spec rev.9 #651): anchors point at main-page sections absolutely,
-    // so they resolve from any page, not only from /.
     const expectedHrefs: Record<string, string> = {
-      "Услуги": "/#services",
-      "Студии": "/#studios",
-      "Пленэр": "/#plein-air",
-      "Корпоративы": "/#corporate",
-      "Магазин": "/#shop",
-      "О нас": "/#about",
+      "Главная": "/",
       "Личный кабинет": "/cabinet",
     };
     render(<HamburgerMenu isOpen onClose={vi.fn()} />);
@@ -52,6 +40,13 @@ describe("HamburgerMenu", () => {
       const link = screen.getByText(item).closest("a");
       expect(link).toBeInTheDocument();
       expect(link).toHaveAttribute("href", expectedHrefs[item]);
+    }
+  });
+
+  it("hides section anchors until their pages exist (#683)", () => {
+    render(<HamburgerMenu isOpen onClose={vi.fn()} />);
+    for (const item of hiddenItems) {
+      expect(screen.queryByText(item)).not.toBeInTheDocument();
     }
   });
 

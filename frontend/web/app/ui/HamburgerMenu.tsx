@@ -6,13 +6,10 @@ export interface HamburgerMenuProps {
   onClose: () => void;
 }
 
+// #683: только «Главная» и «Личный кабинет» — пункты-якоря возвращаются
+// по одному по мере появления соответствующих страниц.
 const menuItems = [
-  { label: "Услуги", href: "/#services" },
-  { label: "Студии", href: "/#studios" },
-  { label: "Пленэр", href: "/#plein-air" },
-  { label: "Корпоративы", href: "/#corporate" },
-  { label: "Магазин", href: "/#shop" },
-  { label: "О нас", href: "/#about" },
+  { label: "Главная", href: "/" },
   { label: "Личный кабинет", href: "/cabinet" },
 ];
 

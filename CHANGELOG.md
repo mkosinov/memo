@@ -91,9 +91,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `domain_events/test_persona_migration.py`,
     `test_deletion_lifecycle.py`, `test_staff_archive_user.py`,
     `test_schemas_user_role.py`; api-client vitest **653/0**; admin
-    vitest **3261/0**; `tsc`/type-check чистые; visual gate — N/A →
+    vitest **3261/0**;     `tsc`/type-check чистые; visual gate — N/A →
     exit 0. Status:
     `docs/status/2026-11-30-shared-account-personas-611.md`
+- **GH #650 — Алерт админу при отказе запуска проверки звонком:
+  события в Hawk (Sentry-совместимый трекер) через `sentry-sdk`** —
+  branch `650-error-tracking-hawk` (6 задач; 7 коммитов ветки
+  `b04ef3ac..c3d33293` + merge main `f1dbe493` (#611) `91406c9e`;
+  15 файлов против main, +1197/−12; спека
+  `docs/specs/2026-11-29-error-tracking-hawk-650-design.md` на main
+  с `1f342a11`, errata 30.11 `95b73d22` — веткой; план
+  `docs/plans/2026-11-29-error-tracking-hawk-650-plan.md` 6/6):
+  отказы initiate двух классов уходят в Hawk — «Запуск проверки
+  звонком недоступен» (503: нет транспорта / ошибка провайдера
+  sms.ru / глобальный потолок, тег `gate=global-cap`) и «Упор в
+  рейт-лимит при запуске проверки звонком» (429, тег гейта
+  `phone|ip|distinct-phones`); 422 и тихий 202 — без события.
+  - События — только обезличенные поля (`masked_phone`, `ip_hash`),
+    дублирующий `before_send`-скраб телефонных паттернов (не трогает
+    hex-строки); отбор 429 ≤20/мин на процесс (анти-выжигание
+    квоты); уровень события `error` (errata 30.11); fingerprint в
+    payload, группировка Hawk — по заголовку (принято владельцем
+    для v1, errata §7 п.4/§8); на каждый capture — warning-строка в
+    серверный журнал (`memo.error_tracking`); без `HAWK_DSN`
+    поведение ровно прежнее (журнал остаётся).
+  - Deploy: `HAWK_DSN` пробрасывается в render-env через `secrets.*`
+    (`deploy.yml`, +2 строки); опциональная настройка `HAWK_DSN`
+    (`SecretStr`) + `.env.example`. Зависимость: `sentry-sdk>=3.0.1`.
+  - Smoke-гейт 30.11 (`backend/scripts/hawk_smoke.py`): доставка
+    доказана — 3 события доставлены в `k1.hawk.so`, `exit 0`.
+  - Tests — кольцо A `test_error_tracking.py` (вкл.
+    `test_before_send_spares_hex_strings`), кольцо B
+    `TestInitiateCaptureRingB` в `test_auth_call_initiate.py`
+    (7 тестов), config `test_settings_hawk_dsn.py`; backend полный
+    на merged-дереве **4664 passed / 1 failed (пре-существующий
+    env-зависимый callcheck-wiring) / 93 skipped**, coverage
+    **90.03 %**, ruff 104/104, mypy 0; web e2e cabinet/auth/
+    callcheck (8 файлов) **15/0** на стеке без `HAWK_DSN`; visual
+    gate N/A → exit 0. Status:
+    `docs/status/2026-11-30-error-tracking-hawk-650.md`
 
 ## [Unreleased] — 2026-11-29
 

@@ -147,11 +147,19 @@ async def delete_client(
        removed by their OWNER service (canon rule 1), replacing the
        DB-level ``ondelete=CASCADE`` reliance of the interim state —
        net DB effects identical;
-     8. users cascade (#499) — the client account linked via
-        ``users.client_id`` dies with the card (the staff-edge mirror;
-        ``_h_cascade_client_users``: settings → the live client session
-        → profiles → the account; ``mark_changed("users")`` by REAL
-        ROWCOUNT only — an account-free delete publishes no "users");
+     8. users cascade (#499), CONDITIONAL since #611 (spec §3.4) — the
+        identity link lives ON THE CARD (``clients.user_id``) and is
+        cleared by the delete. The account survives — User, UserSettings
+        and the session rows of BOTH audiences untouched — whenever the
+        User keeps its Staff card (the client surface closes on its own:
+        the resolver demands a live Client-card link; the #499
+        archive-proof asymmetry — and Client archive never touches the
+        link). Only the LAST linked card triggers the teardown in this
+        scenario's ONE transaction — ``_h_cascade_client_users``:
+        sessions → profiles → settings → User → then the card (setup
+        tokens die by their own CASCADE, audit rows keep with
+        ``user_id`` nulled); ``mark_changed("users")`` by REAL ROWCOUNT
+        only — an account-free delete publishes no "users");
      9. audit journal row (§4.5) — the client's own ``delete`` row with
         the label + before-snapshot captured from the probe;
      10. the client row via the own-edge brick

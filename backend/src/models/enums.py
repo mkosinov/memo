@@ -40,7 +40,9 @@ class TariffAudience(str, enum.Enum):
     ALL = "all"
 
 
-class TariffType(str, enum.Enum):
+# StrEnum, NOT the sibling (str, Enum) style: new code must not add lint
+# budget warnings (UP042 ratchet, backend-lint CI gate).
+class TariffType(enum.StrEnum):
     """Booking FORMAT the price belongs to (GH #676/#678): a GROUP price
     participates in the web schedule range and seat counters; any other
     value (today only ``individual``) stays in the price hint and the

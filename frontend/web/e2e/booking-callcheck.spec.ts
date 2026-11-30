@@ -55,7 +55,15 @@ const BACKEND = resolveBackendUrl();
 
 /** Drive the UI up to the booking overlay's auth step: open the factory
  * activity's card (tap → ActivityDetail → «Записаться»), fill one seat
- * plus the contact form, submit as an anonymous client. */
+ * plus the contact form, submit as an anonymous client.
+ *
+ * GH #649 (Task 5): the contact form is the unified package PhoneField.
+ * The phone is dialed as NATIONAL trunk-«8» digits («8909…», the US-1
+ * «8»-dial) — never the old canonical «+7»-prefilled string — so the
+ * normalization is exercised for real; the field lifts the canonical
+ * compact onto the wire (pinned by the specs' DB and requestPhone
+ * asserts). Before filling, the unified field's own state is asserted:
+ * the pristine RU selector «+7 ⌄» and the honest placeholder. */
 async function openAuthStep(
   page: Page,
   activityId: string,
@@ -75,8 +83,17 @@ async function openAuthStep(
   // Booking form: one seat + valid contacts → anonymous submit → auth step.
   const panel = page.locator('[data-testid="overlay-panel"]');
   await expect(panel).toBeVisible();
+
+  // GH #649: the unified field — RU selector and the honest national
+  // template on a pristine field.
+  const phoneInput = panel.locator('#contact-phone');
+  await expect(phoneInput).toHaveAttribute('placeholder', '999 123-45-67');
+  await expect(panel.locator('[data-testid="phone-country-select"]')).toContainText('+7');
+  // The US-1 «8»-dial: national trunk digits, the display then echoes the
+  // carrier rendering («8 (909) …») while the wire value stays canonical.
+  await phoneInput.fill(`8${phone.slice(2)}`);
+
   await panel.locator('#contact-name').fill(name);
-  await panel.locator('#contact-phone').fill(phone);
   await panel.getByLabel('Increase').first().click();
   await panel.getByRole('button', { name: 'Записаться' }).click();
   await expect(page.locator('[data-testid="auth-method-picker"]')).toBeVisible();
@@ -111,6 +128,10 @@ test.describe('#593 booking callcheck (dev transport)', () => {
       // ── US-1: initiate → the call screen with the dev number ──────────
       const initiation = await initiateViaUi(page, 'booking', phone);
       expect(initiation.call.phone).toBe(DEV_CALL_PHONE);
+      // GH #649: the initiate REQUEST body carried the CANONICAL phone —
+      // the trunk-«8» dial was reduced by the unified field's lift, never
+      // forwarded as typed.
+      expect(initiation.requestPhone).toBe(phone);
 
       // The number is the primary tel: link — plus+digits in the href
       // (some operators reject the plus-less form), pretty form visible.
@@ -131,7 +152,9 @@ test.describe('#593 booking callcheck (dev transport)', () => {
       await expect(page.getByText('Вы записаны!')).toBeVisible();
 
       // VERIFY DB: the record + the find-or-created client + the confirmed
-      // auth user, all under the test phone.
+      // auth user, all under the CANONICAL test phone — the row only lands
+      // here if the trunk-«8» dial was lifted to «+7909…» on the wire
+      // (GH #649 normalization, end-to-end).
       const row = queryDBRow(
         `SELECT r.id AS record_id, r.activity_id, r.seats, u.phone_is_confirmed ` +
           `FROM records r ` +

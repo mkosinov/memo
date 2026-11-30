@@ -15,9 +15,10 @@ import {
   PhoneField,
   phoneCompact,
   phoneIsComplete,
+  phoneErrorText,
   type PhoneFieldValue,
-} from '@/app/components/shared/phone/PhoneField';
-import { parseStoredPhone } from '@/app/components/shared/phone/format';
+} from '@memo/phone/components';
+import { DEFAULT_PHONE_COUNTRY, parseStoredPhone } from '@memo/phone';
 
 // #480 §3.4: the channel value domain derives from the contract schema —
 // the stored field stays a string (legacy values, backend issue #60), the
@@ -38,10 +39,14 @@ function channelToState(stored: string | null | undefined): Channel | '' {
   return stored && isKnownChannel(stored) ? stored : '';
 }
 
-// GH #414 (spec §Форматирование, валидация, хранение): the two messages of
-// the completeness validator — applied to a CHANGED number only.
+// GH #414 (spec §Форматирование, валидация, хранение); GH #649 — the
+// completeness validator's messages, applied to a CHANGED number only. The
+// filled case is the package's unified error formula via phoneErrorText —
+// the SAME source the PhoneField renders inline («Некорректный номер —
+// введите его в формате +{код} {шаблон страны}», dictionary template; strict
+// semantics: the number IS invalid, not «maybe incomplete»). No second
+// hand-written copy of the formula.
 const PHONE_NO_COUNTRY_ERROR = 'Выберите страну из списка';
-const PHONE_INCOMPLETE_ERROR = 'Проверьте номер телефона — возможно, он введён не полностью';
 
 /** Widget state from a stored string — pristine until the user edits it
  *  (spec §Инициализация существующих значений). */
@@ -133,7 +138,7 @@ export const ClientInfoTab = forwardRef<ClientInfoTabHandle, ClientInfoTabProps>
       setPhoneError(PHONE_NO_COUNTRY_ERROR);
       return; // blocked — the parent modal's PUT never fires
     } else if (!phoneIsComplete(phone)) {
-      setPhoneError(PHONE_INCOMPLETE_ERROR);
+      setPhoneError(phoneErrorText(phone, DEFAULT_PHONE_COUNTRY));
       return; // blocked — the parent modal's PUT never fires
     } else {
       phonePayload = phoneCompact(phone);

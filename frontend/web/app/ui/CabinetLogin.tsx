@@ -1,10 +1,17 @@
 "use client";
 
 import type { FormEvent } from "react";
+import { useState } from "react";
 import { AuthScreen } from "./AuthScreen";
 import { PRIMARY_BUTTON_CLASSES } from "./primary-button";
 import type { CabinetAuth } from "../hooks/useCabinetAuth";
-import { maskRuPhone } from "@/app/lib/model/domain/phones";
+import { parseStoredPhone } from "@memo/phone";
+import {
+  PhoneField,
+  phoneCompact,
+  phoneIsComplete,
+  type PhoneFieldValue,
+} from "@memo/phone/components";
 
 export interface CabinetLoginProps {
   auth: CabinetAuth;
@@ -19,10 +26,41 @@ export interface CabinetLoginProps {
  * the call view and initiates the check. No method picker, no registry
  * prefetch — the button is unconditional (owner decision B1: with the call
  * transport off the call frame shows the error + «Обновить»; the cabinet
- * never shows «Вход временно недоступен»). */
+ * never shows «Вход временно недоступен»).
+ *
+ * #649: the form renders the unified package `PhoneField` («+7 ⌄» + the
+ * honest national placeholder + the field-owned error line). The hook keeps
+ * a plain string — the adapters live at the boundaries: the incoming value
+ * parses through `parseStoredPhone` (pristine until edited), every edit/submit
+ * lifts `phoneCompact`. The submit refusal is driven by the field's
+ * `onValidityChange`: an invalid attempt marks `submitted` (the field keeps
+ * its error alive until a valid input arrives) and stays on the form. */
 export function CabinetLogin({ auth }: CabinetLoginProps) {
+  const [value, setValue] = useState<PhoneFieldValue>(() => ({
+    ...parseStoredPhone(auth.phone),
+    pristine: true,
+  }));
+  // `submitted` — set at the first submit attempt, never reset (the field's
+  // error then lives until a valid input arrives).
+  const [submitted, setSubmitted] = useState(false);
+  // The field's strict completeness — the source of the submit refusal
+  // (kept in sync by `onValidityChange`, seeded for the mount value).
+  const [complete, setComplete] = useState(() => phoneIsComplete(value));
+
+  const handleChange = (next: PhoneFieldValue) => {
+    setValue(next);
+    setComplete(phoneIsComplete(next));
+    // Outgoing adapter: the hook's string is the compact «+<код><цифры>».
+    auth.setPhone(phoneCompact(next));
+  };
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
+    setSubmitted(true);
+    if (!complete) return; // refusal — the field shows the error line
+    // A pristine preset never fired handleChange — lift the compact form
+    // explicitly before advancing (idempotent after edits).
+    auth.setPhone(phoneCompact(value));
     auth.setPreferredMethod("call");
     auth.submitPhone();
   };
@@ -49,30 +87,17 @@ export function CabinetLogin({ auth }: CabinetLoginProps) {
         <label htmlFor="phone" className="block text-sm font-medium text-ink-mid mb-1">
           Номер телефона
         </label>
-        <input
+        <PhoneField
           id="phone"
           name="phone"
-          type="tel"
-          inputMode="tel"
           autoComplete="tel"
-          data-testid="cabinet-phone-input"
-          value={auth.phone}
-          onChange={(e) => auth.setPhone(maskRuPhone(e.target.value))}
-          placeholder="+7 999 123-45-67"
-          aria-invalid={!!auth.phoneError}
-          aria-describedby={auth.phoneError ? "cabinet-phone-error" : undefined}
-          className="w-full px-4 py-3 rounded-lg border border-line bg-white text-ink placeholder-ink-light focus:outline-none focus:ring-2 focus:ring-brand"
+          value={value}
+          onChange={handleChange}
+          onValidityChange={setComplete}
+          submitted={submitted}
+          inputTestId="cabinet-phone-input"
+          errorTestId="cabinet-phone-error"
         />
-        {auth.phoneError && (
-          <p
-            id="cabinet-phone-error"
-            data-testid="cabinet-phone-error"
-            role="alert"
-            className="mt-1 text-sm text-[#C8503C]"
-          >
-            {auth.phoneError}
-          </p>
-        )}
       </div>
 
       {/* Primary button face — the shared auth constant (Button.tsx

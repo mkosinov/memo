@@ -114,12 +114,19 @@ function typePhone(raw: string) {
   });
 }
 
-// ── Anonymous: the one-button phone form (spec rev.9, #651) ──────
+// ── Anonymous: the one-button phone form (spec rev.9 #651; the unified
+// field #649 — the package PhoneField with the «+7 ⌄» selector, the honest
+// national placeholder and the field-owned error line). ──────────────────
 
 describe("Cabinet page — anonymous: the one-button phone form (rev.9)", () => {
-  it("renders the phone form with «Подтвердить звонком» — no «Войти», no method picker", async () => {
+  it("renders the unified field: «+7 ⌄» selector, honest placeholder, «Подтвердить звонком» — no «Войти», no method picker", async () => {
     renderCabinet();
-    expect(await screen.findByTestId("cabinet-phone-input")).toBeInTheDocument();
+    const input = await screen.findByTestId("cabinet-phone-input");
+    // The unified field canon (#649, machine-checked VC line): the honest
+    // national placeholder next to the «+7 ⌄» selector (RU default).
+    expect(input).toHaveAttribute("placeholder", "999 123-45-67");
+    expect(screen.getByTestId("phone-country-select")).toHaveTextContent("+7");
+    expect(screen.getByText("Номер телефона")).toBeInTheDocument();
 
     const submit = screen.getByTestId("cabinet-phone-submit");
     expect(submit).toHaveTextContent("Подтвердить звонком");
@@ -129,39 +136,41 @@ describe("Cabinet page — anonymous: the one-button phone form (rev.9)", () => 
     expect(screen.queryByTestId("auth-method-picker")).not.toBeInTheDocument();
   });
 
-  it("masks «89991234567» live into «8 999 123-45-67» (trunk-8 form kept)", async () => {
+  it("echoes «89991234567» as «8 (999) 123-45-67» (the field's AsYouType trunk echo)", async () => {
     renderCabinet();
     await screen.findByTestId("cabinet-phone-input");
     typePhone("89991234567");
     expect(screen.getByTestId("cabinet-phone-input")).toHaveValue(
-      "8 999 123-45-67",
+      "8 (999) 123-45-67",
     );
   });
 
-  it("masks a leading «7» into «+7 999 123-45-67»", async () => {
-    renderCabinet();
-    await screen.findByTestId("cabinet-phone-input");
-    typePhone("79991234567");
-    expect(screen.getByTestId("cabinet-phone-input")).toHaveValue(
-      "+7 999 123-45-67",
-    );
-  });
-
-  it("keeps «+79991234567» in the «+7 …» form", async () => {
+  it("a «+79991234567» input parses international and shows the national grouping", async () => {
     renderCabinet();
     await screen.findByTestId("cabinet-phone-input");
     typePhone("+79991234567");
-    expect(screen.getByTestId("cabinet-phone-input")).toHaveValue(
-      "+7 999 123-45-67",
-    );
+    // The «+»-string re-binds the selector (RU) and shows the honest
+    // national grouping — the «+7 » prefix now lives in the selector.
+    expect(screen.getByTestId("phone-country-select")).toHaveTextContent("+7");
+    expect(screen.getByTestId("cabinet-phone-input")).toHaveValue("999 123-45-67");
   });
 
-  it("caps the national part at 10 digits («89991234567899»)", async () => {
+  it("an overlong number never validates: no cap echo, the submit is refused with the format error", async () => {
     renderCabinet();
     await screen.findByTestId("cabinet-phone-input");
-    typePhone("89991234567899");
+    // 13 digits — outside the package's strict completeness (the old RU mask
+    // capped the display at 10 digits and silently «fixed» it; the unified
+    // field keeps the digits and refuses).
+    typePhone("8999123456789");
     expect(screen.getByTestId("cabinet-phone-input")).toHaveValue(
-      "8 999 123-45-67",
+      "8999123456789",
+    );
+    fireEvent.click(screen.getByTestId("cabinet-phone-submit"));
+
+    // The call never launches — strict completeness refuses the submit.
+    expect(screen.queryByTestId("auth-call-launching")).not.toBeInTheDocument();
+    expect(screen.getByTestId("cabinet-phone-error")).toHaveTextContent(
+      "Некорректный номер — введите его в формате +7 999 123-45-67",
     );
   });
 
@@ -189,14 +198,25 @@ describe("Cabinet page — anonymous: the one-button phone form (rev.9)", () => 
     expect(input).toHaveAttribute("aria-invalid", "true");
   });
 
-  it("typing erases the field error (aria-invalid back to false)", async () => {
+  it("the error lives until a valid input arrives: incomplete typing keeps it (the format hint replaces the empty one)", async () => {
     renderCabinet();
     const input = await screen.findByTestId("cabinet-phone-input");
-    fireEvent.click(screen.getByTestId("cabinet-phone-submit")); // empty → error
-    expect(screen.getByTestId("cabinet-phone-error")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("cabinet-phone-submit")); // empty → «Введите номер телефона»
+    expect(screen.getByTestId("cabinet-phone-error")).toHaveTextContent(
+      "Введите номер телефона",
+    );
 
+    // The «submitted» flag is never reset: typing an INCOMPLETE number keeps
+    // the error line alive (the filled-invalid text takes over).
     typePhone("8");
-    expect(screen.queryByTestId("cabinet-phone-error")).not.toBeInTheDocument();
+    expect(screen.getByTestId("cabinet-phone-error")).toHaveTextContent(
+      "Некорректный номер — введите его в формате +7 999 123-45-67",
+    );
+    expect(input).toHaveAttribute("aria-invalid", "true");
+
+    // A complete number is the only thing that clears it.
+    typePhone("89991234567");
+    expect(screen.getByTestId("cabinet-phone-error")).toHaveTextContent("");
     expect(input).toHaveAttribute("aria-invalid", "false");
   });
 
@@ -283,6 +303,27 @@ describe("Cabinet page — вход звонком (US-2, rev.9)", () => {
       expect(mocks.replace).toHaveBeenCalledWith("/cabinet/records"),
     );
     expect(mockedVerifyOtpCode).not.toHaveBeenCalled();
+  });
+
+  it("US-4: «Беларусь» in the selector — the wire carries the canonical «+375…»", async () => {
+    renderCabinet();
+    await screen.findByTestId("cabinet-phone-input");
+
+    // The country is chosen in the selector (the click-open popover list),
+    // then the BY national digits go into the remainder.
+    fireEvent.click(screen.getByTestId("phone-country-select"));
+    fireEvent.click(screen.getByTestId("phone-country-select-option-BY"));
+    expect(screen.getByTestId("phone-country-select")).toHaveTextContent("+375");
+    typePhone("291234567");
+    fireEvent.click(screen.getByTestId("cabinet-phone-submit"));
+
+    expect(await screen.findByTestId("auth-call-screen")).toBeInTheDocument();
+    // The wire: canonical E.164 of the chosen dictionary country —
+    // `phoneCompact` lifted from the field, the call-auth canonicalization
+    // keeps it (BY is in the package dictionary).
+    expect(mockedInitiateCallAuth).toHaveBeenCalledTimes(1);
+    expect(mockedInitiateCallAuth).toHaveBeenCalledWith("+375291234567");
+    expect(mockedRequestOtpCode).not.toHaveBeenCalled();
   });
 
   it("«Назад» from the call screen (popstate) returns to the phone form and never re-calls", async () => {

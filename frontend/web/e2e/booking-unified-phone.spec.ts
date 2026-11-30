@@ -1,0 +1,115 @@
+/**
+ * booking-unified-phone.spec.ts — GH #649 Task 5: the unified contact
+ * field's BY case rides the RECORD-ONLY booking path.
+ *
+ * Why record-only: the backend's call-check initiate accepts only the
+ * canonical +7 until Task 6 (`validate_canonical_phone` → 422
+ * PHONE_INVALID), so the non-RU normalization must be proven on a booking
+ * POST with NO auth-transport leg. The BY client session is established
+ * over the OTP API dance instead — the globalSetup pattern: POST
+ * /auth/otp/request → the code read straight from the test DB → POST
+ * /auth/otp/verify. `page.request` shares the browser context's cookie
+ * jar, so the issued memo_client_session cookie lands in the page's own
+ * context (the stack pins BACKEND_URL to the web origin's host — the
+ * backend-url.ts guard).
+ *
+ * The scenario (US-3 semantics for a non-RU session + the US-1 BY carry):
+ * the logged-in BY client opens a factory activity's booking form — the
+ * composite field shows the session phone LOCKED on the re-bound «+375»
+ * selector (no country pick needed: the session binds it), the remainder
+ * showing the national digits «291234567» (BY carries no AsYouType
+ * national template for the 29-prefix digits — the pretty «29 123 45 67»
+ * is the dictionary placeholder, not a grouping rule) — and the booking
+ * POST carries the canonical BY phone, with the record + client landing
+ * in the test DB under it.
+ */
+import { test, expect } from 'playwright/test';
+import type { Page, Response } from 'playwright/test';
+import { createTomorrowActivity, deleteTestActivity } from './fixtures/admin-activity';
+import { uniqueTestPhoneBy, cleanupCallcheckData, escSql } from './fixtures/callcheck';
+import { readOtpCode } from './fixtures/otp-code';
+import { queryDBRow } from './fixtures/db-query';
+import { resolveBackendUrl } from './lib/backend-url';
+import { resolveWebPort } from './lib/stack-port';
+
+const BACKEND = resolveBackendUrl();
+
+/** The booking wire — POST /api/v1/my/client/records (booking-error-l10n's filter). */
+function isBookingPost(r: Response): boolean {
+  return r.url().includes('/api/v1/my/client/records') && r.request().method() === 'POST';
+}
+
+test.describe('#649 — единое поле: BY-кейс записи на record-only пути', () => {
+  test('вошедший BY-клиент: телефон сессии заблокирован на «+375», запись уносит канонический +375', async ({
+    page,
+  }) => {
+    const phone = uniqueTestPhoneBy();
+    const activity = await createTomorrowActivity();
+    try {
+      // ── SETUP: the BY client session over the OTP API dance ────────────
+      // Origin = the WEB origin (the OTP routes carry verify_origin — the
+      // header must be in the stack's CORS list; the globalSetup trick).
+      const origin = `http://127.0.0.1:${resolveWebPort()}`;
+      const requestResp = await page.request.post(`${BACKEND}/api/v1/auth/otp/request`, {
+        data: { phone },
+        headers: { Origin: origin },
+      });
+      expect(requestResp.status(), 'OTP request for the BY phone').toBe(202);
+      const code = readOtpCode(phone);
+      const verifyResp = await page.request.post(`${BACKEND}/api/v1/auth/otp/verify`, {
+        data: { phone, code },
+        headers: { Origin: origin },
+      });
+      expect(verifyResp.ok(), 'OTP verify established the BY session').toBeTruthy();
+
+      // ── ACT: the booking form on a factory activity ────────────────────
+      await page.goto('/');
+      await page.getByRole('button', { name: 'Завтра' }).click({ timeout: 30_000 });
+      const card = page.locator(`[data-card-id="${activity.id}"]`);
+      await expect(card).toBeVisible();
+      await card.click();
+      const detail = page.locator('[data-testid="overlay-panel"]');
+      await expect(detail).toBeVisible();
+      await detail.getByRole('button', { name: 'Участвовать' }).click();
+
+      const panel = page.locator('[data-testid="overlay-panel"]');
+      await expect(panel).toBeVisible();
+
+      // US-3 for a non-RU session: the phone is LOCKED, the selector shows
+      // «+375», the remainder shows the national digits of the SESSION phone
+      // (derived from the fixture's own +375 number — never hardcoded; BY
+      // carries no AsYouType grouping for the 29-prefix digits, so the
+      // honest display is the raw remainder).
+      const expectedRemainder = phone.slice('+375'.length);
+      const phoneInput = panel.locator('#contact-phone');
+      await expect(phoneInput).toHaveValue(expectedRemainder);
+      await expect(phoneInput).toHaveAttribute('readonly');
+      await expect(panel.locator('[data-testid="phone-country-select"]')).toContainText('+375');
+
+      await panel.locator('#contact-name').fill('Тест Беларус');
+      await panel.getByLabel('Increase').first().click();
+
+      // ── The record-only submit: one POST, no auth-transport leg ────────
+      const bookingPost = page.waitForResponse(isBookingPost);
+      await panel.getByRole('button', { name: 'Записаться' }).click();
+      const resp = await bookingPost;
+      expect(resp.status()).toBe(201);
+      // The wire carries the CANONICAL BY phone.
+      const body = (await resp.request().postDataJSON()) as { phone?: string };
+      expect(body.phone).toBe(phone);
+
+      await expect(page.locator('[data-testid="booking-success"]')).toBeVisible();
+
+      // VERIFY DB: the record + the client under the canonical BY phone.
+      const row = queryDBRow(
+        `SELECT r.id AS record_id, r.activity_id FROM records r ` +
+          `JOIN clients c ON r.client_id = c.id WHERE c.phone = '${escSql(phone)}'`,
+      );
+      expect(row, 'the booking record exists under the BY phone').not.toBeNull();
+      expect(row!.activity_id).toBe(activity.id);
+    } finally {
+      cleanupCallcheckData(phone);
+      await deleteTestActivity(activity.id);
+    }
+  });
+});

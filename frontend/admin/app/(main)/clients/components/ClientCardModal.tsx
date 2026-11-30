@@ -18,7 +18,7 @@ import { Modal } from '@/app/components/shared/modal/Modal';
 import { DeleteDialog } from '@/app/components/DeleteDialog';
 import type { ClientWithStats, DependencyNode } from '@memo/api-client';
 import { parseApiError } from '@/app/lib/api/parseApiError';
-import { formatPhoneDisplay } from '@/app/components/shared/phone/format';
+import { formatPhoneDisplay } from '@memo/phone';
 
 interface ClientCardModalProps {
   client: ClientWithStats | null;

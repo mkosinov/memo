@@ -10,8 +10,8 @@ import { queryDBRow } from './fixtures/db-query';
  *     touching the phone — the DB keeps the stored value byte-identical
  *     (pristine path: no compact rewrite, no completeness validation);
  *   • editing the number via the widget to an INCOMPLETE remainder blocks
- *     the save with the #221 message — no second PUT leaves the browser,
- *     the DB keeps the legacy value;
+ *     the save with the strict «Некорректный номер…» formula — no second
+ *     PUT leaves the browser, the DB keeps the legacy value;
  *   • completing the remainder lifts the block — the CHANGED number lands
  *     in the DB as the compact «+<код><нац.>».
  *
@@ -80,12 +80,15 @@ test.describe('Client card phone field (GH #414 scenario 5)', () => {
       await phoneInput.pressSequentially('9991234');
       await saveBtn.click();
 
-      // The #221 inline message under the field; no second PUT fires and
-      // the DB keeps the legacy value. (Scoped by text — the Next.js route
-      // announcer also carries role="alert".)
+      // The strict completeness formula under the field (GH #649 — the
+      // package's phoneErrorText, RU dictionary template «999 123-45-67»);
+      // no second PUT fires and the DB keeps the legacy value. Rendered in
+      // TWO role=alert nodes (the field's built-in line AND the card's own
+      // error span — same source, same text): assert any of them. (Scoped
+      // by text — the Next.js route announcer also carries role="alert".)
       await expect(
-        page.getByRole('alert').filter({ hasText: 'Проверьте номер телефона' }),
-      ).toHaveText('Проверьте номер телефона — возможно, он введён не полностью');
+        page.getByRole('alert').filter({ hasText: 'Некорректный номер' }).first(),
+      ).toHaveText('Некорректный номер — введите его в формате +7 999 123-45-67');
       await page.waitForTimeout(1000);
       expect(puts).toBe(1);
       expect(queryDBRow(`SELECT phone FROM clients WHERE id='${client.id}'`)!.phone).toBe(LEGACY);

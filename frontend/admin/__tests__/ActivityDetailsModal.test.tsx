@@ -1347,8 +1347,10 @@ describe('NewRecordTab — picked client (GH #221)', () => {
 
 // ─── NewRecordTab — unpicked completeness guard (GH #221 Task 7) ───────────
 // Spec §2 decision 11 / §6 step 2: the unpicked save requires a complete
-// valid number (parsePhoneNumberFromString + RU default, same library as the
-// mask). Incomplete → retryable toast, nothing submitted/fetched/created.
+// valid number of its own (parsed-from-«+») country — the package's
+// parseStoredPhone + phoneIsComplete (GH #649: the app owns no phone-library
+// code here, no hardcoded default country). Incomplete → retryable
+// toast, nothing submitted/fetched/created.
 
 describe('NewRecordTab — unpicked completeness guard (GH #221 Task 7)', () => {
   const guardProps = {
@@ -1444,6 +1446,47 @@ describe('NewRecordTab — unpicked completeness guard (GH #221 Task 7)', () => 
     expect(guardProps.onSubmit).toHaveBeenCalledTimes(1);
     expect(guardProps.onSubmit.mock.calls[0][0]).toEqual(
       expect.objectContaining({ kind: 'unpicked' }),
+    );
+  });
+
+  it('(0e) a valid non-RU dictionary number (BY +375 …) passes the guard and submits', () => {
+    // GH #649: the guard keys off the country PARSED FROM the «+»-compact
+    // (package helpers) — no hardcoded default country belongs here; this
+    // pins a valid non-RU dictionary number passing.
+    render(<NewRecordTab {...guardProps} />);
+    fireEvent.change(screen.getByTestId('input-phone'), { target: { value: '+375291234567' } });
+    fireEvent.change(screen.getByTestId('input-client-name'), { target: { value: 'Минчанин' } });
+    fireEvent.click(screen.getByTestId('btn-create-record'));
+
+    expect(guardProps.showToast).not.toHaveBeenCalled();
+    expect(guardProps.onSubmit).toHaveBeenCalledTimes(1);
+    expect(guardProps.onSubmit.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ kind: 'unpicked', phone: '+375291234567' }),
+    );
+  });
+
+  it('(0f) a valid KZ number (+7 701 …) passes the guard and submits', () => {
+    render(<NewRecordTab {...guardProps} />);
+    fireEvent.change(screen.getByTestId('input-phone'), { target: { value: '+7 701 123 45 67' } });
+    fireEvent.change(screen.getByTestId('input-client-name'), { target: { value: 'Алматинец' } });
+    fireEvent.click(screen.getByTestId('btn-create-record'));
+
+    expect(guardProps.showToast).not.toHaveBeenCalled();
+    expect(guardProps.onSubmit).toHaveBeenCalledTimes(1);
+    expect(guardProps.onSubmit.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ kind: 'unpicked', phone: '+77011234567' }),
+    );
+  });
+
+  it('(0g) an incomplete KZ-tail number (+7 701 12) is still blocked', () => {
+    render(<NewRecordTab {...guardProps} />);
+    fireEvent.change(screen.getByTestId('input-phone'), { target: { value: '+7 701 12' } });
+    fireEvent.change(screen.getByTestId('input-client-name'), { target: { value: 'Кто-то' } });
+    fireEvent.click(screen.getByTestId('btn-create-record'));
+
+    expect(guardProps.onSubmit).not.toHaveBeenCalled();
+    expect(guardProps.showToast).toHaveBeenCalledWith(
+      'Проверьте номер телефона — возможно, он введён не полностью',
     );
   });
 });

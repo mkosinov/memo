@@ -28,6 +28,10 @@ dependencies = [
     # GH #593 — the sms.ru callcheck provider client (src/auth/smsru_client.py):
     # the first production outbound HTTP call; per-call AsyncClient with a timeout.
     "httpx>=0.27.0",
+    # GH #649 — canonical-phone validation (src/domain/phones.py): E.164 parsing
+    # / in-country validity for the 9 dictionary countries. Ships py.typed +
+    # .pyi — no mypy override needed.
+    "phonenumbers>=9.0.0",
     # GH #650 — the Hawk client (Sentry-compatible error tracking, spec §5):
     # optional feature — HAWK_DSN unset → the SDK is never initialized.
     "sentry-sdk>=3.0.1",

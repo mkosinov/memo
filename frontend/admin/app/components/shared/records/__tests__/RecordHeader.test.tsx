@@ -3,7 +3,7 @@ import { render, screen, fireEvent, act } from '@testing-library/react';
 import { RecordHeader } from '../RecordHeader';
 import type { RecordWithDerived } from '../types';
 import type { ClientResponse, VisitResponse } from '@memo/api-client';
-import { formatPhoneDisplay } from '@/app/components/shared/phone/format';
+import { formatPhoneDisplay } from '@memo/phone';
 import { LEGACY_SEED_SPELLINGS } from '@/__tests__/helpers/mockData';
 
 const mockClient: ClientResponse = {

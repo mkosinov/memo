@@ -18,7 +18,7 @@ vi.mock('@/hooks/useClient', () => ({
 
 import { useClient } from '@/hooks/useClient';
 import { ClientLabelById } from '../app/components/modal/ActivityDetailsModal/ClientLabelById';
-import { formatPhoneDisplay } from '../app/components/shared/phone/format';
+import { formatPhoneDisplay } from '@memo/phone';
 import { LEGACY_SEED_SPELLINGS } from './helpers/mockData';
 
 const mockUseClient = vi.mocked(useClient);

@@ -1,7 +1,7 @@
 'use client';
 
 import { useClient } from '@/hooks/useClient';
-import { formatPhoneDisplay } from '@/app/components/shared/phone/format';
+import { formatPhoneDisplay } from '@memo/phone';
 
 /**
  * Progressive client label for a record tab (spec §5.4, GH #140 US-2).

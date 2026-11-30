@@ -374,12 +374,15 @@ describe('ClientInfoTab', () => {
   // The card initializes the widget from the stored string; a PRISTINE
   // (untouched) value saves VERBATIM (byte-identical legacy spellings
   // survive a save); validation applies ONLY to a CHANGED number —
-  // «без страны» → «Выберите страну из списка», incomplete → the #221
-  // message; empty is allowed (phone nullable).
+  // «без страны» → «Выберите страну из списка», incomplete → the strict
+  // «Некорректный номер…» formula (GH #649 — the SAME source the PhoneField
+  // renders, phoneErrorText; the «возможно, он введён не полностью» wording
+  // is gone); empty is allowed (phone nullable).
   describe('phone field (GH #414)', () => {
     const LEGACY_RU = '8 999 123-45-67';
     const OUT_OF_LIST = '+1 555 123-45-67';
-    const INCOMPLETE_MSG = 'Проверьте номер телефона — возможно, он введён не полностью';
+    const INCOMPLETE_MSG = 'Некорректный номер — введите его в формате +7 999 123-45-67';
+    const LEGACY_INCOMPLETE_MSG = 'Проверьте номер телефона — возможно, он введён не полностью';
     const NO_COUNTRY_MSG = 'Выберите страну из списка';
 
     it('initializes from a legacy «8 …» spelling: RU bound, national remainder grouped', () => {
@@ -442,12 +445,17 @@ describe('ClientInfoTab', () => {
       expect(onSave).not.toHaveBeenCalled();
     });
 
-    it('a CHANGED incomplete RU number blocks the save with the #221 message', async () => {
+    it('a CHANGED incomplete RU number blocks the save with the strict «Некорректный номер…» formula (GH #649)', async () => {
       const onSave = vi.fn().mockResolvedValue(undefined);
       const { getRef } = renderClientInfoTabWithRef({ onSave });
       fireEvent.change(screen.getByLabelText('Телефон'), { target: { value: '9991234' } });
       await getRef()!.save();
-      expect(screen.getByText(INCOMPLETE_MSG)).toBeInTheDocument();
+      // The formula renders in TWO nodes (PhoneField's built-in alert line +
+      // the card's own error span — same source, same text): match all.
+      expect(screen.getAllByText(INCOMPLETE_MSG).length).toBeGreaterThan(0);
+      // The «возможно, он введён не полностью» wording is gone (strict
+      // semantics — the number IS invalid, not «maybe incomplete»).
+      expect(screen.queryByText(LEGACY_INCOMPLETE_MSG)).not.toBeInTheDocument();
       expect(onSave).not.toHaveBeenCalled();
     });
 
@@ -488,7 +496,7 @@ describe('ClientInfoTab', () => {
       const { getRef } = renderClientInfoTabWithRef({ onSave });
       fireEvent.change(screen.getByLabelText('Телефон'), { target: { value: '9991234' } });
       await getRef()!.save();
-      expect(screen.getByText(INCOMPLETE_MSG)).toBeInTheDocument();
+      expect(screen.getAllByText(INCOMPLETE_MSG).length).toBeGreaterThan(0);
 
       fireEvent.change(screen.getByLabelText('Телефон'), { target: { value: '9991234567' } });
       expect(screen.queryByText(INCOMPLETE_MSG)).not.toBeInTheDocument();

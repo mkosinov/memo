@@ -1,26 +1,16 @@
 'use client';
 
 import { useCallback, useRef, useState } from 'react';
-import { AsYouType } from 'libphonenumber-js/min';
 import RemoteSearchSelect from '@/app/components/shared/RemoteSearchSelect';
-import { PhoneCountrySelect } from '@/app/components/shared/phone/CountrySelect';
+import { PhoneCountrySelect, phoneVisible, phoneCompact } from '@memo/phone/components';
 import {
   PHONE_COUNTRIES,
   DEFAULT_PHONE_COUNTRY,
+  nationalDigitsOf,
+  parseStoredPhone,
+  formatPhoneDisplay,
   type PhoneCountryIso,
-} from '@/app/components/shared/phone/countries';
-import { phoneVisible, phoneCompact } from '@/app/components/shared/phone/PhoneField';
-import { parseStoredPhone, formatPhoneDisplay } from '@/app/components/shared/phone/format';
-
-// Upstream typing gap: `getNationalNumber()` exists at runtime (this is the
-// documented digits source for search queries) but is missing from the
-// shipped .d.ts. Augment here — this wrapper is the isolation seam (GH #221
-// decision 8), so the augmentation stays local to the phone feature.
-declare module 'libphonenumber-js/min' {
-  interface AsYouType {
-    getNationalNumber(): string | undefined;
-  }
-}
+} from '@memo/phone';
 
 // Record-form phone typeahead on the country-selector engine (GH #414, spec
 // §Поиск и привязка клиента): RemoteSearchSelect keeps the typeahead role,
@@ -76,17 +66,19 @@ export interface PhoneInputProps {
   placeholder?: string;
 }
 
-/** Threshold counts NATIONAL digits (via getNationalNumber), never mask
- *  characters (spec decision 4). */
+/** Threshold counts NATIONAL digits (the package's AsYouType reduction),
+ *  never mask characters (spec decision 4). */
 const MIN_DIGITS = 4;
 
 /**
  * National digits of the committed query under the SELECTED country — the
- * value sent as `?phone=`. Digits come from `AsYouType(country).
- * getNationalNumber()` — never scraped off the display — so a typed trunk
- * `8` cannot leak into the query and break tail-of-number search (GH #221
- * G1b invariant under the #414 engine). The «no country» state falls back
- * to the raw digits.
+ * value sent as `?phone=`. Digits come from the package's typed-search
+ * helper `nationalDigitsOf` (an `AsYouType(country).getNationalNumber()`
+ * reduction under the hood — its typing augmentation lives in the package
+ * too, GH #649) — never scraped off the display — so a typed trunk `8`
+ * cannot leak into the query and break tail-of-number search (GH #221 G1b
+ * invariant under the #414 engine). The «no country» state falls back to
+ * the raw digits.
  */
 export function getNationalDigits(
   input: string,
@@ -94,9 +86,7 @@ export function getNationalDigits(
 ): string {
   const digits = input.replace(/\D+/g, '');
   if (country === null) return digits;
-  const asyou = new AsYouType(country);
-  asyou.input(digits);
-  return asyou.getNationalNumber() ?? '';
+  return nationalDigitsOf(country, digits);
 }
 
 function optionLabel(item: RemoteSearchItem): string {

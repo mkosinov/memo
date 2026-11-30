@@ -10,6 +10,10 @@
  *   initiate flight, then the call screen; dev-done → poll `confirmed` →
  *   the session flips the cabinet to «Мои записи» (redirect to
  *   /cabinet/records) with the auth user's phone confirmed in the DB.
+ * - US-4 (#649): the unified field — «Беларусь» picked in the «+7 ⌄»
+ *   selector, a canonical «+37529…» number takes the FULL path on the dev
+ *   transport (the backend accepts any dictionary-country E.164; the dev
+ *   confirmation works for any country).
  * - US-5 «Окно истекло»: a dev check expires ONLY through the local
  *   window (the dev provider always answers waiting), so the spec
  *   time-travels the check row's created_at past the 300-s window
@@ -36,6 +40,7 @@ import {
   readAuthCallRow,
   escSql,
   uniqueTestPhone,
+  uniqueTestPhoneBy,
 } from './fixtures/callcheck';
 import { queryDBRow } from './fixtures/db-query';
 
@@ -106,6 +111,55 @@ test.describe('#651 cabinet callcheck (dev transport)', () => {
         `SELECT phone_is_confirmed FROM users WHERE phone = '${escSql(phone)}'`,
       );
       expect(user, 'the auth user exists under the test phone').not.toBeNull();
+      expect(Number(user!.phone_is_confirmed)).toBe(1);
+    } finally {
+      cleanupCallcheckData(phone);
+    }
+  });
+
+  test('US-4 (#649): «Беларусь» in the selector — «+375…» takes the full path on the dev transport', async ({
+    page,
+    request,
+  }) => {
+    const phone = uniqueTestPhoneBy();
+    try {
+      await page.goto('/cabinet');
+
+      // The unified field (#649): the country is chosen in the «+7 ⌄»
+      // selector (the click-open popover), then the BY number goes in.
+      await expect(page.locator('[data-testid="cabinet-phone-input"]')).toBeVisible();
+      await expect(page.locator('[data-testid="phone-country-select"]')).toHaveText(
+        '+7',
+      );
+
+      // The helper picks «Беларусь» in the selector, fills the canonical
+      // «+37529…» (the international parse re-binds the same country) and
+      // submits — the call launches at once (rev.9: no picker).
+      const initiation = await initiateViaUi(page, 'cabinet', phone, 'BY');
+
+      // The wire accepted the dictionary-country number; the dev transport
+      // hands out its fixed service number as before.
+      expect(initiation.call.phone).toBe(DEV_CALL_PHONE);
+
+      // The call screen (the «экран звонка в кабинете» VC check) —
+      // full path: the client confirms via the dev-call imitator, the
+      // session lands, the cabinet redirects to «Мои записи».
+      await expect(page.locator('[data-testid="auth-call-screen"]')).toBeVisible();
+      await expect(page.locator('[data-testid="auth-call-number"]')).toHaveText(
+        DEV_CALL_PRETTY,
+      );
+      await expect(page.locator('[data-testid="auth-call-timer"]')).toBeVisible();
+
+      await imitateDevCall(request, initiation.handle);
+      await expect(page).toHaveURL(/\/cabinet\/records/, { timeout: 30_000 });
+      await expect(page.locator('[data-testid="cabinet-nav"]')).toBeVisible();
+
+      // VERIFY DB: the finalizer find-or-created the auth user under the
+      // canonical BY phone, confirmed (the shared client-login finalizer).
+      const user = queryDBRow(
+        `SELECT phone_is_confirmed FROM users WHERE phone = '${escSql(phone)}'`,
+      );
+      expect(user, 'the auth user exists under the BY test phone').not.toBeNull();
       expect(Number(user!.phone_is_confirmed)).toBe(1);
     } finally {
       cleanupCallcheckData(phone);

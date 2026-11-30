@@ -176,6 +176,21 @@ describe('PhoneInput — threshold and search digits from the SELECTED country (
     expect(mockSearch).toHaveBeenCalledWith({ phone: '2912', per_page: 10 });
   });
 
+  it('searches with the selected country’s national digits (KZ)', async () => {
+    renderPhoneInput();
+    selectCountry('KZ');
+    typeValue('7012');
+    await advanceDebounce();
+    expect(mockSearch).toHaveBeenCalledWith({ phone: '7012', per_page: 10 });
+  });
+
+  it('a «+7 701 …» KZ paste reduces to the KZ national digits in the query (GH #649: package nationalDigitsOf)', async () => {
+    renderPhoneInput();
+    typeValue('+7 701 234');
+    await advanceDebounce();
+    expect(mockSearch).toHaveBeenCalledWith({ phone: '701234', per_page: 10 });
+  });
+
   it('does not fire while digits stay under the threshold', async () => {
     renderPhoneInput();
     typeValue('9');
@@ -354,11 +369,12 @@ describe('PhoneInput — read-only pick state (GH #221 × #414)', () => {
 });
 
 describe('getNationalDigits — digit source keyed by the selected country', () => {
-  it('reduces via AsYouType(country).getNationalNumber()', () => {
+  it('reduces via AsYouType(country).getNationalNumber() (the package’s nationalDigitsOf seam)', () => {
     expect(getNationalDigits('9991234', 'RU')).toBe('9991234');
-    // The typed trunk 8 is stripped — digits never scraped off the display.
+
     expect(getNationalDigits('8 (999) 123-4', 'RU')).toBe('9991234');
     expect(getNationalDigits('291234567', 'BY')).toBe('291234567');
+    expect(getNationalDigits('8 (701) 123-4', 'KZ')).toBe('7011234');
   });
 
   it('«no country» falls back to the raw digits', () => {

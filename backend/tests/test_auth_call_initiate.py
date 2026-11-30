@@ -51,6 +51,7 @@ from sentry_sdk.transport import Transport
 from src.auth.callcheck import hash_handle, hash_ip
 from src.auth.callcheck_provider import (
     CALLCHECK_WINDOW_SECONDS,
+    CallcheckPhoneRejectedError,
     CallcheckProviderError,
     CallcheckStatus,
     CheckCreated,
@@ -819,6 +820,65 @@ class TestInitiateCaptureRingB:
         assert resp.status_code == 422
         for spy in spies:
             assert spy.calls == [], "a validation 422 is not an event"
+
+    def test_provider_rejection_422_captures_no_event(
+        self, api_client, monkeypatch
+    ) -> None:
+        """#649 × #650: the provider's own refusal (sms.ru ``add`` 202)
+        is a CLIENT error — 422 ``PHONE_INVALID``, the per-IP wire pays
+        — but NOT an event: none of the three capture points fires (no
+        admin alert for a rejection — the owner's binding rule)."""
+        from src.auth import callcheck_gates as gates
+        from src.usecases import callcheck_login
+
+        class RejectingProvider:
+            """Every ``create`` is the sms.ru 202 refusal — the seam
+            subclass, exactly what :class:`SmsRuClient` raises."""
+
+            def __init__(self) -> None:
+                self.create_calls: list[tuple[str, str | None]] = []
+
+            async def create(self, phone: str, ip: str | None) -> CheckCreated:
+                self.create_calls.append((phone, ip))
+                raise CallcheckPhoneRejectedError(
+                    "sms.ru callcheck add failed: provider code 202"
+                )
+
+            async def status(self, check_id: str) -> CallcheckStatus:
+                return CallcheckStatus.WAITING
+
+        monkeypatch.setattr(
+            callcheck_login, "get_callcheck_transport", lambda: RejectingProvider()
+        )
+        spies = [
+            _spy_capture(monkeypatch, "src.auth.router.capture_callcheck_unavailable"),
+            _spy_capture(
+                monkeypatch, "src.auth.callcheck_gates.capture_callcheck_unavailable"
+            ),
+            _spy_capture(
+                monkeypatch, "src.auth.callcheck_gates.capture_callcheck_rate_limit"
+            ),
+        ]
+
+        resp = _initiate(api_client)
+
+        # The no-event rule is the pin: asserted FIRST, so a regression
+        # (the rejection slipping into the #650 «unavailable» capture)
+        # fails here, not on the HTTP shape.
+        for spy in spies:
+            assert spy.calls == [], "a provider rejection is a client error, not an event"
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.PHONE_INVALID.value
+        per_ip = {
+            key: entry[0]
+            for key, entry in gates._COUNTERS.items()
+            if key.startswith("call:ip:")
+        }
+        assert per_ip == {f"call:ip:{self.RAW_IP}": 1}, "one refusal, one per-IP count"
+        assert not any(
+            key.startswith("call_send:phone:") for key in gates._COUNTERS
+        ), "the phone wire stays success-only"
+        assert gates._GLOBAL is None, "the ceiling stays success-only"
 
     def test_capture_event_tags_and_context(
         self, api_client, stub_provider, monkeypatch

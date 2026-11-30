@@ -3,7 +3,7 @@
 import React from 'react';
 import type { ClientWithStats } from '@memo/api-client';
 import type { ColumnDef, RowAction } from '@/app/components/shared/tableTypes';
-import { formatPhoneDisplay } from '@/app/components/shared/phone/format';
+import { formatPhoneDisplay } from '@memo/phone';
 
 // ─── Helpers (verbatim from the pre-#139 ClientsTable) ────────────────────
 

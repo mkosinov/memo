@@ -19,8 +19,12 @@ job), with the #593 §Гейты numbers:
 Registration happens ONLY on provider success (spec §Эндпоинты — the
 deliberate deviation from ``otp_service.issue``, where the send is
 counted before the transport call): a refused/failed initiate consumes
-nothing. The windows are SEPARATE from the OTP counters — same numbers,
-own budget per method.
+nothing. THE #649 EXCEPTION (:func:`register_call_phone_rejected`): a
+provider refusal on a CONCRETE number (the sms.ru ``add`` 202) already
+cost a paid round-trip and is charged to the PER-IP counter as a failed
+attempt — otherwise an anonymous caller could hammer the wallet with
+attempts the gates never see. The windows are SEPARATE from the OTP
+counters — same numbers, own budget per method.
 
 Task 4 adds the STATUS-side state — the provider-poll debounce (spec
 §Эндпоинты: one provider ``status`` call per phone per 3-s window; no
@@ -233,6 +237,24 @@ def register_call_initiate(phone: str, client_ip: str) -> None:
         _GLOBAL = (1, now)
     else:
         _GLOBAL = (_GLOBAL[0] + 1, _GLOBAL[1])
+
+
+def register_call_phone_rejected(phone: str, client_ip: str) -> None:
+    """#649: count ONE provider-refused initiate on the PER-IP wire —
+    like a failed attempt.
+
+    The sms.ru ``add`` answered 202 «номер указан неверно» for a number
+    that passed local validation: the round-trip to the provider
+    happened and was paid for, so an anonymous caller must not get it
+    for free (otherwise the gates only ever see accepted checks and the
+    wallet can be hammered with never-registered attempts). ONLY the
+    per-IP counter consumes — the spec's formulation: the phone wire
+    stays success-only (a refused number is a different key anyway and
+    must not block the corrected retry), the global ceiling stays
+    success-only («checks accepted»), and the distinct-phones set
+    tracks checks, not refusals.
+    """
+    _bump(f"call:ip:{client_ip}", utc_now())
 
 
 def call_status_debounce_allows(phone: str) -> bool:

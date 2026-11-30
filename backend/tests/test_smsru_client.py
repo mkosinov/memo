@@ -17,6 +17,10 @@ The provider-specific half of the ``CallcheckProvider`` seam (spec §Клиен�
 - ANY failure — HTTP ≠ 2xx, ``status_code`` ≠ 100, timeout, network,
   malformed body — raises ``CallcheckProviderError``; the message NEVER
   carries the request body or the api key (§Клиент провайдера).
+  EXCEPTION (#649): the ``add`` refusal code 202 «номер указан
+  неверно» (the provider rejected THIS number after local validation)
+  raises ``CallcheckPhoneRejectedError`` — the subclass the router maps
+  to 422 ``PHONE_INVALID`` and the usecase charges per-IP budget for;
 
 Spec: docs/specs/2026-11-11-auth-callcheck-design.md §Клиент провайдера
 Research: docs/research/2026-11-11-smsru-callcheck-api.md
@@ -107,6 +111,27 @@ class TestCreateRequest:
             "json": "1",
         }
 
+    @pytest.mark.parametrize(
+        ("canonical", "api_form"),
+        [
+            ("+79995552233", "79995552233"),  # RU
+            ("+375291234567", "375291234567"),  # BY — 12 digits after «+»
+            ("+77011234567", "77011234567"),  # KZ — shares the «+7» code
+        ],
+    )
+    async def test_outbound_phone_uniform_no_plus_all_countries(
+        self, canonical: str, api_form: str
+    ) -> None:
+        """#649: the wire format is country-uniform — canonical E.164
+        goes out WITHOUT the «+», the same shape for every dictionary
+        country (no 11-digit RU assumption anywhere on the path)."""
+        seen, transport = recording(lambda _req: json_response(ADD_OK))
+
+        await make_client(transport).create(canonical, IP)
+
+        assert _form_of(seen[0])["phone"] == api_form
+        assert "+" not in _form_of(seen[0])["phone"]
+
     async def test_ip_omitted_when_none(self) -> None:
         seen, transport = recording(lambda _req: json_response(ADD_OK))
         client = make_client(transport)
@@ -170,12 +195,56 @@ class TestCreateResponse:
 
 class TestCreateFailures:
     async def test_error_code_202_raises(self) -> None:
-        """202 = invalid phone format — an anomaly after our validation;
-        any code ≠ 100 is a provider failure."""
+        """202 = the provider refused THIS number («номер указан
+        неверно»); any code ≠ 100 is a provider failure — the subclass
+        below stays inside that normalized family."""
         payload = {"status": "ERROR", "status_code": 202}
         _, transport = recording(lambda _req: json_response(payload))
         with pytest.raises(CallcheckProviderError):
             await make_client(transport).create(PHONE, IP)
+
+    async def test_error_code_202_is_the_phone_rejected_subclass(self) -> None:
+        """#649: the ``add`` refusal 202 must surface as the DISTINCT
+        seam outcome (``CallcheckPhoneRejectedError``) — the router maps
+        it to 422 ``PHONE_INVALID`` (not the 503 transport family), and
+        the usecase charges the per-IP budget for the round-trip."""
+        payload = {"status": "ERROR", "status_code": 202}
+        _, transport = recording(lambda _req: json_response(payload))
+        with pytest.raises(CallcheckProviderError) as excinfo:
+            await make_client(transport).create(PHONE, IP)
+        assert type(excinfo.value).__name__ == "CallcheckPhoneRejectedError", (
+            "202 must be the distinct phone-rejected outcome, not generic"
+        )
+
+    async def test_error_code_202_as_string_is_phone_rejected(self) -> None:
+        """Codes arrive as string or number — the refusal mapping is
+        tolerant alike (the docs are inconsistent, research)."""
+        payload = {"status": "ERROR", "status_code": "202"}
+        _, transport = recording(lambda _req: json_response(payload))
+        with pytest.raises(CallcheckProviderError) as excinfo:
+            await make_client(transport).create(PHONE, IP)
+        assert type(excinfo.value).__name__ == "CallcheckPhoneRejectedError"
+
+    async def test_http_202_with_body_code_202_is_phone_rejected(self) -> None:
+        """The provider may also carry the refusal on the HTTP level
+        (202 Accepted) — the BODY code is the decisive marker either
+        way (both are inside the 2xx pass-through)."""
+        payload = {"status": "ERROR", "status_code": 202}
+        _, transport = recording(
+            lambda _req: json_response(payload, status_code=202)
+        )
+        with pytest.raises(CallcheckProviderError) as excinfo:
+            await make_client(transport).create(PHONE, IP)
+        assert type(excinfo.value).__name__ == "CallcheckPhoneRejectedError"
+
+    async def test_status_overall_code_202_stays_generic(self) -> None:
+        """The 202 refusal is an ``add`` outcome — on ``status`` an
+        overall code ≠ 100 stays the generic transport failure."""
+        payload = {"status": "ERROR", "status_code": 202}
+        _, transport = recording(lambda _req: json_response(payload))
+        with pytest.raises(CallcheckProviderError) as excinfo:
+            await make_client(transport).status(CHECK_ID)
+        assert type(excinfo.value).__name__ == "CallcheckProviderError"
 
     async def test_error_code_as_string_raises(self) -> None:
         payload = {"status": "ERROR", "status_code": "300"}

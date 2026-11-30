@@ -26,7 +26,7 @@ vi.mock("@memo/api-client", () => {
 
 import { getMyClient, logout, requestOtpCode, ApiError } from "@memo/api-client";
 import { createQueryWrapper } from "../../__tests__/fixtures/cabinet";
-import { rewriteTrunk8, useCabinetAuth } from "../useCabinetAuth";
+import { useCabinetAuth } from "../useCabinetAuth";
 
 const mockedGetMyClient = getMyClient as unknown as Mock;
 const mockedLogout = logout as unknown as Mock;
@@ -53,107 +53,24 @@ beforeEach(() => {
   mockedLogout.mockResolvedValue(undefined);
 });
 
-describe("useCabinetAuth — submitPhone validation (#651 rev.9)", () => {
-  it("an empty submit keeps the phone form and surfaces «Введите номер телефона»", async () => {
-    renderCabinetAuth();
-    await settleAnonymous();
-    act(() => {
-      result.current.submitPhone();
-    });
-    expect(result.current.phoneError).toBe("Введите номер телефона");
-    expect(result.current.step).toBe("login");
-  });
+// ── #649: the phone state stays a plain string, but the hook no longer
+// validates or rewrites it — the unified PhoneField owns validity (its
+// `submitted` flag and `onValidityChange` gate the submit in CabinetLogin),
+// its error texts live in the field, and the string lifted from the field
+// is the compact «+<код><цифры>» form (`phoneCompact`). `submitPhone` is
+// pure advancement: the caller refuses invalid submits before calling it. ──
 
-  it("an invalid phone surfaces the format error instead of a silent ignore", async () => {
+describe("useCabinetAuth — submitPhone advances; validation lives in the field (#649)", () => {
+  it("an empty submit advances to the auth screen — the refusal is the field's job", async () => {
     renderCabinetAuth();
     await settleAnonymous();
-    act(() => {
-      result.current.setPhone("+7 999");
-    });
-    act(() => {
-      result.current.submitPhone();
-    });
-    expect(result.current.phoneError).toBe(
-      "Некорректный номер — введите его в формате +7 999 123-45-67",
-    );
-    expect(result.current.step).toBe("login");
-  });
-
-  it("a valid phone advances to the auth screen with no error", async () => {
-    renderCabinetAuth();
-    await settleAnonymous();
-    act(() => {
-      result.current.setPhone("+7 999 123-45-67");
-    });
     act(() => {
       result.current.submitPhone();
     });
     expect(result.current.step).toBe("auth");
-    expect(result.current.phoneError).toBeNull();
   });
 
-  it("every input (setPhone) erases the field error", async () => {
-    renderCabinetAuth();
-    await settleAnonymous();
-    act(() => {
-      result.current.submitPhone(); // empty → error
-    });
-    expect(result.current.phoneError).toBe("Введите номер телефона");
-    act(() => {
-      result.current.setPhone("8 999");
-    });
-    expect(result.current.phoneError).toBeNull();
-  });
-
-  it("logout erases the field error and returns to the phone form", async () => {
-    renderCabinetAuth();
-    await settleAnonymous();
-    act(() => {
-      result.current.submitPhone(); // empty → error
-    });
-    expect(result.current.phoneError).not.toBeNull();
-    await act(async () => {
-      await result.current.handleLogout();
-    });
-    expect(result.current.phoneError).toBeNull();
-    expect(result.current.step).toBe("login");
-    expect(result.current.phone).toBe("");
-  });
-
-  it("backToPhone returns to the phone form with the error cleared", async () => {
-    renderCabinetAuth();
-    await settleAnonymous();
-    act(() => {
-      result.current.setPhone("+7 999 123-45-67");
-    });
-    act(() => {
-      result.current.submitPhone(); // → auth
-    });
-    expect(result.current.step).toBe("auth");
-    act(() => {
-      result.current.backToPhone();
-    });
-    expect(result.current.step).toBe("login");
-    expect(result.current.phoneError).toBeNull();
-  });
-});
-
-describe("useCabinetAuth — trunk-«8» rewrite on submit (#651)", () => {
-  it("«8 999 123-45-67» is rewritten and advances to the auth screen", async () => {
-    renderCabinetAuth();
-    await settleAnonymous();
-    act(() => {
-      result.current.setPhone("8 999 123-45-67");
-    });
-    act(() => {
-      result.current.submitPhone();
-    });
-    expect(result.current.step).toBe("auth");
-    expect(result.current.phone).toBe("+7 999 123-45-67");
-    expect(result.current.phoneError).toBeNull();
-  });
-
-  it("«89991234567» is rewritten the same way", async () => {
+  it("the phone string is kept verbatim — no trunk-«8» rewrite at the hook", async () => {
     renderCabinetAuth();
     await settleAnonymous();
     act(() => {
@@ -163,11 +80,10 @@ describe("useCabinetAuth — trunk-«8» rewrite on submit (#651)", () => {
       result.current.submitPhone();
     });
     expect(result.current.step).toBe("auth");
-    expect(result.current.phone).toBe("+7 999 123-45-67");
-    expect(result.current.phoneError).toBeNull();
+    expect(result.current.phone).toBe("89991234567");
   });
 
-  it("a «+7…» input advances without re-masking (masking is the field's job)", async () => {
+  it("a compact «+7…» string passes through untouched", async () => {
     renderCabinetAuth();
     await settleAnonymous();
     act(() => {
@@ -177,25 +93,29 @@ describe("useCabinetAuth — trunk-«8» rewrite on submit (#651)", () => {
       result.current.submitPhone();
     });
     expect(result.current.step).toBe("auth");
-    expect(result.current.phoneError).toBeNull();
-  });
-});
-
-describe("rewriteTrunk8 (#651)", () => {
-  it("rewrites a trunk-«8» digit run to the «+7 …» display form", () => {
-    expect(rewriteTrunk8("89991234567")).toBe("+7 999 123-45-67");
+    expect(result.current.phone).toBe("+79991234567");
   });
 
-  it("rewrites a spaced trunk-«8» input", () => {
-    expect(rewriteTrunk8("8 999 123-45-67")).toBe("+7 999 123-45-67");
+  it("the hook no longer exposes phoneError — the field renders its own error line", async () => {
+    renderCabinetAuth();
+    await settleAnonymous();
+    act(() => {
+      result.current.submitPhone();
+    });
+    expect("phoneError" in result.current).toBe(false);
   });
 
-  it("keeps a «+7…» input as is", () => {
-    expect(rewriteTrunk8("+79991234567")).toBe("+79991234567");
-  });
-
-  it("keeps a short number as is", () => {
-    expect(rewriteTrunk8("8999")).toBe("8999");
+  it("logout resets the phone string and returns to the phone form", async () => {
+    renderCabinetAuth();
+    await settleAnonymous();
+    act(() => {
+      result.current.setPhone("+79991234567");
+    });
+    await act(async () => {
+      await result.current.handleLogout();
+    });
+    expect(result.current.step).toBe("login");
+    expect(result.current.phone).toBe("");
   });
 });
 
@@ -272,7 +192,6 @@ describe("useCabinetAuth — browser-history rules (#651)", () => {
         window.history.back();
       });
       await waitFor(() => expect(result.current.step).toBe("login"));
-      expect(result.current.phoneError).toBeNull();
       expect(result.current.otp.stage).toBe("idle");
       expect(result.current.otp.error).toBeNull();
       expect(mockedRequestOtpCode).not.toHaveBeenCalled();
@@ -385,14 +304,13 @@ describe("useCabinetAuth — browser-history rules (#651)", () => {
     renderCabinetAuth();
     await settleAnonymous();
     act(() => {
-      result.current.setPhone("+7 999 123-45-67");
+      result.current.setPhone("+79991234567");
     });
     act(() => {
       window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
     });
     expect(result.current.step).toBe("login");
-    expect(result.current.phone).toBe("+7 999 123-45-67");
-    expect(result.current.phoneError).toBeNull();
+    expect(result.current.phone).toBe("+79991234567");
     expect(mockedRequestOtpCode).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { PHONE_COUNTRIES, DEFAULT_PHONE_COUNTRY } from '../countries';
+import { PHONE_COUNTRIES, DEFAULT_PHONE_COUNTRY } from '../src/index';
 
 // GH #414 Task 1: curated 9-country dictionary (spec §Список стран) —
 // RU first, then Russian-alphabetical; RU/KZ share the +7 calling code,

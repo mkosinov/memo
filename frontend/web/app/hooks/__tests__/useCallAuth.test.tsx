@@ -114,6 +114,28 @@ describe("useCallAuth — initiate (#593)", () => {
     expect(result.current.error).toBe("Не удалось подтвердить телефон");
   });
 
+  it("a dictionary-country number (BY) canonicalizes and initiates (#649)", async () => {
+    renderCallAuth();
+    mockedInitiate.mockResolvedValue(initiateResponse());
+    await act(async () => {
+      await result.current.initiate("+375291234567");
+    });
+    // The dictionary allowlist replaced the old «не-RU → null» block: any
+    // of the 9 curated countries passes with its canonical E.164.
+    expect(mockedInitiate).toHaveBeenCalledWith("+375291234567");
+  });
+
+  it("a valid number outside the dictionary (US) is refused without a request", async () => {
+    renderCallAuth();
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.initiate("+12125550123");
+    });
+    expect(ok).toBe(false);
+    expect(mockedInitiate).not.toHaveBeenCalled();
+    expect(result.current.phase).toBe("idle");
+  });
+
   it("treats the empty 202 (silent staff skip) as a failure to start", async () => {
     renderCallAuth();
     mockedInitiate.mockResolvedValue({});

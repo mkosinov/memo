@@ -5,17 +5,21 @@ import {
   PHONE_COUNTRIES,
   DEFAULT_PHONE_COUNTRY,
   type PhoneCountryIso,
-} from './countries';
+} from '../countries';
 
-// GH #414 (spec §Виджет PhoneField — селектор кода страны): the country
-// selector of the phone module — trigger «+7 ⌄» (calling code only, user
-// decision 2026-10-20 in #428: the country name cost trigger width) +
-// listbox popover following the admin listbox pattern (StatusPicker): own
-// popover on --z-popover, mouse-only, click-outside/ESC close, bound row
-// marked. The list keeps code AND name — RU/KZ share «+7», names are the
-// only disambiguator there. Shared by PhoneField (client card, staff,
-// login) and the record-form typeahead prefix (PhoneInput) — one
-// implementation, no fork. The module imports no admin specifics.
+// GH #414 (spec §Виджет PhoneField — селектор кода страны) → GH #649 (ported
+// to the @memo/phone/components entry): the country selector of the phone
+// module — trigger «+7 ⌄» (calling code only, user decision 2026-10-20 in
+// #428: the country name cost trigger width) + listbox popover following the
+// admin listbox pattern (StatusPicker): own popover, mouse-only,
+// click-outside/ESC close, bound row marked. The list keeps code AND name —
+// RU/KZ share «+7», names are the only disambiguator there. Shared by
+// PhoneField (client card, staff, login) and the record-form typeahead
+// prefix (PhoneInput) — one implementation, no fork. The module imports no
+// app specifics (react, dictionary only).
+//
+// GH #649: the popover z-index is the raw `z-50` (Tailwind scale) — web has
+// no `--z-popover` variable; admin's value for the token is 50 too (parity).
 
 export interface PhoneCountrySelectProps {
   /** Bound list country; `null` — the «no country» state (the trigger keeps
@@ -118,7 +122,7 @@ export function PhoneCountrySelect({
 
       {open && (
         <div
-          className="absolute z-[var(--z-popover)] mt-1 top-full left-0 bg-white border rounded-lg shadow-lg py-1 min-w-[176px]"
+          className="absolute z-50 mt-1 top-full left-0 bg-white border rounded-lg shadow-lg py-1 min-w-[176px]"
           style={{ borderColor: 'var(--line)' }}
           role="listbox"
           data-testid="phone-country-select-popover"

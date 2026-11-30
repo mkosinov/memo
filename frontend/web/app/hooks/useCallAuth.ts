@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { initiateCallAuth, callAuthStatus, ApiError } from "@memo/api-client";
 import { structuredServerMessage } from "@/app/lib/errors";
-import { toCanonicalPhone } from "@/app/lib/model/domain/phones";
+import { toCanonicalPhone } from "@memo/phone";
 import { OTP_UNAVAILABLE_MESSAGE, OTP_FAILURE_MESSAGE } from "./useOtpLogin";
 
 /**

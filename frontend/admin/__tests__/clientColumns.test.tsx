@@ -13,7 +13,7 @@ import { render, screen } from '@testing-library/react';
 import React from 'react';
 import type { ClientWithStats } from '@memo/api-client';
 import { clientColumns } from '../app/(main)/clients/components/clientColumns';
-import { formatPhoneDisplay } from '../app/components/shared/phone/format';
+import { formatPhoneDisplay } from '@memo/phone';
 import { LEGACY_SEED_SPELLINGS } from './helpers/mockData';
 
 // ─── Fixtures (mirrors ClientsTable.test.tsx mock shape) ────────────────────

@@ -1,37 +1,64 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { useState } from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
+import { isPossiblePhoneNumber, isValidPhoneNumber } from 'libphonenumber-js/min';
 import {
   PhoneField,
   phoneVisible,
   phoneCompact,
   phoneIsComplete,
   type PhoneFieldValue,
-} from '@/app/components/shared/phone/PhoneField';
+} from '../src/components';
+import { PHONE_COUNTRIES, type PhoneCountryIso } from '../src/countries';
 
-// GH #414 Task 2: PhoneField — composite field `[«+7 ⌄»] │ [remainder] [×]`
-// (spec §Виджет PhoneField). Controlled value { country, national, pristine };
-// derived visible/compact/isComplete. Country selector follows the admin
-// listbox pattern (StatusPicker): own popover on --z-popover, mouse-only,
-// click-outside/ESC close, selected row marked.
+// GH #414 Task 2 → GH #649 Task 2: the admin PhoneField suite moved into the
+// @memo/phone package (the component lives here now — import ../src/components).
+// PhoneField — composite field `[«+7 ⌄»] │ [remainder] [×]` (spec §Виджет
+// PhoneField). Controlled value { country, national, pristine }; derived
+// visible/compact/isComplete. Country selector follows the admin listbox
+// pattern (StatusPicker): own popover, mouse-only, click-outside/ESC close,
+// selected row marked. Every unchanged contract keeps its assertion verbatim;
+// the two deliberate synthesis changes are adapted in place with a reason
+// comment each (typed «+» parses as international — was rejected; strict
+// isValidPhoneNumber — was isPossible). The planned new cases live in the
+// trailing describes (exact error formula RU/BY/KZ, the discriminating
+// «possible, но не valid» fixture, the pristine ↔ strict branch); the
+// dedicated «+»-input / a11y / «8»-echo cases live in
+// phoneField.synthesis.test.tsx — no copies.
 
 const FRESH: PhoneFieldValue = { country: 'RU', national: '', pristine: true };
+
+// Spec Директива 1 — the exact stand string for RU (дословно из спеки).
+const RU_FORMULA = 'Некорректный номер — введите его в формате +7 999 123-45-67';
 
 interface Harness {
   /** Latest controlled value (mirrors the owner's state). */
   value: () => PhoneFieldValue;
   /** Change spy — every onChange the widget lifted. */
   onChange: Mock;
+  /** Validity spy — every onValidityChange the widget lifted. */
+  onValidityChange: Mock;
 }
 
-function renderPhoneField(initial: PhoneFieldValue = FRESH): Harness {
-  const harness: Harness = { value: () => initial, onChange: vi.fn() };
+interface RenderOptions {
+  /** Test anchor of the error line (the a11y contract). */
+  errorTestId?: string;
+}
+
+function renderPhoneField(initial: PhoneFieldValue = FRESH, opts: RenderOptions = {}): Harness {
+  const harness: Harness = {
+    value: () => initial,
+    onChange: vi.fn(),
+    onValidityChange: vi.fn(),
+  };
   function Owner() {
     const [value, setValue] = useState(initial);
     harness.value = () => value;
     return (
       <PhoneField
         value={value}
+        errorTestId={opts.errorTestId}
+        onValidityChange={harness.onValidityChange}
         onChange={(v) => {
           harness.onChange(v);
           setValue(v);
@@ -54,6 +81,14 @@ function selectCountry(iso: string) {
   act(() => {
     fireEvent.click(screen.getByTestId(`phone-country-select-option-${iso}`));
   });
+}
+
+function typeIntoInput(raw: string) {
+  const input = screen.getByTestId('phone-input');
+  act(() => {
+    fireEvent.change(input, { target: { value: raw } });
+  });
+  return screen.getByTestId('phone-input') as HTMLInputElement;
 }
 
 beforeEach(() => {
@@ -141,14 +176,6 @@ describe('PhoneField — selector shell (spec §Виджет PhoneField)', () =>
 });
 
 describe('PhoneField — remainder typing (spec §Виджет PhoneField)', () => {
-  function typeIntoInput(raw: string) {
-    const input = screen.getByTestId('phone-input');
-    act(() => {
-      fireEvent.change(input, { target: { value: raw } });
-    });
-    return screen.getByTestId('phone-input') as HTMLInputElement;
-  }
-
   it('lifts digits and groups them as-you-type for RU (9991234 → «999 123-4»), flipping pristine', () => {
     const h = renderPhoneField();
     const input = typeIntoInput('9991234');
@@ -157,7 +184,7 @@ describe('PhoneField — remainder typing (spec §Виджет PhoneField)', () 
     expect(input.value).toBe('999 123-4');
   });
 
-  it('ignores non-digit input: typed letters/«+» change nothing and leave the display grouped', () => {
+  it('ignores typed letters (display stays grouped); a typed «+» now parses as international (was rejected)', () => {
     const h = renderPhoneField({ country: 'RU', national: '9991234', pristine: false });
     const before = h.onChange.mock.calls.length;
 
@@ -165,11 +192,12 @@ describe('PhoneField — remainder typing (spec §Виджет PhoneField)', () 
     expect(input.value).toBe('999 123-4');
     expect(h.onChange.mock.calls.length).toBe(before);
 
-    // A typed «+» is not entered either — the selector owns the country code.
-    typeIntoInput('+999 123-4');
-    expect(input.value).toBe('999 123-4');
-    expect(h.onChange.mock.calls.length).toBe(before);
-    expect(h.value().national).toBe('9991234');
+    // GH #649 synthesis: a typed «+» is now parsed as an international number
+    // (was rejected) — an unparseable code enters the «без страны» state with
+    // the same digits and the «+» visible until a known number completes.
+    const plus = typeIntoInput('+999 123-4');
+    expect(h.value()).toEqual({ country: null, national: '9991234', pristine: false });
+    expect(plus.value).toBe('+9991234');
   });
 
   it('groups a BY remainder under Belarus (min metadata keeps BY digits plain)', () => {
@@ -354,7 +382,11 @@ describe('PhoneField — derived visible/compact/isComplete (spec §Виджет
     expect(phoneCompact({ country: 'RU', national: '', pristine: true })).toBe('');
   });
 
-  it('phoneIsComplete = bound country && isPossiblePhoneNumber(остаток, страна)', () => {
+  // GH #649 synthesis: completeness is STRICT `isValidPhoneNumber` (was
+  // `isPossiblePhoneNumber`). Every assertion below holds under the strict
+  // criterion; the possible-vs-valid discrimination is pinned by the
+  // fixture test in the trailing describes.
+  it('phoneIsComplete = bound country && isValidPhoneNumber(остаток, страна) — strict (was isPossible)', () => {
     // Full RU number.
     expect(phoneIsComplete({ country: 'RU', national: '9991234567', pristine: false })).toBe(true);
     // Too short.
@@ -427,5 +459,92 @@ describe('PhoneField — forwarded input props (consumers: Tasks 4/6/7/8)', () =
       fireEvent.blur(input);
     });
     expect(onBlur).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ── GH #649 planned new cases (spec §Тесты) ─────────────────────────────────
+
+/** The unified error formula of a country (spec Директива 1) — derived from
+ *  the dictionary entry (calling code + honest national template). */
+function errorFormula(iso: PhoneCountryIso): string {
+  const entry = PHONE_COUNTRIES.find((c) => c.iso === iso);
+  expect(entry, `dictionary entry for ${iso}`).toBeDefined();
+  return `Некорректный номер — введите его в формате +${entry!.callingCode} ${entry!.placeholder}`;
+}
+
+describe('PhoneField — формула текста ошибки по стране (spec Директива 1)', () => {
+  it.each([
+    ['RU', '9991234', RU_FORMULA],
+    ['BY', '29123', 'Некорректный номер — введите его в формате +375 29 123 45 67'],
+    ['KZ', '70112', 'Некорректный номер — введите его в формате +7 701 123 4567'],
+  ] as const)(
+    '%s: filled-invalid shows EXACTLY the dictionary formula (template from the country entry)',
+    (iso, fill, expected) => {
+      // The formula is DERIVED from the dictionary — the pinned stand strings
+      // above must equal the derivation for every listed country (RU/KZ share
+      // «+7» and differ only by the template).
+      expect(errorFormula(iso)).toBe(expected);
+
+      renderPhoneField();
+      if (iso !== 'RU') selectCountry(iso);
+      typeIntoInput(fill);
+      // EXACT node text — no substring leniency.
+      expect(screen.getByRole('alert').textContent).toBe(expected);
+    },
+  );
+});
+
+describe('PhoneField — различающая фикстура «possible, но не valid» (spec §Тесты)', () => {
+  it('a corrupted-range valid-length number is rejected with the exact RU formula (strict ≠ possible)', () => {
+    // Built programmatically (spec: берётся валидный по длине номер, портится
+    // цифра диапазона с сохранением длины): one leading RANGE digit of the
+    // valid «9991234567» corrupted, length preserved. The precondition asserts
+    // keep the fixture from rotting silently into a non-discriminating case.
+    const validLength = '9991234567';
+    const fixture = '1' + validLength.slice(1);
+    expect(fixture).toHaveLength(validLength.length);
+    expect(isPossiblePhoneNumber(fixture, 'RU')).toBe(true);
+    expect(isValidPhoneNumber(fixture, 'RU')).toBe(false);
+    // The discriminator: the old possible-based completeness said «complete» —
+    // the strict criterion must not.
+    expect(phoneIsComplete({ country: 'RU', national: fixture, pristine: false })).toBe(false);
+
+    // In the field: the errorTestId node is the persistent role="alert" node
+    // and carries the EXACT RU formula for this possible-but-invalid value.
+    renderPhoneField(FRESH, { errorTestId: 'phone-err' });
+    typeIntoInput(fixture);
+    const alert = screen.getByTestId('phone-err');
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(screen.getByRole('alert')).toBe(alert);
+    expect(alert.textContent).toBe(RU_FORMULA);
+  });
+});
+
+describe('PhoneField — ветка старых записей: pristine ↔ строгая валидация (spec §Тесты)', () => {
+  it('an untouched pristine legacy value is kept verbatim — the widget rewrites nothing', () => {
+    // A legacy row stored «как набрано»: strictly invalid (unassigned prefix).
+    const legacy: PhoneFieldValue = { country: 'RU', national: '1234567890', pristine: true };
+    const h = renderPhoneField(legacy);
+    // Mount lifts nothing — the owner's value survives with pristine=true, so
+    // the save keeps it verbatim (clients.md: no re-canonicalization, no
+    // validation; strict validation applies to edited values only).
+    expect(h.onChange).not.toHaveBeenCalled();
+    expect(h.value()).toEqual(legacy);
+    // The display passes the stored digits through unchanged — a number off
+    // the RU plan has no AsYouType grouping, so it shows exactly «как набрано».
+    expect((screen.getByTestId('phone-input') as HTMLInputElement).value).toBe('1234567890');
+  });
+
+  it('editing the stored value applies STRICT validation to the edited value (invalid → field error, gate false)', () => {
+    const h = renderPhoneField({ country: 'RU', national: '9996531803', pristine: true });
+    // Untouched: a valid pristine value is silent and the gate is open.
+    expect(screen.getByRole('alert').textContent).toBe('');
+    expect(h.onValidityChange).toHaveBeenCalledWith(true);
+
+    // The first edit flips pristine — from now on strict validity governs.
+    typeIntoInput('9996531');
+    expect(h.value()).toEqual({ country: 'RU', national: '9996531', pristine: false });
+    expect(screen.getByRole('alert').textContent).toBe(RU_FORMULA);
+    expect(h.onValidityChange).toHaveBeenLastCalledWith(false);
   });
 });

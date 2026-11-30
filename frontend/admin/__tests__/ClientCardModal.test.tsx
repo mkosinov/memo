@@ -4,7 +4,7 @@ import React from 'react';
 import { ClientCardModal } from '../app/(main)/clients/components/ClientCardModal';
 import type { ClientWithStats, DependencyNode } from '@memo/api-client';
 import { ApiError } from '@memo/api-client';
-import { formatPhoneDisplay } from '../app/components/shared/phone/format';
+import { formatPhoneDisplay } from '@memo/phone';
 
 // ─── Dependency tree fixtures (mirror backend src/domain/deletion.py) ─────
 

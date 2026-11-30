@@ -8,8 +8,8 @@ import {
   phoneCompact,
   phoneIsComplete,
   type PhoneFieldValue,
-} from '@/app/components/shared/phone/PhoneField';
-import { formatPhoneDisplay, parseStoredPhone } from '@/app/components/shared/phone/format';
+} from '@memo/phone/components';
+import { formatPhoneDisplay, parseStoredPhone } from '@memo/phone';
 import {
   PasswordLinkDialog,
   formatLinkExpiry,

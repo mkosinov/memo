@@ -515,17 +515,22 @@ async def call_initiate(
     """Start a verification-by-call check — ALWAYS 202 on a valid number.
 
     PUBLIC_ROUTE + Origin-vs-CORS line (#593 §Эндпоинты, the OTP-route
-    posture). The phone must be the CANONICAL ``+7XXXXXXXXXX`` string —
-    anything else answers 422 ``PHONE_INVALID`` BEFORE the gates and
-    the provider (a typo must not hide behind a 503). A staff phone is
-    silently skipped (the shared ``otp/request`` predicate — the 202
-    body is the empty object, no check exists, no enumeration oracle).
-    Without a configured transport — or on ANY provider failure — the
-    endpoint is fail-closed 503 ``NOTIFICATION_TRANSPORT_UNAVAILABLE``:
-    nothing is written, no budget is spent. Success answers the RAW
-    one-time ``handle`` (only its digest is persisted) and the
-    ``call`` block whose ``phone`` is strictly ``+7…`` (some operators
-    reject the plus-less form, especially from abroad).
+    posture). The phone must be the STRICT canonical E.164 of a valid
+    number of one of the 9 dictionary countries (#649 — the mirror of
+    ``countries.ts``; RU and KZ share the ``+7`` calling code, so the
+    ISO region is derived from the number itself) — anything else
+    answers 422 ``PHONE_INVALID`` BEFORE the gates and the provider (a
+    typo must not hide behind a 503). A staff phone is silently skipped
+    (the shared ``otp/request`` predicate — the 202 body is the empty
+    object, no check exists, no enumeration oracle). Without a
+    configured transport — or on ANY provider failure — the endpoint is
+    fail-closed 503 ``NOTIFICATION_TRANSPORT_UNAVAILABLE``: nothing is
+    written, no budget is spent. Success answers the RAW one-time
+    ``handle`` (only its digest is persisted) and the ``call`` block
+    whose ``phone`` is the SERVICE number, strictly ``+7…`` (some
+    operators reject the plus-less form, especially from abroad; the
+    service number never goes multi-country — only the client's own
+    phone did, #649).
     """
     try:
         phone = validate_canonical_phone(payload.phone)

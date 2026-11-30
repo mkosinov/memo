@@ -161,14 +161,17 @@ class AuthMethodResponse(BaseModel):
 
 
 class AuthCallInitiateRequest(BaseModel):
-    """``POST /api/v1/auth/call/initiate`` body (#593 §Эндпоинты).
+    """``POST /api/v1/auth/call/initiate`` body (#593 §Эндпоинты, #649).
 
     Strict body (extra keys → 422). ``phone`` carries no schema bounds:
     the CANONICAL domain rule (:func:`src.domain.phones.validate_canonical_phone`)
-    owns the validation, so a non-``+7XXXXXXXXXX`` value answers the
-    domain code ``PHONE_INVALID`` (422 before gates and provider — a
-    typo must not hide behind a 503; the ``OtpRequestRequest``
-    precedent).
+    owns the validation, so anything but the STRICT canonical E.164 of
+    a valid number of one of the 9 dictionary countries (``RU``, ``BY``,
+    ``DE``, ``KZ``, ``LV``, ``LT``, ``PL``, ``UA``, ``EE`` — the mirror
+    of ``countries.ts``; a string like «+7 999 123-45-67» or a non-E.164
+    form answers the domain code ``PHONE_INVALID``) — 422 before gates
+    and provider (a typo must not hide behind a 503; the
+    ``OtpRequestRequest`` precedent).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -179,11 +182,15 @@ class AuthCallInitiateRequest(BaseModel):
 class AuthCallInfo(BaseModel):
     """The check the client must complete — the ``call`` block (#593).
 
-    ``phone`` — the number the CLIENT calls, strictly ``+7…`` (without
-    the plus some operators reject the call, especially from abroad —
-    a provider requirement); ``pretty`` — the display form for the call
-    screen; ``expires_at`` — the window deadline (the add moment plus
-    the client-side constant; the provider response carries no time).
+    ``phone`` — the SERVICE number the client must dial back, strictly
+    ``+7…`` (without the plus some operators reject the call, especially
+    from abroad — a provider requirement; #649 made only the CLIENT's
+    own phone multi-country — the service number the provider hands out
+    stays «+7…», never goes through the 9-country dictionary);
+    ``pretty`` — the display form of that service number
+    (:func:`src.domain.phones.pretty_phone`); ``expires_at`` — the
+    window deadline (the add moment plus the client-side constant; the
+    provider response carries no time).
     """
 
     phone: str

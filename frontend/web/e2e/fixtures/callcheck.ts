@@ -105,6 +105,14 @@ export interface CallInitiation {
   call: { phone: string; pretty: string; expires_at: string };
 }
 
+/** {@link initiateViaUi}'s result: the parsed 202 body PLUS the phone the
+ *  UI actually sent in the initiate REQUEST body — the #649 normalization
+ *  pin (a trunk-«8» dial from the unified booking field must arrive on the
+ *  wire as the canonical «+7…», never as typed). */
+export interface CallInitiationWithRequest extends CallInitiation {
+  requestPhone: string | null;
+}
+
 /** The initiate response predicate: the app's own POST wire. */
 function isInitiateResponse(r: Response): boolean {
   return (
@@ -152,21 +160,22 @@ async function parseInitiate(resp: Response): Promise<CallInitiation> {
  * picker stays). The cabinet login has NO picker — the submit of the phone
  * form launches the call at once.
  *
- * The unified field (#649): the cabinet renders the package PhoneField —
- * the `phone` argument (canonical E.164) is filled into the remainder
- * input; a «+»-string parses as an international number, so a non-RU
- * dictionary country re-binds the «+7 ⌄» selector by itself. `country`
- * additionally drives the USER path first — the selector opens by click
- * and the country row is picked (US-4: «Беларусь»), the fill then matches
- * the same country. The `phone` argument is consumed only by the cabinet
- * branch (the booking flow has already collected it in its own contact
- * form — Task 5 moves that form onto the same field). */
+ * The unified field (#649): both flows render the package PhoneField. The
+ * cabinet fills the canonical `phone` argument into the remainder input; a
+ * «+»-string parses as an international number, so a non-RU dictionary
+ * country re-binds the «+7 ⌄» selector by itself. `country` additionally
+ * drives the USER path first — the selector opens by click and the country
+ * row is picked (US-4: «Беларусь»), the fill then matches the same country.
+ * The booking flow collects the phone in its own contact form (Task 5 put
+ * that form on the same field) — its spec dials NATIONAL trunk-«8» digits,
+ * and this helper then pins the canonical phone the UI lifted onto the
+ * initiate wire (`requestPhone` in the result). */
 export async function initiateViaUi(
   page: Page,
   flow: 'booking' | 'cabinet',
   phone: string,
   country?: string,
-): Promise<CallInitiation> {
+): Promise<CallInitiationWithRequest> {
   const respPromise = page.waitForResponse(isInitiateResponse);
   if (flow === 'booking') {
     await page.locator('[data-testid="auth-method-call"]').click();
@@ -180,7 +189,11 @@ export async function initiateViaUi(
     await page.locator('[data-testid="cabinet-phone-input"]').fill(phone);
     await page.locator('[data-testid="cabinet-phone-submit"]').click();
   }
-  return parseInitiate(await respPromise);
+  const resp = await respPromise;
+  const body = await parseInitiate(resp);
+  // The request body's phone — undefined keys (a malformed body) → null.
+  const requestData = resp.request().postDataJSON() as { phone?: string } | null;
+  return { ...body, requestPhone: requestData?.phone ?? null };
 }
 
 /** Await an initiate response around an action the spec itself triggers

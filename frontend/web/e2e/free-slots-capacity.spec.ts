@@ -150,6 +150,16 @@ test.describe('#634 — свободные места на карточке и �
       await expect(card.locator('h3')).toHaveText(TWO_TARIFF_SERVICE_TITLE);
       const detail = await openDetailOverlay(card);
       const panel = await openBookingForm(detail);
+
+      // US-3 (#649): the logged-in client's phone is LOCKED and shown
+      // FORMATTED in the composite field — «+7 ⌄» selector + the grouped
+      // remainder of the c1 session phone (+79001234567), never the raw
+      // wire string. No country pick is needed: the session binds it.
+      const phoneInput = panel.locator('#contact-phone');
+      await expect(phoneInput).toHaveValue('900 123-45-67');
+      await expect(phoneInput).toHaveAttribute('readonly');
+      await expect(panel.locator('[data-testid="phone-country-select"]')).toContainText('+7');
+
       await panel.locator('#contact-name').fill('Тест Лимит');
 
       // Raise the basic counter to 2 and the premium counter to 1.

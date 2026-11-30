@@ -352,7 +352,9 @@ describe("BookingActivityOverlay — form flow", () => {
     mockedGetMyClient.mockResolvedValue({ phone: "+79990001122", name: "Анна" });
     renderOverlay();
 
-    await screen.findByDisplayValue("+79990001122");
+    // GH #649 Behavioral Delta: the session phone shows FORMATTED in the
+    // composite field — the grouped remainder on «+7», never the raw wire.
+    await screen.findByDisplayValue("999 000-11-22");
     fillContactForm("Иван", null);
     increaseTariffSeats("tariff-counter-tariff-adult", 1);
 
@@ -525,16 +527,21 @@ describe("BookingActivityOverlay — authenticated client", () => {
     mockedGetMyClient.mockResolvedValue({ phone: "+79990001122", name: "Анна" });
     renderOverlay();
 
+    // US-3 (#649): the phone is blocked AND shown formatted in the composite
+    // field — «+7 ⌄» selector + the grouped remainder «999 000-11-22» (the
+    // Behavioral Delta «телефон показывается форматированным»), never the
+    // raw session string.
     const phoneInput = await screen.findByLabelText("Телефон");
-    expect(phoneInput).toHaveValue("+79990001122");
+    expect(phoneInput).toHaveValue("999 000-11-22");
     expect(phoneInput).toHaveAttribute("readonly");
+    expect(screen.getByTestId("phone-country-select")).toHaveTextContent("+7");
   });
 
   it("submits directly without the OTP step", async () => {
     mockedGetMyClient.mockResolvedValue({ phone: "+79990001122", name: null });
     renderOverlay();
 
-    await screen.findByDisplayValue("+79990001122");
+    await screen.findByDisplayValue("999 000-11-22");
     fillContactForm("Иван", null);
     increaseTariffSeats("tariff-counter-tariff-kid", 1);
     await clickSubmit();
@@ -549,6 +556,107 @@ describe("BookingActivityOverlay — authenticated client", () => {
     });
     expect(mockedRequestOtpCode).not.toHaveBeenCalled();
     expect(await screen.findByTestId("booking-success")).toBeInTheDocument();
+  });
+});
+
+describe("BookingActivityOverlay — единое поле телефона, канонический провод (#649)", () => {
+  // US-1/US-2: the anonymous booking's phone — the unified field's typed
+  // «8»-dial keeps the carrier's rendering (architect decision: the spec's
+  // «8 999 123-45-67» was illustrative; the real AsYouType rendering is
+  // «8 (999) 123-45-67»), while EVERY wire consumer — the OTP/call-check
+  // initiate and the record payload — receives the canonical compact.
+  it("typed «89991234567» echoes «8 (999) 123-45-67» on «+7»; initiate and record carry «+79991234567»", async () => {
+    renderOverlay();
+
+    // The typed national path: raw digits enter the remainder input…
+    fireEvent.change(screen.getByLabelText("Телефон"), {
+      target: { value: "89991234567" },
+    });
+    // …the trunk «8» stays visible in the carrier's rendering on «+7»…
+    expect(screen.getByLabelText("Телефон")).toHaveValue("8 (999) 123-45-67");
+    expect(screen.getByTestId("phone-country-select")).toHaveTextContent("+7");
+
+    fillContactForm("Иван", null);
+    increaseTariffSeats("tariff-counter-tariff-adult", 1);
+    await clickSubmit();
+
+    // …the auth step echoes the CANONICAL wire value, not the typed trunk.
+    expect(screen.getByText("+79991234567")).toBeInTheDocument();
+
+    // The OTP INITIATE receives the canonical string (request level).
+    await chooseSmsMethod();
+    fireEvent.click(screen.getByRole("button", { name: /Отправить код/i }));
+    await waitFor(() =>
+      expect(mockedRequestOtpCode).toHaveBeenCalledWith("+79991234567"),
+    );
+
+    // Verified → the automatic re-submission carries the same canonical value.
+    fireEvent.change(await screen.findByTestId("otp-code-input"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Подтвердить/i }));
+    await waitFor(() => expect(mockedCreateMyRecord).toHaveBeenCalledTimes(1));
+    expect(mockedCreateMyRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ phone: "+79991234567" }),
+    );
+    expect(await screen.findByTestId("booking-success")).toBeInTheDocument();
+  });
+
+  it("pasted «+375291234567» re-binds «+375»; initiate and record carry «+375291234567»", async () => {
+    renderOverlay();
+
+    // The paste path: a «+»-string parses as an international number and
+    // re-binds the selector (US-1 «вставка/ввод +375…»). The remainder shows
+    // the national digits — BY carries no AsYouType national template for
+    // the 29-prefix digits (the pretty «29 123 45 67» is the dictionary
+    // placeholder, not a grouping rule), so the honest echo is the raw
+    // remainder on the re-bound «+375».
+    fireEvent.paste(screen.getByLabelText("Телефон"), {
+      clipboardData: { getData: () => "+375291234567" },
+    });
+    expect(screen.getByLabelText("Телефон")).toHaveValue("291234567");
+    expect(screen.getByTestId("phone-country-select")).toHaveTextContent("+375");
+
+    fillContactForm("Иван", null);
+    increaseTariffSeats("tariff-counter-tariff-adult", 1);
+    await clickSubmit();
+    await chooseSmsMethod();
+
+    // The OTP INITIATE receives the canonical BY string (request level).
+    fireEvent.click(screen.getByRole("button", { name: /Отправить код/i }));
+    await waitFor(() =>
+      expect(mockedRequestOtpCode).toHaveBeenCalledWith("+375291234567"),
+    );
+
+    fireEvent.change(await screen.findByTestId("otp-code-input"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Подтвердить/i }));
+    await waitFor(() => expect(mockedCreateMyRecord).toHaveBeenCalledTimes(1));
+    expect(mockedCreateMyRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ phone: "+375291234567" }),
+    );
+  });
+
+  it("gates the submit while the phone is incomplete: the Directive-1 error line, no wire calls", async () => {
+    renderOverlay();
+
+    fillContactForm("Иван", null);
+    // A filled-but-incomplete number: the field's own error line appears
+    // without waiting for a submit attempt (Директива 1 — the filled case).
+    fireEvent.change(screen.getByLabelText("Телефон"), {
+      target: { value: "99912345" },
+    });
+    increaseTariffSeats("tariff-counter-tariff-adult", 1);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Некорректный номер — введите его в формате +7 999 123-45-67",
+    );
+    // The gate: the button stays disabled — the flow never reaches the wire.
+    // (The submitted-driven empty-phone error is unreachable through this
+    // overlay's UI — the gate disables the click itself; that moment is
+    // pinned at ContactForm level.)
+    expect(screen.getByRole("button", { name: /Записаться/i })).toBeDisabled();
   });
 });
 

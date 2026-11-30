@@ -250,11 +250,14 @@ class ClientService(ArchiveService[ClientCreate, ClientUpdate, ClientResponse]):
 
         The client-account variant of ``get_or_create_by_phone``: the
         lookup matches the phone-lookup domain rule (ACTIVE cards only —
-        archived rows are invisible to the lookup) and, unlike the
-        record-flow helper, tolerates DUPLICATE phones by binding to the
-        FIRST active card under a stable sort (creation order, id
-        tiebreak — deterministic across calls). On a miss a card is
-        created with the same defaults as the record-flow helper
+        archived rows are invisible to the lookup) and, since #611,
+        UNLINKED cards only (``user_id IS NULL`` — a card held by another
+        user never participates, so the lookup can never serve a steal;
+        a phone whose every card is linked → a fresh card). Unlike the
+        record-flow helper, it tolerates DUPLICATE phones by binding to
+        the FIRST active unlinked card under a stable sort (creation
+        order, id tiebreak — deterministic across calls). On a miss a
+        card is created with the same defaults as the record-flow helper
         («Гость» / whatsapp). Non-transactional scenario building block:
         the caller owns the commit; ``mark_changed("clients")`` fires
         only on the creation branch (no-op outside ``@transactional``).
@@ -262,7 +265,11 @@ class ClientService(ArchiveService[ClientCreate, ClientUpdate, ClientResponse]):
         client = (
             await db_session.execute(
                 select(Client)
-                .where(Client.phone == phone, Client.is_active == True)  # noqa: E712
+                .where(
+                    Client.phone == phone,
+                    Client.user_id.is_(None),  # #611: linked cards never participate
+                    Client.is_active == True,  # noqa: E712
+                )
                 .order_by(Client.created_at.asc(), Client.id.asc())
                 .limit(1)
             )

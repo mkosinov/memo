@@ -107,20 +107,34 @@ def _staff_account(
     return insert_user(phone, None, role=role, master_id=staff_id)
 
 
+def _client_card(phone: str) -> str:
+    """Direct-SQL client card → id (the staff-branches suite pattern)."""
+    card_id = f"card-{secrets.token_hex(8)}"
+    query_db_params(
+        "INSERT INTO clients (id, name, phone, is_active, created_at, updated_at) "
+        "VALUES (:id, 'Клиент-настройки', :phone, 1, datetime('now'), datetime('now'))",
+        {"id": card_id, "phone": phone},
+    )
+    return card_id
+
+
 def _client_account(phone: str) -> dict:
-    """A passwordless client-role account (the other cookie audience)."""
-    return insert_user(phone, None, role="client")
+    """A client-persona account (role NULL) WITH its linked Client card —
+    the #611 client guard requires the card, not just the role."""
+    card_id = _client_card(phone)
+    return insert_user(phone, None, role=None, client_id=card_id)
 
 
-def _session_token(user_id: str) -> str:
-    """Mint a live session row directly (the #499 fixture pattern)."""
+def _session_token(user_id: str, audience: str) -> str:
+    """Mint a live session row directly (the #499 fixture pattern); the
+    #611 persona of the login is stamped explicitly (#611 §3.2)."""
     token = secrets.token_urlsafe(32)
     query_db_params(
-        "INSERT INTO sessions (token, user_id, created_at, last_extended_at, "
-        "idle_deadline, absolute_deadline) VALUES "
-        "(:t, :u, datetime('now'), datetime('now'), "
+        "INSERT INTO sessions (token, user_id, audience, created_at, "
+        "last_extended_at, idle_deadline, absolute_deadline) VALUES "
+        "(:t, :u, :a, datetime('now'), datetime('now'), "
         "datetime('now', '+6 days'), datetime('now', '+29 days'))",
-        {"t": token, "u": user_id},
+        {"t": token, "u": user_id, "a": audience},
     )
     return token
 
@@ -160,27 +174,28 @@ class TestBranchAdmission:
     def test_client_cookie_401_on_staff_branches(self, api_client) -> None:
         """DoD: a client-only jar is not a staff session → the shared 401."""
         user = _client_account("+79995550901")
-        _jar(api_client, client=_session_token(user["id"]))
+        _jar(api_client, client=_session_token(user["id"], "client"))
         for branch in STAFF_BRANCHES:
             _unauthorized_401(api_client.get(branch))
 
     def test_staff_cookie_401_on_client_branch(self, api_client) -> None:
         """DoD: a staff-only jar is not a client session → the shared 401."""
         user = _staff_account("+79995550902", "master", with_section=True)
-        _jar(api_client, staff=_session_token(user["id"]))
+        _jar(api_client, staff=_session_token(user["id"], "staff"))
         _unauthorized_401(api_client.get(CLIENT_SETTINGS))
 
     def test_client_token_in_staff_cookie_401(self, api_client) -> None:
-        """Cross-presented token: resolves, fails the staff role barrier →
-        the SAME 401 (the require_client_session precedent, mirrored)."""
+        """Cross-presented token: a client-audience session placed in the
+        staff cookie fails the #611 audience gate (a session only serves
+        its own audience) → the SAME 401, zero side effects."""
         user = _client_account("+79995550903")
-        _jar(api_client, staff=_session_token(user["id"]))
+        _jar(api_client, staff=_session_token(user["id"], "staff"))
         for branch in STAFF_BRANCHES:
             _unauthorized_401(api_client.get(branch))
 
     def test_master_role_on_admin_settings_403(self, api_client) -> None:
         user = _staff_account("+79995550904", "master", with_section=True)
-        _jar(api_client, staff=_session_token(user["id"]))
+        _jar(api_client, staff=_session_token(user["id"], "staff"))
         _forbidden_403(api_client.get(ADMIN_SETTINGS))
 
     def test_admin_without_section_on_master_settings_403(
@@ -188,7 +203,7 @@ class TestBranchAdmission:
     ) -> None:
         """A card WITHOUT the masters extension is not a master either."""
         user = _staff_account("+79995550905", "admin", with_section=False)
-        _jar(api_client, staff=_session_token(user["id"]))
+        _jar(api_client, staff=_session_token(user["id"], "staff"))
         _forbidden_403(api_client.get(MASTER_SETTINGS))
 
 
@@ -202,7 +217,7 @@ class TestBothStaffBranchesSameRows:
         """DoD: role=admin + master section → both staff branches answer
         200 on ONE row (the branch is the audience address, not data)."""
         user = _staff_account("+79995550911", "admin", with_section=True)
-        _jar(api_client, staff=_session_token(user["id"]))
+        _jar(api_client, staff=_session_token(user["id"], "staff"))
 
         master_resp = api_client.get(MASTER_SETTINGS)
         admin_resp = api_client.get(ADMIN_SETTINGS)
@@ -221,7 +236,7 @@ class TestBothStaffBranchesSameRows:
         """A write through one staff branch is visible through the other —
         same rows, no per-branch copies."""
         user = _staff_account("+79995550912", "admin", with_section=True)
-        _jar(api_client, staff=_session_token(user["id"]))
+        _jar(api_client, staff=_session_token(user["id"], "staff"))
 
         put = api_client.put(MASTER_SETTINGS, json={"theme": "dark"})
         assert put.status_code == 200, put.text
@@ -239,7 +254,7 @@ class TestClientBranchSurface:
         """The client's row is born with the account (#319) — GET returns
         it, own-only, no-store (the get-or-create #319 semantics)."""
         user = _client_account("+79995550921")
-        client = _jar(api_client, client=_session_token(user["id"]))
+        client = _jar(api_client, client=_session_token(user["id"], "client"))
 
         resp = client.get(CLIENT_SETTINGS)
         assert resp.status_code == 200, resp.text
@@ -252,7 +267,7 @@ class TestClientBranchSurface:
         """The surface is ready for a future consumer: PATCH works under
         the client session (no api-client method ships yet, spec §4.4)."""
         user = _client_account("+79995550922")
-        client = _jar(api_client, client=_session_token(user["id"]))
+        client = _jar(api_client, client=_session_token(user["id"], "client"))
 
         resp = client.patch(CLIENT_SETTINGS, json={"theme": "dark"})
         assert resp.status_code == 200, resp.text
@@ -306,7 +321,7 @@ def _admitted_session(api_client, branch: str, login_as, _my_hash: str):
         )
         return login_as(phone, SETTINGS_PASSWORD), user["id"]
     user = _client_account(f"+7999{secrets.token_hex(7)}")
-    return _jar(api_client, client=_session_token(user["id"])), user["id"]
+    return _jar(api_client, client=_session_token(user["id"], "client")), user["id"]
 
 
 class TestCsrfPerRoute:

@@ -1364,14 +1364,22 @@ def query_db_params(sql: str, params: dict | None = None) -> None:
 def insert_user(
     phone: str,
     password_hash: str | None,  # #499: client accounts are passwordless (NULL hash)
-    role: str = "admin",
+    role: str | None = "admin",
     master_id: str | None = None,
+    client_id: str | None = None,
 ) -> dict:
     """Insert a users row directly (no user-creation API exists).
 
     Shared by the GH #247 auth suites (test_auth_api, test_auth_guards,
     test_events_sse) — the ``_user`` fixture pattern as a plain helper so
     each suite controls uniqueness/role itself. Returns {id, phone}.
+
+    #611: ``users`` no longer carries ``staff_id``/``client_id`` — the
+    identity links live on the cards (``staff.user_id`` /
+    ``clients.user_id``). ``master_id=`` keeps its name as a compat alias
+    (it links the NEW user onto that staff card), and ``client_id=``
+    links the user onto a client card the same way. ``role`` carries
+    staff roles only (admin/master); NULL is the client-only persona.
 
     GH #319 §5.5: the User factory also creates the UserSettings defaults
     row (via the shared core ``insert_defaults`` — no second creation
@@ -1389,11 +1397,19 @@ def insert_user(
     conn = sqlite3.connect(_db_file.name)
     try:
         conn.execute(
-            "INSERT INTO users (id, phone, password_hash, role, staff_id, "
+            "INSERT INTO users (id, phone, password_hash, role, "
             "email_is_confirmed, phone_is_confirmed, is_active, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, 0, 0, 1, datetime('now'), datetime('now'))",
-            (user_id, phone, password_hash, role, master_id),
+            "VALUES (?, ?, ?, ?, 0, 0, 1, datetime('now'), datetime('now'))",
+            (user_id, phone, password_hash, role),
         )
+        if master_id is not None:
+            conn.execute(
+                "UPDATE staff SET user_id = ? WHERE id = ?", (user_id, master_id),
+            )
+        if client_id is not None:
+            conn.execute(
+                "UPDATE clients SET user_id = ? WHERE id = ?", (user_id, client_id),
+            )
         conn.commit()
     finally:
         conn.close()

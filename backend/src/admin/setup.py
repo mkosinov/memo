@@ -14,7 +14,7 @@ unchanged (the key is dropped so sqladmin skips the column), filled →
 validate + hash.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, ClassVar
 
 from fastapi import FastAPI, HTTPException
@@ -57,6 +57,19 @@ from src.models.visitor import Visitor
 # annotation is ``Sequence[_AdminAttr]`` — a covariant subtype of the
 # MODEL_ATTR sequence (Sequence, not list, mirrors the sqladmin base).
 type _AdminAttr = InstrumentedAttribute[Any]
+
+# column_formatters is a dict — invariant in both parameters — so the
+# annotation must restate sqladmin's exact declared shape
+# (``Dict[MODEL_ATTR, Callable[[type, Column], Any]]``): the narrow
+# ``_AdminAttr`` key would break the assignment. Formatter params are
+# ``Any`` (contravariance-safe against the base's ``[type, Column]``).
+
+
+def _staff_card_id(model: Any, _name: Any) -> str | None:
+    """List-cell formatter for the #611 staff-card column: the linked
+    card's id (the former ``users.staff_id`` value) or blank."""
+    card = model.staff_card
+    return card.id if card is not None else None
 
 
 class StaffAdmin(ModelView, model=Staff):
@@ -157,9 +170,24 @@ class UserAdmin(ModelView, model=User):
         User.phone,
         User.email,
         User.role,
-        User.staff_id,
+        # #611: users.staff_id is gone — the staff card link lives on
+        # Staff.user_id now (inverse link). The card column rides the
+        # ``staff_card`` viewonly relationship; sqladmin auto-selectinloads
+        # relationships found in column_list (no per-row lazy load), and
+        # the formatter below renders the card id (the former column's
+        # value) or blank.
+        User.staff_card,
         User.is_active,
     ]
+    column_formatters: ClassVar[
+        dict[str | InstrumentedAttribute[Any], Callable[[Any, Any], Any]]
+    ] = {User.staff_card: _staff_card_id}
+    # The link is owned by the staff-card «Учётка» flow (spec #611 §3.1)
+    # — never editable from the account side: excluded from the form,
+    # hidden on the detail page (the default relationship rendering has
+    # no useful __str__ to show there).
+    form_excluded_columns: ClassVar[Sequence[_AdminAttr]] = [User.staff_card]
+    column_details_exclude_list: ClassVar[Sequence[_AdminAttr]] = [User.staff_card]
     column_searchable_list: ClassVar[Sequence[_AdminAttr]] = [User.phone, User.email]
     # Write-only password field (never populated from the model, never
     # rendered back). NOTE: sqladmin looks form_overrides up by STRING prop

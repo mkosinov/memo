@@ -4,12 +4,15 @@ import enum
 
 
 class UserRole(str, enum.Enum):
+    """Staff roles only (#611, spec §3.1): the ``client`` VALUE is gone —
+    a client account is a User WITHOUT a staff role (``role is NULL``),
+    identified by its session audience and the ``Client.user_id`` link,
+    never by ``User.role``. Client is not in ROLE_PERMISSIONS — client
+    endpoints authorize by the client-session fact, not permission
+    tokens."""
+
     ADMIN = "admin"
     MASTER = "master"
-    # #499 (spec §3): client accounts (OTP phone-verification flow). NOT in
-    # ROLE_PERMISSIONS — client endpoints authorize by the client-session
-    # fact, not permission tokens; the matrix invariant stays «admin+master».
-    CLIENT = "client"
 
 
 class RecordStatus(str, enum.Enum):

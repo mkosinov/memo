@@ -555,12 +555,13 @@ export function linkPhotoTag(photoId: string, tagId: string): void {
 
 /**
  * Link an already-seeded user to a staff card by phone (users have no create
- * endpoint; backend tests link via UPDATE users SET staff_id=…). Renamed from
- * `linkUserToMaster` (#266: users.master_id → users.staff_id).
+ * endpoint; backend tests link via UPDATE staff SET user_id=…). Renamed from
+ * `linkUserToMaster` (#266: users.master_id → users.staff_id). #611: the
+ * link lives on the CARD side — staff.user_id (users.staff_id is gone).
  */
 export function linkUserToStaff(phone: string, staffId: string): void {
   executeSQL(
-    `UPDATE users SET staff_id=${sqlValue(staffId)} WHERE phone=${sqlValue(phone)}`,
+    `UPDATE staff SET user_id=(SELECT id FROM users WHERE phone=${sqlValue(phone)}) WHERE id=${sqlValue(staffId)}`,
   );
 }
 
@@ -586,8 +587,10 @@ export const E2E_PASSWORD_HASH =
  * can actually authenticate with `E2E_PASSWORD` (T14 login-flow specs);
  * the hash is deterministic to verify because the salt is embedded.
  *
- * #266: the link column is `staff_id` (renamed from `master_id`). The
- * `masterId` param is kept as the legacy alias for the linked staff card id.
+ * #611: the card link lives on the card side (`staff.user_id`) —
+ * `users.staff_id`/`users.client_id` are gone. The `masterId` param stays as
+ * the legacy alias for the linked staff card id; when supplied (and not
+ * suppressed by `noStaffId`) the link is written via {@link linkUserToStaff}.
  */
 export function seedUser(overview: {
   phone: string;
@@ -595,21 +598,24 @@ export function seedUser(overview: {
   masterId?: string;
   isActive?: number;
   /**
-   * GH #262 S6 — explicit "no staff card". Forces `staff_id = NULL` even when
-   * `masterId` is supplied, so the scenario reads clearly at the call site
-   * (a user may legitimately have no card — spec D7/D9, «Аноним» fallback).
-   * Without the flag the default is already NULL (`masterId ?? null`).
+   * GH #262 S6 — explicit "no staff card". Suppresses the card-side link
+   * (`staff.user_id`) even when `masterId` is supplied, so the scenario reads
+   * clearly at the call site (a user may legitimately have no card — spec
+   * D7/D9, «Аноним» fallback). Without the flag `masterId` links the card.
    */
   noStaffId?: boolean;
 }): string {
   const id = crypto.randomUUID();
-  // noStaffId wins over masterId: a cardless user links to NO staff row.
-  const staffId = overview.noStaffId ? null : (overview.masterId ?? null);
   executeSQL(
     // GH #247 T1 added the lockout-ladder columns (failed_login_attempts,
     // lock_level, locked_until) — NOT NULL, so the INSERT must set them.
-    `INSERT INTO users (id, phone, email, password_hash, role, staff_id, email_is_confirmed, phone_is_confirmed, failed_login_attempts, lock_level, locked_until, is_active, created_at, updated_at) VALUES (${sqlValue(id)}, ${sqlValue(overview.phone)}, NULL, ${sqlValue(E2E_PASSWORD_HASH)}, ${sqlValue(overview.role ?? "master")}, ${sqlValue(staffId)}, 0, 0, 0, 0, NULL, ${overview.isActive ?? 1}, datetime('now'), datetime('now'))`,
+    // #611: no staff_id/client_id here — the link lives on the card side.
+    `INSERT INTO users (id, phone, email, password_hash, role, email_is_confirmed, phone_is_confirmed, failed_login_attempts, lock_level, locked_until, is_active, created_at, updated_at) VALUES (${sqlValue(id)}, ${sqlValue(overview.phone)}, NULL, ${sqlValue(E2E_PASSWORD_HASH)}, ${sqlValue(overview.role ?? "master")}, 0, 0, 0, 0, NULL, ${overview.isActive ?? 1}, datetime('now'), datetime('now'))`,
   );
+  // noStaffId wins over masterId: a cardless user links to NO staff row.
+  if (!overview.noStaffId && overview.masterId) {
+    linkUserToStaff(overview.phone, overview.masterId);
+  }
   return id;
 }
 

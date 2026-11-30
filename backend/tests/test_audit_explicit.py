@@ -84,7 +84,11 @@ def _insert_location(loc_id: str, title: str) -> None:
 
 
 def _insert_staff_card(staff_id: str, first: str, last: str) -> None:
-    """Seed an ACTIVE staff card + masters extension + linked user (D6 links)."""
+    """Seed an ACTIVE staff card + masters extension + linked user (D6 links).
+
+    #611: the identity link lives ON the card (``staff.user_id``) —
+    ``users.staff_id`` no longer exists.
+    """
     from tests.conftest import query_db
 
     query_db(
@@ -98,10 +102,13 @@ def _insert_staff_card(staff_id: str, first: str, last: str) -> None:
         f"'#5B8C7A', 1, datetime('now'), datetime('now'))"
     )
     query_db(
-        f"INSERT INTO users (id, phone, password_hash, role, staff_id, "
+        f"INSERT INTO users (id, phone, password_hash, role, "
         f"email_is_confirmed, phone_is_confirmed, is_active, created_at, "
         f"updated_at) VALUES ('user-{staff_id}', '+79990006660', 'x', "
-        f"'master', '{staff_id}', 0, 0, 1, datetime('now'), datetime('now'))"
+        f"'master', 0, 0, 1, datetime('now'), datetime('now'))"
+    )
+    query_db(
+        f"UPDATE staff SET user_id = 'user-{staff_id}' WHERE id = '{staff_id}'"
     )
 
 
@@ -813,8 +820,8 @@ class TestProfileAudit:
             "'Имя', 0, 1, datetime('now'), datetime('now'))"
         )
         query_db(
-            f"UPDATE users SET staff_id = 'staff-me' WHERE id = "
-            f"'{actor['id']}'"
+            f"UPDATE staff SET user_id = '{actor['id']}' WHERE id = "
+            f"'staff-me'"
         )
         before = len(audit_rows())
         resp = await get_profile_service().update(
@@ -844,8 +851,8 @@ class TestProfileAudit:
             "'Имя', 0, 1, datetime('now'), datetime('now'))"
         )
         query_db(
-            f"UPDATE users SET staff_id = 'staff-me2' WHERE id = "
-            f"'{actor['id']}'"
+            f"UPDATE staff SET user_id = '{actor['id']}' WHERE id = "
+            f"'staff-me2'"
         )
         before = len(audit_rows())
         resp = await get_profile_service().update(
@@ -868,8 +875,8 @@ class TestProfileAudit:
             "'Анькина', 0, 1, datetime('now'), datetime('now'))"
         )
         query_db(
-            f"UPDATE users SET staff_id = 'staff-av' WHERE id = "
-            f"'{actor['id']}'"
+            f"UPDATE staff SET user_id = '{actor['id']}' WHERE id = "
+            f"'staff-av'"
         )
         before = len(audit_rows())
         old = await get_profile_service().set_avatar(

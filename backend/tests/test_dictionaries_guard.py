@@ -78,16 +78,17 @@ def _client_session_on_jar(anon_client) -> None:
     """Put a live CLIENT session on the jar — ``memo_client_session`` only.
 
     The ``_owner`` issuance pattern from test_my_records_api: a
-    client-role user + a live sessions row. The cookie NAME is the whole
+    client-persona account (role NULL) + a live client session row. The
+    cookie NAME is the whole
     point of the probe — the staff guard reads ``memo_session`` and must
     stay blind to this one (401, not a resolved client principal).
     """
-    user = insert_user(f"+7999{uuid.uuid4().hex[:7]}", None, role="client")
+    user = insert_user(f"+7999{uuid.uuid4().hex[:7]}", None, role=None)
     token = uuid.uuid4().hex + uuid.uuid4().hex
     query_db_params(
-        "INSERT INTO sessions (token, user_id, created_at, last_extended_at, "
-        "idle_deadline, absolute_deadline) VALUES "
-        "(:t, :u, datetime('now'), datetime('now'), "
+        "INSERT INTO sessions (token, user_id, audience, created_at, "
+        "last_extended_at, idle_deadline, absolute_deadline) VALUES "
+        "(:t, :u, 'client', datetime('now'), datetime('now'), "
         "datetime('now', '+6 days'), datetime('now', '+29 days'))",
         {"t": token, "u": user["id"]},
     )

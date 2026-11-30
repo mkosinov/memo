@@ -176,12 +176,15 @@ test.describe('S7 — create card with account + master in one scenario', () => 
       // 3. The position link.
       expect(queryDBRow(`SELECT position_id FROM staff_positions WHERE staff_id='${createdId}' AND position_id='master'`))
         .not.toBeNull();
-      // 4. The account — linked to the card, active, role derived from the master
+      // 4. The account — linked to the card (post-#611 the link lives on the
+      //    card side, staff.user_id), active, role derived from the master
       //    section, and PASSWORDLESS (#348: password_hash NULL, one live token
       //    stored as its SHA-256 digest).
-      const userRow = queryDBRow(`SELECT id, staff_id, is_active, role, password_hash FROM users WHERE phone='${phone}'`);
-      expect(userRow).toMatchObject({ staff_id: createdId, is_active: 1, role: 'master' });
+      const userRow = queryDBRow(`SELECT id, is_active, role, password_hash FROM users WHERE phone='${phone}'`);
+      expect(userRow).toMatchObject({ is_active: 1, role: 'master' });
       expect(userRow!.password_hash).toBeNull();
+      expect(queryDBRow(`SELECT user_id FROM staff WHERE id='${createdId}'`))
+        .toMatchObject({ user_id: userRow!.id });
       const digest = crypto.createHash('sha256').update(linkBody.token).digest('hex');
       const tokenRow = queryDBRow(
         `SELECT user_id, used_at FROM password_setup_tokens WHERE token='${digest}'`,

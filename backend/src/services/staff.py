@@ -103,7 +103,7 @@ async def _account_blocks(
     db_session: AsyncSession, staff_ids: Sequence[str]
 ) -> dict[str, StaffAccountView]:
     """Fetch {staff_id: account block} for the cards' linked accounts
-    (#348 spec §5) — TWO queries (users by staff_id + the LIVE setup
+    (#348 spec §5) — TWO queries (users by card link + the LIVE setup
     tokens of those users), no N+1.
 
     The block carries ANY ``is_active`` (an archived account is shown as
@@ -114,18 +114,16 @@ async def _account_blocks(
     """
     if not staff_ids:
         return {}
+    # #611: the link lives ON THE CARD (``staff.user_id``, unique) —
+    # one user row per card at most, dict semantics unchanged.
     users = await db_session.execute(
-        select(User).where(User.staff_id.in_(list(staff_ids)))
+        select(Staff.id, User)
+        .join(User, Staff.user_id == User.id)
+        .where(Staff.id.in_(list(staff_ids)))
     )
     blocks: dict[str, StaffAccountView] = {}
     staff_by_user: dict[str, str] = {}
-    for user in users.scalars().all():
-        staff_id = user.staff_id
-        if staff_id is None:
-            # unreachable: the WHERE staff_id IN (…) predicate never
-            # returns NULL staff_id rows — the guard only narrows the
-            # ``str | None`` column type for the dict keys below.
-            continue
+    for staff_id, user in users.all():
         blocks[staff_id] = StaffAccountView.model_validate(user)
         staff_by_user[user.id] = staff_id
     if not staff_by_user:

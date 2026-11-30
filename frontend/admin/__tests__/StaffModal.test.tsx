@@ -75,9 +75,10 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('StaffModal role field (GH #263 D10)', () => {
-  // #480 §3.4: the option list derives from UserRoleSchema.options — pin the
-  // composition and order (empty + admin/master with ru labels).
-  it('role select offers exactly admin/master (UserRole declaration order)', () => {
+  // #480 §3.4 + #499 leg 3: the option list is the component's EXPLICIT
+  // staff list (NOT UserRoleSchema.options) — pin the composition and
+  // order (empty + admin/master with ru labels).
+  it('role select offers exactly admin/master (staff list order)', () => {
     setup({ mode: 'edit', staff: createMockStaffResponse({ position_ids: ['smm'], has_user: true }) });
     const options = Array.from(roleSelect().options).map((o) => o.value);
     const labels = Array.from(roleSelect().options).map((o) => o.label);

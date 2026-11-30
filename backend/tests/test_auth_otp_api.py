@@ -5,9 +5,10 @@ storage layer (``src/auth/otp_service.py`` — issue/verify/absorb/rate
 limits are called, not reimplemented):
 
 - ``POST /api/v1/auth/otp/request`` — domain phone validation (422
-  ``PHONE_INVALID``), ALWAYS 202 on a valid number, staff phones are
-  silently skipped (no code row, no dev_code — no enumeration oracle),
-  503 ``NOTIFICATION_TRANSPORT_UNAVAILABLE`` without a configured transport
+  ``PHONE_INVALID``), ALWAYS 202 on a valid number, INACTIVE accounts are
+  silently skipped (#611: the only silent class — no code row, no
+  dev_code — no enumeration oracle), 503
+  ``NOTIFICATION_TRANSPORT_UNAVAILABLE`` without a configured transport
   (fail-closed in EVERY environment), ``dev_code`` only under the exact
   ``ENV == "development"`` + dev transport, masked dev log (no raw code);
 - ``POST /api/v1/auth/otp/verify`` — atomic code absorption, the client
@@ -134,28 +135,28 @@ class TestOtpRequest:
         assert resp.status_code == 422
         assert resp.json()["detail"]["code"] == ErrorCode.PHONE_INVALID.value
 
-    def test_staff_phone_silently_skipped(
+    def test_staff_phone_gets_code(
         self,
         api_client,
         dev_transport,
     ) -> None:
-        """A staff phone is indistinguishable: 202, but no code is generated,
-        sent, or surfaced — no enumeration oracle (§4.2)."""
+        """#611: an ACTIVE staff phone is NO longer silently skipped —
+        it receives a real code (the shared-account client persona)."""
         insert_user(PHONE, "some-hash", role="master")
 
         resp = _request_code(api_client)
         assert resp.status_code == 202, resp.text
-        assert "dev_code" not in resp.json(), "no code exists to surface"
-        assert _otp_rows() == [], "no code row for a staff phone"
+        assert resp.json().get("dev_code"), "an active staff phone receives a code"
+        assert len(_otp_rows()) == 1, "the code row exists for a staff phone"
 
     def test_client_account_phone_still_gets_codes(
         self,
         api_client,
         dev_transport,
     ) -> None:
-        """A phone held by a CLIENT account is NOT a staff phone — a
-        returning client must be able to re-login (§4.2)."""
-        insert_user(OTHER_PHONE, None, role="client")
+        """A returning client-only account (role NULL after #611 Task 1)
+        receives codes like any ACTIVE account — the re-entry path."""
+        insert_user(OTHER_PHONE, None, role=None)
         resp = _request_code(api_client, phone=OTHER_PHONE)
         assert resp.status_code == 202
         assert len(_otp_rows(OTHER_PHONE)) == 1
@@ -263,22 +264,23 @@ class TestOtpVerifySuccess:
         api_client,
         dev_transport,
     ) -> None:
-        """§3: verify creates user(role=client, phone) + card (exact-phone
-        find-or-create) + UserSettings in ONE transaction, and stamps
-        phone_is_confirmed=true. The account is passwordless."""
+        """§3: verify creates user(role=NULL, phone) + card (exact-phone
+        find-or-create, linked via ``clients.user_id``) + UserSettings in
+        ONE transaction, and stamps phone_is_confirmed=true. The account
+        is passwordless, client-only (#611: role NULL)."""
         code = _dev_code(api_client)
         assert _verify_code(api_client, code=code).status_code == 200
 
         user = _user_row(PHONE)
         assert user is not None
-        assert user["role"] == "client"
+        assert user["role"] is None, "client-only account carries role NULL (#611)"
         assert user["password_hash"] is None
         assert user["phone_is_confirmed"] == 1
         assert user["is_active"] == 1
 
         cards = _client_rows()
         assert len(cards) == 1, "one card per phone on the create branch"
-        assert user["client_id"] == cards[0]["id"]
+        assert cards[0]["user_id"] == user["id"], "the card is linked via clients.user_id"
 
         settings_rows = query_db(f"SELECT * FROM user_settings WHERE user_id = '{user['id']}'")
         assert len(settings_rows) == 1, "guaranteed child row (#319)"
@@ -303,7 +305,9 @@ class TestOtpVerifySuccess:
         assert len(_client_rows()) == 1, "no duplicate card"
         user = _user_row(PHONE)
         assert user is not None
-        assert user["client_id"] == card_id
+        cards = _client_rows()
+        assert cards[0]["id"] == card_id
+        assert cards[0]["user_id"] == user["id"], "linked via clients.user_id"
 
     def test_archived_card_not_reused(
         self,
@@ -322,9 +326,10 @@ class TestOtpVerifySuccess:
 
         user = _user_row(PHONE)
         assert user is not None
-        assert user["client_id"] != "card-arch-0001"
-        fresh = [c for c in _client_rows() if c["id"] == user["client_id"]]
-        assert fresh and fresh[0]["is_active"] == 1
+        cards = _client_rows()
+        bound = [c for c in cards if c["user_id"] == user["id"]]
+        assert bound and bound[0]["id"] != "card-arch-0001"
+        assert bound[0]["is_active"] == 1
 
     def test_duplicate_active_cards_first_by_stable_sort(
         self,
@@ -346,8 +351,14 @@ class TestOtpVerifySuccess:
         assert resp.json()["name"] == "Первая"
         user = _user_row(PHONE)
         assert user is not None
-        assert user["client_id"] == "card-old-00001"
-        assert len(_client_rows()) == 2, "existing cards are never touched"
+        cards = {c["id"]: c for c in _client_rows()}
+        assert cards["card-old-00001"]["user_id"] == user["id"], (
+            "the FIRST active card under the stable sort is bound"
+        )
+        assert cards["card-new-00001"]["user_id"] is None, (
+            "the second card stays unlinked — existing cards never touched"
+        )
+        assert len(cards) == 2
 
     def test_idempotent_verify_single_account(
         self,
@@ -416,20 +427,10 @@ class TestOtpVerifyFailure:
         # request transaction back, and the lingering expired row is
         # inert (it can never verify; the next send rotates it away).
 
-    def test_staff_phone_verify_always_fails(
-        self,
-        api_client,
-        dev_transport,
-    ) -> None:
-        """No code can exist for a staff phone → verify refuses with the
-        unified answer; a client account is NEVER created for it."""
-        insert_user(PHONE, "some-hash", role="admin")
-        _request_code(api_client)  # silent 202, no row
-        resp = _verify_code(api_client, code="123456")
-        assert resp.status_code == 401
-        user = _user_row(PHONE)
-        assert user is not None
-        assert user["role"] == "admin", "staff account untouched"
+    # #611 Task 3.2: ``test_staff_phone_verify_always_fails`` was REMOVED
+    # here — an active staff phone now receives codes and re-enters as
+    # the client persona; the end-to-end staff re-entry contract lives
+    # in tests/test_client_login_personas.py (test A).
 
     def test_blank_phone_422_domain_code(self, api_client, dev_transport) -> None:
         resp = _verify_code(api_client, phone="")

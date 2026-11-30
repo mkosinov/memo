@@ -58,17 +58,35 @@ def _index_names(conn, table: str) -> set[str]:
 
 
 class TestAuditLogsMigration:
-    def test_upgrade_creates_table_with_expected_shape(self, tmp_path: Path) -> None:
-        """upgrade → head: audit_logs exists with exact columns/types/nullability."""
+    @pytest.mark.parametrize(
+        ("revision", "action_width", "user_role_notnull"),
+        [
+            # The #344 shape at its own revision: role is required, action
+            # still narrow (VARCHAR(16); the #348 widen comes later).
+            pytest.param("c4e6a8f0b2d1", "VARCHAR(16)", 1, id="at_audit_revision"),
+            # At head #611 widened nothing here but made user_role NULLABLE
+            # (f2a4b6c8d0e2, spec-approved: role-less client actors leave
+            # role-less journal rows).
+            pytest.param("head", "VARCHAR(24)", 0, id="at_head"),
+        ],
+    )
+    def test_upgrade_creates_table_with_expected_shape(
+        self, tmp_path: Path, revision: str, action_width: str, user_role_notnull: int,
+    ) -> None:
+        """upgrade → the given revision: audit_logs exists with exact
+        columns/types/nullability FOR THAT REVISION (user_role NOT NULL at
+        the #344 revision; NULLABLE at head after f2a4b6c8d0e2)."""
         db_path = tmp_path / "audit_logs_migration.db"
-        _upgrade_to_head(db_path)
+        logging.getLogger("alembic").setLevel(logging.WARNING)
+        command.upgrade(_cfg(db_path), revision)
 
         engine = create_engine(f"sqlite:///{db_path}")
         with engine.connect() as conn:
-            assert _table_exists(conn, "audit_logs"), "audit_logs must exist at head"
+            assert _table_exists(conn, "audit_logs"), "audit_logs must exist"
+            expected_version = HEAD_REVISION if revision == "head" else revision
             assert (
                 list(conn.execute(text("SELECT version_num FROM alembic_version")))
-                == [(HEAD_REVISION,)]
+                == [(expected_version,)]
             )
 
             # Column shape: name → (type, notnull, dflt_value, pk).
@@ -86,7 +104,7 @@ class TestAuditLogsMigration:
             assert cols["created_at"][0] == "DATETIME"
             assert cols["user_id"][0] == "VARCHAR(36)"
             assert cols["user_role"][0] == "VARCHAR(20)"
-            assert cols["action"][0] == "VARCHAR(24)"  # widened for #348 password_link_issued
+            assert cols["action"][0] == action_width
             assert cols["entity"][0] == "VARCHAR(32)"
             assert cols["entity_id"][0] == "VARCHAR(36)"
             assert cols["entity_label"][0] == "VARCHAR(255)"
@@ -95,10 +113,13 @@ class TestAuditLogsMigration:
             )
 
             # Nullability: everything required by §5 is NOT NULL except
-            # user_id / entity_id / changes.
-            for name in ("id", "created_at", "user_role", "action",
-                         "entity", "entity_label"):
+            # user_id / entity_id / changes — plus user_role, whose
+            # nullability is per-revision (see the parametrization above).
+            for name in ("id", "created_at", "action", "entity", "entity_label"):
                 assert cols[name][1] == 1, f"{name} must be NOT NULL"
+            assert cols["user_role"][1] == user_role_notnull, (
+                f"user_role nullability must match revision {revision}"
+            )
             for name in ("user_id", "entity_id", "changes"):
                 assert cols[name][1] == 0, f"{name} must be nullable"
         engine.dispose()
@@ -209,8 +230,8 @@ class TestAuditLogModelAppendOnly:
             "id", "created_at", "user_id", "user_role",
             "action", "entity", "entity_id", "entity_label", "changes",
         }
-        assert "updated_at" not in cols.keys(), "append-only: no updated_at"
-        assert "is_active" not in cols.keys(), "append-only: no soft-delete flag"
+        assert "updated_at" not in cols, "append-only: no updated_at"
+        assert "is_active" not in cols, "append-only: no soft-delete flag"
 
         # Own id/created_at directly on Base (AbstractModel drags updated_at).
         from src.models.abstract import AbstractModel

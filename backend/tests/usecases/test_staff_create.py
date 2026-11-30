@@ -90,6 +90,18 @@ def _create_payload(**overrides: Any) -> StaffCreate:
     return StaffCreate(first_name="Ольга", last_name="Иванова", **overrides)
 
 
+async def _linked_user(db_session: Any, staff_id: str) -> User | None:
+    """The account behind the card — #611: the link lives ON the card
+    (``staff.user_id``, unique), so the lookup joins through it."""
+    return (
+        await db_session.execute(
+            select(User)
+            .join(Staff, Staff.user_id == User.id)
+            .where(Staff.id == staff_id)
+        )
+    ).scalar_one_or_none()
+
+
 def _drain(q: Any) -> list[tuple[set[str], object]]:
     """Collect everything currently sitting in the hub queue."""
     events = []
@@ -193,9 +205,8 @@ async def test_plain_card_creates_staff_row_only(db_session) -> None:
     assert (await db_session.execute(
         select(Master).where(Master.staff_id == staff_id)
     )).scalar_one_or_none() is None
-    assert (await db_session.execute(
-        select(User).where(User.staff_id == staff_id)
-    )).scalar_one_or_none() is None
+    # #611: no account → the card's link column stays NULL.
+    assert await _linked_user(db_session, staff_id) is None
 
 
 async def test_with_master_section_creates_active_extension(db_session) -> None:
@@ -266,9 +277,8 @@ async def test_with_user_creates_linked_passwordless_account(db_session) -> None
     ))
 
     assert created.has_user is True
-    user = (await db_session.execute(
-        select(User).where(User.staff_id == created.id)
-    )).scalar_one()
+    user = await _linked_user(db_session, created.id)
+    assert user is not None, "the fresh card must link the fresh account"
     assert user.phone == phone
     assert user.is_active is True
     assert user.role == "master"
@@ -289,9 +299,8 @@ async def test_with_user_guarantees_settings_row(db_session) -> None:
         },
     ))
 
-    user = (await db_session.execute(
-        select(User).where(User.staff_id == created.id)
-    )).scalar_one()
+    user = await _linked_user(db_session, created.id)
+    assert user is not None
     settings = (await db_session.execute(
         select(UserSettings).where(UserSettings.user_id == user.id)
     )).scalar_one_or_none()
@@ -309,9 +318,8 @@ async def test_user_without_section_gets_admin_fallback(db_session) -> None:
             "phone": f"+7999{_uuid.uuid4().hex[:7]}",
         },
     ))
-    user = (await db_session.execute(
-        select(User).where(User.staff_id == created.id)
-    )).scalar_one()
+    user = await _linked_user(db_session, created.id)
+    assert user is not None
     assert user.role == "admin"
 
 
@@ -329,30 +337,24 @@ async def test_user_position_template_roles(db_session) -> None:
         position_ids=["master"],
         create_user={"phone": phone},
     ))
-    role = (await db_session.execute(
-        select(User.role).where(User.staff_id == created.id)
-    )).scalar_one()
-    assert role == UserRole.MASTER.value
+    user = await _linked_user(db_session, created.id)
+    assert user is not None and user.role == UserRole.MASTER.value
 
     phone = f"+7999{_uuid.uuid4().hex[:7]}"
     created = await create_staff(db_session=db_session, data=_create_payload(
         position_ids=["admin"],
         create_user={"phone": phone},
     ))
-    role = (await db_session.execute(
-        select(User.role).where(User.staff_id == created.id)
-    )).scalar_one()
-    assert role == UserRole.ADMIN.value
+    user = await _linked_user(db_session, created.id)
+    assert user is not None and user.role == UserRole.ADMIN.value
 
     phone = f"+7999{_uuid.uuid4().hex[:7]}"
     created = await create_staff(db_session=db_session, data=_create_payload(
         position_ids=["master", "admin"],
         create_user={"phone": phone},
     ))
-    role = (await db_session.execute(
-        select(User.role).where(User.staff_id == created.id)
-    )).scalar_one()
-    assert role == UserRole.ADMIN.value  # senior wins
+    user = await _linked_user(db_session, created.id)
+    assert user is not None and user.role == UserRole.ADMIN.value  # senior wins
 
     # Explicit role beats the template (master position, manual admin).
     phone = f"+7999{_uuid.uuid4().hex[:7]}"
@@ -362,10 +364,8 @@ async def test_user_position_template_roles(db_session) -> None:
             "phone": phone, "role": "admin",
         },
     ))
-    role = (await db_session.execute(
-        select(User.role).where(User.staff_id == created.id)
-    )).scalar_one()
-    assert role == UserRole.ADMIN.value
+    user = await _linked_user(db_session, created.id)
+    assert user is not None and user.role == UserRole.ADMIN.value
 
 
 # ─── domain errors (422 semantics, same error types as today) ───────────────

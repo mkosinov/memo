@@ -85,9 +85,9 @@ def _insert_user(
     conn = sqlite3.connect(db_path)
     try:
         conn.execute(
-            "INSERT INTO users (id, phone, password_hash, role, staff_id, "
+            "INSERT INTO users (id, phone, password_hash, role, "
             "email_is_confirmed, phone_is_confirmed, is_active, created_at, updated_at) "
-            "VALUES (:id, :phone, :hash, :role, NULL, 0, 0, :active, "
+            "VALUES (:id, :phone, :hash, :role, 0, 0, :active, "
             "datetime('now'), datetime('now'))",
             {
                 "id": user_id, "phone": phone, "hash": password_hash,

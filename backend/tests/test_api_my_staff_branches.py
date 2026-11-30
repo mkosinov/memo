@@ -134,20 +134,34 @@ def _staff_account(
     return user
 
 
+def _client_card(phone: str) -> str:
+    """Direct-SQL client card → id (the whoami-suite pattern)."""
+    card_id = secrets.token_hex(16)
+    query_db_params(
+        "INSERT INTO clients (id, name, phone, is_active, created_at, updated_at) "
+        "VALUES (:id, :name, :phone, 1, datetime('now'), datetime('now'))",
+        {"id": card_id, "name": "Клиент-ветки", "phone": phone},
+    )
+    return card_id
+
+
 def _client_account(phone: str) -> dict:
-    """A passwordless client-role account (the other cookie audience)."""
-    return insert_user(phone, None, role="client")
+    """A client-only account (#611: role NULL — the persona is the card +
+    the session audience) with its linked Client card."""
+    card_id = _client_card(phone)
+    return insert_user(phone, None, role=None, client_id=card_id)
 
 
-def _session_token(user_id: str) -> str:
-    """Mint a live session row directly (the #499 fixture pattern)."""
+def _session_token(user_id: str, audience: str = "staff") -> str:
+    """Mint a live session row directly with an EXPLICIT audience (#611:
+    the ``audience`` column is NOT NULL — the matrix-suite pattern)."""
     token = secrets.token_urlsafe(32)
     query_db_params(
-        "INSERT INTO sessions (token, user_id, created_at, last_extended_at, "
-        "idle_deadline, absolute_deadline) VALUES "
-        "(:t, :u, datetime('now'), datetime('now'), "
+        "INSERT INTO sessions (token, user_id, audience, created_at, "
+        "last_extended_at, idle_deadline, absolute_deadline) VALUES "
+        "(:t, :u, :a, datetime('now'), datetime('now'), "
         "datetime('now', '+6 days'), datetime('now', '+29 days'))",
-        {"t": token, "u": user_id},
+        {"t": token, "u": user_id, "a": audience},
     )
     return token
 
@@ -302,7 +316,7 @@ class TestWhoamiBranchSymmetry:
         suffix = f"{len(role)}{int(with_card)}{int(with_section)}"
         if role == "client":
             user = _client_account(f"+799955504{suffix}1")
-            _jar(api_client, client=_session_token(user["id"]))
+            _jar(api_client, client=_session_token(user["id"], audience="client"))
         else:
             user = _staff_account(
                 f"+799955504{suffix}2", role,

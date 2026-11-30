@@ -52,7 +52,7 @@ def _cardless_author(phone: str, role: str = "admin") -> dict:
 
 def _log(
     user_id: str,
-    user_role: str,
+    user_role: str | None,
     action: str,
     entity: str,
     entity_id: str | None,
@@ -269,3 +269,49 @@ class TestAuditLogAuthors:
         resp = api_client.get("/api/v1/audit-logs/authors")
         assert resp.status_code == 200, resp.text
         assert resp.json() == []
+
+
+# ─── #611: role-less (client-only) actors in the journal ──────────────────────
+
+
+class TestRolelessClientAuthor:
+    """A client-only account (``role IS NULL`` — the #611 shared-account
+    model) journals with a NULL ``user_role`` snapshot; the reading
+    contract must render such rows without error — label rules
+    UNCHANGED (staff card name, phone fallback for a cardless account,
+    never the text «None»)."""
+
+    def test_roleless_row_renders_with_phone_label_and_null_role(
+        self, api_client
+    ) -> None:
+        client_user = insert_user("+79991000009", None, role=None)
+        log_id = _log(
+            client_user["id"], None, "create", "records", "rec-1", "Запись",
+            "2026-01-04 09:00:00.000000",
+        )
+        resp = api_client.get(
+            "/api/v1/audit-logs", params={"user_id": client_user["id"]}
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["total"] == 1
+        row = body["items"][0]
+        assert row["id"] == log_id
+        # Cardless role-less author: label = the phone (same fallback as
+        # any cardless account), NOT the text «None».
+        assert row["user"] == {"id": client_user["id"], "label": "+79991000009"}
+        # The NULL role snapshot passes through as null — no crash.
+        assert row["user_role"] is None
+
+    def test_roleless_author_listed_in_authors(self, api_client) -> None:
+        client_user = insert_user("+79991000010", None, role=None)
+        _log(
+            client_user["id"], None, "create", "records", "rec-2", "Запись",
+            "2026-01-04 09:30:00.000000",
+        )
+        resp = api_client.get("/api/v1/audit-logs/authors")
+        assert resp.status_code == 200, resp.text
+        assert {
+            "user_id": client_user["id"],
+            "label": "+79991000010",
+        } in resp.json()

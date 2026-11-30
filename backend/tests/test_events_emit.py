@@ -280,11 +280,17 @@ class TestStaffArchiveCascade:
 
         from tests.conftest import query_db
 
+        # A user linked through the CARD (#611: staff.user_id — the
+        # archive cascade walks the card-side link).
         query_db(
-            f"INSERT INTO users (id, phone, password_hash, role, staff_id, "
+            f"INSERT INTO users (id, phone, password_hash, role, "
             f"email_is_confirmed, phone_is_confirmed, is_active, created_at, updated_at) "
             f"VALUES ('{_uuid.uuid4()}', '+79990009999', 'x', 'master', "
-            f"'{master['id']}', 0, 0, 1, datetime('now'), datetime('now'))"
+            f"0, 0, 1, datetime('now'), datetime('now'))"
+        )
+        query_db(
+            f"UPDATE staff SET user_id = (SELECT id FROM users "
+            f"WHERE phone = '+79990009999') WHERE id = '{master['id']}'"
         )
         _drain(subscriber)
 

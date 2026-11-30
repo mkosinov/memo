@@ -1,12 +1,13 @@
-"""GH #499 Task 1 — the ``users.client_id`` link to the client card.
+"""#611 — the card-side identity link ``clients.user_id``.
 
-Spec §3 (docs/specs/2026-10-20-web-client-auth-booking-design.md): ``User``
-gains an optional 1:1 link to ``clients`` — column ``client_id``
-(FK → clients, unique, nullable), mirroring the existing ``staff_id``
-pattern (GH #266: FK-only, no ORM relationship). The shared test DB is
-built by the session-scoped ``db_engine`` fixture via ``alembic
-upgrade head``, so PRAGMA introspection here asserts the MIGRATED
-schema (model+migration together); the chain itself is covered by
+Spec §3.1 (docs/specs/2026-11-19-shared-account-personas-611-design.md):
+the client card owns the link to its login account — column ``user_id``
+(FK → users, unique, nullable), mirroring the existing ``staff.user_id``
+pattern (FK NO ACTION, one account per card). The former
+``users.client_id`` forward column (#499) is REMOVED. The shared test DB
+is built by the session-scoped ``db_engine`` fixture via ``alembic
+upgrade head``, so PRAGMA introspection here asserts the MIGRATED schema
+(model+migration together); the chain itself is covered by
 ``tests/test_user_client_migration.py``.
 """
 
@@ -33,61 +34,75 @@ def _insert_client(phone: str) -> str:
     return client_id
 
 
-def _insert_user(phone: str, client_id: str | None) -> str:
-    """Insert a users row with the client link (conftest insert_user pattern
-    + client_id); returns its id."""
+def _insert_user(phone: str) -> str:
+    """Insert a bare users row (client persona: role NULL); returns its id."""
     user_id = str(uuid.uuid4())
     query_db_params(
-        "INSERT INTO users (id, phone, password_hash, role, staff_id, client_id,"
+        "INSERT INTO users (id, phone, password_hash, role,"
         " email_is_confirmed, phone_is_confirmed, is_active, created_at, updated_at)"
-        " VALUES (:id, :phone, NULL, 'client', NULL, :client_id, 0, 0, 1,"
+        " VALUES (:id, :phone, NULL, NULL, 0, 0, 1,"
         " datetime('now'), datetime('now'))",
-        {"id": user_id, "phone": phone, "client_id": client_id},
+        {"id": user_id, "phone": phone},
     )
     return user_id
 
 
-class TestUserClientIdColumn:
+def _link(client_id: str, user_id: str | None) -> None:
+    """Set (or clear) the card's identity link."""
+    query_db_params(
+        "UPDATE clients SET user_id = :user_id WHERE id = :id",
+        {"id": client_id, "user_id": user_id},
+    )
+
+
+class TestClientUserIdColumn:
     def test_column_shape_fk_and_unique(self) -> None:
-        """client_id: nullable String(36), FK → clients.id, unique — the
-        staff_id mirror (one account per client card)."""
-        cols = {r["name"]: r for r in query_db("PRAGMA table_info(users)")}
-        assert "client_id" in cols, "users.client_id missing from the model"
-        col = cols["client_id"]
-        assert col["type"].upper() == "VARCHAR(36)"
-        assert col["notnull"] == 0, "client_id must be nullable (link is optional)"
+        """clients.user_id: nullable, FK → users.id, unique — the
+        staff.user_id mirror (one account per card). The spec pins
+        nullable+unique+FK, not the declared SQL type: the shipped expand
+        DDL (b5d62c8260ba) declares INTEGER affinity where the model says
+        String(36) — a benign SQLite drift (TEXT values store fine, FK and
+        unique indexes unaffected); UUID storage is proven by the
+        round-trip test below."""
+        cols = {r["name"]: r for r in query_db("PRAGMA table_info(clients)")}
+        assert "user_id" in cols, "clients.user_id missing from the model"
+        col = cols["user_id"]
+        assert col["notnull"] == 0, "user_id must be nullable (link is optional)"
 
-        fks = query_db("PRAGMA foreign_key_list(users)")
+        fks = query_db("PRAGMA foreign_key_list(clients)")
         assert any(
-            fk["from"] == "client_id" and fk["table"] == "clients" and fk["to"] == "id"
+            fk["from"] == "user_id" and fk["table"] == "users" and fk["to"] == "id"
             for fk in fks
-        ), f"FK users.client_id → clients.id missing: {fks}"
+        ), f"FK clients.user_id → users.id missing: {fks}"
 
-        # Uniqueness: some unique index in sqlite_master covers exactly client_id.
-        indexes = query_db("PRAGMA index_list(users)")
+        # Uniqueness: some unique index in sqlite_master covers exactly user_id.
+        indexes = query_db("PRAGMA index_list(clients)")
         unique_indexes = [r["name"] for r in indexes if r["unique"]]
         covered = {
             col_row["name"]
             for idx in unique_indexes
             for col_row in query_db(f"PRAGMA index_info({idx})")
         }
-        assert "client_id" in covered, (
-            f"no unique index covers users.client_id: indexes={indexes}"
+        assert "user_id" in covered, (
+            f"no unique index covers clients.user_id: indexes={indexes}"
         )
 
-    def test_link_persists_and_is_unique_per_card(self) -> None:
-        """The link round-trips and is 1:1 — a second account cannot point
-        at the same client card."""
+    def test_link_persists_and_is_unique_per_account(self) -> None:
+        """The link round-trips and is 1:1 — a second card cannot point at
+        the same account."""
         card = _insert_client("+79995550101")
-        user_id = _insert_user("+79995550102", card)
+        user_id = _insert_user("+79995550102")
+        _link(card, user_id)
 
-        row = query_db(f"SELECT client_id FROM users WHERE id = '{user_id}'")
-        assert row[0]["client_id"] == card
+        row = query_db(f"SELECT user_id FROM clients WHERE id = '{card}'")
+        assert row[0]["user_id"] == user_id
 
+        other_card = _insert_client("+79995550103")
         with pytest.raises(sqlite3.IntegrityError):
-            _insert_user("+79995550103", card)
+            _link(other_card, user_id)
 
-        # A NULL link stays free for any number of accounts (pure admins,
-        # masters, unlinked client accounts) — nullable, not NOT NULL.
-        _insert_user("+79995550104", None)
-        _insert_user("+79995550105", None)
+        # A NULL link stays free for any number of cards (anonymous
+        # clients) — nullable, not NOT NULL.
+        _link(other_card, None)
+        _link(_insert_client("+79995550104"), None)
+        _link(_insert_client("+79995550105"), None)

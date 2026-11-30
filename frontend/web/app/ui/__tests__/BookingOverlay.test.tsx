@@ -877,8 +877,12 @@ describe("BookingActivityOverlay — вход звонком (#593)", () => {
     );
     await screen.findByTestId("auth-call-screen");
 
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Проверка недействительна — обновите, чтобы получить новый номер",
+    // The status slot mounts empty before the 404 poll lands; wait for the
+    // message, not the element (findByRole resolves on the empty slot).
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Проверка недействительна — обновите, чтобы получить новый номер",
+      ),
     );
     expect(screen.queryByTestId("auth-call-number")).not.toBeInTheDocument();
     expect(screen.getByTestId("auth-call-refresh")).toHaveTextContent(

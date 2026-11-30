@@ -73,7 +73,7 @@ def _client_card(phone: str) -> str:
 def _owner(api_client, phone: str = CLIENT_PHONE) -> dict:
     """Client account + linked card + live client session on the jar."""
     card_id = _client_card(phone)
-    user = insert_user(phone, None, role="client", client_id=card_id)
+    user = insert_user(phone, None, role=None, client_id=card_id)
     token = secrets.token_urlsafe(32)
     query_db_params(
         "INSERT INTO sessions (token, user_id, audience, created_at, "

@@ -156,7 +156,7 @@ class TestOtpRequest:
     ) -> None:
         """A returning client-only account (role NULL after #611 Task 1)
         receives codes like any ACTIVE account — the re-entry path."""
-        insert_user(OTHER_PHONE, None, role="client")
+        insert_user(OTHER_PHONE, None, role=None)
         resp = _request_code(api_client, phone=OTHER_PHONE)
         assert resp.status_code == 202
         assert len(_otp_rows(OTHER_PHONE)) == 1

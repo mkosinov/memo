@@ -1378,8 +1378,8 @@ def insert_user(
     identity links live on the cards (``staff.user_id`` /
     ``clients.user_id``). ``master_id=`` keeps its name as a compat alias
     (it links the NEW user onto that staff card), and ``client_id=``
-    links the user onto a client card the same way. ``role="client"`` is
-    stored as NULL (client persona = no staff role).
+    links the user onto a client card the same way. ``role`` carries
+    staff roles only (admin/master); NULL is the client-only persona.
 
     GH #319 §5.5: the User factory also creates the UserSettings defaults
     row (via the shared core ``insert_defaults`` — no second creation
@@ -1392,12 +1392,6 @@ def insert_user(
         user = insert_user("+7999...", hash_password("pw"), "master")
     """
     import uuid as _uuid
-
-    if role == "client":
-        # #611 compat: caller not migrated yet — client persona is
-        # role NULL now (the ~17 role="client" call sites are migrated
-        # by their owning tasks; the shim dies in Task 7).
-        role = None
 
     user_id = str(_uuid.uuid4())
     conn = sqlite3.connect(_db_file.name)

@@ -224,19 +224,25 @@ class TestModelCrud:
         assert fetched.email == "test@example.com"
         assert fetched.role == "admin"
 
-    def test_user_master_fk_nullable(self, session: Session):
-        from src.models import User
-        staff_id = _mk_master(session)
+    def test_staff_user_fk_nullable(self, session: Session):
+        """#611: the account↔card identity link is the card-side
+        ``staff.user_id`` (nullable unique FK) — a linked card round-trips
+        and an unlinked card stays legal (users.staff_id is GONE)."""
+        from src.models import Staff, User
         u = User(
             phone="+79001111111",
             password_hash="h",
             role="master",
-            staff_id=staff_id,
         )
         session.add(u)
         session.flush()
-        fetched = session.get(User, u.id)
-        assert fetched.staff_id == staff_id
+        linked = Staff(first_name="Ольга", last_name="Иванова", user_id=u.id)
+        unlinked = Staff(first_name="Мария", last_name="Петрова")
+        session.add_all([linked, unlinked])
+        session.flush()
+        assert session.get(Staff, linked.id).user_id == u.id
+        assert session.get(Staff, unlinked.id).user_id is None
+        assert not hasattr(User, "staff_id"), "users.staff_id is removed (#611)"
 
     def test_user_profile_all_columns_optional(self, session: Session):
         """GH #262 §3.1: every column is optional — a bare user_id row is
@@ -709,15 +715,13 @@ class TestModelCrud:
         """UserSettings can be created, saved, and read back with correct values."""
         from src.models import User, UserSettings
 
-        m_id = _mk_master(session)
-        u = User(phone="+79009999999", password_hash="h", role="admin", staff_id=m_id)
+        u = User(phone="+79009999999", password_hash="h", role="admin")
         session.add(u)
         session.flush()
 
         us = UserSettings(
             user_id=u.id,
-            theme="dark",
-            language="ru",
+            theme="dark",            language="ru",
             column_order_staff='["last_name","color"]',
             column_order_locations='["name","capacity"]',
         )
@@ -737,8 +741,7 @@ class TestModelCrud:
         """UserSettings columns use sensible defaults."""
         from src.models import User, UserSettings
 
-        m_id = _mk_master(session)
-        u = User(phone="+79008888888", password_hash="h", role="admin", staff_id=m_id)
+        u = User(phone="+79008888888", password_hash="h", role="admin")
         session.add(u)
         session.flush()
 
@@ -756,8 +759,7 @@ class TestModelCrud:
         """Two UserSettings rows cannot share the same user_id."""
         from src.models import User, UserSettings
 
-        m_id = _mk_master(session)
-        u = User(phone="+79007777777", password_hash="h", role="admin", staff_id=m_id)
+        u = User(phone="+79007777777", password_hash="h", role="admin")
         session.add(u)
         session.flush()
 

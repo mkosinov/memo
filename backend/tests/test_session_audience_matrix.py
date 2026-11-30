@@ -492,7 +492,7 @@ def test_client_only_account_password_login_refused_with_unexpected_hash(
     login still answers 401 AUTH_INVALID_CREDENTIALS and issues no session.
     RED today: the NULL role bypasses the client barrier."""
     phone = _phone()
-    user = insert_user(phone, _password_hash(PASSWORD), role="client")
+    user = insert_user(phone, _password_hash(PASSWORD), role=None)
     _jar(api_client)
 
     resp = api_client.post(LOGIN_URL, json={"phone": phone, "password": PASSWORD})

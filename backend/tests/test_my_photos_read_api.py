@@ -80,7 +80,7 @@ def _owner_of_card(api_client, card_id: str) -> dict:
     this helper then swaps the jar to the client session.
     """
     phone = _unique_phone()
-    user = insert_user(phone, None, role="client", client_id=card_id)
+    user = insert_user(phone, None, role=None, client_id=card_id)
     token = _client_session(api_client, user["id"])
     api_client.cookies.clear()
     api_client.cookies.set("memo_client_session", token)
@@ -311,7 +311,7 @@ class TestGuards:
         into nothing."""
         _insert_photo(None, "2026-01-01 10:00:00")
         assert query_db("SELECT COUNT(*) AS n FROM photos")[0]["n"] == 1
-        user = insert_user(_unique_phone(), None, role="client")
+        user = insert_user(_unique_phone(), None, role=None)
         token = _client_session(api_client, user["id"])
         api_client.cookies.clear()
         api_client.cookies.set("memo_client_session", token)

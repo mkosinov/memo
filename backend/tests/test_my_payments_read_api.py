@@ -81,7 +81,7 @@ def _owner_of_card(api_client, card_id: str) -> dict:
     is live; this helper then swaps the jar to the client session.
     """
     phone = _unique_phone()
-    user = insert_user(phone, None, role="client", client_id=card_id)
+    user = insert_user(phone, None, role=None, client_id=card_id)
     token = _client_session(api_client, user["id"])
     api_client.cookies.clear()
     api_client.cookies.set("memo_client_session", token)
@@ -361,7 +361,7 @@ class TestGuards:
         assert payment.status_code == 201, payment.text
         assert query_db("SELECT COUNT(*) AS n FROM payments")[0]["n"] == 1
 
-        user = insert_user(_unique_phone(), None, role="client")
+        user = insert_user(_unique_phone(), None, role=None)
         token = _client_session(api_client, user["id"])
         api_client.cookies.clear()
         api_client.cookies.set("memo_client_session", token)

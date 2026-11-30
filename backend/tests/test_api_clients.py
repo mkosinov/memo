@@ -9,15 +9,20 @@ from tests.generic_contract import _serialized_keys
 
 
 def _insert_linked_client_user(client_id: str, phone: str) -> str:
-    """A ``users`` row linked to the card via ``client_id`` (#499 §3) —
-    direct SQL, the ``test_user_client_link.py`` insert pattern."""
+    """A passwordless account linked to the card via ``clients.user_id``
+    (#611 §3.1 — the card owns the identity link) — direct SQL, the
+    ``test_user_client_link.py`` insert pattern."""
     user_id = str(uuid.uuid4())
     query_db_params(
-        "INSERT INTO users (id, phone, password_hash, role, staff_id, client_id,"
+        "INSERT INTO users (id, phone, password_hash, role,"
         " email_is_confirmed, phone_is_confirmed, is_active, created_at, updated_at)"
-        " VALUES (:id, :phone, NULL, 'client', NULL, :client_id, 0, 0, 1,"
+        " VALUES (:id, :phone, NULL, NULL, 0, 0, 1,"
         " datetime('now'), datetime('now'))",
-        {"id": user_id, "phone": phone, "client_id": client_id},
+        {"id": user_id, "phone": phone},
+    )
+    query_db_params(
+        "UPDATE clients SET user_id = :user_id WHERE id = :client_id",
+        {"user_id": user_id, "client_id": client_id},
     )
     return user_id
 
@@ -26,9 +31,9 @@ def _insert_user_session(user_id: str) -> None:
     """A live ``memo_client_session`` row for the account (the realistic
     state at delete time — the owner logged in via OTP)."""
     query_db_params(
-        "INSERT INTO sessions (token, user_id, created_at, last_extended_at,"
+        "INSERT INTO sessions (token, user_id, audience, created_at, last_extended_at,"
         " idle_deadline, absolute_deadline)"
-        " VALUES (:token, :user_id, datetime('now'), datetime('now'),"
+        " VALUES (:token, :user_id, 'client', datetime('now'), datetime('now'),"
         " datetime('now', '+7 days'), datetime('now', '+30 days'))",
         {"token": f"tok-{user_id}", "user_id": user_id},
     )
@@ -864,14 +869,14 @@ class TestDeleteUnifiedRoute:
         assert resp.status_code == 204
         assert api_client.get(f"/api/v1/clients/{client['id']}").status_code == 200
 
-    # ── #499: the linked client account (users.client_id) ─────────────────
+    # ── #611: the linked client account (clients.user_id) ──────────────────
 
     def test_dry_run_linked_client_account_returns_users_node(
         self, api_client, create_client
     ) -> None:
-        """#499: the client account linked via ``users.client_id`` is a
-        matrix dep — the ``staff_id`` mirror: auto-cascade, no user
-        choice; the preview tree names it with count + the auto flag."""
+        """#611: the account linked via ``clients.user_id`` is a matrix
+        dep — the staff.user_id mirror: auto-cascade, no user choice; the
+        preview tree names it with count + the auto flag."""
         client = create_client()
         user_id = _insert_linked_client_user(client["id"], "+79995550201")
 
@@ -891,7 +896,7 @@ class TestDeleteUnifiedRoute:
     def test_commit_cascades_linked_client_account(
         self, api_client, create_client
     ) -> None:
-        """#499: the hard delete takes the linked account with the card
+        """#611: the hard delete takes the linked account with the card
         (the staff-edge mirror: card gone + account kept = orphan). The
         account's settings and live client session die FIRST — their FKs
         carry no ``ondelete`` and the test engine enforces PRAGMA

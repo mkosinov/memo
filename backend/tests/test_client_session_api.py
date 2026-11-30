@@ -67,7 +67,7 @@ def _client_account(phone: str, card_id: str | None = None) -> dict:
     guaranteed per #319), then link the client card via ``clients.user_id``
     (#611 — the link lives ON the card; ``insert_user(client_id=...)``
     writes the card's ``user_id``)."""
-    return insert_user(phone, None, role="client", client_id=card_id)
+    return insert_user(phone, None, role=None, client_id=card_id)
 
 
 def _client_session(user_id: str) -> str:

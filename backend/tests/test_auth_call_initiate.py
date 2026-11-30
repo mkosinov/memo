@@ -221,7 +221,7 @@ class TestInitiateSuccess:
     ) -> None:
         """A phone held by an ACTIVE client account is not a staff skip —
         a returning client must be able to log in by call (OTP parity)."""
-        insert_user(PHONE, None, role="client")
+        insert_user(PHONE, None, role=None)
         assert _initiate(api_client).status_code == 202
         assert len(_call_rows()) == 1
 
@@ -330,7 +330,7 @@ class TestInactiveSkip:
     ) -> None:
         """An archived client account can never log in — the SAME silent
         answer (the shared predicate covers both shapes)."""
-        user = insert_user(PHONE, None, role="client")
+        user = insert_user(PHONE, None, role=None)
         query_db(f"UPDATE users SET is_active = 0 WHERE id = '{user['id']}'")
 
         resp = _initiate(api_client)

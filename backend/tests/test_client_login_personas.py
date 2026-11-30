@@ -277,7 +277,7 @@ def test_otp_request_has_uniform_202(api_client, stub_transport) -> None:
     )
     client_phone = "+79990220003"
     client_card = _insert_card(client_phone, name="Клиент Один")
-    insert_user(client_phone, None, role="client", client_id=client_card)
+    insert_user(client_phone, None, role=None, client_id=client_card)
     inactive_phone = "+79990220004"
     insert_user(inactive_phone, "some-hash", role="master")
     query_db_params(
@@ -338,7 +338,7 @@ def test_active_client_only_user_can_reenter(api_client, dev_transport) -> None:
     code and log in again onto its OWN card — no duplicates, no new row."""
     phone = "+79990110003"
     card = _insert_card(phone, name="Возвращается")
-    user = insert_user(phone, None, role="client", client_id=card)
+    user = insert_user(phone, None, role=None, client_id=card)
 
     code = _dev_code(api_client, phone)  # RED today: skip → no dev_code
     resp = _verify(api_client, phone, code)
@@ -373,7 +373,7 @@ def test_client_card_binding_never_steals_linked_card(
     taken_c1 = _insert_card(shared, name="Занятая",
                             created_at="2026-02-01 00:00:00")
     u1_phone = "+79990110999"
-    u1 = insert_user(u1_phone, None, role="client", client_id=taken_c1)
+    u1 = insert_user(u1_phone, None, role=None, client_id=taken_c1)
 
     code = _dev_code(api_client, u1_phone)  # RED today: skip → no dev_code
     resp = _verify(api_client, u1_phone, code)
@@ -393,7 +393,7 @@ def test_client_card_binding_never_steals_linked_card(
     p2 = "+79990110005"
     free2 = _insert_card(p2, name="Свободная", created_at="2026-01-01 00:00:00")
     taken2 = _insert_card(p2, name="Чужая", created_at="2026-02-01 00:00:00")
-    other = insert_user("+79990110998", None, role="client", client_id=taken2)
+    other = insert_user("+79990110998", None, role=None, client_id=taken2)
 
     code2 = _dev_code(api_client, p2)
     resp2 = _verify(api_client, p2, code2)
@@ -414,7 +414,7 @@ def test_first_login_creates_card_when_all_linked(api_client, dev_transport) -> 
     linked, the first login creates a NEW card — linked cards untouched."""
     q = "+79990110006"
     linked = _insert_card(q, name="Вся Занята")
-    owner = insert_user("+79990110997", None, role="client", client_id=linked)
+    owner = insert_user("+79990110997", None, role=None, client_id=linked)
 
     code = _dev_code(api_client, q)
     resp = _verify(api_client, q, code)
@@ -588,7 +588,7 @@ def test_second_user_row_is_never_created(api_client, dev_transport) -> None:
     still ONE user row, ONE linked card, TWO client sessions."""
     phone = "+79990110011"
     card = _insert_card(phone, name="Дважды")
-    user = insert_user(phone, None, role="client", client_id=card)
+    user = insert_user(phone, None, role=None, client_id=card)
 
     first = _verify(api_client, phone, _dev_code(api_client, phone))
     assert first.status_code == 200, first.text

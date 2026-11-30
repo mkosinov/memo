@@ -197,7 +197,7 @@ test.describe('S6 — dismissal checkboxes (D6)', () => {
       await dialog.locator('[data-testid="archive-staff-cancel-btn"]').click();
       expect(queryDBRow(`SELECT is_active FROM users WHERE phone='${archivedPhone}'`)!.is_active).toBe(1);
     } finally {
-      try { queryDBRow(`DELETE FROM users WHERE staff_id='${archivedMasterStaff.id}'`); } catch { /* best-effort */ }
+      try { queryDBRow(`DELETE FROM users WHERE phone='${archivedPhone}'`); } catch { /* best-effort */ }
       await cleanup(request, `/api/v1/staff/${staff.id}`);
       await cleanup(request, `/api/v1/staff/${archivedMasterStaff.id}`);
     }

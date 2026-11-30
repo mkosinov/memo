@@ -8,12 +8,21 @@ canon auth.md «User lifecycle»):
   ``password_hash`` NULL; the owner sets it later via the one-time
   setup link (#348 Task 2); the GH #319 UserSettings guarantee stays
   with the composing ``create_staff`` scenario (same transaction);
+* #611: a User with the same exact unique phone is REUSED, not
+  duplicated — a client-only (role NULL) user gains the staff role
+  (password / is_active / settings untouched), an existing staff role
+  survives; a user held by ANOTHER staff card → ``PhoneTakenError``
+  (422) with the DB untouched; re-saving the SAME card→user link is
+  idempotent. The card link itself (``staff.user_id``) is written by
+  the composing ``create_staff`` scenario — canon rule 1;
 * the phone runs through the SHARED domain validator
   (``src/domain/phones.py::validate_phone`` — 1–20 chars after trim);
 * an EXPLICIT duplicate probe (exact string, archived rows included —
   DB unique-constraint parity) raises ``PhoneTakenError`` BEFORE any
   write: the composite path previously surfaced duplicates only through
-  the global DB-integrity handler.
+  the global DB-integrity handler. #611: the probe stays as the
+  holder-card check — a phone held by a FOREIGN staff card never
+  re-links.
 
 Edit side — the ``update_user_phone`` scenario (S5):
 
@@ -140,32 +149,56 @@ class TestCreateStaffAccountPasswordless:
 
         # #348: the row lands PASSWORDLESS — the owner sets it via the
         # one-time link; the stored phone is the trimmed string.
+        # #611: the card link is NOT the service's business — it lives
+        # on the card (``staff.user_id``) and is written by the
+        # composing ``create_staff`` scenario (canon rule 1).
         assert user.password_hash is None
         assert user.phone == _PHONE_A
-        assert user.staff_id == staff.id
         assert user.role == "master"
         assert user.is_active is True
 
-    async def test_duplicate_phone_raises_domain_error(
+    async def test_phone_taken_when_user_held_by_another_card(
         self, db_session: AsyncSession
     ) -> None:
-        """Explicit probe BEFORE any write — the composite path used to
-        rely on the global DB-integrity handler only."""
+        """#611: the duplicate probe keeps firing for a phone held by a
+        FOREIGN staff card — and leaves the DB untouched (no second
+        user, the link stays with the holder, the request card stays
+        unlinked)."""
+        from src.domain.phones import PhoneTakenError
         from src.models.enums import UserRole
+        from src.models.user import User
         from src.services.user import get_user_service
 
-        insert_user(_PHONE_B, "x")  # committed by another connection
-        staff = await _add_staff(db_session)
-
-        from src.domain.phones import PhoneTakenError
+        # Arrange fully in-session, then COMMIT — the untouched-state
+        # assertions below read through the separate query_db connection.
+        holder = await _add_staff(db_session)
+        held = User(phone=_PHONE_B, password_hash="x", role="master")
+        db_session.add(held)
+        await db_session.flush()
+        holder.user_id = held.id
+        fresh = await _add_staff(db_session)
+        await db_session.commit()
 
         with pytest.raises(PhoneTakenError):
             await get_user_service().create_staff_account(
                 db_session,
-                staff_id=staff.id,
+                staff_id=fresh.id,
                 phone=_PHONE_B,
-                role=UserRole.ADMIN,
+                role=UserRole.MASTER,
             )
+
+        rows = query_db(
+            f"SELECT COUNT(*) AS c FROM users WHERE phone='{_PHONE_B}'"
+        )
+        assert rows[0]["c"] == 1, "no second user may appear"
+        link = query_db(f"SELECT user_id FROM staff WHERE id='{holder.id}'")
+        assert link[0]["user_id"] == held.id, (
+            "the failed request must not move the link off the holder card"
+        )
+        fresh_link = query_db(f"SELECT user_id FROM staff WHERE id='{fresh.id}'")
+        assert fresh_link[0]["user_id"] is None, (
+            "the request card must stay unlinked"
+        )
 
     async def test_invalid_phone_raises(
         self, db_session: AsyncSession
@@ -185,6 +218,112 @@ class TestCreateStaffAccountPasswordless:
             )
 
 
+# ─── create_staff_account — #611 reuse of an existing User ────────────────────
+
+
+class TestCreateStaffAccountReuse:
+    """#611: a User with the same exact unique phone is reused, not
+    duplicated. Role NULL → the staff role is assigned (password /
+    is_active / settings untouched); an existing staff role survives; a
+    user held by a FOREIGN staff card → ``PhoneTakenError``; re-saving
+    the SAME card→user link is idempotent."""
+
+    async def test_reuses_client_only_user_and_assigns_role(
+        self, db_session: AsyncSession
+    ) -> None:
+        """The Task 3 shape: a client-only (role NULL) user — created by
+        the client login — becomes the staff account in place."""
+        from src.models.enums import UserRole
+        from src.services.user import get_user_service
+
+        existing = insert_user(_PHONE_A, "secret-hash", role=None)
+        staff = await _add_staff(db_session)
+
+        user = await get_user_service().create_staff_account(
+            db_session,
+            staff_id=staff.id,
+            phone=_PHONE_A,
+            role=UserRole.MASTER,
+        )
+
+        assert user.id == existing["id"], "reuse — no second user row"
+        assert user.role == "master", "role NULL → the staff role lands"
+        assert user.password_hash == "secret-hash", "password untouched"
+        assert user.is_active is True, "is_active untouched"
+        rows = query_db(
+            f"SELECT COUNT(*) AS c FROM users WHERE phone='{_PHONE_A}'"
+        )
+        assert rows[0]["c"] == 1, "exactly one account for the phone"
+        settings_rows = query_db(
+            f"SELECT COUNT(*) AS c FROM user_settings"
+            f" WHERE user_id='{existing['id']}'"
+        )
+        assert settings_rows[0]["c"] == 1, "settings untouched"
+
+    async def test_reuses_staff_user_keeps_existing_role(
+        self, db_session: AsyncSession
+    ) -> None:
+        """An existing STAFF role survives the reuse — the request's role
+        never overwrites it."""
+        from src.models.enums import UserRole
+        from src.services.user import get_user_service
+
+        existing = insert_user(_PHONE_A, "x", role="master")
+        staff = await _add_staff(db_session)
+
+        user = await get_user_service().create_staff_account(
+            db_session,
+            staff_id=staff.id,
+            phone=_PHONE_A,
+            role=UserRole.ADMIN,  # the request asks for admin…
+        )
+
+        assert user.id == existing["id"]
+        assert user.role == "master", "…but the existing role survives"
+        assert user.password_hash == "x", "password untouched"
+
+    async def test_same_link_resave_is_idempotent(
+        self, db_session: AsyncSession
+    ) -> None:
+        """Re-saving the SAME card→user link: no error, no duplicate —
+        the second call returns the same account. In-session assertions
+        throughout: the whole scenario is ONE transaction."""
+        from src.models.enums import UserRole
+        from src.services.user import get_user_service
+
+        staff = await _add_staff(db_session)
+        service = get_user_service()
+
+        first = await service.create_staff_account(
+            db_session, staff_id=staff.id, phone=_PHONE_A,
+            role=UserRole.MASTER,
+        )
+        # The link write belongs to the composing scenario (#611) —
+        # reproduce it here before the re-save.
+        staff.user_id = first.id
+        await db_session.flush()
+
+        second = await service.create_staff_account(
+            db_session, staff_id=staff.id, phone=_PHONE_A,
+            role=UserRole.MASTER,
+        )
+
+        assert second.id == first.id
+        from sqlalchemy import func
+
+        from src.models.user import User
+
+        user_count = (
+            await db_session.execute(
+                select(func.count())
+                .select_from(User)
+                .where(User.phone == _PHONE_A)
+            )
+        ).scalar_one()
+        assert user_count == 1, "no duplicate account"
+        assert staff.user_id == first.id, "the link is unchanged"
+
+
 class TestCompositeCreatePasswordless:
     async def test_create_staff_account_section_is_passwordless_with_settings(
         self, db_session: AsyncSession
@@ -192,6 +331,7 @@ class TestCompositeCreatePasswordless:
         """S1: the composite path (card + account checkbox) lands a
         passwordless account AND keeps the GH #319 UserSettings guarantee
         in the same transaction."""
+        from src.models.staff import Staff
         from src.models.user import User
         from src.schemas.staff import StaffCreate
         from src.usecases.staff import create_staff
@@ -205,9 +345,16 @@ class TestCompositeCreatePasswordless:
             ),
         )
 
+        # #611: the link lives ON THE CARD — the fresh card is linked to
+        # the fresh passwordless account (``staff.user_id``).
+        card = (
+            await db_session.execute(
+                select(Staff).where(Staff.id == created.id)
+            )
+        ).scalar_one()
         user = (
             await db_session.execute(
-                select(User).where(User.staff_id == created.id)
+                select(User).where(User.id == card.user_id)
             )
         ).scalar_one()
         assert user.password_hash is None
@@ -221,6 +368,54 @@ class TestCompositeCreatePasswordless:
         assert settings is not None, (
             "GH #319 invariant broken: passwordless «Учётка» created the "
             "account without a user_settings row"
+        )
+
+
+class TestCompositeReuse:
+    """#611 composite: the «Учётка» checkbox REUSES a client-only user."""
+
+    async def test_composite_reuses_client_only_user_and_links_card(
+        self, db_session: AsyncSession
+    ) -> None:
+        """create_staff with the phone of an existing client-only user:
+        no second user — the card links the existing account, the staff
+        role lands, hash/settings stay."""
+        from src.models.user import User
+        from src.schemas.staff import StaffCreate
+        from src.usecases.staff import create_staff
+
+        existing = insert_user(_PHONE_A, "secret-hash", role=None)
+
+        created = await create_staff(
+            db_session=db_session,
+            data=StaffCreate(
+                first_name="Ольга",
+                last_name="Иванова",
+                create_user={"phone": _PHONE_A},
+            ),
+        )
+
+        card_link = query_db(f"SELECT user_id FROM staff WHERE id='{created.id}'")
+        assert card_link[0]["user_id"] == existing["id"], (
+            "the card must link the EXISTING account"
+        )
+        rows = query_db(
+            f"SELECT COUNT(*) AS c FROM users WHERE phone='{_PHONE_A}'"
+        )
+        assert rows[0]["c"] == 1, "no second user"
+        user = await db_session.get(User, existing["id"])
+        assert user is not None
+        assert user.role == "admin", (
+            "role NULL → the staff role (the #247 fallback for a card "
+            "without a master section)"
+        )
+        assert user.password_hash == "secret-hash", "hash untouched"
+        settings_rows = query_db(
+            f"SELECT COUNT(*) AS c FROM user_settings"
+            f" WHERE user_id='{existing['id']}'"
+        )
+        assert settings_rows[0]["c"] == 1, (
+            "insert_defaults must stay a no-op on the reused account"
         )
 
 
@@ -265,12 +460,12 @@ class TestUpdateUserPhone:
     ) -> None:
         """Spec §4: cookie sessions are not tied to the phone — an edit
         never revokes them (contrast: set_password_by_link, S8)."""
-        from src.auth.session import new_session
+        from src.auth.session import SessionAudience, new_session
         from src.usecases.user import update_user_phone
 
         user = insert_user(_PHONE_A, "x", role="master")
-        db_session.add(new_session(user["id"]))
-        db_session.add(new_session(user["id"]))
+        db_session.add(new_session(user["id"], SessionAudience.STAFF))
+        db_session.add(new_session(user["id"], SessionAudience.STAFF))
         await db_session.commit()
 
         await update_user_phone(

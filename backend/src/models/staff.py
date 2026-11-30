@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Integer, String, Text
+from sqlalchemy import ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.models.abstract import AbstractModelSoftDelete
@@ -34,6 +34,13 @@ class Staff(AbstractModelSoftDelete):
     last_name: Mapped[str] = mapped_column(String(100))
     avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # #611: reverse identity link — the login account owning this card
+    # (one account per card: unique index ``ix_staff_user_id``, per the
+    # #611 expand revision). FK is NO ACTION (SQLite immediate-constraint
+    # RESTRICT), nullable for cards without an account.
+    user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id"), unique=True, index=True, nullable=True,
+    )
 
     master: Mapped[Master | None] = relationship(
         back_populates="staff", uselist=False,

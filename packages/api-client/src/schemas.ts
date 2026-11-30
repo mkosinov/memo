@@ -21,8 +21,18 @@ export type PaymentMethod = z.infer<typeof PaymentMethodSchema>;
 export const ChannelSchema = z.enum(['telegram', 'whatsapp', 'max']);
 export type Channel = z.infer<typeof ChannelSchema>;
 
-export const UserRoleSchema = z.enum(['admin', 'master', 'client']); // mirrors backend UserRole order
+// #611: `UserRole` is the STAFF-permission role of `users.role` — admin|master
+// only, the `client` member is deleted (a client-only persona is a user with
+// role NULL, identified by its session audience, never by `User.role`).
+export const UserRoleSchema = z.enum(['admin', 'master']); // mirrors backend UserRole order
 export type UserRole = z.infer<typeof UserRoleSchema>;
+
+// #611 split: the frozen `/my` whoami (#584) still emits the literal 'client'
+// as an AUDIENCE MARKER for a client session (backend
+// src/auth/permissions.py) — a different axis than `User.role`, so it gets
+// its own dictionary; never reuse UserRoleSchema for the whoami role list.
+export const MyRoleSchema = z.enum(['admin', 'master', 'client']);
+export type MyRole = z.infer<typeof MyRoleSchema>;
 
 export const TariffAudienceSchema = z.enum(['kid', 'adult', 'all']);
 export type TariffAudience = z.infer<typeof TariffAudienceSchema>;
@@ -63,7 +73,9 @@ export type StaffMasterSection = z.infer<typeof StaffMasterSectionSchema>;
 export const StaffAccountSchema = z.object({
   id: z.string(),
   phone: z.string(),
-  role: UserRoleSchema, // strict (#480 §3.3): role writes go through the enum
+  // #611: a card-linked client-only user has role NULL (users.role mirrors
+  // AS-IS); non-null values stay strict (#480 §3.3).
+  role: UserRoleSchema.nullable(),
   password_is_set: z.boolean(),
   is_active: z.boolean(),
   link_expires_at: z.string().nullable(),
@@ -952,7 +964,10 @@ export type UserSettingsUpdate = z.infer<typeof UserSettingsUpdateSchema>;
 export const AuthUserSchema = z.object({
   id: z.string(),
   phone: z.string(),
-  role: UserRoleSchema, // strict (#480 §3.3) — auth path is fail-closed
+  // strict (#480 §3.3) — auth path is fail-closed. #611: the backend refuses
+  // role-NULL users at password login and password setup (src/auth/service.py,
+  // usecases/password_setup.py), so null can never reach this shape.
+  role: UserRoleSchema,
   master_id: z.string().nullable(),
   email: z.string().nullable(),
 });
@@ -994,7 +1009,10 @@ export const MyWhoamiSchema = z.object({
   email: z.string().nullable(),
   // Strict enum (fail-closed, #480 §3.3) — the frontend branches on
   // membership ("master" ∈ roles), so an unknown role must fail loudly.
-  roles: z.array(UserRoleSchema),
+  // MyRoleSchema, NOT UserRoleSchema (#611): the frozen /my contract keeps
+  // the literal 'client' as the client-session audience marker, while
+  // User.role itself is staff-only (admin|master|NULL).
+  roles: z.array(MyRoleSchema),
 });
 export type MyWhoami = z.infer<typeof MyWhoamiSchema>;
 
@@ -1010,7 +1028,10 @@ export type MyWhoami = z.infer<typeof MyWhoamiSchema>;
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'expected YYYY-MM-DD');
 
 export const MyProfileSchema = z.object({
-  role: UserRoleSchema, // strict (#480 §3.3)
+  // strict (#480 §3.3) — served only under the /my/{master|admin} branch
+  // guards (require_admin_branch / require_master_branch): a role-NULL
+  // user never passes admission, so #611's null cannot reach this shape.
+  role: UserRoleSchema,
   has_staff: z.boolean(),
   has_master: z.boolean(),
   // Public half — the linked staff card / master section; null when
@@ -1310,7 +1331,9 @@ export type UserPhonePatch = z.input<typeof UserPhonePatchSchema>;
 export const UserResponseSchema = z.object({
   id: z.string(),
   phone: z.string(),
-  role: UserRoleSchema, // strict (#480 §3.3)
+  // #611: a card-linked client-only user has role NULL (users.role mirrors
+  // AS-IS); non-null values stay strict (#480 §3.3).
+  role: UserRoleSchema.nullable(),
   staff_id: z.string().nullable(), // null = a pure admin (no card)
   password_is_set: z.boolean(), // false = passwordless (#348)
   is_active: z.boolean(),

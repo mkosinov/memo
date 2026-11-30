@@ -6,8 +6,9 @@ neighbor of ``usecases/records.create_record``). Two deliberate deltas
 from the public ``POST /api/v1/records`` flow (spec §5):
 
 1. the client is FIXED by the session — the owner is the account's
-   ``client_id`` link (``AuthedUser``), never a phone-flow lookup or a
-   wire-supplied ``client_id``;
+   client card, resolved by the inverse link ``clients.user_id`` (#611;
+   the principal carries the audience, not the card id), never a
+   phone-flow lookup or a wire-supplied ``client_id``;
 2. the visit prices are computed SERVER-side: all tariffs of the
    activity's service load in ONE query; a service WITH tariffs requires
    ``tariff_id`` on every visit (422 ``TARIFF_REQUIRED`` — a zero price
@@ -42,6 +43,7 @@ from src.models.service import Service
 from src.models.tariff import Tariff
 from src.schemas.my import MyRecordCreate, MyRecordResponse, MyVisitResponse
 from src.schemas.record import RecordCreate, VisitItem
+from src.services.my_reads import session_client_id
 from src.usecases.records import create_record as create_record_scenario
 
 if TYPE_CHECKING:
@@ -73,10 +75,15 @@ async def create_my_record(
     audit, domain event — one transaction) → register the counters on
     success. The response echoes the wire's ``name``/``age`` in order,
     paired with the persisted ``tariff_id``/``price``.
+
+    The owner card is resolved ONCE here — ``clients.user_id`` (#611) —
+    and handed to the ``RecordCreate`` builder.
     """
     gate = booking_spam_gate(owner.id, len(data.visits))
     if gate is not None:
         raise gate
+
+    owner_client_id = await session_client_id(db_session, owner.id)
 
     # ── Activity probe: 404 + the service key + the response `start` ──
     # GH #600: ``is_private IS NOT TRUE`` rides the SAME query, before any
@@ -155,7 +162,7 @@ async def create_my_record(
     # session DOES stage an audit actor, so the flag must be forced off.
     record: Record = await create_record_scenario(
         db_session=db_session,
-        data=_to_record_create(data, owner, prices),
+        data=_to_record_create(data, owner_client_id, prices),
     )
 
     register_booking(owner.id, len(data.visits))
@@ -178,18 +185,21 @@ async def create_my_record(
 
 
 def _to_record_create(
-    data: MyRecordCreate, owner: AuthedUser, prices: list[int]
+    data: MyRecordCreate,
+    owner_client_id: str | None,
+    prices: list[int],
 ) -> RecordCreate:
     """``MyRecordCreate`` → the strict ``RecordCreate`` the reused scenario takes.
 
-    Only server-owned values: the session's card as the client, computed
-    prices, the waiting status default. No wire field passes through
-    beyond activity/comment/name/age/tariff_id.
+    Only server-owned values: the session's card as the client
+    (``clients.user_id`` lookup, #611), computed prices, the waiting
+    status default. No wire field passes through beyond
+    activity/comment/name/age/tariff_id.
     """
     return RecordCreate(
         activity_id=data.activity_id,
         phone=None,
-        client_id=owner.client_id,
+        client_id=owner_client_id,
         comment=data.comment,
         custom_price=None,
         notify=False,

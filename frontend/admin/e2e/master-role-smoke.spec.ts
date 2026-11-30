@@ -62,8 +62,8 @@ test.describe('GH #263 T8 — master session smoke', () => {
     expect(prof?.master_section, 'the seed master carries a masters section')
       .not.toBeNull();
     const link = queryDBRow(
-      `SELECT staff_id FROM users WHERE phone='+79990000002'`,
-    ) as unknown as { staff_id: string } | null;
-    expect(link?.staff_id).toBe(M1);
+      `SELECT id FROM staff WHERE user_id=(SELECT id FROM users WHERE phone='+79990000002')`,
+    ) as unknown as { id: string } | null;
+    expect(link?.id).toBe(M1);
   });
 });

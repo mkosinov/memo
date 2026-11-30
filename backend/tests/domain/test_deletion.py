@@ -76,9 +76,13 @@ def _deps_map(model: type) -> dict[str, FKDependency]:
 
 
 async def _add_user(db_session, staff_id: str) -> str:
-    user = User(phone=f"+7999{_uuid.uuid4().hex[:7]}", password_hash="x", role="admin",
-                staff_id=staff_id)
+    """An admin account linked to the staff card (#611: the identity link
+    lives on the card — ``staff.user_id``; ``users.staff_id`` is gone)."""
+    user = User(phone=f"+7999{_uuid.uuid4().hex[:7]}", password_hash="x", role="admin")
     db_session.add(user)
+    await db_session.flush()
+    card = await db_session.get(Staff, staff_id)
+    card.user_id = user.id
     await db_session.flush()
     return user.id
 

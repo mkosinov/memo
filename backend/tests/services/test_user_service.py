@@ -8,11 +8,14 @@ demolition):
 
 * ``create_staff_account`` — #348: PASSWORDLESS insert (``password_hash``
    NULL — the owner sets it via the one-time link), shared phone
-   validator + explicit duplicate probe; unconditional
-   ``mark_changed("users")``;
+   validator + the #611 reuse semantics: an existing User is reused
+   (role NULL → staff role lands, otherwise kept), a phone held by a
+   FOREIGN staff card raises ``PhoneTakenError``; unconditional
+   ``mark_changed("users")`` on create / role assignment;
 * ``set_role_by_staff`` / ``deactivate_active_by_staff`` — rowcount
-  semantics (deactivate touches ONLY active accounts); the mark fires
-  only on a real change (rowcount > 0);
+   semantics through the CARD link (``staff.user_id``, #611 —
+   deactivate touches ONLY active accounts); the mark fires only on a
+   real change (rowcount > 0);
 * no method commits — a rollback after the call restores prior state.
 """
 
@@ -45,15 +48,19 @@ async def _add_staff(db_session: Any, **kwargs: Any) -> Staff:
     return staff
 
 
-async def _add_user(db_session: Any, staff_id: str, **kwargs: Any) -> User:
+async def _add_user(db_session: Any, staff: Staff, **kwargs: Any) -> User:
+    """Insert a users row and link it to ``staff`` — the #611 card link
+    (``staff.user_id``)."""
     defaults: dict[str, Any] = {
         "phone": f"+7999{_uuid.uuid4().hex[:7]}",
         "password_hash": "x",
         "role": "admin",
     }
     defaults.update(kwargs)
-    user = User(staff_id=staff_id, **defaults)
+    user = User(**defaults)
     db_session.add(user)
+    await db_session.flush()
+    staff.user_id = user.id
     await db_session.flush()
     return user
 
@@ -177,7 +184,7 @@ def test_no_method_is_transactional() -> None:
 
 
 class TestCreateStaffAccount:
-    async def test_creates_linked_passwordless_account(
+    async def test_creates_passwordless_account(
         self, db_session: AsyncSession
     ) -> None:
         from src.models.enums import UserRole
@@ -192,7 +199,6 @@ class TestCreateStaffAccount:
             role=UserRole.MASTER,
         )
 
-        assert user.staff_id == staff.id
         # #348: the row lands PASSWORDLESS — the owner sets the password
         # via the one-time setup link, never the admin.
         assert user.password_hash is None
@@ -203,31 +209,41 @@ class TestCreateStaffAccount:
         # Row is persisted (flushed) inside the caller's transaction.
         row = (
             await db_session.execute(
-                select(User).where(User.staff_id == staff.id)
+                select(User).where(User.phone == "+79995550001")
             )
         ).scalar_one()
-        assert row.phone == "+79995550001"
+        assert row.id == user.id
+        # #611 canon rule 1: the card link (``staff.user_id``) is the
+        # composing scenario's write — the service leaves the card alone.
+        await db_session.refresh(staff)
+        assert staff.user_id is None
 
-    async def test_duplicate_phone_raises(
+    async def test_phone_taken_when_user_held_by_another_card(
         self, db_session: AsyncSession
     ) -> None:
-        """#348: explicit exact-string probe BEFORE any write — the
-        composite path previously relied on the global DB-integrity
-        handler only."""
+        """#348 explicit probe + #611 shape: a phone held by a FOREIGN
+        staff card raises ``PhoneTakenError`` BEFORE any write."""
         from src.domain.phones import PhoneTakenError
         from src.models.enums import UserRole
         from src.services.user import get_user_service
 
-        staff = await _add_staff(db_session)
-        await _add_user(db_session, staff_id=staff.id, phone="+79995550002")
+        holder = await _add_staff(db_session)
+        await _add_user(db_session, holder, phone="+79995550002")
+        fresh = await _add_staff(db_session)
 
         with pytest.raises(PhoneTakenError):
             await get_user_service().create_staff_account(
                 db_session,
-                staff_id=staff.id,
+                staff_id=fresh.id,
                 phone="+79995550002",
                 role=UserRole.ADMIN,
             )
+
+        # The failed request left the DB untouched.
+        await db_session.refresh(holder)
+        assert holder.user_id is not None
+        await db_session.refresh(fresh)
+        assert fresh.user_id is None
 
     async def test_blank_phone_after_trim_raises(
         self, db_session: AsyncSession
@@ -285,7 +301,7 @@ class TestCreateStaffAccount:
         await db_session.rollback()
 
         assert query_db(
-            f"SELECT COUNT(*) AS c FROM users WHERE staff_id='{staff_id}'"
+            "SELECT COUNT(*) AS c FROM users WHERE phone='+79995550004'"
         )[0]["c"] == 0, (
             "create_staff_account must NOT commit — the scenario layer "
             "owns the transaction boundary (canon rule 3)"
@@ -333,7 +349,7 @@ class TestSetRoleByStaff:
         from src.services.user import get_user_service
 
         staff = await _add_staff(db_session)
-        await _add_user(db_session, staff.id, role="master")
+        await _add_user(db_session, staff, role="master")
 
         token = emitter.start_accumulation(set())
         try:
@@ -347,7 +363,9 @@ class TestSetRoleByStaff:
 
         role = (
             await db_session.execute(
-                select(User.role).where(User.staff_id == staff.id)
+                select(User.role)
+                .join(Staff, Staff.user_id == User.id)
+                .where(Staff.id == staff.id)
             )
         ).scalar_one()
         assert role == "admin"
@@ -380,7 +398,7 @@ class TestSetRoleByStaff:
         from src.services.user import get_user_service
 
         staff = await _add_staff(db_session)
-        await _add_user(db_session, staff.id, role="master", is_active=False)
+        await _add_user(db_session, staff, role="master", is_active=False)
 
         rowcount = await get_user_service().set_role_by_staff(
             db_session, staff.id, UserRole.ADMIN
@@ -389,7 +407,9 @@ class TestSetRoleByStaff:
         assert rowcount == 1
         role = (
             await db_session.execute(
-                select(User.role).where(User.staff_id == staff.id)
+                select(User.role)
+                .join(Staff, Staff.user_id == User.id)
+                .where(Staff.id == staff.id)
             )
         ).scalar_one()
         assert role == "admin"
@@ -406,7 +426,7 @@ class TestDeactivateActiveByStaff:
         from src.services.user import get_user_service
 
         staff = await _add_staff(db_session)
-        await _add_user(db_session, staff.id)
+        await _add_user(db_session, staff)
 
         token = emitter.start_accumulation(set())
         try:
@@ -420,7 +440,9 @@ class TestDeactivateActiveByStaff:
 
         is_active = (
             await db_session.execute(
-                select(User.is_active).where(User.staff_id == staff.id)
+                select(User.is_active)
+                .join(Staff, Staff.user_id == User.id)
+                .where(Staff.id == staff.id)
             )
         ).scalar_one()
         assert is_active is False
@@ -434,7 +456,7 @@ class TestDeactivateActiveByStaff:
         from src.services.user import get_user_service
 
         staff = await _add_staff(db_session)
-        await _add_user(db_session, staff.id, is_active=False)
+        await _add_user(db_session, staff, is_active=False)
 
         token = emitter.start_accumulation(set())
         try:
@@ -448,7 +470,9 @@ class TestDeactivateActiveByStaff:
 
         is_active = (
             await db_session.execute(
-                select(User.is_active).where(User.staff_id == staff.id)
+                select(User.is_active)
+                .join(Staff, Staff.user_id == User.id)
+                .where(Staff.id == staff.id)
             )
         ).scalar_one()
         assert is_active is False  # untouched
@@ -469,15 +493,15 @@ class TestDeactivateActiveByStaff:
         from tests.conftest import query_db
 
         staff = await _add_staff(db_session)
-        await _add_user(db_session, staff.id)
+        user = await _add_user(db_session, staff)
         await db_session.commit()  # persist setup — rollback below must only
-        staff_id = staff.id       # undo the deactivation, not the fixture
+        user_id = user.id          # undo the deactivation, not the fixture
 
-        await get_user_service().deactivate_active_by_staff(db_session, staff_id)
+        await get_user_service().deactivate_active_by_staff(db_session, staff.id)
         await db_session.rollback()
 
         assert query_db(
-            f"SELECT is_active FROM users WHERE staff_id='{staff_id}'"
+            f"SELECT is_active FROM users WHERE id='{user_id}'"
         )[0]["is_active"] == 1, (
             "deactivate_active_by_staff must NOT commit — the scenario "
             "layer owns the transaction boundary (canon rule 3)"

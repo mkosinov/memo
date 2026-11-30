@@ -34,11 +34,17 @@ class ChangePasswordRequest(BaseModel):
 
 
 class AuthUser(BaseModel):
-    """The ``user`` object inside login/me responses (spec §3.6)."""
+    """The ``user`` object inside login/me responses (spec §3.6).
+
+    ``role`` is nullable since #611 (spec §3.1): the field mirrors
+    ``users.role`` AS-IS — on the login/staff-branch paths a resolved
+    role is always admin/master (client-only accounts cannot password-
+    login), but the schema no longer lies about the column's domain.
+    """
 
     id: str
     phone: str
-    role: str
+    role: str | None
     master_id: str | None
     email: str | None
 

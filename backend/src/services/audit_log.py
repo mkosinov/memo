@@ -5,14 +5,17 @@ has NO service class and no repository — rows are written exclusively
 by the accumulator inside ``@transactional`` (spec §4); this module
 holds the free READING functions for the two admin endpoints. One
 query per endpoint, author label resolved in the same select (users
-⟕ staff) — no N+1 over journal rows.
+⟕ staff via the card-side link ``staff.user_id``, post-#611) — no N+1
+over journal rows.
 
 Label canon (the journal-side precedent of the auth ``/me`` snapshot):
 a linked staff card renders «Фамилия Имя» (last + first, the same
 rendering as ``master_name`` in the records view); a cardless account
 falls back to its phone; ``user_id`` nulled by a future user
 hard-delete resolves to ``{id: None, label: None}`` — the row itself
-stays.
+stays. A role-less actor (#611 client-only account) renders the same
+way — its ``user_role`` snapshot is NULL on the row and in the
+response; the label never degenerates into the text «None».
 """
 
 from __future__ import annotations
@@ -95,7 +98,7 @@ async def list_audit_logs(
             _author_label().label("user_label"),
         )
         .outerjoin(User, AuditLog.user_id == User.id)
-        .outerjoin(Staff, User.staff_id == Staff.id)
+        .outerjoin(Staff, Staff.user_id == User.id)
     )
     if user_id is not None:
         stmt = stmt.where(AuditLog.user_id == user_id)
@@ -156,13 +159,14 @@ async def list_audit_log_authors(
     ONE query over the journal's users join: the INNER ``AuditLog`` join
     pins membership (only users actually present in the journal — an
     authorless row never had one), the ``GROUP BY User.id`` collapses
-    duplicates, ``label`` reuses the list endpoint's rendering. Sorted
-    by label for a stable dropdown.
+    duplicates, ``label`` reuses the list endpoint's rendering (the
+    card-side link ``staff.user_id``, post-#611). Sorted by label for a
+    stable dropdown.
     """
     label = _author_label().label("user_label")
     stmt = (
         select(User.id, label)
-        .outerjoin(Staff, User.staff_id == Staff.id)
+        .outerjoin(Staff, Staff.user_id == User.id)
         .join(AuditLog, AuditLog.user_id == User.id)
         .group_by(User.id, Staff.last_name, Staff.first_name, User.phone)
         .order_by(asc(label))

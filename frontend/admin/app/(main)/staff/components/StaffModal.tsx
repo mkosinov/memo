@@ -112,19 +112,18 @@ function Label({ htmlFor, children }: { htmlFor: string; children: React.ReactNo
   );
 }
 
-/** Role labels keyed by UserRole. The Record spans the FULL enum — #499
- *  widened it with 'client' (web self-registration), so every role carries
- *  a label; the select below still lists STAFF roles only. */
+/** Role labels keyed by UserRole. #611: the enum is staff-only
+ *  (admin|master) — the former 'client' entry died with the member
+ *  (#499); the select below lists STAFF roles only. */
 const ROLE_LABELS: Record<UserRole, string> = {
   admin: 'Администратор',
   master: 'Мастер',
-  client: 'Клиент',
 };
 
 /** Role select options — an EXPLICIT list, NOT UserRoleSchema.options
- *  (#499 leg 3): the enum now includes 'client', but clients are not staff
- *  and must never appear in the staff role select. Declaration order
- *  admin, master (#480 §3.4 pin). */
+ *  (#499 leg 3): the list is pinned even if the dictionary grows —
+ *  clients are not staff and must never appear in the staff role
+ *  select. Declaration order admin, master (#480 §3.4 pin). */
 const STAFF_ROLE_OPTIONS: readonly UserRole[] = ['admin', 'master'];
 
 /** Role guard — narrows select change events to the options list above. */

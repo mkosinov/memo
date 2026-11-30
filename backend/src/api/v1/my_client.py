@@ -11,10 +11,11 @@ every client session. Every route here hangs behind
 ``client`` — spec §3) instead, mounted under the same ``/api/v1/my``
 prefix.
 
-The read composition — owner filter by the session's
-``users.client_id``, fixed sorting, snapshot visit prices — lives in
-``services/my_reads.py`` (Corridor 3 free functions); the #499 booking
-scenario in ``usecases/my_booking.py``.
+The read composition — owner filter by the session's client card
+(resolved by the inverse link ``clients.user_id``, #611), fixed
+sorting, snapshot visit prices — lives in ``services/my_reads.py``
+(Corridor 3 free functions); the #499 booking scenario in
+``usecases/my_booking.py``.
 """
 
 from typing import Annotated
@@ -43,7 +44,12 @@ from src.schemas.my import (
     MyRecordResponse,
 )
 from src.schemas.pagination import PaginationParams
-from src.services.my_reads import list_my_payments, list_my_photos, list_my_records
+from src.services.my_reads import (
+    list_my_payments,
+    list_my_photos,
+    list_my_records,
+    session_client_id,
+)
 from src.usecases.my_booking import create_my_record as create_my_record_scenario
 
 router = APIRouter(tags=["my"])
@@ -60,17 +66,19 @@ async def get_my_client(
 ) -> MyClientResponse:
     """``{phone, name}`` — the client's own phone + card name (#499 §4.3).
 
-    The name comes from the linked client card via ``users.client_id``,
-    read REGARDLESS of the card's archive flag — the spec §3 invariant:
-    archiving a card is not an account event (the link survives, the
-    owner is the ACCOUNT), so the cabinet keeps its answer. No card (or
-    a nameless card) → ``name: null``.
+    The name comes from the client card linked via ``clients.user_id``
+    (#611 — the principal no longer carries the card id), read REGARDLESS
+    of the card's archive flag — the spec §3 invariant: archiving a card
+    is not an account event (the link survives, the owner is the
+    ACCOUNT), so the cabinet keeps its answer. No card (or a nameless
+    card) → ``name: null``.
     """
     name: str | None = None
-    if authed.client_id is not None:
+    client_id = await session_client_id(db_session, authed.id)
+    if client_id is not None:
         name = (
             await db_session.execute(
-                select(Client.name).where(Client.id == authed.client_id)
+                select(Client.name).where(Client.id == client_id)
             )
         ).scalar_one_or_none()
     return MyClientResponse(phone=authed.phone, name=name)
@@ -85,14 +93,15 @@ async def get_my_records(
     """Own records with visits (spec §«Контракт API → GET /my/records»;
     route now GET /my/client/records, #584).
 
-    The owner is the session's client card; the input is the bare
-    ``PaginationParams`` brick (``page``/``per_page`` + the machine
-    ``?id=`` narrowing, which ANDs with the owner filter); sorting is
-    fixed (activity start DESC, id ASC — no sort params); visit price
-    is the creation-time snapshot, never the tariff (#357).
+    The owner is the session's client card (``clients.user_id``, #611);
+    the input is the bare ``PaginationParams`` brick (``page``/``per_page``
+    + the machine ``?id=`` narrowing, which ANDs with the owner filter);
+    sorting is fixed (activity start DESC, id ASC — no sort params);
+    visit price is the creation-time snapshot, never the tariff (#357).
     """
+    client_id = await session_client_id(db_session, authed.id)
     return await list_my_records(
-        db_session=db_session, client_id=authed.client_id, params=params
+        db_session=db_session, client_id=client_id, params=params
     )
 
 
@@ -145,13 +154,14 @@ async def get_my_photos(
     """All the client's photos regardless of publicity (spec §«Контракт
     API → GET /my/photos»; route now GET /my/client/photos, #584).
 
-    The owner is the session's client card; the input is the bare
-    ``PaginationParams`` brick (``?id=`` narrowing ANDs with the owner
-    filter); sorting is fixed (``created_at`` DESC, id ASC); tags
-    resolve server-side to names (string[]).
+    The owner is the session's client card (``clients.user_id``, #611);
+    the input is the bare ``PaginationParams`` brick (``?id=`` narrowing
+    ANDs with the owner filter); sorting is fixed (``created_at`` DESC,
+    id ASC); tags resolve server-side to names (string[]).
     """
+    client_id = await session_client_id(db_session, authed.id)
     return await list_my_photos(
-        db_session=db_session, client_id=authed.client_id, params=params
+        db_session=db_session, client_id=client_id, params=params
     )
 
 
@@ -170,6 +180,7 @@ async def get_my_payments(
     service_title}``; sorting is fixed (``created_at`` DESC, id ASC);
     ``method`` is nullable (``null`` → «Способ не указан»).
     """
+    client_id = await session_client_id(db_session, authed.id)
     return await list_my_payments(
-        db_session=db_session, client_id=authed.client_id, params=params
+        db_session=db_session, client_id=client_id, params=params
     )

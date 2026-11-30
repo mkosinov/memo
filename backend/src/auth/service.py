@@ -85,11 +85,13 @@ from src.auth.session import (
     EXTENSION_THROTTLE,
     IDLE_WINDOW,
     Session,
+    SessionAudience,
     new_session,
 )
 from src.domain.phone_digits import to_national_digits
 from src.errors import ErrorCode, ErrorDetail
-from src.models.enums import UserRole
+from src.models.client import Client
+from src.models.staff import Staff
 from src.models.user import User
 from src.util.utc import utc_now
 
@@ -464,22 +466,16 @@ class AuthService:
                 or self._invalid_credentials()
             )
 
-        # ── passwordless account (#348: NULL password_hash) — the same
-        # shape as the unknown-phone branch: the dummy verify keeps the
-        # timing parity (the branch is indistinguishable from «no such
-        # phone» / «wrong password»), the ORDINARY invalid-credentials
-        # refusal carries (a distinct answer would leak that the account
-        # exists without a password), and BOTH in-memory counters count
-        # the attempt. The §2.11 ladder is deliberately NOT fed — there
-        # is no per-account secret to brute-force (spec §4: «лестницу
-        # учётки не кормить»).
-        # #499 (spec §3): role client joins this branch — client accounts
-        # never log in via password. The barrier sits ON TOP of the
-        # null-guard (a stray hash — e.g. a sqladmin edit — buys nothing:
-        # the refusal fires even with the CORRECT password), keeps the
-        # same unified answer and timing parity, and likewise skips the
-        # ladder (client sessions come from the OTP flow, not passwords).
-        if user.password_hash is None or user.role == UserRole.CLIENT.value:
+        # #611: the client barrier is now the ABSENCE of a staff role —
+        # a User with ``role=NULL`` (a client-only persona under the
+        # shared-account model) is refused here EVEN WITH a hash (a
+        # stray one — e.g. a sqladmin edit — buys nothing). The branch
+        # keeps the passwordless shape: dummy verify (timing parity), the
+        # ORDINARY 401 AUTH_INVALID_CREDENTIALS, both in-memory counters
+        # bumped, and the ladder deliberately NOT fed — client sessions
+        # come from the OTP flow, not passwords, so there is no
+        # per-account password secret to brute-force.
+        if user.password_hash is None or user.role is None:
             verify_password(password, DUMMY_HASH)
             _bump_counter(phone_key, now)
             _bump_counter(ip_key, now)
@@ -516,7 +512,9 @@ class AuthService:
                 sa_delete(Session).where(Session.token == presented_token)
             )
 
-        session = new_session(user.id)
+        # #611: the staff password login always issues a STAFF-audience
+        # session (the client persona logs in via the OTP flow only).
+        session = new_session(user.id, SessionAudience.STAFF)
         db_session.add(session)
 
         # Opportunistic cleanup: drop the user's expired rows (§3.3). The
@@ -530,7 +528,10 @@ class AuthService:
         )
 
         await db_session.commit()
-        return self._to_authed(user), session.token
+        return (
+            await self._to_authed(db_session, user, SessionAudience.STAFF),
+            session.token,
+        )
 
     # ─── logout / resolve ─────────────────────────────────────────────────
 
@@ -543,17 +544,28 @@ class AuthService:
 
     @staticmethod
     async def revoke_user_sessions(
-        db_session: AsyncSession, user_id: str
+        db_session: AsyncSession,
+        user_id: str,
+        audience: SessionAudience | None = None,
     ) -> int:
         """Delete EVERY session row of the user — flush, no commit.
 
         The #348 set-password-by-link block (S8): the scenario owns the
         transaction, this owner method only executes the bulk delete.
         Returns the rowcount (0 = nothing revoked — not an error).
+
+        #611 (spec §3.4): the optional ``audience`` narrows the sweep to
+        ONE persona — the Staff-card hard delete revokes only the
+        STAFF-audience rows (a departing employee leaves no live staff
+        access; the client persona, its sessions and its login
+        survive). ``None`` (the default) keeps the S8 whole-account
+        sweep (setup link, and the #611 last-card teardown where the
+        account itself dies).
         """
-        result = await db_session.execute(
-            sa_delete(Session).where(Session.user_id == user_id)
-        )
+        condition = Session.user_id == user_id
+        if audience is not None:
+            condition = condition & (Session.audience == audience.value)
+        result = await db_session.execute(sa_delete(Session).where(condition))
         return int(cast("Any", result).rowcount)
 
     # ─── change password (#262, spec §4 + D6) ─────────────────────────────
@@ -613,21 +625,59 @@ class AuthService:
         await db_session.commit()
 
     async def resolve(
-        self, db_session: AsyncSession, token: str
+        self,
+        db_session: AsyncSession,
+        token: str,
+        expected_audience: SessionAudience,
     ) -> AuthedUser | None:
         """Resolve a session token to the authenticated principal.
 
-        Returns ``None`` for unknown tokens, lazily-deleted expired rows,
-        and sessions whose user has been archived since login. A valid row
-        whose ``last_extended_at`` is older than ``EXTENSION_THROTTLE``
-        gets its idle window slid forward, never past the absolute cap
-        (at most one extension write per hour — §2.2).
+        The caller states the EXPECTED audience (#611 — the guards derive
+        it from their cookie name). The match is checked FIRST, before
+        any write: a mismatching token returns ``None`` with ZERO side
+        effects — no expired-row delete, no idle extension, no flush or
+        commit (the plain 401 ``AUTH_UNAUTHORIZED`` carries nothing).
+
+        Also returns ``None`` for unknown tokens, lazily-deleted expired
+        rows, sessions whose user has been archived since login, and —
+        for the CLIENT audience (#611) — tokens of users with no
+        Client-card link (the card is part of the client token's
+        validity; the refusal happens before ANY write). A valid,
+        audience-matching row whose ``last_extended_at`` is older
+        than ``EXTENSION_THROTTLE`` gets its idle window slid forward,
+        never past the absolute cap (at most one extension write per
+        hour — §2.2).
         """
         row = (
             await db_session.execute(select(Session).where(Session.token == token))
         ).scalar_one_or_none()
         if row is None:
             return None
+
+        # #611: audience mismatch — reject BEFORE the expired-row delete,
+        # before the idle extension, before anything is written.
+        if row.audience != expected_audience:
+            return None
+
+        # #611: for the CLIENT audience the Client-card link is part of
+        # the token's validity — the guard's contract is audience +
+        # active user + a card, so a card-less user's client token is
+        # ``None`` BEFORE the expired-row delete and the idle extension
+        # (zero writes, like an audience mismatch: the refusal must not
+        # slide the window). STAFF needs no card (an admin without a
+        # staff card keeps working as today). The card itself is NOT
+        # carried on the principal (#611 Task 5.2 removed the temporary
+        # ``client_id``) — consumers look it up by the inverse link
+        # ``Client.user_id == principal.id`` when they need it.
+        client_card_id: str | None = None
+        if expected_audience is SessionAudience.CLIENT:
+            client_card_id = (
+                await db_session.execute(
+                    select(Client.id).where(Client.user_id == row.user_id)
+                )
+            ).scalar_one_or_none()
+            if client_card_id is None:
+                return None
 
         now = utc_now()
         if row.idle_deadline <= now or row.absolute_deadline <= now:
@@ -652,22 +702,51 @@ class AuthService:
             row.idle_deadline = min(now + IDLE_WINDOW, row.absolute_deadline)
             await db_session.commit()
 
-        return self._to_authed(user)
+        return await self._to_authed(db_session, user, row.audience)
 
     # ─── internals ────────────────────────────────────────────────────────
 
     @staticmethod
-    def _to_authed(user: User) -> AuthedUser:
-        """Map the ORM user to the guard-injectable principal (§3.5)."""
+    async def _to_authed(
+        db_session: AsyncSession,
+        user: User,
+        audience: SessionAudience,
+    ) -> AuthedUser:
+        """Map the ORM user to the guard-injectable principal (§3.5).
+
+        #611: the staff card link is resolved from the card's reverse
+        identity column — ``staff_id`` from ``staff.user_id`` (unique,
+        indexed). One indexed scalar lookup — no N+1. The CLIENT card is
+        NOT carried (#611 Task 5.2 removed the temporary ``client_id``
+        compat field): the client-audience resolve already verified the
+        card's existence, and consumers read the link themselves
+        (``services.my_reads.session_client_id``).
+        """
+        staff_id = (
+            await db_session.execute(
+                select(Staff.id).where(Staff.user_id == user.id)
+            )
+        ).scalar_one_or_none()
+        # #611: ``User.role`` is NULL for a client-only persona — the
+        # principal carries ``role: str | None`` AS-IS (no empty-string
+        # normalisation: ``""`` must never leak into audit actors or
+        # scope). A NULL role matches no ``ROLE_PERMISSIONS`` entry —
+        # role-less principal, empty permission set (the plan's
+        # «role None → empty»).
+        role = user.role
+        permissions = (
+            ROLE_PERMISSIONS.get(role, frozenset())
+            if role is not None
+            else frozenset()
+        )
         return AuthedUser(
             id=user.id,
             phone=user.phone,
-            role=user.role,
-            staff_id=user.staff_id,
-            permissions=ROLE_PERMISSIONS.get(user.role, frozenset()),
-            # #499 (spec §3): the client-card link rides the principal so
-            # client-surface endpoints resolve their card server-side.
-            client_id=user.client_id,
+            role=role,
+            staff_id=staff_id,
+            permissions=permissions,
+            # #611: the persona the session was opened as.
+            audience=audience,
         )
 
     @staticmethod

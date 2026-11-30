@@ -96,10 +96,17 @@ class TestMain:
         assert "+79990000077" in capsys.readouterr().out
         conn = sqlite3.connect(db_path)
         try:
-            rows = conn.execute("SELECT phone, role, staff_id, is_active FROM users").fetchall()
+            rows = conn.execute("SELECT id, phone, role, is_active FROM users").fetchall()
+            card_links = conn.execute("SELECT user_id FROM staff").fetchall()
         finally:
             conn.close()
-        assert rows == [("+79990000077", "master", None, 1)]
+        # One staff-role account row; #611 moved the identity link onto
+        # the cards — the CLI creates the ACCOUNT only, so no staff card
+        # points at it yet.
+        assert len(rows) == 1
+        _user_id, phone, role, is_active = rows[0]
+        assert (phone, role, is_active) == ("+79990000077", "master", 1)
+        assert card_links == [], "create-user mints no staff card"
 
     def test_main_duplicate_phone_exits_1(self, tmp_path, monkeypatch, capsys) -> None:
         """Duplicate phone → clear Russian error on stderr, exit 1."""

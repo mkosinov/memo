@@ -47,6 +47,7 @@ from src.auth.session import (
     EXTENSION_THROTTLE,
     IDLE_WINDOW,
     Session,
+    SessionAudience,
 )
 from src.errors import ErrorCode
 from src.models.enums import UserRole
@@ -103,6 +104,9 @@ def _session_row(
     return Session(
         token=secrets.token_urlsafe(32),
         user_id=user_id,
+        # #611: these tests exercise the staff-password-login domain —
+        # staff-audience rows (resolved with SessionAudience.STAFF below).
+        audience=SessionAudience.STAFF,
         created_at=created_at or now,
         last_extended_at=last_extended_at or now,
         idle_deadline=idle_deadline or now + IDLE_WINDOW,
@@ -309,7 +313,7 @@ class TestLoginRotationAndCleanup:
 
 class TestResolve:
     async def test_unknown_token_returns_none(self, db_session) -> None:
-        assert await get_auth_service().resolve(db_session, "no-such-token") is None
+        assert await get_auth_service().resolve(db_session, "no-such-token", SessionAudience.STAFF) is None
 
     async def test_expired_idle_returns_none_and_deletes_row(self, db_session) -> None:
         user = await _make_user(db_session)
@@ -318,7 +322,7 @@ class TestResolve:
         db_session.add(s)
         await db_session.commit()
 
-        assert await get_auth_service().resolve(db_session, s.token) is None
+        assert await get_auth_service().resolve(db_session, s.token, SessionAudience.STAFF) is None
         assert await _fetch_session(db_session, s.token) is None
 
     async def test_expired_cap_returns_none_and_deletes_row(self, db_session) -> None:
@@ -328,7 +332,7 @@ class TestResolve:
         db_session.add(s)
         await db_session.commit()
 
-        assert await get_auth_service().resolve(db_session, s.token) is None
+        assert await get_auth_service().resolve(db_session, s.token, SessionAudience.STAFF) is None
         assert await _fetch_session(db_session, s.token) is None
 
     async def test_archived_user_not_resolved(self, db_session) -> None:
@@ -339,7 +343,7 @@ class TestResolve:
         user.is_active = False
         await db_session.commit()
 
-        assert await get_auth_service().resolve(db_session, s.token) is None
+        assert await get_auth_service().resolve(db_session, s.token, SessionAudience.STAFF) is None
 
     async def test_valid_token_within_throttle_no_rewrite(self, db_session) -> None:
         user = await _make_user(db_session)
@@ -348,7 +352,7 @@ class TestResolve:
         await db_session.commit()
         idle_before = s.idle_deadline
 
-        authed = await get_auth_service().resolve(db_session, s.token)
+        authed = await get_auth_service().resolve(db_session, s.token, SessionAudience.STAFF)
         assert authed is not None
         assert authed.id == user.id
         row = await _fetch_session(db_session, s.token)
@@ -367,7 +371,7 @@ class TestResolve:
         await db_session.commit()
         before = utc_now()
 
-        authed = await get_auth_service().resolve(db_session, s.token)
+        authed = await get_auth_service().resolve(db_session, s.token, SessionAudience.STAFF)
         assert authed is not None
         row = await _fetch_session(db_session, s.token)
         assert row is not None
@@ -388,7 +392,7 @@ class TestResolve:
         db_session.add(s)
         await db_session.commit()
 
-        assert await get_auth_service().resolve(db_session, s.token) is not None
+        assert await get_auth_service().resolve(db_session, s.token, SessionAudience.STAFF) is not None
         row = await _fetch_session(db_session, s.token)
         assert row is not None
         assert row.idle_deadline == cap

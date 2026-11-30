@@ -124,30 +124,25 @@ def _master_user(_password_hashes, _master_profile):
 
 @pytest.fixture
 def _client_user(_password_hashes):
-    """Insert a client-role user WITH a real password hash — proves the
-    #499 login refusal is the role barrier, not just the null-guard."""
+    """Insert a client-only account (role NULL — the #611 client persona)
+    WITH a real password hash — proves the password-login refusal fires
+    even with an unexpected hash, not just via the null-hash guard."""
     return _insert_user(
-        phone="+79990000003", role="client",
+        phone="+79990000003", role=None,
         password_hash=_password_hashes["password"],
     )
 
 
-def _insert_user(phone: str, role: str, password_hash: str, staff_id: str | None = None) -> dict:
-    """Direct-SQL user insert (conftest ``_user`` fixture pattern)."""
-    import uuid as _uuid
+def _insert_user(phone: str, role: str | None, password_hash: str, staff_id: str | None = None) -> dict:
+    """Direct user insert (the shared conftest factory, #611 shape).
 
-    user_id = str(_uuid.uuid4())
-    _query_db(
-        "INSERT INTO users (id, phone, password_hash, role, staff_id, "
-        "email_is_confirmed, phone_is_confirmed, is_active, created_at, updated_at) "
-        "VALUES (:id, :phone, :hash, :role, :staff_id, 0, 0, 1, "
-        "datetime('now'), datetime('now'))",
-        {
-            "id": user_id, "phone": phone, "hash": password_hash,
-            "role": role, "staff_id": staff_id,
-        },
-    )
-    return {"id": user_id, "phone": phone}
+    ``users`` no longer carries ``staff_id`` — the identity link lives on
+    the card (``staff.user_id``), so the staff link rides the factory's
+    ``master_id=`` compat alias.
+    """
+    from tests.conftest import insert_user
+
+    return insert_user(phone, password_hash, role=role, master_id=staff_id)
 
 
 def _query_db(sql: str, params: dict | None = None) -> None:
@@ -235,15 +230,16 @@ class TestLogin:
         assert resp.status_code == 401
         assert resp.json()["detail"]["code"] == ErrorCode.AUTH_INVALID_CREDENTIALS.value
 
-    def test_login_client_role_401_even_with_correct_password(
+    def test_login_client_only_account_401_even_with_correct_password(
         self, anon_client, _client_user,
     ) -> None:
-        """#499 (spec §3): client accounts never log in via password. The
-        refusal is the ORDINARY invalid-credentials one (unified with the
-        unknown-phone / wrong-password branches — a distinct answer would
-        leak that the account exists) and fires even with a CORRECT
-        password: the role barrier sits on top of the null-guard, so a
-        stray hash (e.g. sqladmin) buys nothing. No session cookie lands."""
+        """#499/#611: client-only accounts (no staff role) never log in
+        via password. The refusal is the ORDINARY invalid-credentials one
+        (unified with the unknown-phone / wrong-password branches — a
+        distinct answer would leak that the account exists) and fires even
+        with a CORRECT password: the staff-role barrier sits on top of the
+        null-guard, so a stray hash (e.g. sqladmin) buys nothing. No
+        session cookie lands."""
         resp = _login(anon_client, _client_user["phone"])
         assert resp.status_code == 401
         assert resp.json()["detail"]["code"] == ErrorCode.AUTH_INVALID_CREDENTIALS.value

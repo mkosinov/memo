@@ -19,8 +19,8 @@
   },
   "sideEffects": false,
   "scripts": {
-    "build": "tsup",
-    "dev": "tsup --watch",
+    "build": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\" && tsup",
+    "dev": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\" && tsup --watch",
     "test": "vitest run",
     "type-check": "tsc --noEmit"
   },

@@ -14,6 +14,11 @@
 #            GitHub Secrets and Variables (render-env.sh, payload over ssh
 #            stdin — never argv) and run deploy.sh on the VPS.
 #
+# Connection budget: the VPS firewall runs `ufw limit 22/tcp`, which rejects
+# the 6th NEW connection from one IP within 30 s — the deploy job therefore
+# opens at most 2 NEW connections to VPS :22: an ed25519-only ssh-keyscan
+# plus one multiplexed master (ControlMaster/ControlPersist, `SSH_OPTS`).
+#
 # Registry namespace: `vars.REGISTRY_PREFIX` repo variable, default
 # `ghcr.io/<owner>/<repo>` lowercased. The default MUST stay byte-equal to the
 # compose-side default (deploy/docker-compose.prod.yml interpolates
@@ -233,6 +238,21 @@ jobs:
       TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
       TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
       TELEGRAM_ADMIN_PHONE: ${{ secrets.TELEGRAM_ADMIN_PHONE }}
+      # The VPS firewall (`ufw limit 22/tcp`) rejects the 6th NEW connection from
+      # one IP within 30 s: this job must open at most 2 (keyscan + the master);
+      # every later ssh/scp reuses the master via ControlMaster/ControlPersist.
+      # `~` is expanded by ssh itself (a shell variable's expansion is not
+      # re-expanded, so $HOME must NOT appear inside SSH_OPTS); %C is a hash of
+      # local user, host, port and remote user — no secret in the socket path.
+      SSH_OPTS: >-
+        -i ~/.ssh/id_ed25519
+        -o IdentitiesOnly=yes
+        -o BatchMode=yes
+        -o ControlMaster=auto
+        -o ControlPath=~/.ssh/ctl/%C
+        -o ControlPersist=900
+        -o ServerAliveInterval=30
+        -o ServerAliveCountMax=6
 
     steps:
       # Spec §4.2: scp the deploy files FROM THE RELEASE CHECKOUT — deploy.sh
@@ -244,16 +264,17 @@ jobs:
 
       - name: Setup SSH key and known_hosts
         run: |
-          mkdir -p "$HOME/.ssh"
+          mkdir -p "$HOME/.ssh" "$HOME/.ssh/ctl"
           printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
           chmod 600 "$HOME/.ssh/id_ed25519"
-          ssh-keyscan -H "$SSH_HOST" >> "$HOME/.ssh/known_hosts"
+          ssh-keyscan -T 10 -t ed25519 -H "$SSH_HOST" >> "$HOME/.ssh/known_hosts"
+          [ -s "$HOME/.ssh/known_hosts" ] || { echo "::error::ssh-keyscan: no ed25519 host key from the VPS"; exit 1; }
 
       - name: Copy deploy files to the VPS
         run: |
-          ssh -i "$HOME/.ssh/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes \
+          ssh $SSH_OPTS \
             "$SSH_USER@$SSH_HOST" "mkdir -p /opt/memo/deploy"
-          scp -i "$HOME/.ssh/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes \
+          scp $SSH_OPTS \
             deploy/deploy.sh deploy/render-env.sh deploy/docker-compose.prod.yml \
             "$SSH_USER@$SSH_HOST:/opt/memo/deploy/"
 
@@ -304,7 +325,7 @@ jobs:
             emit TELEGRAM_SESSION "${TELEGRAM_SESSION}"
             emit TELEGRAM_ADMIN_PHONE "${TELEGRAM_ADMIN_PHONE}"
           )"
-          printf '%s' "$ENV_PAYLOAD" | ssh -i "$HOME/.ssh/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes \
+          printf '%s' "$ENV_PAYLOAD" | ssh $SSH_OPTS \
             "$SSH_USER@$SSH_HOST" \
             "cd /opt/memo/deploy && chmod +x deploy.sh render-env.sh && ./render-env.sh"
 
@@ -352,5 +373,10 @@ jobs:
           # (build job), so a value cannot break out of the quoting.
           remote_cmd="cd /opt/memo/deploy && chmod +x deploy.sh && REGISTRY_TOKEN=\"\$(cat)\""
           remote_cmd+=" MEMO_IMAGE_TAG='$DEPLOY_TAG' MEMO_REGISTRY_PREFIX='$MEMO_REGISTRY_PREFIX' ./deploy.sh '$DEPLOY_TAG'"
-          printf '%s' "$REGISTRY_TOKEN" | ssh -i "$HOME/.ssh/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes \
+          printf '%s' "$REGISTRY_TOKEN" | ssh $SSH_OPTS \
             "$SSH_USER@$SSH_HOST" "$remote_cmd"
+
+      # Hygiene only: close the multiplexing master (no-op if it never started).
+      - name: Close SSH master connection
+        if: always()
+        run: ssh $SSH_OPTS -O exit "$SSH_USER@$SSH_HOST" || true

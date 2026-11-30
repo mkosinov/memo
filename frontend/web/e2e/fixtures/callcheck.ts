@@ -90,6 +90,15 @@ export function uniqueTestPhone(): string {
   return `+7909${digits}`;
 }
 
+/** A unique valid BY mobile per call — `+375` + `29` + 7 random digits
+ * (the canonical `+37529XXXXXXX` form; 29 is a BY mobile prefix, the
+ * national number is 9 digits). US-4 (#649): the cabinet login with
+ * «Беларусь» picked in the unified field's selector. */
+export function uniqueTestPhoneBy(): string {
+  const digits = Math.floor(1_000_000 + Math.random() * 9_000_000);
+  return `+37529${digits}`;
+}
+
 /** The initiate 202 body the app itself consumes (schemas.ts AuthCallInitiate). */
 export interface CallInitiation {
   handle: string;
@@ -141,19 +150,33 @@ async function parseInitiate(resp: Response): Promise<CallInitiation> {
  * The rev.9 fork (#651): the booking form still shows the method picker —
  * the flow launches by clicking «Подтвердить звонком» in the picker (the
  * picker stays). The cabinet login has NO picker — the submit of the phone
- * form launches the call at once, so `phone` goes into the masked
- * `cabinet-phone-input` and `cabinet-phone-submit` is clicked. The `phone`
- * argument is consumed only by the cabinet branch (the booking flow has
- * already collected it in its own contact form). */
+ * form launches the call at once.
+ *
+ * The unified field (#649): the cabinet renders the package PhoneField —
+ * the `phone` argument (canonical E.164) is filled into the remainder
+ * input; a «+»-string parses as an international number, so a non-RU
+ * dictionary country re-binds the «+7 ⌄» selector by itself. `country`
+ * additionally drives the USER path first — the selector opens by click
+ * and the country row is picked (US-4: «Беларусь»), the fill then matches
+ * the same country. The `phone` argument is consumed only by the cabinet
+ * branch (the booking flow has already collected it in its own contact
+ * form — Task 5 moves that form onto the same field). */
 export async function initiateViaUi(
   page: Page,
   flow: 'booking' | 'cabinet',
   phone: string,
+  country?: string,
 ): Promise<CallInitiation> {
   const respPromise = page.waitForResponse(isInitiateResponse);
   if (flow === 'booking') {
     await page.locator('[data-testid="auth-method-call"]').click();
   } else {
+    if (country) {
+      await page.locator('[data-testid="phone-country-select"]').click();
+      await page
+        .locator(`[data-testid="phone-country-select-option-${country}"]`)
+        .click();
+    }
     await page.locator('[data-testid="cabinet-phone-input"]').fill(phone);
     await page.locator('[data-testid="cabinet-phone-submit"]').click();
   }

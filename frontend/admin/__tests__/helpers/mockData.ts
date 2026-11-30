@@ -176,8 +176,8 @@ export const mockPayment: PaymentResponse = {
 // ─── Tariffs (used by SettingsTab, NewRecordTab, ClientTab) ───────────────
 
 export const mockTariffs: TariffResponse[] = [
-  { id: 't1', service_id: 's1', title: 'Взрослый', price: 3500, description: null, audience: 'adult' },
-  { id: 't2', service_id: 's1', title: 'Детский', price: 2500, description: null, audience: 'kid' },
+  { id: 't1', service_id: 's1', title: 'Взрослый', price: 3500, description: null, audience: 'adult', tariff_type: 'group' },
+  { id: 't2', service_id: 's1', title: 'Детский', price: 2500, description: null, audience: 'kid', tariff_type: 'group' },
 ];
 
 // ─── LocationResponse (API shape) ────────────────────────────────────────
@@ -243,8 +243,8 @@ export const mockServiceResponse: ServiceResponse = {
   duration: 150,
   record_info: '',
   tariffs: [
-    { id: 't1', service_id: 's1', title: 'Взрослый', price: 3500, description: null, audience: 'adult' },
-    { id: 't2', service_id: 's1', title: 'Детский', price: 2500, description: null, audience: 'kid' },
+    { id: 't1', service_id: 's1', title: 'Взрослый', price: 3500, description: null, audience: 'adult', tariff_type: 'group' },
+    { id: 't2', service_id: 's1', title: 'Детский', price: 2500, description: null, audience: 'kid', tariff_type: 'group' },
   ],
   tags: [],
   materials: [],

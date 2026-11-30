@@ -85,6 +85,36 @@ async def test_seed_tariff_audiences_match_titles(db_manager: DBManager) -> None
             )
 
 
+async def test_seed_tariff_types_match_titles(db_manager: DBManager) -> None:
+    """GH #676/#678: seeded tariff_type is EXPLICIT data, not a title
+    convention — «Индивидуальный» rows carry ``individual``, every other
+    row ``group``. Audience is untouched (the «Индивидуальный» rows stay
+    ``all`` — demography is orthogonal to the booking format)."""
+    from src.seed.seed import seed_data
+
+    await seed_data(db_manager)
+
+    async with db_manager.async_session() as session:
+        result = await session.execute(
+            text("SELECT title, audience, tariff_type FROM tariffs")
+        )
+        rows = result.all()
+        assert len(rows) == 21
+        for row in rows:
+            expected_type = (
+                "individual" if row.title == "Индивидуальный" else "group"
+            )
+            assert row.tariff_type == expected_type, (
+                f"Tariff «{row.title}» has tariff_type={row.tariff_type!r}"
+            )
+            # GH #676/#678 invariant: audience is NOT the format marker —
+            # the individual rows keep their «все возрасты» audience.
+            if expected_type == "individual":
+                assert row.audience == "all", (
+                    f"Tariff «{row.title}» audience must stay 'all'"
+                )
+
+
 async def test_seed_populates_tags(db_manager: DBManager) -> None:
     """Seed script creates exactly 7 tags (including 'гость')."""
     from src.seed.seed import seed_data

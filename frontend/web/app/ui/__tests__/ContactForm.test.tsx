@@ -24,25 +24,22 @@ function getAlert() {
 }
 
 describe("ContactForm — рендер", () => {
-  it("renders the composite phone field with the label «Телефон», name, comment and confirmation", () => {
+  it("renders the composite phone field with the label «Телефон», name and comment", () => {
     render(<ContactForm />);
     expect(screen.getByTestId("phone-field")).toBeInTheDocument();
     expect(getPhoneInput()).toBeInTheDocument();
     expect(screen.getByLabelText("Имя")).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/комментарий/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/отправить детали/i)).toBeInTheDocument();
   });
 
-  it("keeps the confirmation options Telegram, WhatsApp, Max (in that order), Telegram default", () => {
+  // #679: the «Отправить детали записи в…» block is withdrawn from the
+  // render (the channel select had no downstream effect). The confirmation
+  // state machine stays deliberately inert — the block returns in v1.2.
+  it("renders no «Отправить детали записи в…» block", () => {
     render(<ContactForm />);
-    const select = screen.getByLabelText(
-      /отправить детали/i,
-    ) as HTMLSelectElement;
-    expect(select.value).toBe("telegram");
-    const values = (screen.getAllByRole("option") as HTMLOptionElement[]).map(
-      (o) => o.value,
-    );
-    expect(values).toEqual(["telegram", "whatsapp", "max"]);
+    expect(screen.queryByLabelText(/отправить детали/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
   });
 
   it("accepts an optional comment", () => {
@@ -135,7 +132,10 @@ describe("ContactForm — гейт кнопки (onValidityChange от поля)
     expect(onValidityChange).toHaveBeenCalledWith(false);
   });
 
-  it("reports true once name + complete phone + confirmation are in", () => {
+  // #679: no confirmation select anymore — the inert `confirmation !== ""`
+  // term is always true (default "telegram"), so name + complete phone is
+  // the whole gate (the form is valid by default, no regression to submit).
+  it("reports true once name + complete phone are in", () => {
     const onValidityChange = vi.fn();
     render(<ContactForm onValidityChange={onValidityChange} />);
     fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Анна" } });
@@ -143,14 +143,11 @@ describe("ContactForm — гейт кнопки (onValidityChange от поля)
     expect(onValidityChange).toHaveBeenCalledWith(true);
   });
 
-  it("stays false while the phone is incomplete even with name and confirmation", () => {
+  it("stays false while the phone is incomplete even with a valid name", () => {
     const onValidityChange = vi.fn();
     render(<ContactForm onValidityChange={onValidityChange} />);
     fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Анна" } });
     fireEvent.change(getPhoneInput(), { target: { value: "123" } });
-    fireEvent.change(screen.getByLabelText(/отправить детали/i), {
-      target: { value: "whatsapp" },
-    });
     expect(onValidityChange).not.toHaveBeenCalledWith(true);
     expect(onValidityChange).toHaveBeenLastCalledWith(false);
   });

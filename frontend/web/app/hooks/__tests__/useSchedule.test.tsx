@@ -58,7 +58,7 @@ const mockServices = [
       { title: 'Акварель', description: 'Акварельные краски — бумага 300 г/м²', note: null },
       { title: 'Масло', description: 'Масляные краски — классика', note: 'Густые, сохнут долго' },
     ],
-    tariffs: [{ id: 't-1', title: 'Стандарт', price: 3500 }],
+    tariffs: [{ id: 't-1', title: 'Стандарт', price: 3500, tariff_type: 'group' }],
     tags: ['взрослым'],
   },
   {
@@ -70,7 +70,7 @@ const mockServices = [
     min_age: 6,
     max_age: 99,
     materials: [],
-    tariffs: [{ id: 't-2', title: 'Стандарт', price: 2800 }],
+    tariffs: [{ id: 't-2', title: 'Стандарт', price: 2800, tariff_type: 'group' }],
     tags: [],
   },
 ];

@@ -3050,13 +3050,13 @@ describe('ServicePublicListResponseSchema (#606)', () => {
         specialty: 'Керамика',
         min_age: 6,
         max_age: null,
-        tariffs: [{ id: 't-1', title: 'Базовый', price: 1500 }],
+        tariffs: [{ id: 't-1', title: 'Базовый', price: 1500, tariff_type: 'group' }],
         materials: [{ title: 'Глина', description: 'Входит в стоимость', note: null }],
         tags: ['детям', 'керамика'],
       },
     ]);
     expect(result[0].max_age).toBeNull();
-    expect(result[0].tariffs[0]).toEqual({ id: 't-1', title: 'Базовый', price: 1500 });
+    expect(result[0].tariffs[0]).toEqual({ id: 't-1', title: 'Базовый', price: 1500, tariff_type: 'group' });
     expect(result[0].materials[0].note).toBeNull();
     expect(result[0].tags).toEqual(['детям', 'керамика']);
   });

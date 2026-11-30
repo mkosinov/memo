@@ -215,7 +215,10 @@ export function MKCard({
 
         {/* Price */}
         {priceMin !== undefined && priceMax !== undefined && (
-          <p className="text-base font-bold text-[#1a1a1a] mt-2">
+          <p
+            className="text-base font-bold text-[#1a1a1a] mt-2"
+            data-testid="price-range"
+          >
             {priceMin} – {priceMax} ₽
           </p>
         )}

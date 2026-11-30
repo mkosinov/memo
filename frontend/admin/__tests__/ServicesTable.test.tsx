@@ -39,8 +39,8 @@ const mockService1: ServiceResponse = {
   duration: 150,
   record_info: '',
   tariffs: [
-    { id: 't-1', service_id: 'svc-1', title: 'Взрослый', description: null, price: 3500, audience: 'adult' },
-    { id: 't-2', service_id: 'svc-1', title: 'Детский', description: null, price: 2500, audience: 'kid' },
+    { id: 't-1', service_id: 'svc-1', title: 'Взрослый', description: null, price: 3500, audience: 'adult', tariff_type: 'group' },
+    { id: 't-2', service_id: 'svc-1', title: 'Детский', description: null, price: 2500, audience: 'kid', tariff_type: 'group' },
   ],
   tags: [{ id: 'tag-1', title: 'масло' }],
   materials: [],
@@ -62,7 +62,7 @@ const mockService2: ServiceResponse = {
   duration: 120,
   record_info: '',
   tariffs: [
-    { id: 't-3', service_id: 'svc-2', title: 'Взрослый', description: null, price: 2800, audience: 'adult' },
+    { id: 't-3', service_id: 'svc-2', title: 'Взрослый', description: null, price: 2800, audience: 'adult', tariff_type: 'group' },
   ],
   tags: [{ id: 'tag-2', title: 'акрил' }],
   materials: [],

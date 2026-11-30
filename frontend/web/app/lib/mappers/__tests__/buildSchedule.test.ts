@@ -38,7 +38,7 @@ function makeService(overrides?: Partial<ServicePublicResponse>): ServicePublicR
       { title: 'Акварель', description: 'Акварельные краски', note: null },
       { title: 'Масло', description: 'Масляные краски', note: 'Густые масляные краски' },
     ],
-    tariffs: [{ id: 'tariff-1', title: 'Взрослый', price: 3500 }],
+    tariffs: [{ id: 'tariff-1', title: 'Взрослый', price: 3500, tariff_type: 'group' }],
     tags: ['масло', 'пейзаж'],
     ...overrides,
   };
@@ -78,8 +78,8 @@ describe('buildWebSchedule', () => {
         'service-1',
         makeService({
           tariffs: [
-            { id: 'tariff-1', title: 'Взрослый', price: 3500 },
-            { id: 'tariff-2', title: 'Детский (5–11 лет)', price: 2450 },
+            { id: 'tariff-1', title: 'Взрослый', price: 3500, tariff_type: 'group' },
+            { id: 'tariff-2', title: 'Детский (5–11 лет)', price: 2450, tariff_type: 'group' },
           ],
         }),
       ],
@@ -170,7 +170,7 @@ describe('buildWebSchedule', () => {
       min_age: 7,
       max_age: null,
       materials: [{ title: 'Пастель', description: 'Сухая пастель', note: 'Скетчбук A5' }],
-      tariffs: [{ id: 'tariff-x', title: 'Стандарт', price: 2600 }],
+      tariffs: [{ id: 'tariff-x', title: 'Стандарт', price: 2600, tariff_type: 'group' }],
       tags: ['пейзаж', 'новинка'],
     });
 
@@ -462,5 +462,56 @@ describe('buildWebSchedule', () => {
     expect(dto.locationHint).toBeUndefined();
     expect(dto.priceHint).toBe('');
     expect(dto.tags).toEqual([]);
+  });
+
+  // #676: group contexts (price range + DTO tariffs → booking counters) see
+  // GROUP tariffs only; the price hint stays over ALL tariffs.
+  describe('tariff_type filter (#676)', () => {
+    it('excludes an individual tariff from priceMin/priceMax and dto.tariffs but keeps it in priceHint', () => {
+      const service = makeService({
+        tariffs: [
+          { id: 'tariff-1', title: 'Взрослый', price: 3500, tariff_type: 'group' },
+          { id: 'tariff-2', title: 'Детский (5–11 лет)', price: 2450, tariff_type: 'group' },
+          { id: 'tariff-3', title: 'Индивидуальный', price: 5000, tariff_type: 'individual' },
+        ],
+      });
+      const result = buildWebSchedule(
+        [makeActivity()],
+        new Map([['service-1', service]]),
+        new Map([['master-1', makeMaster()]]),
+        new Map([['loc-1', makeLocation()]]),
+      );
+      const dto = result.byId.get('act-1') as WebScheduleDTO;
+
+      expect(dto.priceMin).toBe(2450);
+      expect(dto.priceMax).toBe(3500);
+      expect(dto.tariffs).toEqual([
+        { id: 'tariff-1', title: 'Взрослый', price: 3500 },
+        { id: 'tariff-2', title: 'Детский (5–11 лет)', price: 2450 },
+      ]);
+      expect(dto.priceHint).toBe(
+        'Взрослый: 3500₽, Детский (5–11 лет): 2450₽, Индивидуальный: 5000₽',
+      );
+    });
+
+    it('all tariffs individual: range 0/0 and empty dto.tariffs, priceHint keeps them', () => {
+      const service = makeService({
+        tariffs: [
+          { id: 'tariff-1', title: 'Индивидуальный', price: 5000, tariff_type: 'individual' },
+        ],
+      });
+      const result = buildWebSchedule(
+        [makeActivity()],
+        new Map([['service-1', service]]),
+        new Map([['master-1', makeMaster()]]),
+        new Map([['loc-1', makeLocation()]]),
+      );
+      const dto = result.byId.get('act-1') as WebScheduleDTO;
+
+      expect(dto.priceMin).toBe(0);
+      expect(dto.priceMax).toBe(0);
+      expect(dto.tariffs).toEqual([]);
+      expect(dto.priceHint).toBe('Индивидуальный: 5000₽');
+    });
   });
 });

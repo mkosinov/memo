@@ -33,7 +33,7 @@ const mockService: ServicePublicResponse = {
     { title: 'Масло', description: 'Масляные краски — классика живописи', note: 'Густые краски, холст 40×50' },
   ],
   tariffs: [
-    { id: 't1', title: 'Взрослый', price: 3500 },
+    { id: 't1', title: 'Взрослый', price: 3500, tariff_type: 'group' },
   ],
   tags: ['хит'],
 };

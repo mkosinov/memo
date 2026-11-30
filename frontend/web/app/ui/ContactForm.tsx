@@ -192,27 +192,11 @@ export function ContactForm({ onValidityChange, submitted, name: controlledName,
         />
       </div>
 
-      {/* Confirmation */}
-      <div>
-        <label
-          htmlFor="contact-confirm"
-          className="block text-sm font-medium text-[#555555] mb-1"
-        >
-          Отправить детали записи в:
-        </label>
-        <select
-          id="contact-confirm"
-          value={confirmation}
-          onChange={(e) => setConfirmation(e.target.value)}
-          className="w-full rounded-lg border border-[#E0E0E1] px-3 py-2 text-sm text-[#1a1a1a] transition focus:border-[#004D56] focus:outline-none"
-        >
-          {CONFIRMATION_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </div>
+      {/* #679: the «Отправить детали записи в…» block is withdrawn from the
+          render (the channel select had no downstream effect). CONFIRMATION_OPTIONS,
+          the confirmation state and the `confirmation !== ""` validity term
+          STAY — deliberately inert (default "telegram" keeps the form valid);
+          the block returns in v1.2 and reuses this state machine. */}
     </div>
   );
 }

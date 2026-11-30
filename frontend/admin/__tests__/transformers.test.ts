@@ -52,7 +52,7 @@ const serviceFixture: ServiceResponse = {
   max_age: 99,
   duration: 180,
   record_info: 'Запись за 24 часа',
-  tariffs: [{ id: 'tariff-1', service_id: 'service-1', title: 'Взрослый', description: 'Билет для взрослого', price: 2500, audience: 'adult' }],
+  tariffs: [{ id: 'tariff-1', service_id: 'service-1', title: 'Взрослый', description: 'Билет для взрослого', price: 2500, audience: 'adult', tariff_type: 'group' }],
   tags: [{ id: 'tag-1', title: 'масло' }],
   materials: [],
   is_public: true,
@@ -139,7 +139,7 @@ describe('transformService', () => {
   it('carries tariff audience through (GH #284 — PUT round-trip must not reset it)', () => {
     const kidService: ServiceResponse = {
       ...serviceFixture,
-      tariffs: [{ ...serviceFixture.tariffs[0], id: 'tariff-kid', audience: 'kid' }],
+      tariffs: [{ ...serviceFixture.tariffs[0], id: 'tariff-kid', audience: 'kid', tariff_type: 'group' }],
     };
     const result = transformService(kidService);
     expect(result.tariffs[0].audience).toBe('kid');

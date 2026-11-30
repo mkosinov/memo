@@ -63,6 +63,13 @@ describe("MKCard", () => {
     expect(screen.getByText("3500 – 5500 ₽")).toBeInTheDocument();
   });
 
+  // #676: the price block is the visual-compliance anchor for the group-only
+  // range (E2E targets the testid, not the localized text).
+  it("marks the price range block with data-testid=price-range", () => {
+    render(<MKCard {...defaultProps} />);
+    expect(screen.getByTestId("price-range")).toHaveTextContent("3500 – 5500 ₽");
+  });
+
   it("renders the details button with 'Подробнее' text", () => {
     render(<MKCard {...defaultProps} />);
     expect(screen.getByRole("button", { name: /подробнее/i })).toBeInTheDocument();

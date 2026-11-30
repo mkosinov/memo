@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
-from src.models.enums import ArchiveStatus, TariffAudience
+from src.models.enums import ArchiveStatus, TariffAudience, TariffType
 from src.schemas.common import SortParams
 from src.schemas.pagination import PaginationParams
 
@@ -62,14 +62,16 @@ class TariffBase(BaseModel):
 
     ``audience`` is typed by the ``TariffAudience`` enum (Task 1): absent →
     ``all`` (backward compat with pre-#284 clients), unknown string → 422
-    instead of a silent junk write. Subclasses (Create/Update/Response)
-    inherit it.
+    instead of a silent junk write. ``tariff_type`` (GH #676/#678) mirrors
+    the same recipe: absent → ``group`` (backward compat), unknown string
+    → 422. Subclasses (Create/Update/Response) inherit both.
     """
 
     title: str
     description: str | None = None
     price: int
     audience: TariffAudience = TariffAudience.ALL
+    tariff_type: TariffType = TariffType.GROUP
 
 
 class TariffCreate(TariffBase):
@@ -298,9 +300,14 @@ class ServiceResponse(ServiceBase):
 class ServicePublicTariff(BaseModel):
     """Nested tariff of ``ServicePublicResponse`` (GH #606 spec §3.2).
 
-    Exactly the showcase trio — the price range / the tariff choice at
-    booking. Staff-only ``description``/``audience``/``service_id``
-    never leave through the anonymous dictionary.
+    The showcase quartet (GH #676/#678) — the price range / the tariff
+    choice at booking plus ``tariff_type`` (web filters group contexts by
+    it positively). ``tariff_type`` is REQUIRED with no default (the #284
+    canon for ``audience`` in api-client: required, so a degraded response
+    fails loudly) — an old backend against new web is a loud parse error,
+    never a silent wrong price range. Staff-only
+    ``description``/``audience``/``service_id`` never leave through the
+    anonymous dictionary.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -308,6 +315,7 @@ class ServicePublicTariff(BaseModel):
     id: str
     title: str
     price: int
+    tariff_type: TariffType
 
 
 class ServicePublicMaterial(BaseModel):

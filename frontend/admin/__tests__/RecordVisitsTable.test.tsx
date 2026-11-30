@@ -33,8 +33,8 @@ import type { VisitResponse, TariffResponse } from '@memo/api-client';
 // ─── Mock data ───────────────────────────────────────────────────────────────
 
 const mockTariffs: TariffResponse[] = [
-  { id: 't1', service_id: 's1', title: 'Взрослый', price: 3500, description: null, audience: 'adult' },
-  { id: 't2', service_id: 's1', title: 'Детский', price: 2500, description: null, audience: 'kid' },
+  { id: 't1', service_id: 's1', title: 'Взрослый', price: 3500, description: null, audience: 'adult', tariff_type: 'group' },
+  { id: 't2', service_id: 's1', title: 'Детский', price: 2500, description: null, audience: 'kid', tariff_type: 'group' },
 ];
 
 const emptyVisitorsMap = new Map<string, { name: string; age: number | null }>();
@@ -199,8 +199,8 @@ describe('RecordVisitsTable — default tariff via resolver (GH #284)', () => {
     // mockTariffs = [Взрослый(adult, 3500), Детский(kid, 2500)] — first IS adult here,
     // so use a kid-first list to prove the classifier (not position) picks it.
     const kidFirstTariffs: TariffResponse[] = [
-      { id: 't2', service_id: 's1', title: 'Детский', price: 2500, description: null, audience: 'kid' },
-      { id: 't1', service_id: 's1', title: 'Взрослый', price: 3500, description: null, audience: 'adult' },
+      { id: 't2', service_id: 's1', title: 'Детский', price: 2500, description: null, audience: 'kid', tariff_type: 'group' },
+      { id: 't1', service_id: 's1', title: 'Взрослый', price: 3500, description: null, audience: 'adult', tariff_type: 'group' },
     ];
     render(<RecordVisitsTable
       visits={[]}
@@ -773,8 +773,8 @@ describe('RecordVisitsTable — draft default resolves when tariffs arrive late 
 
     // Tariffs arrive (cache catch-up rerender): adult side default (t1).
     const loaded: TariffResponse[] = [
-      { id: 't2', service_id: 's1', title: 'Детский', price: 2500, description: null, audience: 'kid' },
-      { id: 't1', service_id: 's1', title: 'Взрослый', price: 3500, description: null, audience: 'adult' },
+      { id: 't2', service_id: 's1', title: 'Детский', price: 2500, description: null, audience: 'kid', tariff_type: 'group' },
+      { id: 't1', service_id: 's1', title: 'Взрослый', price: 3500, description: null, audience: 'adult', tariff_type: 'group' },
     ];
     utils.rerender(
       <RecordVisitsTable
@@ -806,8 +806,8 @@ describe('RecordVisitsTable — draft default resolves when tariffs arrive late 
     fireEvent.change(screen.getByTestId('add-visitor-age'), { target: { value: '6' } });
 
     const loaded: TariffResponse[] = [
-      { id: 't2', service_id: 's1', title: 'Детский', price: 2500, description: null, audience: 'kid' },
-      { id: 't1', service_id: 's1', title: 'Взрослый', price: 3500, description: null, audience: 'adult' },
+      { id: 't2', service_id: 's1', title: 'Детский', price: 2500, description: null, audience: 'kid', tariff_type: 'group' },
+      { id: 't1', service_id: 's1', title: 'Взрослый', price: 3500, description: null, audience: 'adult', tariff_type: 'group' },
     ];
     utils.rerender(
       <RecordVisitsTable
@@ -830,7 +830,7 @@ describe('RecordVisitsTable — draft default resolves when tariffs arrive late 
 
   it('never clobbers the admin\'s explicit «— тариф —» pick (empty string ≠ unresolved null)', async () => {
     const loaded: TariffResponse[] = [
-      { id: 't1', service_id: 's1', title: 'Взрослый', price: 3500, description: null, audience: 'adult' },
+      { id: 't1', service_id: 's1', title: 'Взрослый', price: 3500, description: null, audience: 'adult', tariff_type: 'group' },
     ];
     const utils = renderWithTariffs(loaded);
     fireEvent.click(screen.getByTestId('btn-add-visitor'));

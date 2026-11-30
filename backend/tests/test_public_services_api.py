@@ -43,7 +43,10 @@ PUBLIC_FIELDS = {
     "min_age", "max_age", "tariffs", "materials", "tags",
 }
 
-TARIFF_FIELDS = {"id", "title", "price"}
+#: GH #676/#678: the showcase trio grew a quartet member — ``tariff_type``
+#: (web filters the group contexts by it); staff-only
+#: ``description``/``audience``/``service_id`` stay hidden.
+TARIFF_FIELDS = {"id", "title", "price", "tariff_type"}
 MATERIAL_FIELDS = {"title", "description", "note"}
 
 
@@ -152,10 +155,11 @@ class TestPublicServicesList:
     def test_nested_key_sets_and_materials_order(
         self, anon_client, dictionary_fixture
     ) -> None:
-        """Вложенные ключи: тариф ``{id, title, price}`` (штатный
-        ``description``/``audience``/``service_id`` не протекают),
-        материал ``{title, description, note}``; материалы отсортированы
-        ``title ASC`` маппером (посеяны ``B`` раньше ``A``)."""
+        """Вложенные ключи: тариф ``{id, title, price, tariff_type}``
+        (штатный ``description``/``audience``/``service_id`` не
+        протекают), материал ``{title, description, note}``; материалы
+        отсортированы ``title ASC`` маппером (посеяны ``B`` раньше
+        ``A``)."""
         fx = dictionary_fixture
         body = anon_client.get(URL).json()
         visible_row = next(i for i in body if i["id"] == fx["visible"]["id"])
@@ -173,6 +177,26 @@ class TestPublicServicesList:
         assert by_title["B-Canvas"]["note"] == "берите свой"
         assert by_title["A-Brush"]["note"] is None
         assert by_title["A-Brush"]["description"] == "Мягкая кисть"
+
+    def test_tariff_payload_carries_tariff_type(
+        self, anon_client, api_client, create_service
+    ) -> None:
+        """GH #676/#678: каждый тариф публичного payload несёт
+        ``tariff_type`` — «Индивидуальный» → ``individual``, остальные →
+        ``group`` (web считает диапазон цен и счётчики мест только по
+        групповым)."""
+        create_service(
+            title="Услуга с типами тарифов",
+            tariffs=[
+                {"title": "Взрослый", "price": 3000, "tariff_type": "group"},
+                {"title": "Индивидуальный", "price": 8200, "tariff_type": "individual"},
+            ],
+        )
+        body = anon_client.get(URL).json()
+        row = next(i for i in body if i["title"] == "Услуга с типами тарифов")
+        by_title = {t["title"]: t for t in row["tariffs"]}
+        assert by_title["Взрослый"]["tariff_type"] == "group"
+        assert by_title["Индивидуальный"]["tariff_type"] == "individual"
 
     def test_deterministic_order(self, anon_client, create_service) -> None:
         """``title ASC, id ASC`` (spec §3.2 — the staff-list order):

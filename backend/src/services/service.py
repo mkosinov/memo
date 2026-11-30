@@ -13,7 +13,7 @@ from sqlalchemy.orm import contains_eager, joinedload, selectinload
 from src.domain.errors import BareListLimitExceededError
 from src.domain.sorting import services_specialty_join
 from src.errors import ErrorCode, ErrorDetail
-from src.models.enums import ArchiveStatus
+from src.models.enums import ArchiveStatus, TariffType
 from src.models.material import Material
 from src.models.service import Service
 from src.models.service_material import ServiceMaterial
@@ -660,7 +660,12 @@ async def list_public_services_view(
             min_age=service.min_age,
             max_age=service.max_age,
             tariffs=[
-                ServicePublicTariff(id=t.id, title=t.title, price=t.price)
+                ServicePublicTariff(
+                    id=t.id, title=t.title, price=t.price,
+                    # The column is String (the audience recipe) — coerce
+                    # to the enum explicitly; garbage fails loudly here.
+                    tariff_type=TariffType(t.tariff_type),
+                )
                 for t in service.tariffs
             ],
             materials=[

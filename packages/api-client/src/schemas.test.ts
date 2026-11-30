@@ -58,6 +58,7 @@ import {
   PaymentTotalsResponseSchema,
   type PaymentResponse,
   TariffCreateSchema,
+  ServicePublicTariffSchema,
   StaffArchiveRequestSchema,
   MaterialResponseSchema,
   MaterialUpdateSchema,
@@ -1299,6 +1300,7 @@ const validTariff = {
   description: 'Билет для взрослого',
   price: 2500,
   audience: 'all' as const,
+  tariff_type: 'group' as const,
 };
 
 const validTag = {
@@ -1421,6 +1423,31 @@ describe('ServiceResponseSchema', () => {
     expect(() => ServiceResponseSchema.parse(data)).toThrow();
   });
 
+  // ─── #676: tariff type (read shape) ───
+
+  it('parses tariff_type (group/individual)', () => {
+    const data = {
+      ...validService,
+      tariffs: [
+        { ...validTariff, id: 'tariff-group', tariff_type: 'group' },
+        { ...validTariff, id: 'tariff-individual', tariff_type: 'individual' },
+      ],
+    };
+    const result = ServiceResponseSchema.parse(data);
+    expect(result.tariffs.map(t => t.tariff_type)).toEqual(['group', 'individual']);
+  });
+
+  it('rejects a tariff response without tariff_type (backend always sends it, #676 loud failure)', () => {
+    const { tariff_type: _tariffType, ...noType } = validTariff;
+    const data = { ...validService, tariffs: [noType] };
+    expect(() => ServiceResponseSchema.parse(data)).toThrow();
+  });
+
+  it('rejects an unknown tariff_type value (#676 — 422 contract)', () => {
+    const data = { ...validService, tariffs: [{ ...validTariff, tariff_type: 'corporate' }] };
+    expect(() => ServiceResponseSchema.parse(data)).toThrow();
+  });
+
   // ─── GH #606: web-visibility flag (mirror of the #601 location tests) ───
 
   it('parses service with is_public false (hidden from the site, GH #606)', () => {
@@ -1431,6 +1458,42 @@ describe('ServiceResponseSchema', () => {
   it('rejects non-boolean is_public (GH #606)', () => {
     const data = { ...validService, is_public: 'yes' };
     expect(() => ServiceResponseSchema.parse(data)).toThrow();
+  });
+});
+
+// ─── ServicePublicTariffSchema (#606 trio + #676 type) ─────────────────────
+
+describe('ServicePublicTariffSchema', () => {
+  const validPublicTariff = {
+    id: 'tariff-1',
+    title: 'Взрослый',
+    price: 2500,
+    tariff_type: 'group' as const,
+  };
+
+  it('parses the showcase quartet: id/title/price + tariff_type (#676)', () => {
+    const result = ServicePublicTariffSchema.parse(validPublicTariff);
+    expect(result).toEqual(validPublicTariff);
+    const individual = ServicePublicTariffSchema.parse({ ...validPublicTariff, tariff_type: 'individual' });
+    expect(individual.tariff_type).toBe('individual');
+  });
+
+  it('rejects a public tariff without tariff_type (backend always sends it — loud failure, #676)', () => {
+    const { tariff_type: _tariffType, ...noType } = validPublicTariff;
+    expect(() => ServicePublicTariffSchema.parse(noType)).toThrow();
+  });
+
+  it('rejects an unknown tariff_type value (#676 — 422 contract)', () => {
+    expect(() => ServicePublicTariffSchema.parse({ ...validPublicTariff, tariff_type: 'corporate' })).toThrow();
+  });
+
+  it('staff-only fields stay outside the public tariff shape', () => {
+    // description/audience/service_id never leave the anonymous dictionary
+    // (#606); the parsed row must not carry them.
+    const result = ServicePublicTariffSchema.parse(validPublicTariff);
+    expect('description' in result).toBe(false);
+    expect('audience' in result).toBe(false);
+    expect('service_id' in result).toBe(false);
   });
 });
 
@@ -2382,6 +2445,26 @@ describe('TariffCreateSchema', () => {
 
   it('rejects an unknown audience value', () => {
     const data = { title: 'Стандарт', price: 2000, audience: 'senior' };
+    expect(() => TariffCreateSchema.parse(data)).toThrow();
+  });
+
+  // ─── #676: tariff type (write shape) ───
+
+  it('defaults tariff_type to "group" when absent', () => {
+    const data = { title: 'Групповой', price: 2000 };
+    const result = TariffCreateSchema.parse(data);
+    expect(result.tariff_type).toBe('group');
+  });
+
+  it('accepts explicit tariff_type values', () => {
+    const result = TariffCreateSchema.parse({ title: 'Индивидуальный', price: 5000, tariff_type: 'individual' });
+    expect(result.tariff_type).toBe('individual');
+    const result2 = TariffCreateSchema.parse({ title: 'Групповой', price: 2000, tariff_type: 'group' });
+    expect(result2.tariff_type).toBe('group');
+  });
+
+  it('rejects an unknown tariff_type value', () => {
+    const data = { title: 'Стандарт', price: 2000, tariff_type: 'corporate' };
     expect(() => TariffCreateSchema.parse(data)).toThrow();
   });
 

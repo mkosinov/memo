@@ -65,7 +65,12 @@ export function buildWebSchedule(
     if (!service || !master || !location) continue;
 
     const tariffs = service.tariffs ?? [];
-    const prices = tariffs.map(t => t.price);
+    // #676: group contexts (price range, DTO tariffs → booking counters) count
+    // GROUP tariffs only — POSITIVE match, future types stay out by default.
+    // priceHint below intentionally renders ALL tariffs (individual rows stay
+    // advertised in the price list).
+    const groupTariffs = tariffs.filter(t => t.tariff_type === "group");
+    const prices = groupTariffs.map(t => t.price);
     const priceMin = prices.length > 0 ? Math.min(...prices) : 0;
     const priceMax = prices.length > 0 ? Math.max(...prices) : 0;
 
@@ -96,7 +101,7 @@ export function buildWebSchedule(
       priceMin,
       priceMax,
       priceHint: computePriceHint(tariffs),
-      tariffs: tariffs.map(t => ({ id: t.id, title: t.title, price: t.price })),
+      tariffs: groupTariffs.map(t => ({ id: t.id, title: t.title, price: t.price })),
       image_url: service.image_url || '',
       tags: buildTagSet(service.tags ?? []),
       masterAvatar: master.avatar_url ?? undefined,

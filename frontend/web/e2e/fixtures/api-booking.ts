@@ -76,15 +76,20 @@ export async function bookViaApi(
     throw new Error('[api-booking] visits must carry at least one seat');
   }
 
-  // Auto-tariff: one shared first-active-tariff id for every visit that
-  // omits tariff_id (the paid-service contract makes it mandatory — a
-  // tariff-free service yields null and the server prices the seat 0).
+  // Auto-tariff: one shared id for every visit that omits tariff_id (the
+  // paid-service contract makes it mandatory — a tariff-free service yields
+  // null and the server prices the seat 0). #676: GROUP tariffs are preferred
+  // — the booking form's own default now resolves over the group rows only,
+  // so the API booking mirrors it (an all-individual service falls back to
+  // its only tariff, the private-МК path unchanged).
   let firstTariffId: string | null = null;
   if (visits.some((visit) => !visit.tariff_id)) {
     const row = queryDBRow(
       `SELECT t.id FROM tariffs t ` +
         `JOIN activities a ON a.service_id = t.service_id ` +
-        `WHERE a.id = '${esc(activityId)}' AND t.is_active = 1 LIMIT 1`,
+        `WHERE a.id = '${esc(activityId)}' AND t.is_active = 1 ` +
+        `ORDER BY CASE WHEN t.tariff_type = 'group' THEN 0 ELSE 1 END, t.id ` +
+        `LIMIT 1`,
     );
     firstTariffId = row ? String(row.id) : null;
   }

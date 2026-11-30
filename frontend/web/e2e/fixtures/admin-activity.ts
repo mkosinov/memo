@@ -185,6 +185,134 @@ export async function deleteTestActivity(activityId: string): Promise<void> {
   }
 }
 
+// ── #676: the group+individual tariff service ──────────────────────────────
+
+/** Deterministic, unmistakable titles — the spec picks tariffs by these
+ * substrings (the schedule card heading is the service title). */
+export const INDIVIDUAL_SERVICE_TITLE = '676-E2E-УСЛУГА';
+export const TARIFF_GROUP_A_TITLE = '676-E2E-ТАРИФ ГРУППОВОЙ БАЗОВЫЙ';
+export const TARIFF_GROUP_B_TITLE = '676-E2E-ТАРИФ ГРУППОВОЙ ПРЕМИУМ';
+export const TARIFF_INDIVIDUAL_TITLE = '676-E2E-ТАРИФ ИНДИВИДУАЛЬНЫЙ';
+/** Distinct non-zero prices — the group range is A..B; the individual row
+ * must never stretch it (#676). */
+export const TARIFF_GROUP_A_PRICE = 2500;
+export const TARIFF_GROUP_B_PRICE = 3500;
+export const TARIFF_INDIVIDUAL_PRICE = 5000;
+
+/**
+ * Create a PUBLIC paid service with TWO group tariffs and ONE individual
+ * tariff (#676: the web range / group counters see the group rows only,
+ * the price hint keeps all three) via the admin API, return its id +
+ * ALL tariff ids. Tariff types ride the create payload explicitly —
+ * NOT derived from titles (the seed/migration title heuristics are a
+ * data-migration concern, not a factory one).
+ */
+export async function createServiceWithIndividualTariff(): Promise<TestServiceWithTariffs> {
+  const ctx = await adminContext();
+  try {
+    const specialties = await firstItems(ctx, '/api/v1/specialties/all');
+    if (specialties.length === 0) {
+      throw new Error('[admin-activity] seed specialties are empty');
+    }
+    const resp = await ctx.post('/api/v1/services', {
+      data: {
+        specialty_id: specialties[0].id,
+        title: INDIVIDUAL_SERVICE_TITLE,
+        description: 'E2E #676: услуга с групповыми и индивидуальным тарифами',
+        image_url: '/images/card-watercolor.jpg',
+        min_age: 6,
+        duration: 90,
+        record_info: '',
+        tariffs: [
+          { title: TARIFF_GROUP_A_TITLE, price: TARIFF_GROUP_A_PRICE, tariff_type: 'group' },
+          { title: TARIFF_GROUP_B_TITLE, price: TARIFF_GROUP_B_PRICE, tariff_type: 'group' },
+          { title: TARIFF_INDIVIDUAL_TITLE, price: TARIFF_INDIVIDUAL_PRICE, tariff_type: 'individual' },
+        ],
+      },
+    });
+    if (!resp.ok()) {
+      throw new Error(
+        `[admin-activity] individual-tariff service create failed: HTTP ${resp.status()} ` +
+          (await resp.text()).slice(0, 200),
+      );
+    }
+    const created = (await resp.json()) as {
+      id: string;
+      title: string;
+      tariffs: TestTariff[];
+    };
+    return {
+      id: created.id,
+      title: created.title,
+      tariffs: created.tariffs.map((t) => ({
+        id: t.id,
+        title: t.title,
+        price: t.price,
+      })),
+    };
+  } finally {
+    await ctx.dispose();
+  }
+}
+
+/**
+ * Flip ONE tariff's `tariff_type` on an existing factory service (#676
+ * scenario 6 — the admin toggles the type, the web range/counters react).
+ * Full PUT (the service update contract is a full re-create, GH #357):
+ * the current row is fetched first and written back with the SAME ids —
+ * only the target tariff's type changes. Loud on any non-OK.
+ */
+export async function setTariffType(
+  serviceId: string,
+  tariffId: string,
+  tariffType: 'group' | 'individual',
+): Promise<void> {
+  const ctx = await adminContext();
+  try {
+    const resp = await ctx.get(`/api/v1/services/${serviceId}`);
+    if (!resp.ok()) {
+      throw new Error(
+        `[admin-activity] service ${serviceId} lookup failed: HTTP ${resp.status()}`,
+      );
+    }
+    const svc = (await resp.json()) as Record<string, any>;
+    const tariffs = (svc.tariffs ?? []).map((t: Record<string, any>) => ({
+      id: t.id as string,
+      title: t.title as string,
+      description: (t.description ?? '') as string,
+      price: t.price as number,
+      audience: t.audience as string,
+      tariff_type: t.id === tariffId ? tariffType : (t.tariff_type ?? 'group'),
+    }));
+    const put = await ctx.put(`/api/v1/services/${serviceId}`, {
+      data: {
+        title: svc.title,
+        description: svc.description ?? '',
+        image_url: svc.image_url ?? '',
+        specialty_id: svc.specialty_id,
+        min_age: svc.min_age ?? 0,
+        max_age: svc.max_age ?? 18,
+        duration: svc.duration,
+        record_info: svc.record_info ?? '',
+        tariffs,
+        tag_ids: (svc.tags ?? []).map((t: Record<string, any>) => t.id),
+        materials: (svc.materials ?? []).map((m: Record<string, any>) =>
+          m.note ? { material_id: m.id, note: m.note } : { material_id: m.id },
+        ),
+        is_public: svc.is_public ?? true,
+      },
+    });
+    if (!put.ok()) {
+      throw new Error(
+        `[admin-activity] tariff type flip failed: HTTP ${put.status()} ` +
+          (await put.text()).slice(0, 200),
+      );
+    }
+  } finally {
+    await ctx.dispose();
+  }
+}
+
 // ── GH #634: the two-tariff service ────────────────────────────────────────
 
 /** Deterministic, unmistakable titles — the specs pick tariffs by these

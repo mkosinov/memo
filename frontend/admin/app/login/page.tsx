@@ -10,8 +10,8 @@ import {
   PhoneField,
   phoneCompact,
   type PhoneFieldValue,
-} from '../components/shared/phone/PhoneField';
-import { DEFAULT_PHONE_COUNTRY } from '../components/shared/phone/countries';
+} from '@memo/phone/components';
+import { DEFAULT_PHONE_COUNTRY } from '@memo/phone';
 
 /**
  * Open-redirect hardening: only same-origin absolute paths are accepted —

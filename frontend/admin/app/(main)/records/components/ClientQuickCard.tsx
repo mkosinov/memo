@@ -11,7 +11,7 @@ import { StatusBadge } from '@/app/components/shared/StatusBadge';
 import { Modal } from '@/app/components/shared/modal/Modal';
 import { safeStatus } from '@/app/lib/status-utils';
 import { parseLocalISO, formatTime } from '@/lib/datetime';
-import { formatPhoneDisplay } from '@/app/components/shared/phone/format';
+import { formatPhoneDisplay } from '@memo/phone';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
 

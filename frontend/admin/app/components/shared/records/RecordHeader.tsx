@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { StatusBadge } from '../StatusBadge';
 import { formatSeats } from '@/app/lib/pluralize';
-import { formatPhoneDisplay } from '@/app/components/shared/phone/format';
+import { formatPhoneDisplay } from '@memo/phone';
 import type { RecordWithDerived } from './types';
 
 export interface RecordHeaderProps {

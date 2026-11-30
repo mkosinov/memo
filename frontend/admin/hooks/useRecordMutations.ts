@@ -41,7 +41,7 @@ import { qk } from '@/lib/queryKeys';
 import { resolveDefaultTariff } from '@/lib/tariff-resolver';
 // National-digit phone reduction (spec #221 §3 / #414 §Единая редукция цифр)
 // moved to its single TS home — imported here for the save-time check below.
-import { toNationalDigits } from '@/app/components/shared/phone/format';
+import { toNationalDigits } from '@memo/phone';
 
 interface VisitData {
   visitor_id?: string | null;

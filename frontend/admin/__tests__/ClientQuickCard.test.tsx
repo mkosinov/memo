@@ -10,7 +10,7 @@ import type {
   VisitResponse,
 } from '@memo/api-client';
 import { mockClient, mockLocationResponse, LEGACY_SEED_SPELLINGS } from './helpers/mockData';
-import { formatPhoneDisplay } from '../app/components/shared/phone/format';
+import { formatPhoneDisplay } from '@memo/phone';
 
 // GH #213 §6.5: NO RecordsContext mock — the card renders without any
 // RecordsProvider. `useRecords()` throws outside its provider, so a stray

@@ -16,8 +16,8 @@ import {
   phoneCompact,
   phoneIsComplete,
   type PhoneFieldValue,
-} from '@/app/components/shared/phone/PhoneField';
-import { parseStoredPhone } from '@/app/components/shared/phone/format';
+} from '@memo/phone/components';
+import { parseStoredPhone } from '@memo/phone';
 
 // #480 §3.4: the channel value domain derives from the contract schema —
 // the stored field stays a string (legacy values, backend issue #60), the

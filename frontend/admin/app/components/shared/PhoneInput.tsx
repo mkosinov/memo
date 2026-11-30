@@ -3,14 +3,14 @@
 import { useCallback, useRef, useState } from 'react';
 import { AsYouType } from 'libphonenumber-js/min';
 import RemoteSearchSelect from '@/app/components/shared/RemoteSearchSelect';
-import { PhoneCountrySelect } from '@/app/components/shared/phone/CountrySelect';
+import { PhoneCountrySelect, phoneVisible, phoneCompact } from '@memo/phone/components';
 import {
   PHONE_COUNTRIES,
   DEFAULT_PHONE_COUNTRY,
+  parseStoredPhone,
+  formatPhoneDisplay,
   type PhoneCountryIso,
-} from '@/app/components/shared/phone/countries';
-import { phoneVisible, phoneCompact } from '@/app/components/shared/phone/PhoneField';
-import { parseStoredPhone, formatPhoneDisplay } from '@/app/components/shared/phone/format';
+} from '@memo/phone';
 
 // Upstream typing gap: `getNationalNumber()` exists at runtime (this is the
 // documented digits source for search queries) but is missing from the

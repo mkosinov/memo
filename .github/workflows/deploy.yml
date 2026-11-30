@@ -215,6 +215,7 @@ jobs:
       OTP_TRANSPORT: ${{ vars.OTP_TRANSPORT }}
       CALLCHECK_TRANSPORT: ${{ vars.CALLCHECK_TRANSPORT }}
       SMSRU_CALLCHECK_API_KEY: ${{ secrets.SMSRU_CALLCHECK_API_KEY }}
+      HAWK_DSN: ${{ secrets.HAWK_DSN }}
       NOTIFICATION_ENABLED: ${{ vars.NOTIFICATION_ENABLED }}
       REDIS_URL: ${{ secrets.REDIS_URL }}
       # Telegram relay account (backend/src/core/config.py contract);
@@ -285,6 +286,7 @@ jobs:
             emit OTP_TRANSPORT "${OTP_TRANSPORT}"
             emit CALLCHECK_TRANSPORT "${CALLCHECK_TRANSPORT}"
             emit SMSRU_CALLCHECK_API_KEY "${SMSRU_CALLCHECK_API_KEY}"
+            emit HAWK_DSN "${HAWK_DSN}"
             emit NOTIFICATION_ENABLED "${NOTIFICATION_ENABLED}"
             emit REDIS_URL "${REDIS_URL}"
             emit TELEGRAM_API_ID "${TELEGRAM_API_ID}"

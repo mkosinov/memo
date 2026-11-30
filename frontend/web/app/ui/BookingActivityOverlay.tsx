@@ -6,7 +6,7 @@ import { useState, useCallback, useEffect } from "react";
 import { Overlay } from "./Overlay";
 import { Button } from "./Button";
 import { Counter } from "./Counter";
-import { ContactForm } from "./ContactForm";
+import { ContactForm, phoneToCompact } from "./ContactForm";
 import { AuthScreen } from "./AuthScreen";
 import {
   buildMyRecordCreate,
@@ -191,7 +191,9 @@ export function BookingActivityOverlay({
     if (!canSubmit || !activity) return;
     const payload = buildMyRecordCreate({
       activityId: activity.id,
-      phone: phoneValue,
+      // GH #649: the request carries compact E.164 of any dictionary country
+      // — idempotent for an already-compact value, «8 999 …» → «+7999…».
+      phone: phoneToCompact(phoneValue),
       comment,
       counts,
       visitors,

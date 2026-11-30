@@ -3,7 +3,7 @@
 import { useState, useCallback, useEffect } from "react";
 import { Overlay } from "./Overlay";
 import { Button } from "./Button";
-import { ContactForm } from "./ContactForm";
+import { ContactForm, phoneToCompact } from "./ContactForm";
 import { createPrivateBookingView } from "@/app/lib/model/view/booking";
 import type { PrivateBookingView } from "@/app/lib/model/view/booking";
 
@@ -62,6 +62,9 @@ export function BookingPrivateOverlay({ isOpen, onClose, preferredDate, preferre
   const handleSubmit = () => {
     setSubmitted(true);
     if (canSubmit) {
+      // GH #649: the phone is stored compact E.164 before the request is
+      // assembled — idempotent for an already-compact value, «8 999 …» → «+7999…».
+      setBooking((prev) => ({ ...prev, phone: phoneToCompact(prev.phone) }));
       setIsSuccess(true);
     }
   };

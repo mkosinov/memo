@@ -1,97 +1,209 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { ContactForm } from "../ContactForm";
+import { ContactForm, phoneToCompact } from "../ContactForm";
 
-describe("ContactForm", () => {
-  it("renders name, phone, comment fields and confirmation select", () => {
+// GH #649 subtask 1: ContactForm renders the unified @memo/phone `PhoneField`
+// while keeping the EXTERNAL string contract (`phone`/`onPhoneChange` stay
+// strings — the overlays keep their storage). Adapter: `parseStoredPhone` on
+// the way in, `phoneCompact` on the way out; the field owns the unified error
+// texts (spec Директива 1) and the completeness the submit gate keys off.
+// The old phone texts («Обязательное поле»/«Неверный формат номера») are
+// gone; the NAME's «Обязательное поле» stays.
+
+const RU_INVALID_TEXT =
+  "Некорректный номер — введите его в формате +7 999 123-45-67";
+const EMPTY_PHONE_TEXT = "Введите номер телефона";
+
+function getPhoneInput() {
+  return screen.getByLabelText("Телефон");
+}
+
+/** The field's persistent alert node — text toggles, node always present. */
+function getAlert() {
+  return screen.getByRole("alert");
+}
+
+describe("ContactForm — рендер", () => {
+  it("renders the composite phone field with the label «Телефон», name, comment and confirmation", () => {
     render(<ContactForm />);
-    expect(screen.getByPlaceholderText(/имя/i)).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/телефон/i)).toBeInTheDocument();
+    expect(screen.getByTestId("phone-field")).toBeInTheDocument();
+    expect(getPhoneInput()).toBeInTheDocument();
+    expect(screen.getByLabelText("Имя")).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/комментарий/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/отправить детали/i)).toBeInTheDocument();
   });
 
-  it("calls onValidityChange with true when form becomes valid", () => {
-    const handleValidity = vi.fn();
-    render(<ContactForm onValidityChange={handleValidity} />);
-
-    const nameInput = screen.getByPlaceholderText(/имя/i);
-    const phoneInput = screen.getByPlaceholderText(/телефон/i);
-    const confirmSelect = screen.getByLabelText(/отправить детали/i);
-
-    fireEvent.change(nameInput, { target: { value: "Анна" } });
-    fireEvent.change(phoneInput, { target: { value: "+79001234567" } });
-    fireEvent.change(confirmSelect, { target: { value: "max" } });
-
-    // Should have been called with true at some point
-    expect(handleValidity).toHaveBeenCalledWith(true);
-  });
-
-  it("calls onValidityChange with false when name is too short", () => {
-    const handleValidity = vi.fn();
-    render(<ContactForm onValidityChange={handleValidity} />);
-
-    const nameInput = screen.getByPlaceholderText(/имя/i);
-    const phoneInput = screen.getByPlaceholderText(/телефон/i);
-    const confirmSelect = screen.getByLabelText(/отправить детали/i);
-
-    fireEvent.change(nameInput, { target: { value: "А" } });
-    fireEvent.change(phoneInput, { target: { value: "+79001234567" } });
-    fireEvent.change(confirmSelect, { target: { value: "max" } });
-
-    expect(handleValidity).toHaveBeenCalledWith(false);
-  });
-
-  it("calls onValidityChange with false when phone has fewer than 10 digits", () => {
-    const handleValidity = vi.fn();
-    render(<ContactForm onValidityChange={handleValidity} />);
-
-    const nameInput = screen.getByPlaceholderText(/имя/i);
-    const phoneInput = screen.getByPlaceholderText(/телефон/i);
-    const confirmSelect = screen.getByLabelText(/отправить детали/i);
-
-    fireEvent.change(nameInput, { target: { value: "Анна" } });
-    fireEvent.change(phoneInput, { target: { value: "123" } });
-    fireEvent.change(confirmSelect, { target: { value: "whatsapp" } });
-
-    expect(handleValidity).toHaveBeenCalledWith(false);
-  });
-
-  it("is valid by default since Telegram is pre-selected", () => {
-    const handleValidity = vi.fn();
-    render(<ContactForm onValidityChange={handleValidity} />);
-
-    const nameInput = screen.getByPlaceholderText(/имя/i);
-    const phoneInput = screen.getByPlaceholderText(/телефон/i);
-
-    fireEvent.change(nameInput, { target: { value: "Анна" } });
-    fireEvent.change(phoneInput, { target: { value: "+79001234567" } });
-    // Telegram is pre-selected, so form should be valid
-
-    expect(handleValidity).toHaveBeenCalledWith(true);
-  });
-
-  it("accepts optional comment field", () => {
+  it("keeps the confirmation options Telegram, WhatsApp, Max (in that order), Telegram default", () => {
     render(<ContactForm />);
-    const commentInput = screen.getByPlaceholderText(/комментарий/i);
-    fireEvent.change(commentInput, { target: { value: "Хочу на утро" } });
-    expect(commentInput).toHaveValue("Хочу на утро");
-  });
-
-  it("has confirmation options: Telegram, WhatsApp, Max (in that order)", () => {
-    render(<ContactForm />);
-    const confirmSelect = screen.getByLabelText(/отправить детали/i);
-    expect(confirmSelect).toBeInTheDocument();
-
-    // Check options exist and order
-    const options = screen.getAllByRole("option") as HTMLOptionElement[];
-    const values = options.map((o) => o.value);
+    const select = screen.getByLabelText(
+      /отправить детали/i,
+    ) as HTMLSelectElement;
+    expect(select.value).toBe("telegram");
+    const values = (screen.getAllByRole("option") as HTMLOptionElement[]).map(
+      (o) => o.value,
+    );
     expect(values).toEqual(["telegram", "whatsapp", "max"]);
   });
 
-  it("defaults to Telegram as the selected option", () => {
+  it("accepts an optional comment", () => {
     render(<ContactForm />);
-    const confirmSelect = screen.getByLabelText(/отправить детали/i) as HTMLSelectElement;
-    expect(confirmSelect.value).toBe("telegram");
+    const comment = screen.getByPlaceholderText(/комментарий/i);
+    fireEvent.change(comment, { target: { value: "Хочу на утро" } });
+    expect(comment).toHaveValue("Хочу на утро");
+  });
+});
+
+describe("ContactForm — адаптер строки ↔ PhoneFieldValue (строковый контракт)", () => {
+  it("parses the incoming canonical string into the field: «+79991234567» displays «999 123-45-67»", () => {
+    render(<ContactForm phone="+79991234567" onPhoneChange={vi.fn()} />);
+    expect(getPhoneInput()).toHaveValue("999 123-45-67");
+    expect(screen.getByTestId("phone-country-select")).toHaveTextContent("+7");
+  });
+
+  it("lifts phoneCompact on edits: typing «9991234567» → onPhoneChange «+79991234567»", () => {
+    const onPhoneChange = vi.fn();
+    render(<ContactForm phone="" onPhoneChange={onPhoneChange} />);
+    fireEvent.change(getPhoneInput(), { target: { value: "9991234567" } });
+    expect(onPhoneChange).toHaveBeenLastCalledWith("+79991234567");
+  });
+
+  it("keeps the trunk-«8» carrier rendering: typing «89991234567» lifts «+789991234567», display «8 (999) 123-45-67»", () => {
+    const onPhoneChange = vi.fn();
+    const view = render(<ContactForm phone="" onPhoneChange={onPhoneChange} />);
+    fireEvent.change(getPhoneInput(), { target: { value: "89991234567" } });
+    // The wire value carries the typed trunk (compact = +код + цифры остатка);
+    // the trunk is dropped by phoneToCompact at submit, not at lift.
+    expect(onPhoneChange).toHaveBeenLastCalledWith("+789991234567");
+    // Controlled round-trip: the lifted string comes back as the prop…
+    view.rerender(
+      <ContactForm phone="+789991234567" onPhoneChange={onPhoneChange} />,
+    );
+    // …and the display keeps the carrier's real rendering (no re-parse bounce).
+    expect(getPhoneInput()).toHaveValue("8 (999) 123-45-67");
+  });
+
+  it("parses a typed international «+375…» number: binds BY, lifts the same compact", () => {
+    const onPhoneChange = vi.fn();
+    render(<ContactForm phone="" onPhoneChange={onPhoneChange} />);
+    fireEvent.change(getPhoneInput(), { target: { value: "+375291234567" } });
+    expect(onPhoneChange).toHaveBeenLastCalledWith("+375291234567");
+    expect(screen.getByTestId("phone-country-select")).toHaveTextContent("+375");
+  });
+
+  it("follows an EXTERNAL string change (overlay reset) — the field clears", () => {
+    const onPhoneChange = vi.fn();
+    const view = render(
+      <ContactForm phone="+79991234567" onPhoneChange={onPhoneChange} />,
+    );
+    expect(getPhoneInput()).toHaveValue("999 123-45-67");
+    view.rerender(<ContactForm phone="" onPhoneChange={onPhoneChange} />);
+    expect(getPhoneInput()).toHaveValue("");
+    expect(getAlert()).toHaveTextContent("");
+  });
+});
+
+describe("phoneToCompact — нормализация сабмита (идемпотентна)", () => {
+  it.each([
+    ["+79991234567", "+79991234567"], // already compact — unchanged
+    ["+375291234567", "+375291234567"], // already compact BY — unchanged
+    ["8 999 123-45-67", "+79991234567"], // national trunk writing
+    ["89991234567", "+79991234567"], // typed trunk digits
+    ["9991234567", "+79991234567"], // bare national digits — RU default
+    ["+789991234567", "+79991234567"], // compact-with-trunk (the field's lift)
+    ["", ""], // empty stays empty
+    ["спам", ""], // garbage → no digits → ''
+  ])("normalizes %j → %j", (input, expected) => {
+    expect(phoneToCompact(input)).toBe(expected);
+  });
+});
+
+describe("ContactForm — гейт кнопки (onValidityChange от поля)", () => {
+  it("reports false on an empty mount", () => {
+    const onValidityChange = vi.fn();
+    render(<ContactForm onValidityChange={onValidityChange} />);
+    expect(onValidityChange).toHaveBeenCalledWith(false);
+  });
+
+  it("reports true once name + complete phone + confirmation are in", () => {
+    const onValidityChange = vi.fn();
+    render(<ContactForm onValidityChange={onValidityChange} />);
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Анна" } });
+    fireEvent.change(getPhoneInput(), { target: { value: "+79001234567" } });
+    expect(onValidityChange).toHaveBeenCalledWith(true);
+  });
+
+  it("stays false while the phone is incomplete even with name and confirmation", () => {
+    const onValidityChange = vi.fn();
+    render(<ContactForm onValidityChange={onValidityChange} />);
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Анна" } });
+    fireEvent.change(getPhoneInput(), { target: { value: "123" } });
+    fireEvent.change(screen.getByLabelText(/отправить детали/i), {
+      target: { value: "whatsapp" },
+    });
+    expect(onValidityChange).not.toHaveBeenCalledWith(true);
+    expect(onValidityChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("stays false when the name is too short", () => {
+    const onValidityChange = vi.fn();
+    render(<ContactForm onValidityChange={onValidityChange} />);
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "А" } });
+    fireEvent.change(getPhoneInput(), { target: { value: "+79001234567" } });
+    expect(onValidityChange).toHaveBeenLastCalledWith(false);
+  });
+});
+
+describe("ContactForm — единые тексты ошибок телефона (Директива 1)", () => {
+  it("shows nothing on a pristine empty field", () => {
+    render(<ContactForm />);
+    expect(getAlert()).toHaveTextContent("");
+    expect(screen.queryByText(EMPTY_PHONE_TEXT)).not.toBeInTheDocument();
+  });
+
+  it("shows «Введите номер телефона» for an empty field after a submit attempt", () => {
+    render(<ContactForm submitted />);
+    expect(getAlert()).toHaveTextContent(EMPTY_PHONE_TEXT);
+  });
+
+  it("shows the format formula for a filled invalid number — without waiting for submit", () => {
+    render(<ContactForm />);
+    fireEvent.change(getPhoneInput(), { target: { value: "999" } });
+    expect(getAlert()).toHaveTextContent(RU_INVALID_TEXT);
+  });
+
+  it("clears the error once the number becomes valid", () => {
+    render(<ContactForm />);
+    fireEvent.change(getPhoneInput(), { target: { value: "999" } });
+    expect(getAlert()).toHaveTextContent(RU_INVALID_TEXT);
+    fireEvent.change(getPhoneInput(), { target: { value: "9991234567" } });
+    expect(getAlert()).toHaveTextContent("");
+  });
+
+  it("drops the old phone texts: no «Неверный формат номера», no phone «Обязательное поле» — the NAME's stays", () => {
+    render(<ContactForm submitted />);
+    expect(screen.queryByText("Неверный формат номера")).not.toBeInTheDocument();
+    // Exactly one «Обязательное поле» remains in the form — the name's.
+    expect(screen.getAllByText("Обязательное поле")).toHaveLength(1);
+    // …and the phone error is the unified empty text.
+    expect(getAlert()).toHaveTextContent(EMPTY_PHONE_TEXT);
+  });
+});
+
+describe("ContactForm — readonly телефон сессии", () => {
+  it("shows the session phone formatted, locked, canonical value untouched", () => {
+    const onPhoneChange = vi.fn();
+    render(
+      <ContactForm
+        phone="+79990001122"
+        onPhoneChange={onPhoneChange}
+        phoneReadOnly
+      />,
+    );
+    expect(getPhoneInput()).toHaveAttribute("readonly");
+    expect(getPhoneInput()).toHaveValue("999 000-11-22");
+    expect(screen.getByTestId("phone-country-select")).toHaveTextContent("+7");
+    expect(screen.getByRole("button", { name: "clear" })).toBeDisabled();
+    expect(onPhoneChange).not.toHaveBeenCalled();
+    expect(getAlert()).toHaveTextContent("");
   });
 });

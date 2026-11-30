@@ -124,9 +124,6 @@ importers:
       framer-motion:
         specifier: ^11.0.0
         version: 11.18.2(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      libphonenumber-js:
-        specifier: ^1.13.3
-        version: 1.13.4
       next:
         specifier: 14.2.35
         version: 14.2.35(@playwright/test@1.60.0)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)

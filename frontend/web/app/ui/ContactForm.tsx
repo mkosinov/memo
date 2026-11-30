@@ -1,5 +1,11 @@
-import { useState, useEffect, useCallback } from "react";
-import { isValidPhoneNumber } from "libphonenumber-js";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { parseStoredPhone } from "@memo/phone";
+import {
+  PhoneField,
+  phoneCompact,
+  phoneIsComplete,
+  type PhoneFieldValue,
+} from "@memo/phone/components";
 
 export interface ContactFormProps {
   onValidityChange?: (isValid: boolean) => void;
@@ -26,6 +32,18 @@ const CONFIRMATION_OPTIONS = [
   { value: "max", label: "Max" },
 ] as const;
 
+/**
+ * Outgoing normalization of the booking overlays' submit (GH #649): a stored
+ * string → compact E.164 via the package's parse + compact — idempotent
+ * (an already-compact value passes unchanged; «8 999 …»/«8999…» → «+7999…»,
+ * «+375 …» → «+375…»; empty/garbage → ''). Both booking overlays run the
+ * phone through it right before assembling the payload, so requests created
+ * after the release always carry canonical E.164 of any dictionary country.
+ */
+export function phoneToCompact(value: string): string {
+  return phoneCompact({ ...parseStoredPhone(value), pristine: false });
+}
+
 export function ContactForm({ onValidityChange, submitted, name: controlledName, onNameChange, phone: controlledPhone, onPhoneChange, confirmation: controlledConfirmation, onConfirmationChange, comment: controlledComment, onCommentChange, phoneReadOnly = false }: ContactFormProps) {
   const [internalName, setInternalName] = useState("");
   const [internalPhone, setInternalPhone] = useState("");
@@ -41,10 +59,45 @@ export function ContactForm({ onValidityChange, submitted, name: controlledName,
   const setConfirmation = onConfirmationChange ?? setInternalConfirmation;
   const setComment = onCommentChange ?? setInternalComment;
 
+  // GH #649: the string contract stays (the overlays keep their string
+  // storage); the unified PhoneField speaks { country, national, pristine }.
+  // The adapter owns the conversion in both directions: incoming —
+  // parseStoredPhone (an external change re-parses: overlay reset, session
+  // prefill), outgoing — phoneCompact per keystroke. An owned mirror of the
+  // last lifted string distinguishes our own echo from an external change,
+  // so a partially typed number never round-trips through the parser (the
+  // typed trunk «8» keeps its carrier rendering «8 (999) 123-45-67»).
+  const [fieldValue, setFieldValue] = useState<PhoneFieldValue>(() => ({
+    ...parseStoredPhone(phone),
+    pristine: true,
+  }));
+  const lastLifted = useRef<string>(phone);
+
+  useEffect(() => {
+    if (phone === lastLifted.current) return;
+    lastLifted.current = phone;
+    setFieldValue({ ...parseStoredPhone(phone), pristine: true });
+  }, [phone]);
+
+  const handleFieldChange = useCallback(
+    (next: PhoneFieldValue) => {
+      const compact = phoneCompact(next);
+      lastLifted.current = compact;
+      setFieldValue(next);
+      setPhone(compact);
+    },
+    [setPhone],
+  );
+
+  // The field's strict completeness — the source of the submit gate (as
+  // before, via onValidityChange); seeded for the mount value, kept in sync
+  // by the field's own validity lift.
+  const [phoneComplete, setPhoneComplete] = useState(() =>
+    phoneIsComplete(fieldValue),
+  );
+
   const isValid =
-    name.trim().length >= 2 &&
-    isValidPhoneNumber(phone, "RU") &&
-    confirmation !== "";
+    name.trim().length >= 2 && phoneComplete && confirmation !== "";
 
   const notifyValidity = useCallback(
     (valid: boolean) => {
@@ -91,7 +144,12 @@ export function ContactForm({ onValidityChange, submitted, name: controlledName,
         )}
       </div>
 
-      {/* Phone */}
+      {/* Phone — the unified package field (GH #649): «+7 ⌄» selector, the
+          honest national placeholder, the field-owned unified error line
+          (Директива 1 — the old «Обязательное поле»/«Неверный формат номера»
+          texts are gone), strict completeness for the gate, and the readonly
+          session phone of a logged-in client shown formatted (the value stays
+          canonical). */}
       <div>
         <label
           htmlFor="contact-phone"
@@ -99,32 +157,15 @@ export function ContactForm({ onValidityChange, submitted, name: controlledName,
         >
           Телефон
         </label>
-        <input
+        <PhoneField
           id="contact-phone"
-          type="tel"
-          placeholder="Телефон"
-          value={phone}
-          onChange={(e) => setPhone(e.target.value)}
+          value={fieldValue}
+          onChange={handleFieldChange}
           readOnly={phoneReadOnly}
-          className={[
-            "w-full rounded-lg border px-3 py-2 text-sm transition",
-            "border-[#E0E0E1] text-[#1a1a1a] placeholder-[#cccccc]",
-            phoneReadOnly ? "bg-[#F5F5F4] text-[#555555]" : null,
-            "focus:border-[#004D56] focus:outline-none",
-            (
-              (phone.length > 0 || submitted) && !isValidPhoneNumber(phone, "RU")
-            ) ? "border-[#C8503C]" : "",
-          ]
-            .filter(Boolean)
-            .join(" ")}
+          submitted={submitted}
+          inputTestId="contact-phone-input"
+          onValidityChange={setPhoneComplete}
         />
-        {((phone.length > 0 || submitted) && !isValidPhoneNumber(phone, "RU")) && (
-          <p className="text-xs text-[#C8503C] mt-1">
-            {phone.trim().length === 0
-              ? "Обязательное поле"
-              : "Неверный формат номера"}
-          </p>
-        )}
       </div>
 
       {/* Comment */}

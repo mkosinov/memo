@@ -103,12 +103,14 @@ import {
   PaymentMethodSchema,
   ChannelSchema,
   UserRoleSchema,
+  MyRoleSchema,
   TariffAudienceSchema,
   ArchiveStatusSchema,
   type VisitStatus,
   type PaymentMethod,
   type Channel,
   type UserRole,
+  type MyRole,
   type TariffAudience,
   type ArchiveStatus,
   VisitCreateSchema,
@@ -135,8 +137,12 @@ describe('Contract enum schemas (#480 §3.1)', () => {
     expect(ChannelSchema.options).toEqual(['telegram', 'whatsapp', 'max']);
   });
 
-  it('UserRoleSchema.options — composition and declaration order', () => {
-    expect(UserRoleSchema.options).toEqual(['admin', 'master', 'client']);
+  it('UserRoleSchema.options — staff roles only (#611: the client member is deleted)', () => {
+    expect(UserRoleSchema.options).toEqual(['admin', 'master']);
+  });
+
+  it('MyRoleSchema.options — the /my.roles audience literals (#584, frozen contract)', () => {
+    expect(MyRoleSchema.options).toEqual(['admin', 'master', 'client']);
   });
 
   it('TariffAudienceSchema.options — composition and declaration order', () => {
@@ -152,6 +158,8 @@ describe('Contract enum schemas (#480 §3.1)', () => {
     expect(() => PaymentMethodSchema.parse('crypto')).toThrow();
     expect(() => ChannelSchema.parse('instagram')).toThrow();
     expect(() => UserRoleSchema.parse('superuser')).toThrow();
+    expect(() => UserRoleSchema.parse('client')).toThrow(); // #611: an audience marker, never a User.role
+    expect(() => MyRoleSchema.parse('superuser')).toThrow();
     expect(() => TariffAudienceSchema.parse('senior')).toThrow();
     expect(() => ArchiveStatusSchema.parse('deleted')).toThrow();
   });
@@ -161,9 +169,18 @@ describe('Contract enum schemas (#480 §3.1)', () => {
     const pm: PaymentMethod = 'cash';
     const ch: Channel = 'max';
     const ur: UserRole = 'master';
+    const mr: MyRole = 'client'; // audience marker — lives only in MyRole
     const ta: TariffAudience = 'all';
     const ar: ArchiveStatus = 'archived';
-    expect([vs, pm, ch, ur, ta, ar]).toEqual(['waiting', 'cash', 'max', 'master', 'all', 'archived']);
+    expect([vs, pm, ch, ur, mr, ta, ar]).toEqual([
+      'waiting',
+      'cash',
+      'max',
+      'master',
+      'client',
+      'all',
+      'archived',
+    ]);
   });
 });
 
@@ -418,6 +435,17 @@ describe('Strict response fields (#480 §3.3)', () => {
     for (const role of UserRoleSchema.options) {
       expect(AuthMeSchema.parse({ ...authMeBody, user: { ...authMeBody.user, role } }).user.role).toBe(role);
     }
+  });
+
+  // #611: a card-linked client-only user carries role NULL — the admin-facing
+  // account projections mirror users.role AS-IS (backend src/schemas/staff.py,
+  // src/schemas/user.py); one null must not fail the whole staff list.
+  it('#611: StaffAccountSchema accepts account.role: null (client-only user linked to a card)', () => {
+    expect(StaffAccountSchema.parse({ ...accountRow, role: null }).role).toBeNull();
+  });
+
+  it('#611: UserResponseSchema accepts role: null (PATCH /users/:id on a client-only account)', () => {
+    expect(UserResponseSchema.parse({ ...userRow, role: null }).role).toBeNull();
   });
 
   // ── counter-cases: the deliberate §3.3 exceptions stay strings ───────────
@@ -786,7 +814,7 @@ describe('StaffCreateSchema', () => {
     expect(withUser.create_user).not.toHaveProperty('role');
   });
 
-  it('rejects a role outside the UserRole enum (admin|master|client)', () => {
+  it('rejects a role outside the UserRole enum (admin|master)', () => {
     expect(() =>
       StaffCreateSchema.parse({
         first_name: 'И',
@@ -876,7 +904,7 @@ describe('StaffUpdateSchema', () => {
     expect(result.role).toBeUndefined();
   });
 
-  it('rejects a role outside the UserRole enum (admin|master|client)', () => {
+  it('rejects a role outside the UserRole enum (admin|master)', () => {
     expect(() =>
       StaffUpdateSchema.parse({ first_name: 'П', last_name: 'И', role: 'superuser' }),
     ).toThrow();
@@ -2952,6 +2980,16 @@ describe('MyWhoamiSchema (#584 §4.1 — GET /api/v1/my)', () => {
     });
     expect(parsed.email).toBeNull();
     expect(parsed.roles).toEqual(['client']);
+  });
+
+  it('parses a combined whoami — roles: [client, master] (#611: client is the audience marker)', () => {
+    const parsed: MyWhoami = MyWhoamiSchema.parse({
+      id: 'u-3',
+      phone: '+79990000003',
+      email: null,
+      roles: ['client', 'master'],
+    });
+    expect(parsed.roles).toEqual(['client', 'master']);
   });
 
   it('rejects an unknown role value (fail-closed, #480 §3.3)', () => {

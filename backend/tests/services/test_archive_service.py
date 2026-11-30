@@ -24,7 +24,7 @@ from __future__ import annotations
 import uuid as _uuid
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 
 from src.domain.deletion import BlockingDepsError
 from src.models.master import Master
@@ -143,15 +143,21 @@ async def test_staff_resolve_delete_cascades_extension_user_tags_positions(
     ext = Master(staff_id=staff.id, color="#000000")
     db_session.add(ext)
     await db_session.flush()
+    # #611: the identity link lives ON THE CARD (staff.user_id).
     user = User(
         phone=f"+7999{_uuid.uuid4().hex[:7]}",
-        password_hash="x", role="admin", staff_id=staff.id,
+        password_hash="x", role="admin",
     )
     db_session.add(user)
+    await db_session.flush()
+    await db_session.execute(
+        update(Staff).where(Staff.id == staff.id).values(user_id=user.id)
+    )
     await _link_master_tag(db_session, staff.id)
     await _link_position(db_session, staff.id)
     await db_session.commit()
     staff_id = staff.id
+    user_id = user.id
 
     ok = await get_staff_service().resolve_delete(db_session, staff_id, {})
 
@@ -160,9 +166,7 @@ async def test_staff_resolve_delete_cascades_extension_user_tags_positions(
     assert (await db_session.execute(
         select(Master).where(Master.staff_id == staff_id)
     )).scalar_one_or_none() is None
-    assert (await db_session.execute(
-        select(User).where(User.staff_id == staff_id)
-    )).scalar_one_or_none() is None
+    assert await db_session.get(User, user_id) is None
     assert (await db_session.execute(
         select(master_tags.c.tag_id).where(master_tags.c.master_id == staff_id)
     )).scalars().all() == []

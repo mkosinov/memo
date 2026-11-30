@@ -192,8 +192,14 @@ def test_upgrade_head_preserves_legacy_staff_data(tmp_path: Path) -> None:
             "SELECT staff_id, position_id FROM staff_positions ORDER BY staff_id"
         ) == [("a1", "admin"), ("m1", "master"), ("m2", "master"), ("m9", "master")]
 
-        # Step 5 — users.master_id renamed, value preserved.
-        assert rows("SELECT id, staff_id FROM users") == [("u1", "m1")]
+        # Step 5 — the legacy user link survived the whole walk: #266
+        # renamed users.master_id → users.staff_id (value preserved), then
+        # #611 moved it onto the card (staff.user_id) and dropped the user
+        # column — the master account owns the m1 card at head.
+        assert rows("SELECT id, phone, role FROM users") == [
+            ("u1", "+79990000001", "master"),
+        ]
+        assert rows("SELECT id, user_id FROM staff WHERE id = 'm1'") == [("m1", "u1")]
 
         # Step 6 — activities / master_tags values preserved under the
         # retargeted FKs.

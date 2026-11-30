@@ -1,11 +1,17 @@
 """User ORM model."""
 
-from datetime import datetime
+from __future__ import annotations
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, SmallInteger, String
-from sqlalchemy.orm import Mapped, mapped_column
+from datetime import datetime  # noqa: TC003 — ORM resolves Mapped[datetime] at runtime
+from typing import TYPE_CHECKING
+
+from sqlalchemy import Boolean, DateTime, Integer, SmallInteger, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.models.abstract import AbstractModelSoftDelete
+
+if TYPE_CHECKING:
+    from src.models.staff import Staff
 
 
 class User(AbstractModelSoftDelete):
@@ -17,18 +23,11 @@ class User(AbstractModelSoftDelete):
     # owner sets it via the one-time setup link). All pre-#348 rows have
     # a hash — the migration just drops the NOT NULL.
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    role: Mapped[str] = mapped_column(String(20))
-    # GH #266: master_id renamed → staff_id; FK → staff directory, one
-    # account per employee card (unique), nullable for pure admins.
-    staff_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("staff.id"), unique=True, nullable=True,
-    )
-    # #499 (spec §3): optional 1:1 link to the client card — mirrors
-    # staff_id (FK-only, no ORM relationship; unique = one account per
-    # card, nullable for staff accounts and not-yet-linked client ones).
-    client_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("clients.id"), unique=True, nullable=True,
-    )
+    # #611: staff role (admin/master); NULL = client-only account under
+    # the shared-account model («one account, two personas») — the client
+    # persona is the absence of a staff role. The client card link lives
+    # on the card (``clients.user_id``), not here.
+    role: Mapped[str | None] = mapped_column(String(20), nullable=True)
     email_is_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
     phone_is_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
     # Login lockout ladder state (auth spec §2.11; logic in src/auth/service.py):
@@ -37,3 +36,11 @@ class User(AbstractModelSoftDelete):
     failed_login_attempts: Mapped[int] = mapped_column(Integer, default=0)
     lock_level: Mapped[int] = mapped_column(SmallInteger, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # #611: the identity links live ON THE CARDS (``staff.user_id`` /
+    # ``clients.user_id`` — nullable unique FKs); this is the read-only
+    # one-to-one projection of the staff card linked to the account
+    # (unique FK ⇒ at most one). Consumers: ``UserAccountResponse.staff_id``
+    # and the SQLAdmin UserAdmin card column. ``viewonly`` — the link is
+    # WRITTEN only by the card-owning flows (spec #611 §3.1); SQLAlchemy
+    # must never flush it from this side.
+    staff_card: Mapped[Staff | None] = relationship("Staff", uselist=False, viewonly=True)

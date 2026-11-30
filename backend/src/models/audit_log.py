@@ -35,8 +35,9 @@ class AuditLog(Base):
         index=True, nullable=True,
     )
     # Role snapshot at the moment of the action (later promotions do not
-    # rewrite history).
-    user_role: Mapped[str] = mapped_column(String(20))
+    # rewrite history). Nullable since #611: a role-less (client-only)
+    # account has no staff role to snapshot — the row records NULL.
+    user_role: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # create / update / delete / archive / restore / reorder (spec §5) +
     # password_link_issued (#348 spec §8 — widened 16 → 24 to fit it).
     action: Mapped[str] = mapped_column(String(24), index=True)

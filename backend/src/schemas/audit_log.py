@@ -56,13 +56,14 @@ class AuditLogResponse(BaseModel):
 
     ``user_role`` is the ROLE SNAPSHOT from the journal row — the role
     at the moment of the action, never the live users.role (later
-    promotions do not rewrite history, spec §5).
+    promotions do not rewrite history, spec §5). Nullable since #611:
+    a role-less (client-only) actor journals with a NULL snapshot.
     """
 
     id: str
     created_at: datetime
     user: AuditLogUserRef
-    user_role: str
+    user_role: str | None
     action: str
     entity: str
     entity_id: str | None

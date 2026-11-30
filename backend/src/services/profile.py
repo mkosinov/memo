@@ -86,13 +86,16 @@ class ProfileService:
         user = await self._get_user(db_session, user_id)
 
         staff: Staff | None = None
-        if user.staff_id is not None:
-            staff_row = await db_session.execute(
-                select(Staff).where(
-                    Staff.id == user.staff_id, Staff.is_active == True  # noqa: E712
-                )
+        # #611: the card link lives ON the card — ``staff.user_id``
+        # (unique, indexed), never the removed ``User.staff_id``. An
+        # active card only (archived → ``has_staff=false``, the /my
+        # editing gate).
+        staff_row = await db_session.execute(
+            select(Staff).where(
+                Staff.user_id == user_id, Staff.is_active == True  # noqa: E712
             )
-            staff = staff_row.scalar_one_or_none()
+        )
+        staff = staff_row.scalar_one_or_none()
 
         master: Master | None = None
         if staff is not None:

@@ -102,6 +102,67 @@ async def test_get_or_create_by_phone_does_not_commit(db_session):
     )
 
 
+# ─── ClientService.get_or_create_active_by_phone (#611 Task 3) ─────────────────
+
+
+async def test_get_or_create_active_by_phone_skips_linked_cards(db_session):
+    """#611 Task 3: the login-card lookup sees UNLINKED active cards only —
+    a card held by another user never participates, so the link can never
+    be stolen through the lookup (stable order: created_at asc, id asc)."""
+    from datetime import datetime
+
+    from src.models.user import User
+
+    phone = "+79996660001"
+    owner = User(phone="+79996660901", role=None)
+    db_session.add(owner)
+    await db_session.flush()
+
+    linked = Client(
+        name="Занятая", phone=phone, user_id=owner.id,
+        created_at=datetime(2026, 1, 1),  # the OLDER card on the phone
+    )
+    free = Client(
+        name="Свободная", phone=phone, created_at=datetime(2026, 2, 1),
+    )
+    db_session.add_all([linked, free])
+    await db_session.commit()
+
+    card = await get_client_service().get_or_create_active_by_phone(db_session, phone)
+
+    assert card.id == free.id, "the LINKED card must not participate in the lookup"
+
+
+async def test_get_or_create_active_by_phone_creates_when_all_linked(db_session):
+    """#611 Task 3: when EVERY active card on the phone is linked, the
+    lookup misses and a fresh card is created — linked rows untouched."""
+    from datetime import datetime
+
+    from src.models.user import User
+
+    phone = "+79996660002"
+    owner = User(phone="+79996660902", role=None)
+    db_session.add(owner)
+    await db_session.flush()
+    linked = Client(
+        name="Вся Занята", phone=phone, user_id=owner.id,
+        created_at=datetime(2026, 1, 1),
+    )
+    db_session.add(linked)
+    await db_session.commit()
+
+    card = await get_client_service().get_or_create_active_by_phone(db_session, phone)
+
+    assert card.id is not None and card.id != linked.id
+    assert card.name == "Гость" and card.channel == "whatsapp"
+    assert card.user_id is None, "the fresh card starts unlinked"
+    rows = (
+        await db_session.execute(select(Client).where(Client.phone == phone))
+    ).scalars().all()
+    assert len(rows) == 2, "exactly one new card for the phone"
+    assert {c.id for c in rows} == {linked.id, card.id}
+
+
 # ─── ClientService.delete_row_with_tags (GH #327 Task 3) ──────────────────────
 
 

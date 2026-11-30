@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from src.auth.passwords import PasswordPolicyError, verify_password
-from src.auth.session import new_session
+from src.auth.session import SessionAudience, new_session
 from src.events import audit
 from src.util.utc import utc_now
 from tests.conftest import insert_user, query_db, query_db_params
@@ -264,8 +264,8 @@ class TestSetPasswordByLink:
 
         user = insert_user("+79990008811", "x", role="master")
         _seed_hard_lock(user["id"])
-        db_session.add(new_session(user["id"]))
-        db_session.add(new_session(user["id"]))
+        db_session.add(new_session(user["id"], SessionAudience.STAFF))
+        db_session.add(new_session(user["id"], SessionAudience.STAFF))
         await db_session.commit()
 
         link = await issue_password_link(

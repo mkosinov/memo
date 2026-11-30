@@ -51,7 +51,10 @@ class MyWhoamiResponse(BaseModel):
 class MyProfileResponse(BaseModel):
     """Flat GET/PUT response per spec §4 (same shape for both)."""
 
-    role: str
+    # #611 §3.1: ``User.role`` is nullable (client-only persona = NULL) —
+    # the field mirrors the model AS-IS; on the staff branches a resolved
+    # role is always admin/master in practice.
+    role: str | None
     has_staff: bool
     has_master: bool
     # Public half — the linked staff card / master section; null when
@@ -121,9 +124,10 @@ class MyClientResponse(BaseModel):
     """GET /api/v1/my/client — the client cabinet's «who am I» (#499 §4.3).
 
     ``phone`` is the confirmed account phone; ``name`` comes from the
-    linked client card (``users.client_id``) and may be ``null`` — a
-    cardless account, or a card with no name set (spec §4.2: the OTP
-    verify response uses the same shape).
+    client card linked via ``clients.user_id`` (#611) and may be
+    ``null`` — a nameless card (a card-less account has no client
+    session at all; spec §4.2: the OTP verify response uses the same
+    shape).
     """
 
     phone: str

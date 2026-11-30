@@ -52,7 +52,7 @@ from src.auth.callcheck_provider import (
     get_callcheck_transport,
 )
 from src.auth.callcheck_store import get_callcheck_store
-from src.auth.otp_transport import get_otp_transport
+from src.auth.otp_transport import dev_code_enabled, get_otp_transport
 from src.auth.passwords import PasswordPolicyError
 from src.auth.permissions import (
     CLIENT_SESSION_COOKIE,
@@ -136,7 +136,9 @@ async def _build_me_response(
     row = (
         await db_session.execute(
             select(User.email, Staff.first_name, Staff.last_name, Staff.avatar_url)
-            .outerjoin(Staff, User.staff_id == Staff.id)
+            # #611: the identity link lives on the card (staff.user_id,
+            # unique) — users.staff_id is gone; same card, same snapshot.
+            .outerjoin(Staff, Staff.user_id == User.id)
             .where(User.id == authed.id)
         )
     ).one_or_none()
@@ -424,10 +426,12 @@ async def otp_request(
     PUBLIC_ROUTE + Origin-vs-CORS line (#499 §4.2). Domain phone
     validation (422 ``PHONE_INVALID``); without a configured transport
     the endpoint is fail-closed 503 ``NOTIFICATION_TRANSPORT_UNAVAILABLE`` in
-    EVERY environment (the code is neither written nor counted); a
-    staff phone is silently skipped (no code, no send — the 202 is
-    byte-identical, no enumeration oracle). ``dev_code`` appears only
-    when the dev transport handled the send (exact ENV=development).
+    EVERY environment (the code is neither written nor counted); an
+    INACTIVE account's phone is silently skipped (#611: the only silent
+    class — active staff and client-only phones receive a code, the
+    shared-account client persona). The 202 is byte-identical for skip
+    and send — no enumeration oracle. ``dev_code`` appears only when the
+    dev transport handled the send (exact ``ENV=development``).
     """
     try:
         phone = validate_phone(payload.phone)
@@ -443,9 +447,11 @@ async def otp_request(
     except OtpTransportUnavailableError as exc:
         raise _transport_unavailable() from exc
 
-    if code is None:  # the silent staff skip — indistinguishable 202
+    if code is None:  # the silent inactive-account skip — indistinguishable 202
         return OtpRequestResponse()
-    return OtpRequestResponse(dev_code=code)
+    # #611: the code is surfaced ONLY under the dev transport — a working
+    # production channel must never leak the raw code through the API.
+    return OtpRequestResponse(dev_code=code if dev_code_enabled() else None)
 
 
 @router.post(
@@ -488,15 +494,17 @@ async def otp_verify(
 
     set_client_session_cookie(response, token)
 
-    # The name comes from the linked card regardless of its archive flag
-    # (the /my/client rule — the owner is the account, the card is data).
-    name: str | None = None
-    if user.client_id is not None:
-        name = (
-            await db_session.execute(
-                select(Client.name).where(Client.id == user.client_id)
-            )
-        ).scalar_one_or_none()
+    # The name comes from the account's OWN card regardless of its
+    # archive flag (the /my/client rule — the owner is the account, the
+    # card is data). #611: the link lives on the card
+    # (``clients.user_id``) for BOTH flow branches — a reused account
+    # keeps its own card, a fresh account got one bound — and an
+    # account without a card answers ``name=None``.
+    name: str | None = (
+        await db_session.execute(
+            select(Client.name).where(Client.user_id == user.id)
+        )
+    ).scalar_one_or_none()
     return MyClientResponse(phone=user.phone, name=name)
 
 

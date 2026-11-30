@@ -107,9 +107,12 @@ def _strip_password(user_id: str) -> None:
 
 
 def _seed_session(user_id: str) -> None:
+    """#611: the ``audience`` column is NOT NULL — these are staff-side
+    login sessions."""
     query_db_params(
-        "INSERT INTO sessions (token, user_id, created_at, last_extended_at,"
-        " idle_deadline, absolute_deadline) VALUES (:t, :u, datetime('now'),"
+        "INSERT INTO sessions (token, user_id, audience, created_at,"
+        " last_extended_at, idle_deadline, absolute_deadline) VALUES"
+        " (:t, :u, 'staff', datetime('now'),"
         " datetime('now'), datetime('now', '+1 day'),"
         " datetime('now', '+20 days'))",
         {"t": f"sess-{uuid.uuid4().hex}", "u": user_id},
@@ -348,12 +351,14 @@ class TestSetupEndpoint:
         assert _token_row(digest)["used_at"] is None
 
     def test_client_role_422_token_live_no_password(self, anon) -> None:
-        """#499 (spec §3): the client-account invariant — the setup link
-        never sets a password on a role-client account (client accounts are
-        passwordless by construction; even an admin-issued link is refused).
-        Same unified PASSWORD_LINK_INVALID as every other dead link; the
-        raised error rolls the consume back, and no hash lands."""
-        user = insert_user(_PHONE, "x", role="client")
+        """#499 (spec §3) / #611: the «client account without a password»
+        invariant — the setup link never sets a password on an account
+        WITHOUT a staff role (``role IS NULL`` — a client-only account;
+        client accounts are passwordless by construction; even an
+        admin-issued link is refused). Same unified PASSWORD_LINK_INVALID
+        as every other dead link; the raised error rolls the consume
+        back, and no hash lands."""
+        user = insert_user(_PHONE, "x", role=None)
         digest = _seed_token(user["id"], "raw-setup-client-role")
 
         resp = anon.post(SETUP, json={"token": "raw-setup-client-role", "password": NEW_PASSWORD})

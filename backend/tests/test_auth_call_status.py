@@ -239,15 +239,19 @@ class TestStatusConfirmed:
         assert api_client.get("/api/v1/my/client").status_code == 200
 
         # §Финализация: find-or-create — card + passwordless user +
-        # settings, phone_is_confirmed stamped.
+        # settings, phone_is_confirmed stamped. The account is a client
+        # persona: no staff role, and the client card carries the link
+        # BACK to the account (#611: clients.user_id).
         user = _user_row()
         assert user is not None
-        assert user["role"] == "client"
+        assert user["role"] is None, "client persona has no staff role"
         assert user["password_hash"] is None
         assert user["phone_is_confirmed"] == 1
         cards = query_db(f"SELECT * FROM clients WHERE phone = '{PHONE}'")
         assert len(cards) == 1
-        assert user["client_id"] == cards[0]["id"]
+        assert cards[0]["user_id"] == user["id"], "card links back to the account"
+        sessions = query_db(f"SELECT audience FROM sessions WHERE user_id = '{user['id']}'")
+        assert [s["audience"] for s in sessions] == ["client"], "client-audience session"
         settings_rows = query_db(f"SELECT * FROM user_settings WHERE user_id = '{user['id']}'")
         assert len(settings_rows) == 1, "guaranteed child row (#319)"
 
@@ -275,7 +279,7 @@ class TestStatusConfirmed:
     def test_existing_client_account_reused(self, api_client, stub_provider) -> None:
         """A returning client: the finalizer REUSES the account (no second
         user row), stamps phone_is_confirmed, mints a fresh session."""
-        insert_user(PHONE, None, role="client")
+        insert_user(PHONE, None, role=None)
         handle = _initiated_handle(api_client)
         stub_provider.result = CallcheckStatus.CONFIRMED
 
@@ -340,8 +344,12 @@ class TestStatusConfirmed:
         assert len(winners) == 1
 
         user = _user_row()
-        assert user is not None and user["role"] == "client"
+        assert user is not None and user["role"] is None, "client persona"
+        cards = query_db(f"SELECT user_id FROM clients WHERE phone = '{PHONE}'")
+        assert cards and cards[0]["user_id"] == user["id"], "card links back"
         assert _session_count(user["id"]) == 1, "exactly one session per handle"
+        session_row = query_db(f"SELECT audience FROM sessions WHERE user_id = '{user['id']}'")
+        assert [s["audience"] for s in session_row] == ["client"]
         assert _call_rows()[0]["status"] == "consumed"
         confirmed = [a for a in _attempt_rows() if a["outcome"] == "confirmed"]
         assert len(confirmed) == 1, "exactly one confirmed journal row"

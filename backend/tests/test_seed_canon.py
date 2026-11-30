@@ -478,28 +478,42 @@ async def test_restores_users_to_seed(canon_stack: CanonStack) -> None:
         db, "SELECT id FROM staff WHERE first_name = 'Юлия' AND last_name = 'Большакова'"
     )
     assert None not in (olga_id, irina_id, yulia_id), "seed staff cards not found"
+    master_user_id = scalar(
+        db, "SELECT id FROM users WHERE phone = '+79990000002'"
+    )
+    admin_user_id = scalar(
+        db, "SELECT id FROM users WHERE phone = '+79990000001'"
+    )
+    assert None not in (master_user_id, admin_user_id), "seed users not found"
 
-    # pollute: detach the seed master user to another card (+ role/lock edits)
-    # and insert a non-seed user on a free card
+    # pollute: detach the seed master user's card link (#611: the link is
+    # the card-side staff.user_id — move it to Irina's card), edit
+    # role/lock, and insert a non-seed user holding Yulia's free card
     _exec(
         db,
+        ("UPDATE staff SET user_id = NULL WHERE id = ?", (olga_id,)),
         (
-            "UPDATE users SET staff_id = ?, role = 'admin', lock_level = 3"
-            " WHERE phone = '+79990000002'",
-            (irina_id,),
+            "UPDATE staff SET user_id = ? WHERE id = ?",
+            (master_user_id, irina_id),
         ),
         (
-            "INSERT INTO users (id, phone, role, staff_id, email_is_confirmed,"
+            "UPDATE users SET role = 'admin', lock_level = 3"
+            " WHERE phone = '+79990000002'",
+            (),
+        ),
+        (
+            "INSERT INTO users (id, phone, role, email_is_confirmed,"
             " phone_is_confirmed, failed_login_attempts, lock_level, is_active,"
             " created_at, updated_at)"
-            " VALUES ('polluted-user', '+79990000099', 'master', ?, 0, 0, 0, 0, 1, ?, ?)",
-            (yulia_id, TS, TS),
+            " VALUES ('polluted-user', '+79990000099', 'master', 0, 0, 0, 0, 1, ?, ?)",
+            (TS, TS),
         ),
+        ("UPDATE staff SET user_id = 'polluted-user' WHERE id = ?", (yulia_id,)),
     )
     assert count(db, "SELECT COUNT(*) FROM users") == 3
     assert scalar(
-        db, "SELECT staff_id FROM users WHERE phone = '+79990000002'"
-    ) == irina_id
+        db, f"SELECT user_id FROM staff WHERE id = '{irina_id}'"
+    ) == master_user_id
 
     canon_stack.apply()
 
@@ -509,11 +523,13 @@ async def test_restores_users_to_seed(canon_stack: CanonStack) -> None:
     assert count(db, "SELECT COUNT(*) FROM users") == 2
     assert count(db, "SELECT COUNT(*) FROM users WHERE id = 'polluted-user'") == 0
     assert scalar(
-        db, "SELECT staff_id FROM users WHERE phone = '+79990000002'"
-    ) == olga_id
+        db, f"SELECT user_id FROM staff WHERE id = '{olga_id}'"
+    ) == master_user_id
     assert scalar(db, "SELECT role FROM users WHERE phone = '+79990000002'") == "master"
     assert scalar(db, "SELECT lock_level FROM users WHERE phone = '+79990000002'") == 0
-    assert scalar(db, "SELECT staff_id FROM users WHERE phone = '+79990000001'") is None
+    assert scalar(
+        db, f"SELECT COUNT(*) FROM staff WHERE user_id = '{admin_user_id}'"
+    ) == 0
 
 
 async def test_wipes_user_settings_whole(canon_stack: CanonStack) -> None:
@@ -591,9 +607,9 @@ async def test_keeps_by_design_exceptions(canon_stack: CanonStack) -> None:
             (TS, admin_id),
         ),
         (
-            "INSERT INTO sessions (token, user_id, created_at, last_extended_at,"
-            " idle_deadline, absolute_deadline)"
-            " VALUES ('tok-1', ?, ?, ?, ?, ?)",
+            "INSERT INTO sessions (token, user_id, audience, created_at,"
+            " last_extended_at, idle_deadline, absolute_deadline)"
+            " VALUES ('tok-1', ?, 'staff', ?, ?, ?, ?)",
             (admin_id, TS, TS, TS, TS),
         ),
         (

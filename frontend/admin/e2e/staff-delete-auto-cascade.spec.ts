@@ -113,7 +113,9 @@ test.describe('S2-staff — Deferred staff delete (all-auto tree)', () => {
       //    rows + the position links are gone.
       expect(queryDBRow(`SELECT id FROM staff WHERE id='${master.id}'`)).toBeNull();
       expect(queryDBRow(`SELECT staff_id FROM masters WHERE staff_id='${master.id}'`)).toBeNull();
-      expect(queryDBRows(`SELECT * FROM users WHERE staff_id='${master.id}'`)).toHaveLength(0);
+      // The LINKED user row itself is cascade-deleted (post-#611 the link
+      // lives on the card side, but the user still goes with the card).
+      expect(queryDBRows(`SELECT * FROM users WHERE id='${userId}'`)).toHaveLength(0);
       expect(queryDBRows(`SELECT * FROM staff_positions WHERE staff_id='${master.id}'`)).toHaveLength(0);
       for (const tag of tagRows) {
         expect(queryDBRows(

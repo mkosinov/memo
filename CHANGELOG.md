@@ -39,6 +39,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Origin` из списка → проверить логин/POST бронирования на
   `https://memo.colourmountains.ru`. Status:
   `docs/status/2026-11-27-hosting-provider-574.md`
+- **GH #611 — «Одна учётка, две персоны»: инверсия связей
+  карточка↔учётка, аудитные сессии, клиент-логин по карточке** —
+  branch `611-shared-account-personas` (7 задач + поправка 7.3;
+  37 коммитов ветки `b26dd155..61047ae7` + merge origin/main
+  `9dee6ae3`; 101 файл против main, +6389/−1018; спека
+  `docs/specs/2026-11-19-shared-account-personas-611-design.md`
+  рев.2 и план `docs/plans/2026-11-29-shared-account-personas-611-plan.md`
+  7/7 — оба на main с фазы DESIGN): связи инвертированы — на
+  карточках `staff.user_id` / `clients.user_id` вместо
+  `users.staff_id` / `users.client_id`; SQL-сессии несут `audience`
+  (`client`/`staff`), проверяемую гвардами
+  (`require_client_session`/`require_any_session`, чужая аудитория →
+  401); `User.role` — только staff-права (admin/master/NULL, член
+  enum `client` удалён); клиентскость = карточка Client + клиентская
+  сессия.
+  - Миграции (T1) — цепочка preflight `624dc96d91a1` → expand
+    `b5d62c8260ba` → backfill `b7e4d2a8c6f1` → contract
+    `d8a6f0c4e2b9` (preflight останавливает контракт на NULL-ссылках,
+    неизвестных ролях, дублях связей, сиротских сессиях).
+  - Клиент-логин (T3) — тихий пропуск только INACTIVE-телефонов,
+    переиспользование активной `User` по точному телефону (роль NULL,
+    пароль/настройки/staff-сессия не тронуты), свой-карточка
+    приоритет, биндинг только свободных карточек (`user_id IS NULL`),
+    коридор гонки конкурентных подтверждений на savepoint.
+  - `create_staff_account` (T4) — переиспользование учётки по
+    телефону (роль назначается при NULL, `PHONE_TAKEN` 422 на чужой
+    связи, идемпотентное пересохранение).
+  - Потребители (T5) — проекции через обратную связь (вкл.
+    `PATCH /users/{id}`, SQLAdmin), `AuthedUser.client_id` удалён,
+    master-якорь через карточку Staff, `audit_logs.user_role`
+    nullable (`f2a4b6c8d0e2`), 5 схем nullable, `UserRole.CLIENT`
+    удалён, роли `/my` из аудитории сессии (контракт #584 не меняется).
+  - Жизненный цикл (T6) — условный hard-delete карточек (при карточке
+    Staff — отзыв staff-сессий и снятие роли), teardown last-card в
+    одной транзакции (сессии → профиль → настройки → User → карточка;
+    токены CASCADE), `archive_user` деактивирует учётку и отзывает
+    обе аудитории; Client-архив остаётся archive-proof.
+  - Гейты (T7) — `mypy src` 0 (196 файлов), линт-бюджет ужесточён
+    (F841 10→9, RUF003 2→1, TC002 13→12, SIM118 2→0), round-trip
+    миграций на копии dev-БД зелёный, sweep старой формы тестов, §8
+    покрыт; api-client (7.3) — `UserRoleSchema`=['admin','master'],
+    новый `MyRoleSchema`=['admin','master','client'] для
+    `MyWhoamiSchema.roles`, nullable `role` в
+    `StaffAccount`/`UserResponse` (бэкенд шлёт `null` client-only
+    учёткам), словарь в `StaffModal.tsx` — только типы.
+  - Tests — backend полный **1 failed (пре-существующий
+    env-зависимый callcheck-wiring, красный и на base), 4647 passed,
+    92 skipped**; новые сьюты `test_client_login_personas.py`,
+    `test_session_audience_matrix.py`,
+    `domain_events/test_persona_migration.py`,
+    `test_deletion_lifecycle.py`, `test_staff_archive_user.py`,
+    `test_schemas_user_role.py`; api-client vitest **653/0**; admin
+    vitest **3261/0**; `tsc`/type-check чистые; visual gate — N/A →
+    exit 0. Status:
+    `docs/status/2026-11-30-shared-account-personas-611.md`
 
 ## [Unreleased] — 2026-11-29
 

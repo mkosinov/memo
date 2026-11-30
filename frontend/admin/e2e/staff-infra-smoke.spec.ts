@@ -15,8 +15,8 @@
  *   2. Reset between tests — the per-test `seedReset` fixture (fixtures/
  *      test.ts → seed-reset.ts RESET_SQL) ran before this test and must have
  *      dropped every non-seed staff/masters/positions/staff_positions row,
- *      detached the leaked users (FK-clean), and left the seed (m1–m5, m7;
- *      master/admin/smm; sort_order) intact.
+ *      removed the leaked users (the canon restores `users` to seed), and
+ *      left the seed (m1–m5, m7; master/admin/smm; sort_order) intact.
  *
  * Serial mode + workers:1 (pinned by playwright.config and enforced by the
  * seed-reset fixture) guarantee test 1 runs before test 2 in this worker, so
@@ -103,9 +103,11 @@ test.describe('GH #266 T7 — staff e2e infrastructure smoke', () => {
     expect(queryDBRows(
       `SELECT * FROM staff_positions WHERE staff_id='${staffA.id}' AND position_id='master'`,
     )).toHaveLength(1);
+    // #611: the link lives on the card side (staff.user_id) — the card's
+    // user is exactly the account created with the composite POST.
     expect(queryDBRow(
-      `SELECT staff_id FROM users WHERE phone='${phoneA}'`,
-    )).toMatchObject({ staff_id: staffA.id });
+      `SELECT user_id FROM staff WHERE id='${staffA.id}' AND user_id=(SELECT id FROM users WHERE phone='${phoneA}')`,
+    )).not.toBeNull();
 
     // ── B. Card WITHOUT a master section (S1 semantics) + linkUserToStaff ──
     const phoneB = uniquePhone();
@@ -117,8 +119,9 @@ test.describe('GH #266 T7 — staff e2e infrastructure smoke', () => {
     // A pre-existing account (no create_user) linked via the SQL helper.
     seedUser({ phone: phoneB });
     linkUserToStaff(phoneB, staffB.id);
-    expect(queryDBRow(`SELECT staff_id FROM users WHERE phone='${phoneB}'`))
-      .toMatchObject({ staff_id: staffB.id });
+    expect(queryDBRow(
+      `SELECT user_id FROM staff WHERE id='${staffB.id}' AND user_id=(SELECT id FROM users WHERE phone='${phoneB}')`,
+    )).not.toBeNull();
 
     // No master section → NOT an acting master → absent from /masters.
     const allMastersB = await (await request.get(`${BACKEND}/api/v1/masters/all`)).json();
@@ -152,11 +155,11 @@ test.describe('GH #266 T7 — staff e2e infrastructure smoke', () => {
     }
 
     // Leaked users are REMOVED entirely (GH #310 policy flip: the canon
-    // restores `users` to seed — the pre-#310 compromise was "keep the row,
-    // detach staff_id"; non-seed user rows simply do not survive). The auth
-    // invariant lives in `sessions`, which the canon never touches.
-    expect(queryDBRow(`SELECT staff_id FROM users WHERE phone='${leaked.phoneA}'`)).toBeNull();
-    expect(queryDBRow(`SELECT staff_id FROM users WHERE phone='${leaked.phoneB}'`)).toBeNull();
+    // restores `users` to seed — non-seed user rows simply do not survive,
+    // so the row absence itself proves the reset). The auth invariant lives
+    // in `sessions`, which the canon never touches.
+    expect(queryDBRow(`SELECT id FROM users WHERE phone='${leaked.phoneA}'`)).toBeNull();
+    expect(queryDBRow(`SELECT id FROM users WHERE phone='${leaked.phoneB}'`)).toBeNull();
 
     // Seed preserved: 6 staff cards, correct sort_order, 3 positions, and the
     // seeded master account still linked to m1.
@@ -165,8 +168,8 @@ test.describe('GH #266 T7 — staff e2e infrastructure smoke', () => {
     expect(queryDBRow(`SELECT sort_order FROM staff WHERE id='${M1}'`)).toMatchObject({ sort_order: 0 });
     expect(queryDBRow(`SELECT sort_order FROM staff WHERE id='${SEED_STAFF[5]}'`)).toMatchObject({ sort_order: 5 });
     expect(queryDBRows(`SELECT id FROM positions WHERE id IN ('master','admin','smm')`)).toHaveLength(3);
-    expect(queryDBRow(`SELECT staff_id FROM users WHERE phone='+79990000002'`))
-      .toMatchObject({ staff_id: M1 });
+    expect(queryDBRow(`SELECT id FROM staff WHERE user_id=(SELECT id FROM users WHERE phone='+79990000002')`))
+      .toMatchObject({ id: M1 });
 
     // A fresh card still creates cleanly after the reset (and cleans up).
     const fresh = await createTestStaff(request, {

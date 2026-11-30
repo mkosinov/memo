@@ -25,9 +25,14 @@ The matrix is hand-verified against the FK shapes in ``src/models/``:
   * ``Activity`` — NOT-NULL ``master_id``/``location_id``/``service_id``, no
     ``is_active`` → always blocks delete on Staff/Location/Service.
   * ``Staff`` (GH #266) — activities block via the ``masters`` extension
-    (``activities.master_id → masters.staff_id = staff.id``); ``users``
-    (``staff_id``), the ``masters`` extension row itself, ``master_tags``
-    and ``staff_positions`` joins auto-cascade (§4.1, Change 2 + #266).
+    (``activities.master_id → masters.staff_id = staff.id``); the
+    account (``staff.user_id``, #611 — the link lives ON THE CARD), the
+    ``masters`` extension row itself, ``master_tags`` and
+    ``staff_positions`` joins auto-cascade (§4.1, Change 2 + #266). The
+    users cascade is CONDITIONAL since #611 (spec §3.4): a surviving
+    other-type card keeps the account (staff sessions revoked, role
+    stripped); the last card tears the whole account down in one
+    transaction.
   * ``Tariff.service_id`` — NOT NULL → Service cascade (auto).
   * ``Photo.service_id``/``client_id``/``location_id`` — nullable →
     Service/Client/Location nullify (auto) — GH #211 4-owner model; a photo
@@ -90,7 +95,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.auth.session import Session
+from src.auth.session import SessionAudience
 from src.models.activity import Activity
 from src.models.client import Client
 from src.models.location import Location
@@ -204,7 +209,9 @@ FK_MATRIX: dict[type[Base], list[FKDependency]] = {
         # auto-cascades users / the masters extension row itself /
         # master_tags + staff_positions joins. The masters row ALSO carries
         # an FK-level ON DELETE CASCADE, but the service-level handler keeps
-        # the executor deterministic regardless of PRAGMA state.
+        # the executor deterministic regardless of PRAGMA state. #611: the
+        # users edge resolves through the CARD link (``staff.user_id``) and
+        # is CONDITIONAL (spec §3.4) — see ``_h_cascade_master_users``.
         FKDependency(
             entity="activities",
             relation="Активность",
@@ -373,15 +380,17 @@ FK_MATRIX: dict[type[Base], list[FKDependency]] = {
             auto=True,
             allowed_actions=["nullify"],
         ),
-        # GH #499 (spec §3): users.client_id — the client-account link,
-        # the users.staff_id mirror. Auto-cascade on the HARD delete: the
-        # account is the card's login identity — card gone + account kept
-        # = orphan, so it goes with the card (no user choice; the same
-        # rationale as the Staff users edge). Archival NEVER touches the
-        # link (spec §3: the owner is the ACCOUNT, the link survives the
-        # card's is_active flip) — the matrix is the hard-delete contract
-        # only. Executed by the delete_client scenario (GH #327: Client
-        # cascade deps run as scenario phases, not CASCADE_HANDLERS).
+        # GH #499/#611 (spec §3.4): the account link lives ON THE CARD
+        # (``clients.user_id`` — the ``staff.user_id`` mirror).
+        # Auto-cascade on the HARD delete, CONDITIONAL: a surviving Staff
+        # card keeps the account untouched; the last card tears the
+        # account down in one transaction (see
+        # ``_h_cascade_client_users``). Archival NEVER touches the link
+        # (the #499 archive-proof asymmetry — the owner is the ACCOUNT,
+        # the link survives the card's is_active flip) — the matrix is
+        # the hard-delete contract only. Executed by the delete_client
+        # scenario (GH #327: Client cascade deps run as scenario phases,
+        # not CASCADE_HANDLERS).
         FKDependency(
             entity="users",
             relation="Пользователь",
@@ -704,7 +713,14 @@ async def _count_m_activities(s: AsyncSession, entity_id: str) -> _CountResult:
 
 
 async def _count_m_users(s: AsyncSession, entity_id: str) -> _CountResult:
-    r = await s.execute(select(func.count()).select_from(User).where(User.staff_id == entity_id))
+    """#611: the account link lives ON THE CARD (``staff.user_id``,
+    unique nullable FK — one account per card)."""
+    r = await s.execute(
+        select(func.count())
+        .select_from(User)
+        .join(Staff, Staff.user_id == User.id)
+        .where(Staff.id == entity_id)
+    )
     return r.scalar_one(), None
 
 
@@ -851,9 +867,15 @@ async def _count_c_photos(s: AsyncSession, entity_id: str) -> _CountResult:
 
 
 async def _count_c_users(s: AsyncSession, entity_id: str) -> _CountResult:
-    """GH #499: the client-account link (users.client_id) — the
-    users.staff_id mirror (_count_m_users): one account per card."""
-    r = await s.execute(select(func.count()).select_from(User).where(User.client_id == entity_id))
+    """GH #499 / #611: the account link lives ON THE CARD
+    (``clients.user_id``, unique nullable FK) — the ``_count_m_users``
+    mirror: one account per card."""
+    r = await s.execute(
+        select(func.count())
+        .select_from(User)
+        .join(Client, Client.user_id == User.id)
+        .where(Client.id == entity_id)
+    )
     return r.scalar_one(), None
 
 
@@ -2122,44 +2144,145 @@ async def _h_nullify_location_photos(
 # ─── cascade handlers ───────────────────────────────────────────────────────────
 
 
+async def _unlink_or_delete_account(
+    session: AsyncSession,
+    card_model: type[Staff] | type[Client],
+    entity_id: str,
+    *,
+    staff_side: bool,
+) -> int:
+    """#611 spec §3.4 — the CONDITIONAL account cascade shared by the
+    Staff and Client card deletes.
+
+    Per linked account of the dying card (``card_model.user_id`` — the
+    identity link lives ON THE CARD, unique nullable FK):
+
+    * the dying card's ``user_id`` is cleared FIRST — immediate FK
+      enforcement forbids deleting a User with a live link;
+    * a card of the OTHER type still linked to the account → the
+      account, its UserSettings and its remaining sessions survive. On
+      the staff side this branch additionally revokes every
+      STAFF-audience session (a departing employee leaves no live staff
+      access) and strips the staff role (``User.role`` → NULL — the
+      client persona is the absence of a staff role); the client link,
+      client sessions and client login are untouched;
+    * otherwise it was the LAST linked card: one transaction (the
+      caller's ``@transactional`` boundary) deletes all Sessions (both
+      audiences), UserProfile and UserSettings, then the User row. Other
+      ``users.id`` references follow their own rules: password-setup
+      tokens die by their own ON DELETE CASCADE;
+      ``audit_logs.user_id`` is nulled by its ON DELETE SET NULL with
+      the records KEPT.
+
+    Returns the hard-deleted user count (0/1) — the client scenario
+    marks ``"users"`` by REAL ROWCOUNT (the account-free commit set
+    stays byte-identical, the ``archive_staff`` rowcount precedent).
+    The staff executor ignores the return value: its grid is
+    dispatch-fact.
+    """
+    from src.auth.service import get_auth_service  # LAZY — cycle discipline
+    from src.services.user import get_user_service
+
+    user_id = (
+        await session.execute(select(card_model.user_id).where(card_model.id == entity_id))
+    ).scalar_one_or_none()
+    if user_id is None:
+        # A card without an account deletes exactly as before.
+        return 0
+
+    other_model = Client if staff_side else Staff
+    other_link = (
+        await session.execute(
+            select(other_model.id)
+            .where(other_model.user_id == user_id)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    # 1. Clear the dying card's link BEFORE any account write — the
+    #    immediate FK on ``card.user_id`` would forbid the User delete.
+    await session.execute(update(card_model).where(card_model.id == entity_id).values(user_id=None))
+
+    if other_link is not None:
+        # 2a. A card of the other type remains — the account survives.
+        if staff_side:
+            await get_auth_service().revoke_user_sessions(
+                session,
+                user_id,
+                audience=SessionAudience.STAFF,
+            )
+            await get_user_service().clear_role(session, user_id)
+        return 0
+
+    # 2b. Last card: the account dies with it (spec order — sessions →
+    #     profile → settings → User). The card row itself is deleted by
+    #     the caller's own step AFTER this handler.
+    await get_auth_service().revoke_user_sessions(session, user_id)
+    await session.execute(delete(UserProfile).where(UserProfile.user_id == user_id))
+    await UserSettingsService.delete_by_user_ids(session, [user_id])
+    await session.execute(delete(User).where(User.id == user_id))
+    return 1
+
+
+async def revoke_sessions_for_staff_archive(
+    session: AsyncSession,
+    staff_id: str,
+) -> int:
+    """#611 spec §3.4 — the ``archive_user`` checkbox's session sweep.
+
+    The archive Staff scenario (``usecases.staff.archive_staff``) pairs
+    the account deactivation (``UserService.deactivate_active_by_staff``)
+    with a WHOLE-ACCOUNT session revocation: «User деактивируется и все
+    её сессии обеих аудиторий становятся недействительными». This is the
+    soft counterpart of :func:`_unlink_or_delete_account` — the account
+    row itself STAYS (a deactivated User keeps its settings, profile and
+    cards), so there is no conditional last-card logic here: the sweep is
+    keyed by the card link (``staff.user_id``) and silently no-ops for a
+    card without an account.
+
+    The client access of the deactivated User closes fully WITHOUT extra
+    writes: the guards already refuse to resolve an inactive User and the
+    OTP/call delivery skips its phone — with every session row gone there
+    is no way in until reactivation. Uses the S8 whole-account sweep
+    (``audience=None`` — both audiences), the same mechanism the
+    password-setup link uses; runs inside the scenario's
+    ``@transactional`` boundary (flush, no commit). Returns the rowcount
+    (0 = nothing revoked — not an error).
+    """
+    user_id = (
+        await session.execute(select(Staff.user_id).where(Staff.id == staff_id))
+    ).scalar_one_or_none()
+    if user_id is None:
+        # A card without an account — nothing to revoke (the D6 archive
+        # of a bare card stays a person-only action).
+        return 0
+    from src.auth.service import get_auth_service  # LAZY — cycle discipline
+
+    return await get_auth_service().revoke_user_sessions(session, user_id)
+
+
 async def _h_cascade_master_users(
     _self: GenericService[Any, Any, Any],
     session: AsyncSession,
     entity_id: str,
 ) -> None:
-    """Staff → users auto-cascade (§4.1, Change 2): hard-delete the linked
-    ``User`` row. The User is the staff member's login account; deleting the
-    card but keeping the account = orphan, so the account goes with it (no
-    user choice).
+    """Staff → users auto-cascade (§4.1, Change 2), CONDITIONAL since
+    #611 (spec §3.4): the identity link lives on the card
+    (``staff.user_id``).
 
-    GH #262: the linked users' ``user_profiles`` rows (private half of
-    «Мои данные») die with their accounts — deleted FIRST, in the same
-    executor flush (the FK also carries ON DELETE CASCADE, but the
-    service-level delete keeps the executor deterministic regardless of
-    PRAGMA state — same belt-and-suspenders as the masters extension).
+    * another card (Client) still linked → the account survives: staff
+      sessions revoked, staff role stripped (``User.role`` → NULL);
+      the client link, client sessions and client login preserved;
+    * last linked card → the whole account is torn down in ONE
+      transaction (:func:`_unlink_or_delete_account` for the exact
+      order).
 
-    GH #319: the linked users' ``user_settings`` rows die with their
-    accounts — deleted FIRST via the bulk command
-    (``UserSettingsService.delete_by_user_ids``, canon bulk rule: filter by
-    own column ``user_id``). The FK also carries no ``ondelete``, so the
-    service-level delete keeps the executor deterministic regardless of
-    PRAGMA state.
+    GH #262/#319: the account's ``user_profiles`` / ``user_settings``
+    rows die with it — deleted explicitly, in the same executor flush
+    (the FKs also carry CASCADE / no-ondelete; the service-level delete
+    keeps the executor deterministic regardless of PRAGMA state).
     """
-    # Collect user_ids first (needed for the bulk settings delete).
-    user_ids_result = await session.execute(
-        select(User.id).where(User.staff_id == entity_id)
-    )
-    user_ids = list(user_ids_result.scalars().all())
-
-    # GH #319: delete settings rows FIRST (FK on user_settings.user_id).
-    await UserSettingsService.delete_by_user_ids(session, user_ids)
-
-    await session.execute(
-        delete(UserProfile).where(
-            UserProfile.user_id.in_(select(User.id).where(User.staff_id == entity_id))
-        )
-    )
-    await session.execute(delete(User).where(User.staff_id == entity_id))
+    await _unlink_or_delete_account(session, Staff, entity_id, staff_side=True)
 
 
 async def _h_cascade_client_users(
@@ -2167,18 +2290,16 @@ async def _h_cascade_client_users(
     session: AsyncSession,
     entity_id: str,
 ) -> int:
-    """Client → users auto-cascade (#499, the ``_h_cascade_master_users``
-    mirror): hard-delete the account linked via ``users.client_id``. The
-    account is the card's login identity — deleting the card but keeping
-    the account = orphan, so it goes with the card (no user choice).
+    """Client → users auto-cascade (#499), CONDITIONAL since #611 (spec
+    §3.4) — the ``_h_cascade_master_users`` mirror on the card link
+    (``clients.user_id``).
 
-    Children die FIRST, in one executor flush: settings (bulk, FK without
-    ``ondelete`` — GH #319 canon rule), the LIVE client session
-    (``sessions.user_id`` FK without ``ondelete`` — unlike the staff
-    edge, a client account is deleted while its OTP login session may
-    still be warm), profiles (FK carries ON DELETE CASCADE — the
-    service-level delete keeps the executor deterministic regardless of
-    PRAGMA state).
+    * a Staff card still linked → the account survives with its role,
+      settings and BOTH session rows untouched (the client surface
+      closes on its own: the resolver demands a live Client-card link —
+      the #499 archive-proof asymmetry; no revocation on this side);
+    * last linked card → the whole account is torn down in ONE
+      transaction.
 
     NOT wired into ``CASCADE_HANDLERS`` — GH #327: Client cascade deps
     run as ``delete_client`` scenario phases; the scenario calls this
@@ -2186,25 +2307,12 @@ async def _h_cascade_client_users(
     ``"users"`` by real rowcount (the #345 event grid pins the
     account-free commit set — the ``archive_staff`` rowcount precedent).
     """
-    user_ids_result = await session.execute(
-        select(User.id).where(User.client_id == entity_id)
+    return await _unlink_or_delete_account(
+        session,
+        Client,
+        entity_id,
+        staff_side=False,
     )
-    user_ids = list(user_ids_result.scalars().all())
-
-    # Settings first (FK user_settings.user_id, no ondelete).
-    await UserSettingsService.delete_by_user_ids(session, user_ids)
-
-    # The live client session (FK sessions.user_id, no ondelete).
-    if user_ids:
-        await session.execute(delete(Session).where(Session.user_id.in_(user_ids)))
-
-    await session.execute(
-        delete(UserProfile).where(
-            UserProfile.user_id.in_(select(User.id).where(User.client_id == entity_id))
-        )
-    )
-    await session.execute(delete(User).where(User.client_id == entity_id))
-    return len(user_ids)
 
 
 async def _h_cascade_master_extension(

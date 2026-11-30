@@ -151,7 +151,52 @@ class TestPatchUserPhone:
         resp = api_client.patch(f"/api/v1/users/{user['id']}", json={"phone": _PHONE_B})
 
         assert resp.status_code == 200, resp.text
+        # #611: staff_id is THE card linked via staff.user_id (the
+        # inverse link), not a stored users column.
         assert resp.json()["staff_id"] == staff_id
+
+    def test_combined_account_returns_staff_id(self, api_client) -> None:
+        """#611 «одна учётка, две персоны»: the account holds BOTH a staff
+        card and a client card — the staff_id field still names the STAFF
+        card (the client persona never leaks into it)."""
+        staff_id = f"staff-{uuid.uuid4().hex[:8]}"
+        query_db_params(
+            "INSERT INTO staff (id, first_name, last_name, sort_order, "
+            "is_active, created_at, updated_at) VALUES (:id, 'Иван', "
+            "'Иванов', 0, 1, datetime('now'), datetime('now'))",
+            {"id": staff_id},
+        )
+        client_id = f"client-{uuid.uuid4().hex[:8]}"
+        query_db_params(
+            "INSERT INTO clients (id, name, phone, is_active, created_at, "
+            "updated_at) VALUES (:id, 'Иван', :phone, 1, "
+            "datetime('now'), datetime('now'))",
+            {"id": client_id, "phone": _PHONE_A},
+        )
+        user = insert_user(
+            _PHONE_A, "x", role="master", master_id=staff_id, client_id=client_id
+        )
+
+        resp = api_client.patch(f"/api/v1/users/{user['id']}", json={"phone": _PHONE_B})
+
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["staff_id"] == staff_id
+        assert body["role"] == "master"
+
+    def test_client_only_account_returns_null_role(self, api_client) -> None:
+        """#611 spec §3.1: users.role is nullable (client-only account,
+        role NULL) — the projection answers ``role: null`` instead of a
+        500, and carries no staff card."""
+        user = insert_user(_PHONE_A, None, role=None)
+
+        resp = api_client.patch(f"/api/v1/users/{user['id']}", json={"phone": _PHONE_B})
+
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["role"] is None
+        assert body["staff_id"] is None
+        assert body["password_is_set"] is False
 
     def test_unknown_user_404(self, api_client) -> None:
         resp = api_client.patch("/api/v1/users/no-such-user", json={"phone": _PHONE_B})

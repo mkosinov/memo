@@ -40,7 +40,9 @@ OF CHANGE inside the owner blocks (row written / rowcount > 0), pinned
 as the pre-refactor oracle by ``tests/usecases/test_staff_*.py``:
 
 - ``create_staff`` — {staff} + masters (section sent) +
-  staff_positions (non-empty set) + users (account checkbox);
+  staff_positions (non-empty set) + users (account checkbox wrote: a
+  fresh row OR a reused client-only account's role assignment; a pure
+  reuse with the staff role kept publishes no users mark);
 - ``update_staff`` / ``patch_staff`` — {staff} + the same conditionals
   for the parts actually written;
 - ``archive_staff`` — {staff} + masters/users per checkbox AND a real
@@ -193,12 +195,15 @@ async def create_staff(db_session: AsyncSession, data: StaffCreate) -> StaffResp
     4. account checkbox (create-only, D6): role from
        :func:`resolve_account_role` (explicit → position template → the
        #247 master-section fallback); ``UserService.create_staff_account``
-       validates the phone (shared #348 validator) and inserts the row
-       PASSWORDLESS (``password_hash`` NULL — the owner sets it via the
-       one-time link), then the GH #319 UserSettings defaults row lands
-       in the SAME transaction (``UserSettingsService.insert_defaults``
-       — composed HERE: the users row owner writes no foreign tables,
-       canon rule 1).
+       validates the phone and REUSES an existing User with the same
+       phone (#611: client-only → gains the staff role with
+       password/settings untouched; an existing staff role survives; a
+       phone held by a foreign staff card → ``PhoneTakenError`` —
+       rollback silence) or inserts the row PASSWORDLESS; the scenario
+       writes the card link (``staff.user_id`` — canon rule 1), then the
+       GH #319 UserSettings defaults row lands in the SAME transaction
+       (``UserSettingsService.insert_defaults`` — a no-op when the
+       reused account already has its row).
 
     NOTE: call as ``create_staff(db_session=..., data=...)`` — see
     the module docstring for the calling convention.
@@ -235,15 +240,20 @@ async def create_staff(db_session: AsyncSession, data: StaffCreate) -> StaffResp
             data.position_ids,
             has_master_section=data.master is not None,
         )
-        # #348 (spec §4): the account lands PASSWORDLESS — the shared
-        # phone validator + the explicit duplicate probe live INSIDE the
-        # owner block.
+        # #348/#611: the account lands PASSWORDLESS — the shared phone
+        # validator lives INSIDE the owner block, and an existing User
+        # with the same phone is REUSED (client-only → gains the staff
+        # role; a foreign staff card's phone → PhoneTakenError). The
+        # card link (``staff.user_id``) is THIS scenario's write — the
+        # users row owner writes no foreign tables (canon rule 1);
+        # setting the same value again is a no-op (idempotent re-save).
         user = await get_user_service().create_staff_account(
             db_session,
             staff_id=staff.id,
             phone=account.phone,
             role=role,
         )
+        staff.user_id = user.id
         # GH #319: guaranteed child record — the UserSettings defaults
         # row in the SAME transaction (composition lives HERE in the
         # scenario: the users row owner writes no foreign tables — canon
@@ -424,7 +434,11 @@ async def archive_staff(
        .archive_active_extension`` (rowcount over ACTIVE rows only — an
        already-archived section is untouched, never resurrected);
     3. ``archive_user`` checkbox → ``UserService
-       .deactivate_active_by_staff`` (same rowcount semantics).
+       .deactivate_active_by_staff`` (same rowcount semantics) + the
+       whole-account session sweep ``revoke_sessions_for_staff_archive``
+       (#611 spec §3.4 — EVERY session of the account, both audiences,
+       dies with the deactivation; the flag OFF keeps the previous
+       contract: the account stays active, sessions intact).
 
     Unchecked links keep their flags (D3 — no hidden cascades, nothing
     silently restores). Grid: {staff} + masters/users by real rowcount.
@@ -466,6 +480,13 @@ async def archive_staff(
         await get_master_service().archive_active_extension(db_session, id)
     if archive_user:
         await get_user_service().deactivate_active_by_staff(db_session, id)
+        # #611 spec §3.4: the deactivation closes BOTH audiences — every
+        # session of the account dies with it (the S8 whole-account
+        # sweep; the guards already refuse an inactive User and the code
+        # delivery skips its phone, so no way in until reactivation).
+        from src.domain.deletion import revoke_sessions_for_staff_archive
+
+        await revoke_sessions_for_staff_archive(db_session, id)
     await db_session.flush()
     return True
 
@@ -489,7 +510,13 @@ async def delete_staff(
     verification and calls the CORE on the staff service instance (an
     UNdecorated call — canon rule 5 forbids only nested decorated ones).
     The FK matrix (domain/deletion.py) is untouched: activities block;
-    users / masters / master_tags / staff_positions auto-cascade.
+    users / masters / master_tags / staff_positions auto-cascade. #611
+    (spec §3.4): the users cascade is CONDITIONAL on the card link
+    (``staff.user_id``) — a surviving Client card keeps the account
+    (staff sessions revoked, staff role stripped, client persona
+    intact); the last linked card tears the whole account down in THIS
+    scenario's ONE transaction (sessions → profile → settings → User →
+    the card).
 
     The ROUTE keeps transport (GH #345 §4.1 — the tags/records family):
     the form 422s (``expected_state_required`` /
@@ -556,7 +583,8 @@ async def delete_staff(
     #    row is touched. Auto deps (users/masters/master_tags/
     #    staff_positions) are exempt; the blocked ``activities`` node IS
     #    verified — its id-collector (GH #345 Task 1) is the race gate
-    #    «занятие появилось за окно у чистого на момент диалога». ──────
+    #    «занятие появилось за окно, пока карточка была чистой
+    #    на момент диалога». ──────
     from src.domain.deletion import (
         StaleDependenciesError,
         collect_dependencies,

@@ -7,10 +7,12 @@ reads are owner-filtered display composites with no owning repository
 of their own, so they live as free functions in this module, executed
 through the owner repo's ``list_custom``/``list_entity`` mechanics.
 
-Owner scope: the session's ``users.client_id`` is the ONLY visibility
-filter — a cardless account owns nothing (``None`` short-circuits to
-an empty page; it must NEVER become ``client_id IS NULL`` and leak the
-anonymous records / ownerless photos / client-less records' payments).
+Owner scope: the session's client card — resolved by the inverse link
+``clients.user_id`` (#611, the principal no longer carries the card id) —
+is the ONLY visibility filter — a cardless account owns nothing
+(``None`` short-circuits to an empty page; it must NEVER become
+``client_id IS NULL`` and leak the anonymous records / ownerless photos /
+client-less records' payments).
 Sorting is fixed per spec: records by activity start DESC + id ASC;
 photos and payments by ``created_at`` DESC + id ASC (the deterministic
 tie-break canon); visits inside a record by id ASC. Visit prices are
@@ -27,6 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from src.models.activity import Activity
+from src.models.client import Client
 from src.models.payment import Payment
 from src.models.photo import Photo
 from src.models.record import Record
@@ -50,6 +53,24 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from src.schemas.pagination import PaginationParams
+
+
+async def session_client_id(
+    db_session: AsyncSession, user_id: str
+) -> str | None:
+    """The account's client-card id via the inverse link (#611).
+
+    ONE canonical lookup — ``clients.user_id`` (unique, indexed) — used
+    by every client-surface consumer of the former ``AuthedUser.client_id``
+    (the cabinet routes and the #499 booking scenario). The client guard
+    (``require_client_session``) has already verified that the card
+    exists before any route runs; ``None`` here means a caller bypassed
+    the guard, and the owner-filtered reads short-circuit it to an empty
+    page (never the anonymous rows).
+    """
+    return (
+        await db_session.execute(select(Client.id).where(Client.user_id == user_id))
+    ).scalar_one_or_none()
 
 
 async def list_my_records(
@@ -163,10 +184,11 @@ async def list_my_photos(
     ALL the client's photos regardless of publicity (the public
     gallery's ``is_public=true`` filter does NOT apply here — the
     cabinet is the owner's private view). Owner filter = the session's
-    ``users.client_id``; owner-less photos (``client_id NULL``, legal
-    per domain) belong to no one and never appear — a cardless account
-    short-circuits to an empty page (the Task 1 pattern). Fixed sort:
-    ``created_at`` DESC, id ASC (the deterministic tie-break canon).
+    client card (``clients.user_id``, #611); owner-less photos
+    (``client_id NULL``, legal per domain) belong to no one and never
+    appear — a cardless account short-circuits to an empty page (the
+    Task 1 pattern). Fixed sort: ``created_at`` DESC, id ASC (the
+    deterministic tie-break canon).
     Tags resolve to NAMES via ``selectinload`` (one batched query, no
     N+1; names sorted for a stable wire).
     """

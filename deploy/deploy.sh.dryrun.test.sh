@@ -166,6 +166,14 @@ j_count_min() { # j_count_min <min> <pattern>
   if [ "${n:-0}" -ge "$1" ]; then ok "journal ≥$1× $2"
   else bad "want ≥$1× '$2', got ${n:-0}"; fi
 }
+assert_file() { # assert_file <path> <line...> — byte-exact file content
+  local path=$1; shift
+  if printf '%s\n' "$@" | cmp -s - "$path"; then
+    ok "file: $path content exact"
+  else
+    bad "file: $path content mismatch — want: $(printf '%s|' "$@"), got: $(tr '\n' '|' < "$path" 2>/dev/null || printf '<missing>')"
+  fi
+}
 
 # ── case 1: happy path — private registry (token), compose plugin ─────────
 echo '== case 1: happy path (token, compose plugin, ordered journal) =='
@@ -290,6 +298,40 @@ run_deploy "$WORK/tree/deploy" v9.9.9
 assert_rc 1
 out_has '/opt/memo/certs'
 mv /opt/memo/certs.dryrun-held /opt/memo/certs
+
+# ── case 13: .env refresh — deploy updates the deploy-dir .env ─────────────
+# Compose interpolates MEMO_IMAGE_TAG/MEMO_REGISTRY_PREFIX from .env in the
+# project dir for MANUAL host commands; every deploy must replace a stale
+# .env with the current tag/prefix, byte-exact, no temp files left behind.
+echo '== case 13: .env refresh (stale .env replaced, exact content) =='
+printf '%s\n' 'MEMO_IMAGE_TAG=stale-0.0.1' 'MEMO_REGISTRY_PREFIX=ghcr.io/stale/memo' \
+  > "$WORK/tree/deploy/.env"
+export MEMO_REGISTRY_PREFIX=ghcr.io/acme/memo
+run_deploy "$WORK/tree/deploy" v9.9.9
+unset MEMO_REGISTRY_PREFIX
+assert_rc 0
+assert_file "$WORK/tree/deploy/.env" \
+  'MEMO_IMAGE_TAG=v9.9.9' 'MEMO_REGISTRY_PREFIX=ghcr.io/acme/memo'
+want_ls=$(printf '%s\n' .env deploy.sh docker-compose.prod.yml)
+got_ls=$(ls -A "$WORK/tree/deploy")
+if [ "$got_ls" = "$want_ls" ]; then
+  ok "deploy dir: exactly .env, deploy.sh, docker-compose.prod.yml"
+else
+  bad "deploy dir listing: want '.env|deploy.sh|docker-compose.prod.yml', got '$(printf '%s' "$got_ls" | tr '\n' '|')'"
+fi
+
+# ── case 14: .env write failure is loud → exit 1, existing .env intact ─────
+# A failing mktemp must abort the deploy with a clear deploy.sh: ERROR:
+# message (never silently) and must not damage the .env from case 13.
+echo '== case 14: mktemp fails → exit 1, .env untouched =='
+printf '#!/usr/bin/env bash\nexit 1\n' > "$WORK/bin/mktemp"
+chmod +x "$WORK/bin/mktemp"
+run_deploy "$WORK/tree/deploy" v9.9.9
+rm -f "$WORK/bin/mktemp"
+assert_rc 1
+out_has 'deploy.sh: ERROR: cannot write .*\.env'
+assert_file "$WORK/tree/deploy/.env" \
+  'MEMO_IMAGE_TAG=v9.9.9' 'MEMO_REGISTRY_PREFIX=ghcr.io/acme/memo'
 
 # ── summary ────────────────────────────────────────────────────────────────
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

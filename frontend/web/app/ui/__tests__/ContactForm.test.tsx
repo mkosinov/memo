@@ -67,19 +67,30 @@ describe("ContactForm — адаптер строки ↔ PhoneFieldValue (ст�
     expect(onPhoneChange).toHaveBeenLastCalledWith("+79991234567");
   });
 
-  it("keeps the trunk-«8» carrier rendering: typing «89991234567» lifts «+789991234567», display «8 (999) 123-45-67»", () => {
+  it("keeps the trunk-«8» carrier rendering: typing «89991234567» lifts the CANONICAL «+79991234567», display «8 (999) 123-45-67»", () => {
     const onPhoneChange = vi.fn();
     const view = render(<ContactForm phone="" onPhoneChange={onPhoneChange} />);
     fireEvent.change(getPhoneInput(), { target: { value: "89991234567" } });
-    // The wire value carries the typed trunk (compact = +код + цифры остатка);
-    // the trunk is dropped by phoneToCompact at submit, not at lift.
-    expect(onPhoneChange).toHaveBeenLastCalledWith("+789991234567");
+    // One canonical value leaves the form for EVERY consumer (OTP /
+    // call-check initiate included): the trunk «8» is reduced by the parse,
+    // not carried to the wire — US-1 «8»-dial must succeed with «+79991234567».
+    expect(onPhoneChange).toHaveBeenLastCalledWith("+79991234567");
     // Controlled round-trip: the lifted string comes back as the prop…
     view.rerender(
-      <ContactForm phone="+789991234567" onPhoneChange={onPhoneChange} />,
+      <ContactForm phone="+79991234567" onPhoneChange={onPhoneChange} />,
     );
-    // …and the display keeps the carrier's real rendering (no re-parse bounce).
+    // …and the display keeps the carrier's real rendering (the field's
+    // internal state is not rebuilt from the string it just emitted).
     expect(getPhoneInput()).toHaveValue("8 (999) 123-45-67");
+  });
+
+  it("round-trips an already-canonical string unchanged (idempotent lift)", () => {
+    const onPhoneChange = vi.fn();
+    render(<ContactForm phone="" onPhoneChange={onPhoneChange} />);
+    fireEvent.change(getPhoneInput(), { target: { value: "+79991234567" } });
+    expect(onPhoneChange).toHaveBeenLastCalledWith("+79991234567");
+    fireEvent.change(getPhoneInput(), { target: { value: "+375291234567" } });
+    expect(onPhoneChange).toHaveBeenLastCalledWith("+375291234567");
   });
 
   it("parses a typed international «+375…» number: binds BY, lifts the same compact", () => {

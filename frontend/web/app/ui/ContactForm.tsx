@@ -81,7 +81,12 @@ export function ContactForm({ onValidityChange, submitted, name: controlledName,
 
   const handleFieldChange = useCallback(
     (next: PhoneFieldValue) => {
-      const compact = phoneCompact(next);
+      // Outgoing adapter: the CANONICAL compact (trunk «8» reduced by the
+      // parse — «89991234567» → «+79991234567») leaves the form on EVERY
+      // change, so the OTP/call-check initiate and the record payload see
+      // one canonical value; partial input lifts the partial compact.
+      // Idempotent — an already-canonical value passes through unchanged.
+      const compact = phoneToCompact(phoneCompact(next));
       lastLifted.current = compact;
       setFieldValue(next);
       setPhone(compact);

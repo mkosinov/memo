@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Hermetic dry-run test for deploy/provision-vps.sh (GH #574).
+# Hermetic dry-run test for deploy/provision-vps.sh (GH #574, staged cert).
 # =============================================================================
 # provision-vps.sh targets a REAL Ubuntu VM as root (useradd, sshd, ufw, swap,
 # apt, snap, certbot); here EVERY system command the script invokes is a PATH
@@ -10,27 +10,49 @@
 # so the suite runs as ANY user, needs no network / docker / sudo, and writes
 # nothing outside its own mktemp dir (removed by a trap).
 #
-# Covered (plan assertions T1–T10):
-#   T1  first run: exit 0; block + command order (useradd → sshd drop-in →
-#       sshd -t → reload; mkswap → swapon; http.server start → certbot
-#       certonly → server stop; docker-ce install; usermod -aG docker;
-#       snap install --classic certbot)
+# Covered:
+#   ARGS bad --cert-mode / malformed --server-ip → usage error (non-zero, NOT 10)
+#   T1  first run (rehearsal, default mode): exit 0; block + command order
+#       (useradd → sshd drop-in → sshd -t → reload; mkswap → swapon;
+#       http.server start → certbot certonly → server stop; docker-ce;
+#       snap install --classic certbot); certbot = webroot +
+#       --cert-name colourmountains.ru + SINGLE -d memo.colourmountains.ru,
+#       NO --expand
 #   T2  second run on the same state: exit 0, NO mutating command re-executed
+#       (and NO DNS gate re-run behind the lineage guard)
 #   T3  ≥ 8 "NEXT MANUAL STEP" lines on the first run
 #   T4  lock-out guard: no key source → non-zero exit, sshd untouched
-#   T5  DNS gate: getent fails → exit EXACTLY 10, no certbot certonly, the
-#       manual step names the three A records
-#   T6  port 80 occupied → non-zero exit, no certbot certonly
-#   T7  usage: missing --user / unknown option / --help
+#   G1  DNS gate: memo.colourmountains.ru unresolved via BOTH public
+#       resolvers → exit EXACTLY 10, no certbot certonly, the output names
+#       the gate domain and a public resolver
+#   G2  gate: memo. resolves to ANOTHER server's IP → exit 10, the output
+#       shows the observed and the expected IP, no certbot
+#   G3  gate: --server-ip missing AND PROVISION_SERVER_IP unset → exit 10
+#       with the --server-ip hint (G3b: env fallback alone → proceeds)
+#   G4  gate: first public resolver DOWN → the second decides (both queries
+#       journaled); BOTH down → exit 10
+#   G5  gate ignores the three MAIN names: fake dig answers the OLD server
+#       for them and this server for memo. → gate passes; the journal has
+#       NO query for a main name
+#   T6  port 80 occupied in rehearsal → exit EXACTLY 11, no certbot
+#   GOLIVE-1 port 80 busy (running edge serves the ACME webroot) + a
+#       pre-existing memo-only lineage + an old pair in /opt/memo/certs:
+#       NO temp server; certbot --expand with the exact 4-name -d list; the
+#       pair is REPLACED; docker exec edge nginx -t + reload journaled
+#   GOLIVE-2 port 80 free: temp server starts before certbot, stops after
+#   GOLIVE-3 edge not running: no docker exec, "not running" note, exit 0
+#   GOLIVE-4 the gate applies in golive mode too (wrong IP → exit 10)
+#   T7  usage: missing --user / unknown option / --help / new flags documented
 #   T8  deploy hook: mode 0755, re-copies BOTH files from live/, contains the
 #       exact docker exec reload command, not rewritten on run 2
 #   T9  cert copies: REGULAR files (live/ symlinks dereferenced), key 0600
 #   T10 host paths: 8 dirs; chown 1001:1001 data; deploy-user chown env+deploy
 #
-# Shims journal MUTATIONS only: read-only probes (id, getent, ss,
-# `swapon --show`, `snap list`, `docker --version`, `certbot --version`,
-# is-enabled/is-active) read the state dir and stay out of the journal, so
-# T2's "nothing re-executed" is precise. Positive controls (ufw/ln lines ARE
+# Shims journal MUTATIONS only: read-only probes (id, dig, ss, `swapon
+# --show`, `snap list`, docker inspect/--version, `certbot --version`,
+# is-enabled/is-active) read the state dir and stay out of the journal
+# (docker exec IS journaled — reloading edge is a mutation), so T2's
+# "nothing re-executed" is precise. Positive controls (ufw/ln lines ARE
 # re-journaled on run 2) guard against a false pass from a crashed script.
 #
 # Run: bash deploy/provision-vps.sh.test.sh
@@ -41,6 +63,12 @@ set -euo pipefail
 SRC_DIR=$(cd -- "$(dirname -- "$0")" && pwd)
 UNDER_TEST=$SRC_DIR/provision-vps.sh
 WORK=$(mktemp -d /tmp/memo-provision-dryrun.XXXXXX)
+
+# Documentation IPs (RFC 5737): GATE_IP = THIS VM's public IPv4 (the A-record
+# target of memo.colourmountains.ru); OLD_IP = the old server the three main
+# names still point at until the go-live flip.
+GATE_IP='203.0.113.10'
+OLD_IP='132.243.191.28'
 
 pass=0 fail=0
 ok()  { printf '  ok  %s\n' "$1"; pass=$((pass + 1)); }
@@ -84,16 +112,11 @@ case "${1:-}" in
 esac
 EOF
 
-# getent: DNS ahostsv4 + passwd (home under STUB_HOME_ROOT → inside seams)
+# getent: passwd only (home under STUB_HOME_ROOT → inside seams); the DNS
+# half moved to the fake dig below (GH #574 gate rewrite)
 cat > "$BIN/getent" <<'EOF'
 S=${STUB_STATE:?}
 case "${1:-}" in
-  ahostsv4) if [ -f "$S/dns_ok" ]; then
-              printf '203.0.113.10     STREAM %s\n' "$2"
-              printf '203.0.113.10     pkt4    %s\n' "$2"
-              exit 0
-            fi
-            exit 2 ;;
   passwd)   if [ -f "$S/users/$2" ]; then
               printf '%s:x:1000:1000::%s/%s:/bin/bash\n' "$2" "${STUB_HOME_ROOT:?}" "$2"
               exit 0
@@ -101,6 +124,33 @@ case "${1:-}" in
             exit 2 ;;
 esac
 exit 2
+EOF
+
+# dig: the DNS gate's resolver probe (GH #574). Journals EVERY query (G4
+# asserts both resolvers were tried). Answers come from state:
+#   $S/dig_answer           IPv4 lines printed for any domain (absent → empty)
+#   $S/dig_answer_<domain>  per-domain override (G5: main names → old IP)
+#   $S/dig_down             resolver IPs that are unreachable (exit 1, no out)
+cat > "$BIN/dig" <<'EOF'
+S=${STUB_STATE:?}; J=${JOURNAL:?}
+printf '%s\n' "dig $*" >> "$J"
+domain=''; resolver=''
+for a in "$@"; do
+  case $a in
+    @*)   resolver=${a#@} ;;
+    +*|A) : ;;
+    *)    domain=$a ;;
+  esac
+done
+if [ -f "$S/dig_down" ] && command -p grep -qxF -- "$resolver" "$S/dig_down"; then
+  exit 1
+fi
+if [ -f "$S/dig_answer_$domain" ]; then
+  command -p cat "$S/dig_answer_$domain"
+elif [ -f "$S/dig_answer" ]; then
+  command -p cat "$S/dig_answer"
+fi
+exit 0
 EOF
 
 # useradd / usermod: journal + state
@@ -171,9 +221,20 @@ fi
 exit 0
 EOF
 
-# docker: --version / compose version fail until apt-get installed docker-ce
+# docker: --version / compose version fail until apt-get installed docker-ce;
+# inspect answers from the edge_running state (GOLIVE edge-reload branches);
+# exec IS journaled — reloading edge nginx is a mutation
 cat > "$BIN/docker" <<'EOF'
-S=${STUB_STATE:?}
+S=${STUB_STATE:?}; J=${JOURNAL:?}
+if [ "${1:-}" = inspect ]; then
+  if [ -f "$S/edge_running" ]; then printf 'true\n'; exit 0; fi
+  printf 'Error: No such object: edge\n' >&2
+  exit 1
+fi
+if [ "${1:-}" = exec ]; then
+  printf '%s\n' "docker $*" >> "$J"
+  exit 0
+fi
 if [ "${1:-}" = --version ]; then
   if [ -f "$S/docker_installed" ]; then printf 'Docker version 27.3.1, build stub\n'; exit 0; fi
   exit 1
@@ -297,6 +358,7 @@ SCEN_DIR=
 JOURNAL=
 OUT=
 RC=0
+PRESET_ENV=''
 
 new_scenario() {
   SCEN=$1
@@ -312,6 +374,7 @@ new_scenario() {
 
 run_provision() {
   set +e
+  # shellcheck disable=SC2086  # PRESET_ENV is controlled: VAR=VALUE words
   env PATH="$BIN:$PATH" \
       HOME="$SCEN_DIR/home" \
       JOURNAL="$JOURNAL" \
@@ -320,8 +383,11 @@ run_provision() {
       PROVISION_ETC_ROOT="$SCEN_DIR/etc" \
       PROVISION_OPT_ROOT="$SCEN_DIR/opt" \
       PROVISION_SWAPFILE="$SCEN_DIR/swapfile" \
+      PROVISION_SERVER_IP='' \
+      ${PRESET_ENV:-} \
       bash "$UNDER_TEST" "$@" >"$OUT" 2>&1
   RC=$?
+  PRESET_ENV=''
   set -e
 }
 
@@ -338,19 +404,35 @@ mode_is()   { [ "$(stat -c %a "$1")" = "$2" ]; }
 file_has()  { grep -qF -- "$2" "$1"; }
 steps_ge()  { local n; n=$(grep -c 'NEXT MANUAL STEP' "$OUT" || true); [ "${n:-0}" -ge "$1" ]; }
 
+# seed_lineage <scen-dir>: a pre-existing memo-only (rehearsal) lineage —
+# archive + live/ symlinks exactly like the fake certbot creates, but with
+# REHEARSAL-* content so GOLIVE-1 can prove the pair got REPLACED (the fake
+# certbot stamps ARCHIVE-* over the same files when golive re-runs it).
+seed_lineage() {
+  local root="$1/etc/letsencrypt"
+  mkdir -p "$root/archive/colourmountains.ru" "$root/live/colourmountains.ru"
+  printf 'REHEARSAL-FULLCHAIN-1\n' > "$root/archive/colourmountains.ru/fullchain1.pem"
+  printf 'REHEARSAL-CHAIN-1\n'    > "$root/archive/colourmountains.ru/chain1.pem"
+  printf 'REHEARSAL-PRIVKEY-1\n'  > "$root/archive/colourmountains.ru/privkey1.pem"
+  command -p ln -sfn ../../archive/colourmountains.ru/fullchain1.pem "$root/live/colourmountains.ru/fullchain.pem"
+  command -p ln -sfn ../../archive/colourmountains.ru/chain1.pem    "$root/live/colourmountains.ru/chain.pem"
+  command -p ln -sfn ../../archive/colourmountains.ru/privkey1.pem  "$root/live/colourmountains.ru/privkey.pem"
+}
+
 KEY='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIStubKeyMaterialForDryRunOnly owner@host'
 
 # =============================================================================
-# Scenario A — happy path: run 1 (T1, T3, T8 content, T9, T10), then run 2
-# on the SAME state with a truncated journal (T2 + T8 no-rewrite).
+# Scenario A — happy path, rehearsal (default mode): run 1 (T1, T3, T8
+# content, T9, T10), then run 2 on the SAME state with a truncated journal
+# (T2 + T8 no-rewrite).
 # =============================================================================
 new_scenario A
 printf '# a comment line the resolver must skip\n%s\n' "$KEY" > "$SCEN_DIR/pubkey.txt"
 mkdir -p "$SCEN_DIR/home/.ssh"
 printf '%s\n' "$KEY" > "$SCEN_DIR/home/.ssh/authorized_keys"
-printf 'dns ok\n' > "$SCEN_DIR/state/dns_ok"
+printf '%s\n' "$GATE_IP" > "$SCEN_DIR/state/dig_answer"
 
-run_provision --user deploy --pubkey "$SCEN_DIR/pubkey.txt"
+run_provision --user deploy --pubkey "$SCEN_DIR/pubkey.txt" --server-ip "$GATE_IP"
 
 check 'T1: first run exits 0'                    test "$RC" -eq 0
 check 'T1: blocks [1/8] before [2/8]'            obefore '\[1/8\]' '\[2/8\]'
@@ -381,11 +463,18 @@ check 'T1: usermod -aG docker deploy'            jhas '^usermod -aG docker deplo
 check 'T1: sudo group membership added'          jhas '^usermod -aG sudo deploy'
 check 'T1: snap install --classic certbot'       jhas '^snap install --classic certbot'
 check 'T1: http.server start before certbot'     jbefore 'python3 -m http.server 80' '^certbot certonly'
-check 'T1: certonly webroot + all three -d names (IDN punycode)' \
-  jhas '^certbot certonly .*--webroot -w .* -d colourmountains\.ru -d www\.colourmountains\.ru -d xn--b1acfa3biol7a6ce\.xn--p1ai'
+check 'T1: certonly = webroot + --cert-name + SINGLE -d memo (rehearsal)' \
+  jhas '^certbot certonly .*--webroot -w .* --cert-name colourmountains\.ru -d memo\.colourmountains\.ru( |$)'
+CB_LINE=$(grep -E '^certbot certonly' "$JOURNAL" | head -1 || true)
+check 'T1: certonly carries EXACTLY ONE -d'      test "$(printf '%s\n' "$CB_LINE" | grep -o -- ' -d ' | wc -l)" -eq 1
+check 'T1: certonly carries NO --expand'         test "$(printf '%s\n' "$CB_LINE" | grep -c -- '--expand' || true)" -eq 0
 check 'T1: temp server stopped after certbot'    jbefore '^certbot certonly' 'python3 http.server stopped'
+check 'T1: gate queried memo. via 8.8.8.8'       jhas '@8\.8\.8\.8 memo\.colourmountains\.ru A$'
 
 check 'T3: at least 8 NEXT MANUAL STEP lines on run 1' steps_ge 8
+check 'T3b: output names the rehearsal HTTPS entry'    grep -Fq 'https://memo.colourmountains.ru' "$OUT"
+check 'T3b: output names the owner GO-LIVE re-run'     grep -q -- '--cert-mode golive' "$OUT"
+check 'T3b: GO-LIVE step ends with the release-tag deploy' grep -Fq 'deploy the release tag' "$OUT"
 
 check 'T10: /opt/memo exists'                    test -d "$SCEN_DIR/opt/memo"
 check 'T10: env dir'                             test -d "$SCEN_DIR/opt/memo/env"
@@ -418,7 +507,7 @@ check '(extra) authorized_keys mode 0600'        mode_is "$SCEN_DIR/home_root/de
 
 # — run 2 on the SAME state, journal truncated (mutations must NOT repeat) —
 : > "$JOURNAL"
-run_provision --user deploy --pubkey "$SCEN_DIR/pubkey.txt"
+run_provision --user deploy --pubkey "$SCEN_DIR/pubkey.txt" --server-ip "$GATE_IP"
 
 check 'T2: second run exits 0'                       test "$RC" -eq 0
 check 'T2 control: blocks re-ran (ufw journaled)'    jhas '^ufw limit 22/tcp'
@@ -428,6 +517,7 @@ check 'T2: no mkswap'                                jhasnt '^mkswap '
 check 'T2: no swapon activation'                     jhasnt '^swapon /'
 check 'T2: no snap install'                          jhasnt '^snap install'
 check 'T2: no certbot certonly'                      jhasnt '^certbot certonly'
+check 'T2: no DNS query (gate skipped behind lineage guard)' jhasnt '^dig '
 check 'T2: no apt-get install at all'                jhasnt '^apt-get install'
 check 'T2: no docker-ce install'                     jhasnt 'apt-get .*docker-ce'
 check 'T2: no sshd reload'                           jhasnt '^systemctl reload ssh'
@@ -447,35 +537,203 @@ check 'T4: NO sshd -t'                          jhasnt '^sshd -t'
 check 'T4: NO ssh reload'                       jhasnt '^systemctl reload ssh'
 
 # =============================================================================
-# Scenario C — T5 DNS gate: a name does not resolve → exit EXACTLY 10.
-# (Uses the ~/.ssh/authorized_keys fallback — no --pubkey.)
+# Scenario G1 — DNS gate: memo.colourmountains.ru unresolved via BOTH public
+# resolvers → exit EXACTLY 10, no certbot, the output names the gate domain
+# and a public resolver. (Uses the ~/.ssh/authorized_keys fallback.)
 # =============================================================================
-new_scenario C
+new_scenario G1
 mkdir -p "$SCEN_DIR/home/.ssh"
 printf '%s\n' "$KEY" > "$SCEN_DIR/home/.ssh/authorized_keys"
-# NOTE: no state/dns_ok → the getent shim fails ahostsv4 for every name
-run_provision --user deploy
+# NOTE: no state/dig_answer → the dig shim returns NOTHING for every resolver
+run_provision --user deploy --server-ip "$GATE_IP"
 
-check 'T5: exit code is exactly 10'             test "$RC" -eq 10
-check 'T5: NO certbot certonly'                 jhasnt '^certbot certonly'
-check 'T5: manual step names the three A records' grep -Fq 'three A records' "$OUT"
-check 'T5: manual step names the punycode name' grep -Fq 'xn--b1acfa3biol7a6ce.xn--p1ai' "$OUT"
+check 'G1: exit code is exactly 10'             test "$RC" -eq 10
+check 'G1: NO certbot certonly'                 jhasnt '^certbot certonly'
+check 'G1: output names the gate domain'        grep -Fq 'memo.colourmountains.ru' "$OUT"
+check 'G1: output names a public resolver'      grep -Fq '8.8.8.8' "$OUT"
+check 'G1: output tells to set the A record'    grep -Fq "$GATE_IP" "$OUT"
 check '(extra) fallback keys honored: user created' jhas '^useradd -m -s /bin/bash deploy'
 
 # =============================================================================
-# Scenario D — T6 port 80 occupied → non-zero exit, no certbot certonly.
+# Scenario G2 — gate: memo. resolves to ANOTHER server (the old one) →
+# exit 10, the output shows the observed and the expected IP, no certbot.
+# =============================================================================
+new_scenario G2
+mkdir -p "$SCEN_DIR/home/.ssh"
+printf '%s\n' "$KEY" > "$SCEN_DIR/home/.ssh/authorized_keys"
+printf '%s\n' "$OLD_IP" > "$SCEN_DIR/state/dig_answer"
+run_provision --user deploy --server-ip "$GATE_IP"
+
+check 'G2: exit code is exactly 10'             test "$RC" -eq 10
+check 'G2: NO certbot certonly'                 jhasnt '^certbot certonly'
+check 'G2: output shows the observed IP'        grep -Fq "$OLD_IP" "$OUT"
+check 'G2: output shows the expected IP'        grep -Fq "$GATE_IP" "$OUT"
+
+# =============================================================================
+# Scenario G3 — gate: --server-ip missing AND PROVISION_SERVER_IP unset →
+# exit 10 with the --server-ip hint, no certbot.
+# G3b — env fallback: PROVISION_SERVER_IP alone → the gate passes.
+# =============================================================================
+new_scenario G3
+mkdir -p "$SCEN_DIR/home/.ssh"
+printf '%s\n' "$KEY" > "$SCEN_DIR/home/.ssh/authorized_keys"
+printf '%s\n' "$GATE_IP" > "$SCEN_DIR/state/dig_answer"
+run_provision --user deploy
+
+check 'G3: exit code is exactly 10'             test "$RC" -eq 10
+check 'G3: NO certbot certonly'                 jhasnt '^certbot certonly'
+check 'G3: NO DNS query before the pause'       jhasnt '^dig '
+check 'G3: output contains the --server-ip hint' grep -q -- '--server-ip' "$OUT"
+check 'G3: output mentions PROVISION_SERVER_IP' grep -Fq 'PROVISION_SERVER_IP' "$OUT"
+
+new_scenario G3b
+mkdir -p "$SCEN_DIR/home/.ssh"
+printf '%s\n' "$KEY" > "$SCEN_DIR/home/.ssh/authorized_keys"
+printf '%s\n' "$GATE_IP" > "$SCEN_DIR/state/dig_answer"
+PRESET_ENV="PROVISION_SERVER_IP=$GATE_IP"
+run_provision --user deploy
+
+check 'G3b: env fallback lets the gate pass → exit 0' test "$RC" -eq 0
+check 'G3b: certbot certonly ran'               jhas '^certbot certonly'
+
+# =============================================================================
+# Scenario G4 — resolver fallback: 8.8.8.8 DOWN → 1.1.1.1 decides (both
+# queries journaled, certbot reached). G4b — BOTH down → exit 10.
+# =============================================================================
+new_scenario G4
+mkdir -p "$SCEN_DIR/home/.ssh"
+printf '%s\n' "$KEY" > "$SCEN_DIR/home/.ssh/authorized_keys"
+printf '%s\n' "$GATE_IP" > "$SCEN_DIR/state/dig_answer"
+printf '%s\n' '8.8.8.8' > "$SCEN_DIR/state/dig_down"
+run_provision --user deploy --server-ip "$GATE_IP"
+
+check 'G4: exit 0'                              test "$RC" -eq 0
+check 'G4: certbot certonly ran'                jhas '^certbot certonly'
+check 'G4: first resolver was queried (and failed)' jhas '@8\.8\.8\.8 memo\.colourmountains\.ru A$'
+check 'G4: second resolver decided'             jhas '@1\.1\.1\.1 memo\.colourmountains\.ru A$'
+
+new_scenario G4b
+mkdir -p "$SCEN_DIR/home/.ssh"
+printf '%s\n' "$KEY" > "$SCEN_DIR/home/.ssh/authorized_keys"
+printf '%s\n' "$GATE_IP" > "$SCEN_DIR/state/dig_answer"
+printf '%s\n' '8.8.8.8' '1.1.1.1' > "$SCEN_DIR/state/dig_down"
+run_provision --user deploy --server-ip "$GATE_IP"
+
+check 'G4b: exit code is exactly 10'            test "$RC" -eq 10
+check 'G4b: NO certbot certonly'                jhasnt '^certbot certonly'
+check 'G4b: output names both public resolvers' grep -Fq '1.1.1.1' "$OUT"
+
+# =============================================================================
+# Scenario G5 — the gate IGNORES the three main names: fake dig answers the
+# OLD server for them and THIS server for memo. → gate passes; the journal
+# has NO query for a main name (space-anchored: memo.colourmountains.ru
+# contains colourmountains.ru).
+# =============================================================================
+new_scenario G5
+mkdir -p "$SCEN_DIR/home/.ssh"
+printf '%s\n' "$KEY" > "$SCEN_DIR/home/.ssh/authorized_keys"
+printf '%s\n' "$GATE_IP" > "$SCEN_DIR/state/dig_answer"
+printf '%s\n' "$OLD_IP" > "$SCEN_DIR/state/dig_answer_colourmountains.ru"
+printf '%s\n' "$OLD_IP" > "$SCEN_DIR/state/dig_answer_www.colourmountains.ru"
+printf '%s\n' "$OLD_IP" > "$SCEN_DIR/state/dig_answer_xn--b1acfa3biol7a6ce.xn--p1ai"
+run_provision --user deploy --server-ip "$GATE_IP"
+
+check 'G5: gate passes → exit 0'                test "$RC" -eq 0
+check 'G5: certbot certonly ran'                jhas '^certbot certonly'
+check 'G5: memo. was queried'                   jhas ' memo\.colourmountains\.ru A$'
+check 'G5: canonical was NEVER queried'         jhasnt ' colourmountains\.ru A$'
+check 'G5: www was NEVER queried'               jhasnt ' www\.colourmountains\.ru A$'
+check 'G5: punycode name was NEVER queried'     jhasnt ' xn--b1acfa3biol7a6ce\.xn--p1ai A$'
+
+# =============================================================================
+# Scenario D — T6 port 80 occupied in REHEARSAL mode → exit EXACTLY 11,
+# no certbot certonly, no temp server.
 # =============================================================================
 new_scenario D
 mkdir -p "$SCEN_DIR/home/.ssh"
 printf '%s\n' "$KEY" > "$SCEN_DIR/home/.ssh/authorized_keys"
-printf 'dns ok\n' > "$SCEN_DIR/state/dns_ok"
+printf '%s\n' "$GATE_IP" > "$SCEN_DIR/state/dig_answer"
 printf 'LISTEN 0 4096 0.0.0.0:80 0.0.0.0:*\n' > "$SCEN_DIR/state/ss_ltn"
-run_provision --user deploy
+run_provision --user deploy --server-ip "$GATE_IP"
 
-check 'T6: exits non-zero'                      test "$RC" -ne 0
-check 'T6: exit code is NOT the DNS pause (10)' test "$RC" -ne 10
+check 'T6: exit code is exactly 11'             test "$RC" -eq 11
 check 'T6: NO certbot certonly'                 jhasnt '^certbot certonly'
 check 'T6: temp server never started'           jhasnt 'python3 -m http.server'
+
+# =============================================================================
+# Scenario GOLIVE-1 — go-live with port 80 BUSY (the running edge serves the
+# ACME webroot): a pre-existing memo-only lineage + an OLD pair in
+# /opt/memo/certs + edge "running" (docker shim). NO temp server; certbot
+# --expand with the exact 4-name -d list; the pair is REPLACED; edge nginx
+# -t + reload journaled; exit 0; acceptance text mentions subjectAltName.
+# =============================================================================
+new_scenario GOLIVE1
+mkdir -p "$SCEN_DIR/home/.ssh" "$SCEN_DIR/opt/memo/certs"
+printf '%s\n' "$KEY" > "$SCEN_DIR/home/.ssh/authorized_keys"
+seed_lineage "$SCEN_DIR"
+printf 'OLD-PAIR-FULLCHAIN\n' > "$SCEN_DIR/opt/memo/certs/fullchain.pem"
+printf 'OLD-PAIR-PRIVKEY\n'   > "$SCEN_DIR/opt/memo/certs/privkey.pem"
+printf 'LISTEN 0 4096 0.0.0.0:80 0.0.0.0:*\n' > "$SCEN_DIR/state/ss_ltn"
+: > "$SCEN_DIR/state/edge_running"
+printf '%s\n' "$GATE_IP" > "$SCEN_DIR/state/dig_answer"
+run_provision --user deploy --server-ip "$GATE_IP" --cert-mode golive
+
+check 'GOLIVE-1: exit 0'                        test "$RC" -eq 0
+check 'GOLIVE-1: NO temporary http.server'      jhasnt 'python3 -m http.server'
+check 'GOLIVE-1: certbot --expand 4-name list in order' \
+  jhas '^certbot certonly .*--cert-name colourmountains\.ru --expand -d colourmountains\.ru -d www\.colourmountains\.ru -d xn--b1acfa3biol7a6ce\.xn--p1ai -d memo\.colourmountains\.ru'
+check 'GOLIVE-1: fullchain REPLACED with the new lineage' file_has "$SCEN_DIR/opt/memo/certs/fullchain.pem" 'ARCHIVE-FULLCHAIN-1'
+check_not 'GOLIVE-1: old pair content GONE'     file_has "$SCEN_DIR/opt/memo/certs/fullchain.pem" 'OLD-PAIR-FULLCHAIN'
+check 'GOLIVE-1: privkey REPLACED'              file_has "$SCEN_DIR/opt/memo/certs/privkey.pem" 'ARCHIVE-PRIVKEY-1'
+check 'GOLIVE-1: privkey mode 0600'             mode_is "$SCEN_DIR/opt/memo/certs/privkey.pem" 600
+check 'GOLIVE-1: edge nginx -t journaled'       jhas '^docker exec edge nginx -t$'
+check 'GOLIVE-1: edge reload journaled'         jhas '^docker exec edge nginx -s reload$'
+check 'GOLIVE-1: acceptance text mentions subjectAltName' grep -Fq 'subjectAltName' "$OUT"
+
+# =============================================================================
+# Scenario GOLIVE-2 — go-live with port 80 FREE: temp server starts before
+# certbot and stops after; the same 4-name --expand certbot line.
+# =============================================================================
+new_scenario GOLIVE2
+mkdir -p "$SCEN_DIR/home/.ssh"
+printf '%s\n' "$KEY" > "$SCEN_DIR/home/.ssh/authorized_keys"
+printf '%s\n' "$GATE_IP" > "$SCEN_DIR/state/dig_answer"
+run_provision --user deploy --server-ip "$GATE_IP" --cert-mode golive
+
+check 'GOLIVE-2: exit 0'                        test "$RC" -eq 0
+check 'GOLIVE-2: temp server before certbot'    jbefore 'python3 -m http.server 80' '^certbot certonly'
+check 'GOLIVE-2: temp server stopped after'     jbefore '^certbot certonly' 'python3 http.server stopped'
+check 'GOLIVE-2: certbot --expand 4-name list in order' \
+  jhas '^certbot certonly .*--cert-name colourmountains\.ru --expand -d colourmountains\.ru -d www\.colourmountains\.ru -d xn--b1acfa3biol7a6ce\.xn--p1ai -d memo\.colourmountains\.ru'
+check 'GOLIVE-2: pair copied'                   file_has "$SCEN_DIR/opt/memo/certs/fullchain.pem" 'ARCHIVE-FULLCHAIN-1'
+
+# =============================================================================
+# Scenario GOLIVE-3 — edge NOT running: no docker exec in the journal, the
+# "not running" note printed, exit 0 (never fails the script here).
+# =============================================================================
+new_scenario GOLIVE3
+mkdir -p "$SCEN_DIR/home/.ssh"
+printf '%s\n' "$KEY" > "$SCEN_DIR/home/.ssh/authorized_keys"
+printf '%s\n' "$GATE_IP" > "$SCEN_DIR/state/dig_answer"
+run_provision --user deploy --server-ip "$GATE_IP" --cert-mode golive
+
+check 'GOLIVE-3: exit 0'                        test "$RC" -eq 0
+check 'GOLIVE-3: NO docker exec at all'         jhasnt '^docker exec'
+check 'GOLIVE-3: "not running" note printed'    grep -Fq 'edge is not running' "$OUT"
+
+# =============================================================================
+# Scenario GOLIVE-4 — the gate applies in golive mode too: memo. → wrong IP
+# → exit 10, no certbot.
+# =============================================================================
+new_scenario GOLIVE4
+mkdir -p "$SCEN_DIR/home/.ssh"
+printf '%s\n' "$KEY" > "$SCEN_DIR/home/.ssh/authorized_keys"
+printf '%s\n' "$OLD_IP" > "$SCEN_DIR/state/dig_answer"
+run_provision --user deploy --server-ip "$GATE_IP" --cert-mode golive
+
+check 'GOLIVE-4: exit code is exactly 10'       test "$RC" -eq 10
+check 'GOLIVE-4: NO certbot certonly'           jhasnt '^certbot certonly'
+check 'GOLIVE-4: output shows both IPs'         grep -Fq "$OLD_IP" "$OUT" && grep -Fq "$GATE_IP" "$OUT"
 
 # =============================================================================
 # Scenario E — (extra) preflight: non-Ubuntu host → exit 2, nothing done.
@@ -488,13 +746,13 @@ check 'preflight: non-ubuntu exits 2'           test "$RC" -eq 2
 check 'preflight: nothing was done'             test ! -s "$JOURNAL"
 
 # =============================================================================
-# T7 — usage: missing --user / unknown option / --help (plain env: the parser
-# must exit BEFORE any preflight or filesystem access).
+# T7 — usage: missing --user / unknown option / --help / bad flag values
+# (plain env: the parser must exit BEFORE any preflight or filesystem access).
 # =============================================================================
 t7_run() { # args... → sets T7_RC, T7_OUT
   T7_OUT=$WORK/t7.log
   set +e
-  HOME="$WORK" bash "$UNDER_TEST" "$@" >"$T7_OUT" 2>&1
+  HOME="$WORK" PROVISION_SERVER_IP='' bash "$UNDER_TEST" "$@" >"$T7_OUT" 2>&1
   T7_RC=$?
   set -e
 }
@@ -507,12 +765,25 @@ t7_run --wat
 check 'T7: unknown option exits non-zero'       test "$T7_RC" -ne 0
 check 'T7: unknown option prints usage'         grep -q 'Usage:' "$T7_OUT"
 
+t7_run --user deploy --cert-mode stale
+check 'ARGS: invalid --cert-mode exits non-zero'        test "$T7_RC" -ne 0
+check 'ARGS: invalid --cert-mode is NOT the DNS pause'  test "$T7_RC" -ne 10
+check 'ARGS: invalid --cert-mode prints usage'          grep -q 'Usage:' "$T7_OUT"
+
+t7_run --user deploy --server-ip not-an-ip
+check 'ARGS: malformed --server-ip exits non-zero'      test "$T7_RC" -ne 0
+check 'ARGS: malformed --server-ip is NOT the DNS pause' test "$T7_RC" -ne 10
+check 'ARGS: malformed --server-ip prints usage'        grep -q 'Usage:' "$T7_OUT"
+
 t7_run --help
 check 'T7: --help exits 0'                      test "$T7_RC" -eq 0
 check 'T7: --help prints usage'                 grep -q 'Usage:' "$T7_OUT"
 check 'T7: usage documents the test seams'      grep -q 'PROVISION_ETC_ROOT' "$T7_OUT"
 check 'T7: usage documents exit code 10 (pause)' grep -Eq '10.*PAUSED|PAUSED' "$T7_OUT"
 check 'T7: usage documents --user as required'  grep -q -- '--user' "$T7_OUT"
+check 'T7: usage documents --cert-mode'         grep -q -- '--cert-mode' "$T7_OUT"
+check 'T7: usage documents --server-ip'         grep -q -- '--server-ip' "$T7_OUT"
+check 'T7: usage documents PROVISION_SERVER_IP' grep -q 'PROVISION_SERVER_IP' "$T7_OUT"
 
 # =============================================================================
 printf 'PASS %d / FAIL %d\n' "$pass" "$fail"

@@ -12,7 +12,8 @@
 #
 # Usage:
 #   sudo bash provision-vps.sh --user <deploy-user> \
-#        [--pubkey <ssh-public-key-file-or-literal>] [--email <le-email>]
+#        [--pubkey <ssh-public-key-file-or-literal>] [--email <le-email>] \
+#        --server-ip <vm-public-ipv4> [--cert-mode rehearsal|golive]
 #   provision-vps.sh --help
 #
 # What it prepares (blocks 1–8, each prints the next manual step):
@@ -34,17 +35,34 @@
 #        /opt/memo/certs    root:root — TLS pair (fullchain.pem+privkey.pem),
 #        /opt/memo/acme     root:root — ACME webroot; edge mounts both ro
 #      These are exactly the paths deploy.sh preflights (its header contract).
-#   7. bootstrap certificate: the edge container refuses to start without the
-#      TLS pair, so BEFORE the first deploy a temporary `python3 -m http.server
-#      80` serves the ACME webroot for a certbot webroot issuance; the pair is
-#      copied into /opt/memo/certs. Renewals after the deploy go webroot via
-#      the edge ACME location (same host path /opt/memo/acme).
+#   7. STAGED bootstrap certificate (see CERTIFICATE — STAGED ISSUANCE below):
+#      the edge container refuses to start without the TLS pair, so a
+#      temporary `python3 -m http.server 80` serves the ACME webroot for a
+#      certbot webroot issuance; the pair is copied into /opt/memo/certs.
+#      Renewals after the deploy go webroot via the edge ACME location.
 #   8. certbot deploy hook: on renewal re-copies the pair from
 #      /etc/letsencrypt/live/colourmountains.ru/ into /opt/memo/certs (a
 #      renewal does NOT touch the bind-mounted copy) and reloads edge nginx.
 #
-# NOT in scope (manual steps, Task 4): VM creation, the three DNS A records,
-# GitHub secrets (DEPLOY_SSH_HOST/USER/KEY), the deploy itself.
+# CERTIFICATE — STAGED ISSUANCE (owner decision 2026-11-29): a Let's Encrypt
+# HTTP-01 order validates EVERY name against the server that name resolves
+# to. Until the go-live flip the three main names (colourmountains.ru,
+# www.colourmountains.ru, xn--b1acfa3biol7a6ce.xn--p1ai) still point at the
+# OLD site (Tilda), so a 4-name certificate CANNOT be issued now. Hence ONE
+# lineage (/etc/letsencrypt/live/colourmountains.ru) issued in TWO stages:
+#   NOW (rehearsal, default mode) — SAN: memo.colourmountains.ru only; the
+#   stack is rehearsed with live HTTPS at https://memo.colourmountains.ru:
+#     sudo ./provision-vps.sh --user deploy --pubkey <pubkey> --email <email> \
+#          --server-ip <VM public IPv4>
+#   AT GO-LIVE (owner flips the three A records to this VM first) — the same
+#   lineage is EXPANDED to SAN ×4 via --expand; the pair in /opt/memo/certs
+#   is replaced and edge is reloaded → deploy the release tag:
+#     sudo ./provision-vps.sh --user deploy --pubkey <pubkey> --email <email> \
+#          --server-ip <VM public IPv4> --cert-mode golive
+#
+# NOT in scope (manual steps, Task 4): VM creation, the three DNS A records
+# (their go-live flip included), GitHub secrets (DEPLOY_SSH_HOST/USER/KEY),
+# the deploy itself.
 # /opt/memo/env/production.env is rendered per deploy by deploy/render-env.sh
 # from GitHub Secrets — never by this script (the mandatory ENV=production
 # value is a literal in deploy.yml's render step).
@@ -53,9 +71,12 @@
 #   0   all eight blocks done
 #   1   usage error / lock-out guard / block failure
 #   2   wrong host: not root, or /etc/os-release ID != ubuntu
-#   10  PAUSED — DNS A records for the three names do not resolve yet; do the
-#       printed manual step, then RE-RUN this script (not an error)
+#   10  PAUSED — memo.colourmountains.ru does not resolve via PUBLIC
+#       resolvers to this server's public IPv4 (--server-ip missing, or the
+#       A record points elsewhere); do the printed manual step, then RE-RUN
+#       this script (not an error)
 #   11  port 80 already in use — never fights a running edge/web server
+#       (rehearsal mode only; golive assumes edge serves the ACME webroot)
 #
 # Test seams (defaults are the real VM paths; override ONLY in hermetic tests,
 # see deploy/provision-vps.sh.test.sh):
@@ -80,11 +101,21 @@ readonly SYSCTL_CONF="$PROVISION_ETC_ROOT/sysctl.d/90-memo-swap.conf"
 readonly DOCKER_KEYRING="$PROVISION_ETC_ROOT/apt/keyrings/docker.asc"
 readonly DOCKER_SOURCES="$PROVISION_ETC_ROOT/apt/sources.list.d/docker.list"
 readonly CERT_NAME='colourmountains.ru'
-readonly -a CERT_DOMAINS=(
+# Staged issuance (owner decision 2026-11-29): ONE lineage, TWO stages. The
+# lineage name must NOT change — the deploy hook and every path reference
+# /etc/letsencrypt/live/colourmountains.ru/.
+readonly GATE_DOMAIN='memo.colourmountains.ru'
+readonly -a MAIN_DOMAINS=(
   colourmountains.ru
   www.colourmountains.ru
   xn--b1acfa3biol7a6ce.xn--p1ai
 )
+# EXACT go-live SAN order: the three main names, then the rehearsal name.
+readonly -a GOLIVE_DOMAINS=("${MAIN_DOMAINS[@]}" "$GATE_DOMAIN")
+# The DNS gate queries PUBLIC resolvers only (the VM's local view may still
+# carry the old site's records; and the main names stay on Tilda until the
+# flip — they never influence the gate).
+readonly -a PUBLIC_RESOLVERS=(8.8.8.8 1.1.1.1)
 readonly LE_LIVE="$PROVISION_ETC_ROOT/letsencrypt/live/$CERT_NAME"
 readonly CERTS_DIR="$MEMO_ROOT/certs"
 readonly ACME_DIR="$MEMO_ROOT/acme"
@@ -93,29 +124,43 @@ readonly HOOK_PATH="$PROVISION_ETC_ROOT/letsencrypt/renewal-hooks/deploy/memo-ed
 deploy_user=''
 pubkey_arg=''
 le_email=''
+cert_mode='rehearsal'
+server_ip_arg=''
+server_ip=''
 acme_server_pid=''
 
 usage() {
   cat <<'USAGE'
 Usage: provision-vps.sh --user <deploy-user> [--pubkey <file-or-literal-key>] [--email <le-email>]
+                        [--server-ip <vm-public-ipv4>] [--cert-mode rehearsal|golive]
    or:  provision-vps.sh --help
 Run as root, on a fresh Ubuntu 24.04 VM — once, then re-runs are safe.
 
-  --user    REQUIRED: non-root sudo user to create; becomes DEPLOY_SSH_USER
-            (GitHub secret) — the deploy runs plain `docker` as this user.
-  --pubkey  SSH public key: a FILE path or a literal "ssh-ed25519 AAAA..." line.
-            Omitted: keys are copied from the invoking user's
-            ~/.ssh/authorized_keys (under sudo that is root's home).
-            NO usable key anywhere → abort BEFORE touching sshd (lock-out guard).
-  --email   Let's Encrypt account e-mail; omitted → register without one.
+  --user       REQUIRED: non-root sudo user to create; becomes DEPLOY_SSH_USER
+               (GitHub secret) — the deploy runs plain `docker` as this user.
+  --pubkey     SSH public key: a FILE path or a literal "ssh-ed25519 AAAA..." line.
+               Omitted: keys are copied from the invoking user's
+               ~/.ssh/authorized_keys (under sudo that is root's home).
+               NO usable key anywhere → abort BEFORE touching sshd (lock-out guard).
+  --email      Let's Encrypt account e-mail; omitted → register without one.
+  --server-ip  THIS VM's public IPv4 — the A-record target of
+               memo.colourmountains.ru. Env fallback: PROVISION_SERVER_IP
+               (flag wins). REQUIRED for the certificate block; missing or
+               mismatched → PAUSE with exit 10.
+  --cert-mode  rehearsal (default) — issue a certificate for
+               memo.colourmountains.ru ONLY (SAN ×1, rehearsal entry);
+               golive — expand the SAME lineage to SAN ×4 (--expand) after
+               the owner flipped the three main A records to this VM.
 
 Exit codes:
   0   all eight blocks done
   1   usage error / lock-out guard / block failure
   2   wrong host: not root, or /etc/os-release ID != ubuntu
-  10  PAUSED — DNS A records for the three names do not resolve yet; do the
-      printed manual step, then RE-RUN this script (not an error)
+  10  PAUSED — memo.colourmountains.ru does not resolve via PUBLIC resolvers
+      to this server's public IPv4 (--server-ip missing, or the A record
+      points elsewhere); do the printed manual step, then RE-RUN this script
   11  port 80 already in use — never fights a running edge/web server
+      (rehearsal mode only; golive assumes edge serves the ACME webroot)
 
 Test seams (defaults are the real VM paths; override ONLY in hermetic tests):
   PROVISION_ETC_ROOT   (default /etc) — root for all /etc writes and the
@@ -128,14 +173,15 @@ Blocks (each idempotent, each prints the next manual step):
   2 ufw: limit 22/tcp, allow 80/443, enable
   3 2 GB swapfile + vm.swappiness=10
   4 Docker CE (official repo) + compose v2 + python3
-  5 certbot from snap (+ stock snap.certbot.renew.timer)
+  5 certbot from snap (+ stock renew timer)
   6 /opt/memo/{env,deploy,data,media,media/public,certs,acme} + ownership
-  7 bootstrap certificate (temporary :80 webroot server → certbot certonly)
+  7 STAGED certificate — rehearsal: SAN memo.colourmountains.ru (default);
+    golive: --expand to SAN ×4 + replace /opt/memo/certs + reload edge
   8 certbot deploy hook: re-copy certs into /opt/memo/certs + reload edge
 
-NOT here (manual steps): VM creation, DNS A records, GitHub secrets, the
-deploy itself. /opt/memo/env/production.env is rendered per deploy by
-deploy/render-env.sh from GitHub Secrets — never by this script.
+NOT here (manual steps): VM creation, DNS A records (go-live flip included),
+GitHub secrets, the deploy itself. /opt/memo/env/production.env is rendered
+per deploy by deploy/render-env.sh from GitHub Secrets — never by this script.
 USAGE
 }
 
@@ -166,6 +212,23 @@ parse_args() {
         le_email=$2
         shift 2
         ;;
+      --cert-mode)
+        [ $# -ge 2 ] || { printf 'provision-vps.sh: --cert-mode requires an argument\n' >&2; usage >&2; exit 1; }
+        case $2 in
+          rehearsal|golive) cert_mode=$2 ;;
+          *)
+            printf "provision-vps.sh: invalid --cert-mode value: %s (expected rehearsal|golive)\n" "$2" >&2
+            usage >&2
+            exit 1
+            ;;
+        esac
+        shift 2
+        ;;
+      --server-ip)
+        [ $# -ge 2 ] || { printf 'provision-vps.sh: --server-ip requires an argument\n' >&2; usage >&2; exit 1; }
+        server_ip_arg=$2
+        shift 2
+        ;;
       -h|--help)
         usage
         exit 0
@@ -181,6 +244,16 @@ parse_args() {
     printf 'provision-vps.sh: --user <name> is required\n' >&2
     usage >&2
     exit 1
+  fi
+  # Flag wins over the env fallback; both are validated the same way.
+  server_ip=${server_ip_arg:-${PROVISION_SERVER_IP:-}}
+  if [ -n "$server_ip" ]; then
+    local ipre='^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'
+    if ! [[ $server_ip =~ $ipre ]]; then
+      printf 'provision-vps.sh: invalid --server-ip/PROVISION_SERVER_IP value: %s (expected A.B.C.D)\n' "$server_ip" >&2
+      usage >&2
+      exit 1
+    fi
   fi
 }
 
@@ -435,7 +508,7 @@ block6_host_paths() {
   next_step 'no manual step — every deploy scp renders env/ and fills deploy/ as this user (workflow steps: scp, render prod env)'
 }
 
-# ── block 7: bootstrap certificate ───────────────────────────────────────────
+# ── block 7: STAGED bootstrap certificate ────────────────────────────────────
 copy_cert() { # $1 src, $2 dst, $3 mode — dereference live/ symlinks; temp file
               # in the SAME dir + atomic mv: nginx never sees a half-written cert
   local src=$1
@@ -455,48 +528,149 @@ ensure_cert_copies() {
   [ -f "$CERTS_DIR/privkey.pem" ] || copy_cert "$LE_LIVE/privkey.pem" "$CERTS_DIR/privkey.pem" 0600
 }
 
-block7_bootstrap_cert() {
-  log '[7/8] bootstrap TLS certificate (SAN: 3 names) via webroot on a temporary :80 server'
+# DNS gate (runs in BOTH cert modes). HTTP-01 validates EVERY name of the
+# order against the server that name resolves to — so the ONLY name this
+# gate ever queries is $GATE_DOMAIN, through PUBLIC resolvers: the VM's
+# local view may still carry the old site's records, and the three main
+# names stay on Tilda until the flip (they never influence the gate).
+dns_gate() {
+  if [ -z "$server_ip" ]; then
+    next_step "server public IP unknown — pass --server-ip <IPv4> (the A-record target of $GATE_DOMAIN) or set PROVISION_SERVER_IP"
+    exit 10
+  fi
+  if ! command -v dig >/dev/null 2>&1; then
+    log 'dig not found — installing bind9-dnsutils'
+    apt-get update
+    apt-get install -y bind9-dnsutils
+  fi
+  local res_list='' r
+  for r in "${PUBLIC_RESOLVERS[@]}"; do res_list+="${res_list:+ / }$r"; done
+  local resolver answers='' ips='' line
+  for resolver in "${PUBLIC_RESOLVERS[@]}"; do
+    answers=$(dig +short +time=3 +tries=1 "@$resolver" "$GATE_DOMAIN" A 2>/dev/null || true)
+    ips=''
+    while IFS= read -r line; do
+      if [[ $line =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then ips+="$line"$'\n'; fi
+    done <<< "$answers"
+    if [ -n "$ips" ]; then break; fi
+  done
+  if [ -z "$ips" ]; then
+    next_step "$GATE_DOMAIN does not resolve via public resolvers $res_list — set the A record → $server_ip, wait for propagation, RE-RUN this script (exit 10 = paused, not an error)"
+    exit 10
+  fi
+  local found=0 a
+  while IFS= read -r a; do
+    if [ "$a" = "$server_ip" ]; then found=1; break; fi
+  done <<< "$ips"
+  if [ "$found" -ne 1 ]; then
+    local observed=${ips%$'\n'}
+    observed=${observed//$'\n'/ }
+    next_step "$GATE_DOMAIN resolves to $observed but this server is $server_ip — fix the A record, wait for propagation, RE-RUN this script (exit 10 = paused, not an error)"
+    exit 10
+  fi
+  log "DNS gate: $GATE_DOMAIN → $server_ip via $resolver — OK"
+}
+
+port_80_busy() { ss -ltn 2>/dev/null | grep -qE '[:.]80[[:space:]]'; }
+
+start_temp_acme_server() { # caller must have checked port 80 is free
+  log 'starting temporary ACME webroot server (python3 -m http.server 80)'
+  python3 -m http.server 80 --directory "$ACME_DIR" --bind 0.0.0.0 >/dev/null 2>&1 &
+  acme_server_pid=$!
+  local ready=0
+  for _ in {1..20}; do
+    if port_80_busy; then ready=1; break; fi
+    sleep 0.25
+  done
+  [ "$ready" -eq 1 ] || die 1 'temporary ACME webroot server never started listening on :80'
+}
+
+certbot_email_args() { # → echoes the email argv (local array assignment)
+  if [ -n "$le_email" ]; then
+    printf '%s\n' "-m $le_email"
+  else
+    printf '%s\n' '--register-unsafely-without-email'
+  fi
+}
+
+# Stage 1 (default): rehearsal — SAN: memo.colourmountains.ru ONLY. The three
+# main names still point at the old site, so a wider order cannot validate.
+block7_cert_rehearsal() {
+  log "[7/8] staged certificate — mode rehearsal: SAN: $GATE_DOMAIN via a temporary :80 webroot"
   if [ -f "$LE_LIVE/fullchain.pem" ]; then
     ensure_cert_copies
     log "certificate already issued — host copies verified in $CERTS_DIR"
     next_step 'deploy the stack next (GitHub release workflow / ./deploy.sh) — renewals then flow through the edge ACME location'
     return 0
   fi
-  # The plan creates the three DNS A records AFTER this script's first run:
-  # an HTTP-01 challenge cannot succeed before they resolve. Pause (10).
-  local name
-  for name in "${CERT_DOMAINS[@]}"; do
-    if ! getent ahostsv4 "$name" >/dev/null 2>&1; then
-      next_step "create the three A records (@, www, xn--b1acfa3biol7a6ce.xn--p1ai → this VM's public IP) in the Yandex DNS panel, wait for propagation, then RE-RUN this script (exit 10 = paused, not an error)"
-      exit 10
-    fi
-  done
-  log 'DNS check ok: all three names resolve'
-  if ss -ltn 2>/dev/null | grep -qE '[:.]80[[:space:]]'; then
+  dns_gate
+  if port_80_busy; then
     die 11 'port 80 is already in use (is an edge/web server already running?) — refusing to fight it; stop it first'
   fi
-  log 'starting temporary ACME webroot server (python3 -m http.server 80)'
-  python3 -m http.server 80 --directory "$ACME_DIR" --bind 0.0.0.0 >/dev/null 2>&1 &
-  acme_server_pid=$!
-  local ready=0
-  for _ in {1..20}; do
-    if ss -ltn 2>/dev/null | grep -qE '[:.]80[[:space:]]'; then ready=1; break; fi
-    sleep 0.25
-  done
-  [ "$ready" -eq 1 ] || die 1 'temporary ACME webroot server never started listening on :80'
-  local email_args=(--register-unsafely-without-email)
-  if [ -n "$le_email" ]; then
-    email_args=(-m "$le_email")
-  fi
+  start_temp_acme_server
+  local email_args
+  read -r -a email_args <<< "$(certbot_email_args)"
   certbot certonly --non-interactive --webroot -w "$ACME_DIR" \
-    -d colourmountains.ru -d www.colourmountains.ru -d xn--b1acfa3biol7a6ce.xn--p1ai \
+    --cert-name "$CERT_NAME" -d "$GATE_DOMAIN" \
     --agree-tos "${email_args[@]}"
   cleanup_acme_server
-  log 'temporary server stopped; certificate issued'
+  log 'temporary server stopped; rehearsal certificate issued'
   ensure_cert_copies
   log "bootstrap pair copied to $CERTS_DIR (fullchain.pem 0644, privkey.pem 0600)"
-  next_step 'deploy the stack next: fill GitHub Secrets (DEPLOY_SSH_HOST / DEPLOY_SSH_USER / DEPLOY_SSH_KEY) and run the release workflow — deploy.sh preflights exactly these paths'
+  next_step "rehearse the whole stack with live HTTPS at https://$GATE_DOMAIN (SAN: 1 name) — deploy via the release workflow / ./deploy.sh"
+  next_step "GO-LIVE (owner): flip the three A records (@, www, xn--b1acfa3biol7a6ce.xn--p1ai → $server_ip) in the Yandex panel → wait until public resolvers return the new IP → RE-RUN: deploy/provision-vps.sh --cert-mode golive --server-ip $server_ip (same --user/--pubkey/--email) → the certificate expands to 4 names (SAN ×4), the pair in $CERTS_DIR is replaced, edge is reloaded → deploy the release tag"
+}
+
+# Stage 2: go-live — expand the SAME lineage to SAN ×4 (--expand is
+# mandatory: non-interactive certbot refuses a changed domain set without
+# it). NO early-return guard here — the rehearsal lineage must be expanded;
+# certbot itself decides (changed set → new 4-name cert; already 4 names and
+# not due → keep).
+block7_cert_golive() {
+  log '[7/8] staged certificate — mode golive: expand the lineage to SAN ×4 (--expand)'
+  dns_gate
+  local temp_started=0
+  if port_80_busy; then
+    log 'port 80 is busy — assuming the running edge serves the ACME webroot; NOT starting a temporary server'
+  else
+    start_temp_acme_server
+    temp_started=1
+  fi
+  local email_args
+  read -r -a email_args <<< "$(certbot_email_args)"
+  local -a d_args=()
+  local dname
+  for dname in "${GOLIVE_DOMAINS[@]}"; do d_args+=(-d "$dname"); done
+  certbot certonly --non-interactive --webroot -w "$ACME_DIR" \
+    --cert-name "$CERT_NAME" --expand "${d_args[@]}" \
+    --agree-tos "${email_args[@]}"
+  if [ "$temp_started" -eq 1 ]; then
+    cleanup_acme_server
+    log 'temporary server stopped'
+  fi
+  # REPLACE the pair unconditionally — ensure_cert_copies only fills gaps,
+  # and the expanded certificate MUST reach the bind-mounted copy now.
+  copy_cert "$LE_LIVE/fullchain.pem" "$CERTS_DIR/fullchain.pem" 0644
+  copy_cert "$LE_LIVE/privkey.pem" "$CERTS_DIR/privkey.pem" 0600
+  log "pair replaced in $CERTS_DIR (fullchain.pem 0644, privkey.pem 0600)"
+  if docker inspect -f '{{.State.Running}}' edge 2>/dev/null | grep -q true; then
+    if docker exec edge nginx -t && docker exec edge nginx -s reload; then
+      log 'edge nginx reloaded with the expanded certificate'
+    else
+      log 'edge reload failed (nginx -t or reload) — continuing; the deploy hook reloads edge on renewals'
+    fi
+  else
+    log 'edge is not running — nothing to reload now; the deploy hook reloads it on renewals'
+  fi
+  next_step "verify go-live: openssl x509 -in $CERTS_DIR/fullchain.pem -noout -ext subjectAltName (expect 4 names: colourmountains.ru, www.colourmountains.ru, xn--b1acfa3biol7a6ce.xn--p1ai, $GATE_DOMAIN) · certbot renew --dry-run --run-deploy-hooks · https://colourmountains.ru answers HTTP 200 (spec scenario 1)"
+}
+
+block7_bootstrap_cert() {
+  if [ "$cert_mode" = 'golive' ]; then
+    block7_cert_golive
+  else
+    block7_cert_rehearsal
+  fi
 }
 
 # ── block 8: certbot deploy hook ─────────────────────────────────────────────

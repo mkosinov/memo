@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — 2026-11-30
+
+### Added
+- **GH #574 — Репетиционный вход memo.colourmountains.ru: исключение
+  в edge-map, поэтапный выпуск сертификата, DNS-гейт по memo** —
+  branch `574-rehearsal-memo-entry` (решение владельца 29.11:
+  A-запись `memo.colourmountains.ru → 111.88.83.169` снимает паузу
+  провижининга без перевода трёх главных имён — они держат живой
+  сайт Tilda до go-live; `memo.` — постоянный второй вход без
+  канонизации; ограничение: HTTP-01 валидирует каждое имя против
+  сервера, куда оно резолвится → сертификат на 4 имени до перевода
+  DNS невозможен → выпуск поэтапный; 4 коммита `96f974ac..b2947d38`,
+  base `94afaabd` = main, 5 файлов): edge — одна map-запись
+  `memo.colourmountains.ru 0;` рядом с каноном (точный хост, без
+  wildcard; `www`/IDN сохраняют 301; port 80, HSTS, `verify-edge.sh`
+  не тронуты); provision — `--cert-mode rehearsal|golive` (default
+  `rehearsal`) и `--server-ip` (env-фолбэк `PROVISION_SERVER_IP`),
+  DNS-гейт по одному `memo.` через 8.8.8.8 → 1.1.1.1 — ответ обязан
+  содержать IP сервера, иначе пауза exit 10; rehearsal — certbot
+  webroot с одним `-d memo.` (без `--expand`, линия не ужимается),
+  go-live — тот же блок с `--expand` и SAN ×4, пара в
+  `/opt/memo/certs` заменяется, edge перезагружается. Explore: ни
+  один allow-list приложения и деплоя не требует `memo.` (host-only
+  cookies, нет TrustedHost, same-origin `/api`, `server_name _`).
+  Tests: сьют provision RED `30/103` → GREEN **155/0** (независимый
+  перепрогон quality-ревьюера), `bash -n` чисто,
+  `deploy/verify-edge.sh` **6/6**. Watch-item репетиции (CHECK
+  сеанса Task 4): в проде `CORS_ORIGINS` — localhost-дефолты, а
+  login-CSRF (`backend/src/auth/permissions.py:126-130`) требует
+  `Origin` из списка → проверить логин/POST бронирования на
+  `https://memo.colourmountains.ru`. Status:
+  `docs/status/2026-11-27-hosting-provider-574.md`
+
 ## [Unreleased] — 2026-11-29
 
 ### Added
@@ -66,6 +99,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     compliance gate **exit 0** (1/1 машинная проверка `/cabinet`;
     4 manual-строки — стенд-проверка владельца).
   - Status: `docs/status/2026-11-29-cabinet-call-auth-651.md`
+
+### Fixed
+- **GH #574 — План-пробел Task 2: проба доступности ложно-зелёная на
+  HTTP 302** — branch `574-uptime-probe-strict` (дефект найден
+  29.11: `curl -f` выходит 0 только на HTTP ≥ 400, а домен сейчас
+  отвечает 302 → лендинг Tilda — все 3 плановых прогона на main были
+  ложно зелёными, письмо о провале не уходило; после go-live проба не
+  заметила бы откат DNS на Tilda; standard, two-stage review ✅,
+  `3fea6c7a`): логика пробы вынесена в новый `deploy/uptime-probe.sh`
+  — exit 0 ТОЛЬКО для HTTP 200 с маркером `"status"\s*:\s*"ok"` в
+  теле; редиректы не следуются никогда; `--max-time 30` и URL
+  unchanged; печатает `HTTP <code>`; транспортная ошибка → ненулевой
+  выход; `.github/workflows/uptime.yml` — `actions/checkout@v4` +
+  запуск скрипта. Tests: hermetic `deploy/uptime-probe.sh.test.sh`
+  (локальные python3-стабы на 127.0.0.1, реальный скрипт) **22/0**,
+  `bash -n` чисто; RED-базлайн против старой команды — 302 → exit 0 и
+  200-без-маркера → exit 0 (тест воспроизводит дефект). Зазор
+  «`deploy/*.test.sh` не подключены к CI» — существующий follow-up,
+  здесь не закрывается. Status:
+  `docs/status/2026-11-27-hosting-provider-574.md`
+
+### Changed
+- **GH #574 — Cron-расписание uptime-пробы выключено до go-live**
+  (решение владельца 29.11, trivial, architect spot-check ✅,
+  `6dead7e3`): `schedule:` закомментирован в-файле в
+  `.github/workflows/uptime.yml` с явным маркером — ≈24 письма о
+  провалах в день до запуска это шум; `workflow_dispatch` остаётся
+  (ручной прогон до go-live ожидаемо красный); возврат 2026-12-01 —
+  plain uncomment, cron `5 * * * *`; строка добавлена в go-live
+  чеклист `docs/release/v1-2026-12-01.md`; `gh workflow disable` не
+  использовался (тот же status-док).
+- **GH #616 — Не-секретный конфиг деплоя через GitHub Variables (`vars.*`)**
+  (решение владельца 29.11: транспортные/config-значения — не секреты;
+  small, two-stage review ✅, `bece21e1`): в `.github/workflows/deploy.yml`
+  источник пяти имён — `BUSINESS_TIMEZONE`, `CALLCHECK_TRANSPORT`,
+  `LOG_LEVEL`, `NOTIFICATION_ENABLED`, `OTP_TRANSPORT` — переведён с
+  `secrets.*` на `vars.*` (в GitHub Environment они были задвоены:
+  секрет + переменная). Меняется только источник: незаданная переменная
+  рендерится пустой ровно как пустой секрет раньше. Секреты — только
+  учётные данные (`DEPLOY_SSH_*` без churn до релиза, `SECRET_KEY`,
+  `OTP_PEPPER`, `SMSRU_CALLCHECK_API_KEY`, `TELEGRAM_*`); шапка workflow
+  и спека §3.3 (рев.6, поправка 29.11) синхронизированы.
 
 ## [Unreleased] — 2026-11-28
 

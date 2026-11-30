@@ -1,30 +1,44 @@
-# Uptime probe (GH #574, spec decision 7 — minimal monitoring floor): hourly
-# external check of the production health endpoint, run from GitHub-hosted
-# runners (outside Russia — availability does not depend on mobile
-# whitelisting regimes). A failed probe turns the run red and GitHub
-# notifies the repo owner by email — that is the whole alerting path.
+# Uptime probe (GH #574, spec decision 7 — minimal monitoring floor): external
+# check of the production health endpoint, run from GitHub-hosted runners
+# (outside Russia — availability does not depend on mobile whitelisting
+# regimes). The hourly schedule is DISABLED until go-live (2026-12-01, owner
+# decision 2026-11-29); manual workflow_dispatch remains. A failed probe
+# turns the run red and GitHub notifies the repo owner by email — that is
+# the whole alerting path.
 
 name: Uptime probe
 
 on:
-  schedule:
-    # Hourly at minute 5; GitHub Actions cron is UTC.
-    - cron: "5 * * * *"
+  # Schedule DISABLED until go-live by owner decision 2026-11-29 (≈24 failure
+  # emails a day before the launch is noise); manual workflow_dispatch stays.
+  # RESTORE on 2026-12-01 (go-live day) by uncommenting the block below —
+  # cron "5 * * * *" (a plain uncomment, the original lines are kept intact).
+  # schedule:
+  #   # Hourly at minute 5; GitHub Actions cron is UTC.
+  #   - cron: "5 * * * *"
   workflow_dispatch: {}
 
-# Least privilege: the probe only runs curl, nothing else.
+# Least privilege: read-only checkout of this repo to run the probe script;
+# nothing else.
 permissions:
   contents: read
 
 jobs:
   probe:
-    # Until go-live (planned 2026-12-01) every run is expected red: the
-    # production endpoint does not exist yet. This is the accepted state,
-    # not a breakage signal.
+    # The schedule is OFF until go-live (owner decision 2026-11-29). A manual
+    # workflow_dispatch run before go-live is expected RED: the domain
+    # currently answers HTTP 302 (a Tilda landing redirect) and the probe
+    # requires HTTP 200 with the health marker. After the schedule is
+    # restored on 2026-12-01 the hourly runs are expected green.
     name: Health probe (colourmountains.ru)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      # Single production domain, hardcoded on purpose — no variable needed.
+      - name: Check out the probe script
+        uses: actions/checkout@v4
+
+      # The probe expects HTTP 200 with the health marker ("status":"ok"),
+      # never follows redirects; any other answer — 3xx/4xx/5xx, transport
+      # error or a marker-less 200 — fails the run (turns it red).
       - name: Probe production health endpoint
-        run: curl -fsS --max-time 30 https://colourmountains.ru/api/v1/health
+        run: bash deploy/uptime-probe.sh

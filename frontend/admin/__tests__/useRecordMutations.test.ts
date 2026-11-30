@@ -349,8 +349,8 @@ describe('useRecordMutations', () => {
   // ─── GH #221 Task 7: save-time digits resolution (no duplicates, fail closed) ───
 
   // toNationalDigits reduction cases (spec §3) moved to
-  // app/components/shared/phone/__tests__/format.test.ts (GH #414 Task 1 —
-  // the function now lives in app/components/shared/phone/format.ts).
+  // packages/phone/__tests__/format.test.ts (GH #414 Task 1 —
+  // the function now lives in the @memo/phone package as nationalDigitsOf).
 
   describe('createRecord — unpicked save-time resolution (GH #221 Task 7 / #414 Task 5)', () => {
     /** Input exactly as PhoneInput lifts it since #414: the compact

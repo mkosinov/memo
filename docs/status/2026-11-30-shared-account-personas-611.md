@@ -254,4 +254,4 @@ frontend/admin (2): app/(main)/staff/components/StaffModal.tsx
   `create_staff_account`/password setup), #651 (вход в кабинет —
   потребители OTP-шва), #593 (callcheck — смежный финалайзер
   аудитории)
-- **PR**: pending (created by finishing)
+- **PR**: https://github.com/mkosinov/memo/pull/660

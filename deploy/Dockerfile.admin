@@ -1,9 +1,9 @@
 # Admin production image (GH #616, spec §3.1).
 #
 # Build (from repo root; the context MUST be the repo root — this is a pnpm
-# workspace: admin imports @memo/api-client and @memo/domain from packages/,
-# and the frozen install needs the root pnpm-lock.yaml; a frontend/admin-only
-# context cannot see either):
+# workspace: admin imports @memo/api-client, @memo/domain and @memo/phone
+# from packages/, and the frozen install needs the root pnpm-lock.yaml; a
+# frontend/admin-only context cannot see either):
 #   docker build -f deploy/Dockerfile.admin -t memo-admin:test .
 #
 # Build args carry ONLY public values (spec §3.3: no secrets in image layers
@@ -45,7 +45,7 @@ ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
 
 WORKDIR /repo
 
-# Deps layer (cached unless manifests/lockfile change). All four workspace
+# Deps layer (cached unless manifests/lockfile change). All five workspace
 # manifests must exist for pnpm to resolve the workspace graph; scripts/
 # because the root postinstall (install-hooks.sh) runs on install (bash is
 # installed for it above; the hook itself skips cleanly without a .git).
@@ -55,19 +55,21 @@ COPY frontend/admin/package.json frontend/admin/
 COPY frontend/web/package.json frontend/web/
 COPY packages/api-client/package.json packages/api-client/
 COPY packages/domain/package.json packages/domain/
+COPY packages/phone/package.json packages/phone/
 
 # admin + its workspace deps only (--filter keeps frontend/web and its
 # toolchain out of the layer).
 RUN pnpm install --frozen-lockfile --filter @memo/admin...
 
-# Sources: admin + the two workspace packages it imports.
+# Sources: admin + the three workspace packages it imports.
 COPY packages/api-client packages/api-client
 COPY packages/domain packages/domain
+COPY packages/phone packages/phone
 COPY frontend/admin frontend/admin
 
-# Topo-ordered by pnpm: tsup builds @memo/api-client and @memo/domain first,
-# then `next build` emits the workspace-rooted standalone tree
-# (.next/standalone/frontend/admin/server.js).
+# Topo-ordered by pnpm: tsup builds @memo/api-client, @memo/domain and
+# @memo/phone first, then `next build` emits the workspace-rooted standalone
+# tree (.next/standalone/frontend/admin/server.js).
 RUN pnpm --filter @memo/admin... run build
 
 # ---- Runtime stage: standalone server only --------------------------------

@@ -59,6 +59,8 @@ flowchart TD
 
 Файл окружения `/opt/memo/env/production.env` (права 0600) рендерится деплой-джобом из GitHub Secrets (учётные данные) и GitHub Variables (не-секретный конфиг; поправка 2026-11-29) при каждом деплое и подключается к `backend` через `env_file`. Запись атомарная (временный файл + переименование), значения не печатаются в лог (без trace-режима shell). Состав значений — существующий контракт `Settings` (fail-fast в прод-режиме уже встроён: пустые `SECRET_KEY`/`OTP_PEPPER`, не-TLS Redis при включённых уведомлениях, dev-транспорты — отказ старта/запроса):
 
+**`/opt/memo/deploy/.env` (поправка 2026-11-30, #574):** `deploy.sh` при каждом деплое атомарно (временный файл в том же каталоге + переименование) перезаписывает его двумя строками — `MEMO_IMAGE_TAG=<тег>` и `MEMO_REGISTRY_PREFIX=<префикс реестра>` (0644, без секретов — в отличие от `production.env`), чтобы ручные `docker compose exec/config/logs/ps` на хосте резолвили образы: compose подхватывает `.env` каталога проекта автоматически; приоритет `export` > `.env` — сам деплой всегда побеждает устаревший файл. Ошибка записи — громкий выход 1 до любых команд docker.
+
 - режим и база: `ENV=production`, `DATABASE_URL=sqlite+aiosqlite:////opt/memo/data/memo.db`, `FILES_DIR=/opt/memo/media`, `BUSINESS_TIMEZONE`, `LOG_LEVEL` (последние два — не-секретный конфиг: GitHub Variables);
 - секреты (учётные данные): `SECRET_KEY`, `OTP_PEPPER`;
 - транспорты OTP/callcheck: `OTP_TRANSPORT`, `CALLCHECK_TRANSPORT` — не-секретный конфиг, GitHub Variables (`vars.*`); `SMSRU_CALLCHECK_API_KEY` — секрет (для v1 включён только звонок: `CALLCHECK_TRANSPORT=smsru`, `OTP_TRANSPORT` пуст — SMS-код с v1.1; поправка 2026-11-24);

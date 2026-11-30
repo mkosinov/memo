@@ -291,8 +291,8 @@ describe('useServices', () => {
       ...servicesFixture[0],
       duration: 180,
       tariffs: [
-        { id: 't1', service_id: 's1', title: 'Взрослый', description: null, price: 2500, audience: 'adult' },
-        { id: 't2', service_id: 's1', title: 'Детский', description: null, price: 1500, audience: 'kid' },
+        { id: 't1', service_id: 's1', title: 'Взрослый', description: null, price: 2500, audience: 'adult', tariff_type: 'group' },
+        { id: 't2', service_id: 's1', title: 'Детский', description: null, price: 1500, audience: 'kid', tariff_type: 'group' },
       ],
     };
     vi.mocked(getAllServices).mockResolvedValue([twoTariffService]);

@@ -330,8 +330,8 @@ describe('ClientTab — fully hook-driven (#127 Task 7)', () => {
   it('tariff dropdown uses tariffs from useRecordData', async () => {
     // Provide custom tariffs via the hook mock
     const customTariffs: TariffResponse[] = [
-      { id: 'tariff-1', service_id: 's1', title: 'Взрослый', price: 2500, description: null, audience: 'adult' },
-      { id: 'tariff-2', service_id: 's1', title: 'Детский', price: 1500, description: null, audience: 'kid' },
+      { id: 'tariff-1', service_id: 's1', title: 'Взрослый', price: 2500, description: null, audience: 'adult', tariff_type: 'group' },
+      { id: 'tariff-2', service_id: 's1', title: 'Детский', price: 1500, description: null, audience: 'kid', tariff_type: 'group' },
     ];
     mockUseRecordData.mockReturnValue({
       recordData: null,

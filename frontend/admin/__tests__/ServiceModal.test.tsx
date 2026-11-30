@@ -249,9 +249,10 @@ describe('ServiceModal — create with empty max_age (GH #203 §4.4)', () => {
     expect(payload.max_age).toBeNull();
     // Unfilled min_age keeps the 0-init semantics («с рождения»).
     expect(payload.min_age).toBe(0);
-    // The tariff went through untouched (+ GH #284: audience defaults to "all").
+    // The tariff went through untouched (+ GH #284: audience defaults to "all";
+    // #676: tariff_type defaults to "group").
     expect(payload.tariffs).toEqual([
-      { title: 'Базовый', price: 0, description: '', audience: 'all' },
+      { title: 'Базовый', price: 0, description: '', audience: 'all', tariff_type: 'group' },
     ]);
   });
 
@@ -371,7 +372,7 @@ describe('ServiceModal — tariff audience select (GH #284)', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     const payload = onSubmit.mock.calls[0][0] as Record<string, unknown>;
     expect(payload.tariffs).toEqual([
-      { title: 'Базовый', price: 0, description: '', audience: 'kid' },
+      { title: 'Базовый', price: 0, description: '', audience: 'kid', tariff_type: 'group' },
     ]);
   });
 
@@ -429,6 +430,93 @@ describe('ServiceModal — tariff audience select (GH #284)', () => {
     expect(
       (screen.getByLabelText('Возрастная группа: Базовый') as HTMLSelectElement).value,
     ).toBe('all');
+  });
+});
+
+// ─── Tariff type select (#676 spec: clone of the audience select) ──────────
+
+describe('ServiceModal — tariff type select (#676)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('renders «Тип тарифа» per tariff row with canonical options and «Групповой» default', () => {
+    renderModal({
+      service: {
+        ...NULL_AGE_SERVICE,
+        tariffs: [
+          { id: 't-1', service_id: 'svc-null', title: 'Базовый', description: null, price: 2000 },
+        ],
+      },
+    });
+
+    // Programmatic label mirrors the audience select: «Тип тарифа: {tariff title}».
+    const select = screen.getByLabelText('Тип тарифа: Базовый') as HTMLSelectElement;
+    expect(select).toBeInTheDocument();
+    // Canonical values, Russian title-case labels (#676).
+    expect(Array.from(select.options).map((o) => [o.value, o.textContent])).toEqual([
+      ['group', 'Групповой'],
+      ['individual', 'Индивидуальный'],
+    ]);
+    expect(select.value).toBe('group');
+  });
+
+  it('create: new tariff row defaults to «Групповой» (group) and the type round-trips on submit', async () => {
+    const { onSubmit } = renderCreateWithTariff();
+
+    // Default mirrors TariffCreateSchema (optional, default "group").
+    const select = screen.getByLabelText('Тип тарифа: Базовый') as HTMLSelectElement;
+    expect(select.value).toBe('group');
+
+    fireEvent.change(select, { target: { value: 'individual' } });
+    clickSave();
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const payload = onSubmit.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload.tariffs).toEqual([
+      { title: 'Базовый', price: 0, description: '', audience: 'all', tariff_type: 'individual' },
+    ]);
+  });
+
+  it('edit: changing the type to «Индивидуальный» and saving carries tariff_type in the update payload', async () => {
+    const { onSubmit } = renderModal({
+      service: {
+        ...NULL_AGE_SERVICE,
+        tariffs: [
+          { id: 't-1', service_id: 'svc-null', title: 'Базовый', description: null, price: 2000 },
+        ],
+      },
+    });
+
+    const select = screen.getByLabelText('Тип тарифа: Базовый') as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: 'individual' } });
+    clickSave();
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const payload = onSubmit.mock.calls[0][0] as Record<string, unknown>;
+    const tariffs = payload.tariffs as Record<string, unknown>[];
+    // The prefilled id survives the change (GH #357) and the type rides along.
+    expect(tariffs[0].id).toBe('t-1');
+    expect(tariffs[0].tariff_type).toBe('individual');
+  });
+
+  it('a tariff without tariff_type (legacy shape) falls back to «Групповой» in the editor', () => {
+    renderModal({
+      service: {
+        ...NULL_AGE_SERVICE,
+        tariffs: [
+          { id: 't-1', service_id: 'svc-null', title: 'Базовый', description: null, price: 2000 },
+        ],
+      },
+    });
+
+    expect(
+      (screen.getByLabelText('Тип тарифа: Базовый') as HTMLSelectElement).value,
+    ).toBe('group');
   });
 });
 

@@ -126,6 +126,7 @@
           "description": "",
           "price": 2500,
           "audience": "all",
+          "tariff_type": "group",
           "id": "tariff-1",
           "service_id": "service-1"
         }
@@ -166,6 +167,7 @@
           "description": "",
           "price": 2500,
           "audience": "all",
+          "tariff_type": "group",
           "id": "tariff-1",
           "service_id": "service-1"
         }

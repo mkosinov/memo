@@ -37,6 +37,12 @@ export type MyRole = z.infer<typeof MyRoleSchema>;
 export const TariffAudienceSchema = z.enum(['kid', 'adult', 'all']);
 export type TariffAudience = z.infer<typeof TariffAudienceSchema>;
 
+// #676: tariff FORMAT marker (group = joins the public price range / group
+// booking counters, individual = booked privately). Russian display labels
+// live in the UI layer — contracts carry canonical values only.
+export const TariffTypeSchema = z.enum(['group', 'individual']);
+export type TariffType = z.infer<typeof TariffTypeSchema>;
+
 // Soft-delete list filter (?status=active|archived|all) — a query enum of the
 // dictionary list endpoints, not a row state.
 export const ArchiveStatusSchema = z.enum(['active', 'archived', 'all']);
@@ -364,6 +370,10 @@ export const TariffResponseSchema = z.object({
   // Backend always serializes audience (Task 1) — required, so a degraded
   // response fails loudly instead of silently resetting marks to «all».
   audience: TariffAudienceSchema,
+  // Backend always serializes tariff_type (#676) — required, so a degraded
+  // response fails loudly instead of silently booking individual tariffs
+  // into group contexts (price range, group seat counters).
+  tariff_type: TariffTypeSchema,
 });
 
 export type TariffResponse = z.infer<typeof TariffResponseSchema>;
@@ -438,14 +448,19 @@ export const ServiceResponseSchema = z.object({
 
 export type ServiceResponse = z.infer<typeof ServiceResponseSchema>;
 
-/** #606: nested tariff of ServicePublicResponse — the showcase trio (the
- * price range / the tariff choice at booking); staff-only fields
- * (description, audience, service_id) never leave through the anonymous
- * dictionary. */
+/** #606: nested tariff of ServicePublicResponse — the showcase quartet (the
+ * price range / the tariff choice at booking). `tariff_type` is showcase
+ * -needed (#676: web splits group tariffs into the price range and the group
+ * booking counters); staff-only fields (description, audience, service_id)
+ * never leave through the anonymous dictionary. */
 export const ServicePublicTariffSchema = z.object({
   id: z.string(),
   title: z.string(),
   price: z.number(),
+  // Backend always serializes tariff_type (#676) — required, so a degraded
+  // response fails loudly instead of silently mixing individual tariffs into
+  // group contexts (loud-failure canon #284).
+  tariff_type: TariffTypeSchema,
 });
 export type ServicePublicTariff = z.infer<typeof ServicePublicTariffSchema>;
 
@@ -824,6 +839,9 @@ export const TariffCreateSchema = z.object({
   // GH #284: absent → "all" (mirrors backend TariffBase). Carrying audience on
   // the write shape is what keeps marks alive across the PUT re-create.
   audience: TariffAudienceSchema.optional().default('all'),
+  // #676: absent → "group" (mirrors backend TariffBase). Same PUT re-create
+  // rationale as audience: the explicit canonical value rides on every write.
+  tariff_type: TariffTypeSchema.optional().default('group'),
 });
 
 export type TariffCreate = z.infer<typeof TariffCreateSchema>;

@@ -1,13 +1,19 @@
 /** Local field types — no shared modal imports */
 
-import { TariffAudienceSchema } from '@memo/api-client';
-import type { TariffAudience } from '@memo/api-client';
+import { TariffAudienceSchema, TariffTypeSchema } from '@memo/api-client';
+import type { TariffAudience, TariffType } from '@memo/api-client';
 
 /** Audience labels — values derive from TariffAudienceSchema.options (#480 §3.4). */
 const AUDIENCE_LABELS: Record<TariffAudience, string> = {
   kid: 'детский',
   adult: 'взрослый',
   all: 'единый',
+};
+
+/** Tariff type labels — values derive from TariffTypeSchema.options (#676). */
+const TARIFF_TYPE_LABELS: Record<TariffType, string> = {
+  group: 'Групповой',
+  individual: 'Индивидуальный',
 };
 
 interface TextFieldConfig {
@@ -255,6 +261,21 @@ export const SERVICE_FIELDS: ServiceFieldConfig[] = [
         options: TariffAudienceSchema.options.map((value) => ({
           value,
           label: AUDIENCE_LABELS[value],
+        })),
+      },
+      {
+        // #676: тип тарифа (формат — групповой/индивидуальный). Клон селекта
+        // «Возрастная группа» выше: canonical values derive from
+        // TariffTypeSchema.options; new rows default to «Групповой» (group,
+        // mirrors TariffCreateSchema). Format is orthogonal to audience —
+        // тариф «Индивидуальный» остаётся «единый» по возрасту.
+        type: 'select',
+        key: 'tariff_type',
+        label: 'Тип тарифа',
+        defaultValue: 'group',
+        options: TariffTypeSchema.options.map((value) => ({
+          value,
+          label: TARIFF_TYPE_LABELS[value],
         })),
       },
     ],

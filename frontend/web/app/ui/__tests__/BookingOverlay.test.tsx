@@ -193,14 +193,13 @@ describe("BookingActivityOverlay — real tariffs (US-1)", () => {
     expect(screen.getByText(/Итого:/)).toHaveTextContent("Итого: 4 050 ₽");
   });
 
-  it("keeps the channel selector visible", () => {
+  it("renders no «Отправить детали записи в…» block (#679)", () => {
     renderOverlay();
 
-    // Selector stays visible (spec §7: untouchable, non-functional)
-    expect(screen.getByLabelText("Отправить детали записи в:")).toBeInTheDocument();
-    expect(screen.getByText("Telegram")).toBeInTheDocument();
-    expect(screen.getByText("WhatsApp")).toBeInTheDocument();
-    expect(screen.getByText("Max")).toBeInTheDocument();
+    // #679: the channel select is withdrawn from the render (it had no
+    // downstream effect); the state machine stays inert for v1.2.
+    expect(screen.queryByLabelText("Отправить детали записи в:")).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   });
 });
 

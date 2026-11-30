@@ -154,6 +154,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   синхронизированы.
 
 ### Fixed
+- **GH #574 — certbot deploy-hook и ветка golive находят edge
+  по compose-метке: контейнер называется `deploy-edge-1`, reload nginx
+  падал** — hook `memo-edge-reload.sh` и go-live-ветка
+  (`--cert-mode golive`) обращались к контейнеру по имени сервиса `edge`
+  → `No such container: edge`: при продлении сертификата nginx
+  не перезагружался (сайт остался бы на старом сертификате
+  ~с 28.01.2027), в golive пара копировалась без reload. Теперь
+  контейнер находится по метке `com.docker.compose.service=edge`
+  (`docker ps -q --filter …`), ноль или несколько совпадений — громкий
+  отказ без угадывания имени (в golive «ноль» = edge не запущен,
+  некритично — как раньше); сьют provision RED `PASS 159 / FAIL 17` →
+  GREEN **176/0** (GOLIVE-1/3/5, T8 + исполнение хвоста хука на шимах);
+  header скрипта, план Task 3 ш. 8, статус-док. Дефект найден при
+  проверке репетиции 30.11 на VM; branch `574-edge-reload-by-label`.
 - **GH #574 — SSH-мультиплексирование в deploy job: ufw `limit 22/tcp`
   на VPS отклонял 6+ подключений за 30 с (keyscan ×5 + ssh) — keyscan
   только ed25519, ControlMaster/ControlPersist на все ssh/scp job-а**

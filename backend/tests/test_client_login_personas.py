@@ -36,6 +36,7 @@ import asyncio
 import statistics
 import time
 import uuid as uuid_mod
+from datetime import datetime
 
 import pytest
 
@@ -195,6 +196,13 @@ def test_staff_phone_opens_client_persona(api_client, login_as, dev_transport) -
         phone, password_hash, role="master", master_id=_insert_staff_card(),
     )
 
+    # 0) the #319 settings row exists BEFORE the client flow — the reuse
+    # must leave it byte-identical (spec §8: «сохраняет … настройки»).
+    settings_before = query_db(
+        f"SELECT * FROM user_settings WHERE user_id = '{user['id']}'"
+    )
+    assert len(settings_before) == 1, "guaranteed child row exists pre-login"
+
     # 1) password login → the staff session row (audience 'staff').
     login_as(phone, password)
     staff_sessions = query_db(
@@ -233,6 +241,13 @@ def test_staff_phone_opens_client_persona(api_client, login_as, dev_transport) -
         f"AND audience = 'staff'"
     )
     assert len(still_staff) == 1, "the staff session S still exists"
+
+    # 4b) the settings row is byte-identical: same single row, every
+    # column unchanged, no second row minted by the client flow.
+    settings_after = query_db(
+        f"SELECT * FROM user_settings WHERE user_id = '{user['id']}'"
+    )
+    assert settings_after == settings_before, "settings untouched by reuse"
 
     # 5) the client cookie drives the client cabinet.
     assert api_client.get("/api/v1/my/client").status_code == 200
@@ -536,6 +551,158 @@ async def test_concurrent_confirmations_bind_one_card_and_issue_two_sessions(
         )
         assert len(sessions_rows) == 2, "one session per confirmation"
         assert {s.audience for s in sessions_rows} == {"client"}
+
+    for engine in engines:
+        await engine.dispose()
+
+
+async def test_concurrent_confirmations_of_existing_staff_user_bind_one_card(
+    tmp_path,
+) -> None:
+    """§8.10 race variant: an EXISTING staff User (role master, password
+    set, live staff-audience session) with NO Client link, confirmed
+    concurrently. Same REAL-engine file-DB shape as the new-user race
+    above — one User and one Client-link survive, each completed attempt
+    holds its own client-audience session on the SAME card, the staff
+    persona (role, password, staff session, settings) is untouched, and a
+    phone-mate card already owned by ANOTHER user keeps its link (no
+    steal). Unit level drives ``finalize_client_login`` directly — both
+    transports converge there, so this pins the OTP shape and, with it,
+    the call-check shape; transport-level code absorption is §8.5's
+    API-level pins."""
+    from sqlalchemy import event, select
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from src.auth.session import Session as SessionRow
+    from src.db.base import Base
+    from src.models.client import Client
+    from src.models.staff import Staff
+    from src.models.user import User
+    from src.models.user_settings import UserSettings
+    from src.usecases.client_login import finalize_client_login
+
+    phone = "+79990110009"
+
+    def _file_engine(db_path):
+        engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+
+        @event.listens_for(engine.sync_engine, "connect")
+        def _pragmas(dbapi_conn, _record) -> None:
+            cursor = dbapi_conn.cursor()
+            cursor.execute("PRAGMA busy_timeout=5000")
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+        return engine
+
+    db_path = tmp_path / "staff-confirm-race.db"
+    seed = _file_engine(db_path)
+    async with seed.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    seed_maker = async_sessionmaker(seed, expire_on_commit=False)
+    async with seed_maker() as session:
+        staff_user = User(
+            phone=phone,
+            role="master",
+            password_hash="argon2id$existing-staff-hash",
+            is_active=True,
+        )
+        foreign_user = User(phone="+79990110010", role=None, is_active=True)
+        session.add_all([staff_user, foreign_user])
+        await session.flush()
+        # The staff persona's identity card (staff.user_id → the account).
+        session.add(Staff(first_name="Тест", last_name="Стаффов", user_id=staff_user.id))
+        # The binding target: an UNLINKED active card on the staff phone;
+        # plus a phone-mate already owned by the foreign user — the race
+        # must never steal it.
+        target_card = Client(phone=phone, name="Целевая", channel="whatsapp")
+        foreign_card = Client(
+            phone=phone, name="Чужая", channel="whatsapp", user_id=foreign_user.id,
+        )
+        session.add_all([target_card, foreign_card])
+        await session.flush()
+        # The guaranteed child row + the live staff-audience session.
+        session.add(UserSettings(user_id=staff_user.id, theme="dark"))
+        staff_session_token = "staff-session-token-1"
+        session.add(SessionRow(
+            token=staff_session_token,
+            user_id=staff_user.id,
+            audience="staff",
+            created_at=datetime(2026, 11, 1, 10, 0, 0),
+            last_extended_at=datetime(2026, 11, 1, 10, 0, 0),
+            idle_deadline=datetime(2026, 11, 8, 10, 0, 0),
+            absolute_deadline=datetime(2026, 12, 1, 10, 0, 0),
+        ))
+        await session.commit()
+        staff_uid, target_cid = staff_user.id, target_card.id
+        foreign_uid, foreign_cid = foreign_user.id, foreign_card.id
+    await seed.dispose()
+
+    engines = [_file_engine(db_path), _file_engine(db_path)]
+    makers = [async_sessionmaker(e, expire_on_commit=False) for e in engines]
+
+    async def confirm(maker) -> tuple[str, str]:
+        async with maker() as session:
+            user, token = await finalize_client_login(session, phone=phone)
+            await session.commit()  # the caller owns the boundary
+            return user.id, token
+
+    # No exception may leak — gather re-raises the first failure.
+    first, second = await asyncio.gather(
+        confirm(makers[0]), confirm(makers[1]),
+    )
+
+    async with makers[0]() as session:
+        # Exactly ONE user row — the SEED one, staff persona intact.
+        users = (
+            (await session.execute(select(User).where(User.phone == phone)))
+            .scalars().all()
+        )
+        assert len(users) == 1, "no second user row for the staff phone"
+        staff = users[0]
+        assert staff.id == staff_uid, "the seeded staff account is reused"
+        assert staff.role == "master", "staff role untouched"
+        assert staff.password_hash == "argon2id$existing-staff-hash", (
+            "password hash untouched"
+        )
+        assert first[0] == staff_uid and second[0] == staff_uid, (
+            "both attempts land on the SAME account"
+        )
+
+        # Exactly ONE card linked to the staff user — the unlinked target.
+        bound = (
+            (await session.execute(select(Client).where(Client.user_id == staff_uid)))
+            .scalars().all()
+        )
+        assert [c.id for c in bound] == [target_cid], (
+            "exactly the formerly-unlinked card got bound"
+        )
+        # The foreign phone-mate keeps its owner.
+        foreign_now = await session.get(Client, foreign_cid)
+        assert foreign_now.user_id == foreign_uid, "no foreign link overwritten"
+
+        # Sessions: the staff one untouched + exactly one client row per
+        # completed attempt.
+        sessions_rows = (
+            (await session.execute(select(SessionRow).where(SessionRow.user_id == staff_uid)))
+            .scalars().all()
+        )
+        audiences = sorted(s.audience for s in sessions_rows)
+        assert audiences == ["client", "client", "staff"], (
+            "staff session survives; one client session per confirmation"
+        )
+        assert staff_session_token in {s.token for s in sessions_rows}, (
+            "the pre-existing staff session row is untouched"
+        )
+
+        # The settings row: same single row, no second one minted.
+        settings_rows = (
+            (await session.execute(select(UserSettings).where(UserSettings.user_id == staff_uid)))
+            .scalars().all()
+        )
+        assert len(settings_rows) == 1, "reuse never mints a settings row"
+        assert settings_rows[0].theme == "dark"
 
     for engine in engines:
         await engine.dispose()

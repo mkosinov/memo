@@ -76,9 +76,13 @@ test.describe('#649 — единое поле: BY-кейс записи на rec
       await expect(panel).toBeVisible();
 
       // US-3 for a non-RU session: the phone is LOCKED, the selector shows
-      // «+375», the remainder shows the national digits.
+      // «+375», the remainder shows the national digits of the SESSION phone
+      // (derived from the fixture's own +375 number — never hardcoded; BY
+      // carries no AsYouType grouping for the 29-prefix digits, so the
+      // honest display is the raw remainder).
+      const expectedRemainder = phone.slice('+375'.length);
       const phoneInput = panel.locator('#contact-phone');
-      await expect(phoneInput).toHaveValue('291234567');
+      await expect(phoneInput).toHaveValue(expectedRemainder);
       await expect(phoneInput).toHaveAttribute('readonly');
       await expect(panel.locator('[data-testid="phone-country-select"]')).toContainText('+375');
 

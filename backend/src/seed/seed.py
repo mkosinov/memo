@@ -71,7 +71,7 @@ from src.models import (
     Visit,
     Visitor,
 )
-from src.models.enums import TariffAudience
+from src.models.enums import TariffAudience, TariffType
 from src.models.photo import photo_tags
 from src.models.position import staff_positions
 from src.models.specialty import staff_specialties
@@ -580,47 +580,52 @@ async def _seed_services(session: AsyncSession, ids: _SeedIds) -> None:
 
 
 async def _seed_tariffs(session: AsyncSession, ids: _SeedIds) -> None:
-    # (alias, service alias, title, price, audience) — GH #284: the audience
-    # marker matches the title (kid-titled → kid, adult-titled → adult, the
-    # neutral «Индивидуальный» → all), mirroring the migration backfill rule
-    # so demo data exercises the age-autofill feature end-to-end.
-    tariff_data: list[tuple[str, str, str, int, str]] = [
+    # (alias, service alias, title, price, audience, tariff_type) — GH #284:
+    # the audience marker matches the title (kid-titled → kid, adult-titled
+    # → adult, the neutral «Индивидуальный» → all), mirroring the migration
+    # backfill rule so demo data exercises the age-autofill feature
+    # end-to-end. GH #676/#678: ``tariff_type`` is the booking FORMAT — the
+    # «Индивидуальный» rows carry ``individual`` EXPLICITLY (data, not a
+    # title convention); their audience stays ``all`` (demography is
+    # orthogonal to the format).
+    tariff_data: list[tuple[str, str, str, int, str, str]] = [
         # s1 — Картина маслом
-        ("t1a", "s1", "Взрослый", 3500, "adult"),
-        ("t1c", "s1", "Детский", 2500, "kid"),
-        ("t1i", "s1", "Индивидуальный", 5000, "all"),
+        ("t1a", "s1", "Взрослый", 3500, "adult", "group"),
+        ("t1c", "s1", "Детский", 2500, "kid", "group"),
+        ("t1i", "s1", "Индивидуальный", 5000, "all", "individual"),
         # s2 — Картина акрилом
-        ("t2a", "s2", "Взрослый", 2800, "adult"),
-        ("t2c", "s2", "Детский", 2000, "kid"),
-        ("t2i", "s2", "Индивидуальный", 4000, "all"),
+        ("t2a", "s2", "Взрослый", 2800, "adult", "group"),
+        ("t2c", "s2", "Детский", 2000, "kid", "group"),
+        ("t2i", "s2", "Индивидуальный", 4000, "all", "individual"),
         # s3 — Мини-картина акрилом
-        ("t3a", "s3", "Взрослый", 2000, "adult"),
-        ("t3c", "s3", "Детский", 1500, "kid"),
-        ("t3i", "s3", "Индивидуальный", 3000, "all"),
+        ("t3a", "s3", "Взрослый", 2000, "adult", "group"),
+        ("t3c", "s3", "Детский", 1500, "kid", "group"),
+        ("t3i", "s3", "Индивидуальный", 3000, "all", "individual"),
         # s4 — Акварель
-        ("t4a", "s4", "Взрослый", 2800, "adult"),
-        ("t4c", "s4", "Детский", 2000, "kid"),
-        ("t4i", "s4", "Индивидуальный", 4000, "all"),
+        ("t4a", "s4", "Взрослый", 2800, "adult", "group"),
+        ("t4c", "s4", "Детский", 2000, "kid", "group"),
+        ("t4i", "s4", "Индивидуальный", 4000, "all", "individual"),
         # s5 — Ручная лепка
-        ("t5a", "s5", "Взрослый", 2200, "adult"),
-        ("t5c", "s5", "Детский", 1800, "kid"),
-        ("t5i", "s5", "Индивидуальный", 3500, "all"),
+        ("t5a", "s5", "Взрослый", 2200, "adult", "group"),
+        ("t5c", "s5", "Детский", 1800, "kid", "group"),
+        ("t5i", "s5", "Индивидуальный", 3500, "all", "individual"),
         # s6 — Роспись одежды
-        ("t6a", "s6", "Взрослый", 3200, "adult"),
-        ("t6c", "s6", "Детский", 2500, "kid"),
-        ("t6i", "s6", "Индивидуальный", 4500, "all"),
+        ("t6a", "s6", "Взрослый", 3200, "adult", "group"),
+        ("t6c", "s6", "Детский", 2500, "kid", "group"),
+        ("t6i", "s6", "Индивидуальный", 4500, "all", "individual"),
         # s7 — Морской пейзаж
-        ("t7a", "s7", "Взрослый", 3800, "adult"),
-        ("t7c", "s7", "Детский", 2800, "kid"),
-        ("t7i", "s7", "Индивидуальный", 5500, "all"),
+        ("t7a", "s7", "Взрослый", 3800, "adult", "group"),
+        ("t7c", "s7", "Детский", 2800, "kid", "group"),
+        ("t7i", "s7", "Индивидуальный", 5500, "all", "individual"),
     ]
-    for alias, service_alias, title, price, audience in tariff_data:
+    for alias, service_alias, title, price, audience, tariff_type in tariff_data:
         tariff = Tariff(
             id=_new_id(),
             service_id=ids.get("services", service_alias),
             title=title,
             price=price,
             audience=TariffAudience(audience),
+            tariff_type=TariffType(tariff_type),
         )
         ids.put("tariffs", alias, tariff.id)
         session.add(tariff)

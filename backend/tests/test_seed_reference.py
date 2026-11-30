@@ -74,6 +74,13 @@ default True is what the file applies — create
 ``test_services_is_public_column_is_extra_and_ignored``). The shipped-YAML
 controls of #601/#606 are gone — the template fixture test above owns the
 «shipped template converges» contract (formalized as §6 №8 in Task 5).
+
+№13 tariff ``tariff_type`` (GH #676/#678, NOT a CSV column — artifact #575
+is not extensible): derived from the title at ROW CREATION only — parse
+level ``test_tariff_type_derived_from_title_at_creation``; apply level
+``test_apply_writes_derived_tariff_type`` (create lands with the derived
+value) + ``test_re_run_keeps_stored_tariff_type`` (an in-place update
+keeps the stored value — the admin's pick is authoritative).
 """
 
 from __future__ import annotations
@@ -90,7 +97,7 @@ from sqlalchemy.orm import Session
 from src.db.base import Base
 from src.db.database import DBManager
 from src.models import Location, Material, Position, Service, Staff, Tag, Tariff
-from src.models.enums import TariffAudience
+from src.models.enums import TariffAudience, TariffType
 from src.models.position import staff_positions
 from src.models.service_material import ServiceMaterial
 from src.models.tag import location_tags, master_tags, service_tags
@@ -1457,3 +1464,79 @@ async def test_re_run_applies_service_is_public_default_true(
         ).one()
         assert service.is_public is True
     assert summary.bucket("Услуги").updated == 1
+
+
+# ---------------------------------------------------------------------------
+# GH #676/#678: tariff_type — no CSV column (artifact #575 is not
+# extensible); derived from the title at ROW CREATION only, an in-place
+# update keeps the stored value (the admin's pick is authoritative).
+# ---------------------------------------------------------------------------
+
+
+def test_tariff_type_derived_from_title_at_creation(csv_path: Path) -> None:
+    """Parse level: the type rides the parsed row, derived by EXACT
+    ``strip().lower()`` title match — «индивидуальный» (any case/edge
+    spaces) → individual, everything else → group."""
+    text = csv_path.read_text(encoding="utf-8")
+    text = text.replace(
+        ";Линогравюра для примера;Обычный;Демонстрационный тариф;1000;all",
+        ";Линогравюра для примера;Обычный;Демонстрационный тариф;1000;all\n"
+        ";Линогравюра для примера;Индивидуальный;Индивидуальный формат;5000;all\n"
+        ";Линогравюра для примера;  индивидуальный  ;Пробелы и регистр;6000;all",
+    )
+    csv_path.write_text(text, encoding="utf-8")
+
+    data = load_reference_data(csv_path)
+    tariffs = {item.title: item for item in data.services[0].tariffs}
+    assert tariffs["Обычный"].tariff_type is TariffType.GROUP
+    assert tariffs["Индивидуальный"].tariff_type is TariffType.INDIVIDUAL
+    assert tariffs["индивидуальный"].tariff_type is TariffType.INDIVIDUAL  # strip+lower
+
+
+async def test_apply_writes_derived_tariff_type(
+    db_manager: DBManager, csv_path: Path
+) -> None:
+    """Apply level: a newly created «Индивидуальный» row lands with
+    ``tariff_type=individual``; the ordinary row stays ``group``."""
+    text = csv_path.read_text(encoding="utf-8")
+    text = text.replace(
+        ";Линогравюра для примера;Обычный;Демонстрационный тариф;1000;all",
+        ";Линогравюра для примера;Обычный;Демонстрационный тариф;1000;all\n"
+        ";Линогравюра для примера;Индивидуальный;Индивидуальный формат;5000;all",
+    )
+    csv_path.write_text(text, encoding="utf-8")
+
+    await _apply(db_manager, csv_path)
+
+    async with db_manager.async_session() as session:
+        rows = {
+            row.title: row.tariff_type
+            for row in (await session.scalars(select(Tariff))).all()
+        }
+    assert rows == {"Обычный": "group", "Индивидуальный": "individual"}
+
+
+async def test_re_run_keeps_stored_tariff_type(
+    db_manager: DBManager, csv_path: Path
+) -> None:
+    """The update whitelist does NOT carry ``tariff_type``: a stored value
+    (the admin's pick — here flipped to individual) survives a re-run of
+    the same file, even though the title-derived guess would say group."""
+    await _apply(db_manager, csv_path)
+    async with db_manager.async_session() as session:
+        tariff = (
+            await session.scalars(select(Tariff).where(Tariff.title == "Обычный"))
+        ).one()
+        tariff.tariff_type = TariffType.INDIVIDUAL
+        await session.commit()
+
+    summary = await _apply(db_manager, csv_path)
+
+    async with db_manager.async_session() as session:
+        tariff = (
+            await session.scalars(select(Tariff).where(Tariff.title == "Обычный"))
+        ).one()
+        assert tariff.tariff_type == TariffType.INDIVIDUAL
+    # The re-run applies identical file values (unchanged — the type is not
+    # in the update whitelist, so nothing could flip it back).
+    assert summary.bucket("Тарифы").unchanged == 1

@@ -111,6 +111,88 @@ class TestTariffAudience:
         assert response.status_code == 422
 
 
+class TestTariffType:
+    """GH #676/#678: ``tariff_type`` typed enum on nested Tariff schemas.
+
+    Contract mirrors ``TestTariffAudience``: absent field → ``group``
+    (backward compat with pre-#676 clients), explicit ``individual``
+    round-trips through create and both update paths (PUT full replace
+    and the id-keyed PATCH diff), garbage string → 422 (no silent junk
+    writes). Every response carries the field.
+    """
+
+    def test_create_tariff_without_type_defaults_group(self, api_client) -> None:
+        """POST without tariff_type → response tariff_type == 'group'."""
+        payload = {
+            **SERVICE_PAYLOAD,
+            "tariffs": [TARIFF_PAYLOAD],
+        }
+        response = api_client.post("/api/v1/services", json=payload)
+
+        assert response.status_code == 201
+        assert response.json()["tariffs"][0]["tariff_type"] == "group"
+
+    def test_create_tariff_explicit_individual_round_trip(self, api_client) -> None:
+        """POST with tariff_type='individual' → echoed back."""
+        payload = {
+            **SERVICE_PAYLOAD,
+            "tariffs": [{**TARIFF_PAYLOAD, "tariff_type": "individual"}],
+        }
+        response = api_client.post("/api/v1/services", json=payload)
+
+        assert response.status_code == 201
+        assert response.json()["tariffs"][0]["tariff_type"] == "individual"
+
+    def test_update_tariff_type_round_trip(self, api_client) -> None:
+        """PUT replacing tariffs with tariff_type='individual' → echoed."""
+        create_resp = api_client.post("/api/v1/services", json=SERVICE_PAYLOAD)
+        assert create_resp.status_code == 201
+        service_id = create_resp.json()["id"]
+
+        response = api_client.put(
+            f"/api/v1/services/{service_id}",
+            json={
+                **SERVICE_PAYLOAD,
+                "tariffs": [{**TARIFF_PAYLOAD, "tariff_type": "individual"}],
+            },
+        )
+
+        assert response.status_code == 200
+        assert response.json()["tariffs"][0]["tariff_type"] == "individual"
+
+    def test_patch_tariff_type_changes_stored_value(self, api_client) -> None:
+        """PATCH with the id diff key flips the stored tariff_type."""
+        create_resp = api_client.post(
+            "/api/v1/services",
+            json={**SERVICE_PAYLOAD, "tariffs": [TARIFF_PAYLOAD]},
+        )
+        assert create_resp.status_code == 201
+        service_id = create_resp.json()["id"]
+        tariff_id = create_resp.json()["tariffs"][0]["id"]
+
+        response = api_client.patch(
+            f"/api/v1/services/{service_id}",
+            json={
+                "tariffs": [
+                    {**TARIFF_PAYLOAD, "id": tariff_id, "tariff_type": "individual"}
+                ],
+            },
+        )
+
+        assert response.status_code == 200
+        assert response.json()["tariffs"][0]["tariff_type"] == "individual"
+
+    def test_create_tariff_unknown_type_422(self, api_client) -> None:
+        """POST with tariff_type='corporate' (not in the enum yet) → 422."""
+        payload = {
+            **SERVICE_PAYLOAD,
+            "tariffs": [{**TARIFF_PAYLOAD, "tariff_type": "corporate"}],
+        }
+        response = api_client.post("/api/v1/services", json=payload)
+
+        assert response.status_code == 422
+
+
 def _create_tag(api_client) -> str:
     """Create a tag via POST /api/tags and return its ID."""
     response = api_client.post("/api/v1/tags", json=TAG_PAYLOAD)

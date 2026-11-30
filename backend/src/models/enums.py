@@ -40,6 +40,18 @@ class TariffAudience(str, enum.Enum):
     ALL = "all"
 
 
+class TariffType(str, enum.Enum):
+    """Booking FORMAT the price belongs to (GH #676/#678): a GROUP price
+    participates in the web schedule range and seat counters; any other
+    value (today only ``individual``) stays in the price hint and the
+    public payload but leaves the group contexts. Future types (e.g.
+    corporate) extend the enum — consumers compare positively
+    (``=== "group"``)."""
+
+    GROUP = "group"
+    INDIVIDUAL = "individual"
+
+
 class ArchiveStatus(str, enum.Enum):
     """List filter for soft-delete entities: active (default), archived, or all."""
 

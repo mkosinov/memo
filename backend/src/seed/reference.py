@@ -60,7 +60,7 @@ from src.models import (
     Tag,
     Tariff,
 )
-from src.models.enums import TariffAudience
+from src.models.enums import TariffAudience, TariffType
 from src.models.position import staff_positions
 from src.models.service_material import ServiceMaterial
 from src.models.specialty import staff_specialties
@@ -120,6 +120,9 @@ class TariffIn(_In):
     # an empty cell must be an error, so the parser always supplies the
     # parsed literal.
     audience: TariffAudience
+    # GH #676/#678: no CSV column — the parser always supplies the literal
+    # derived from the title at row creation (``_tariff_type``).
+    tariff_type: TariffType
 
 
 class MaterialLinkIn(_In):
@@ -508,6 +511,21 @@ def _audience(row: _CsvRow) -> TariffAudience:
         ) from None
 
 
+def _tariff_type(title: str) -> TariffType:
+    """Booking FORMAT derived at ROW CREATION (GH #676/#678): EXACT match
+    of the ``strip().lower()`` title «индивидуальный» → ``individual``,
+    everything else → ``group`` — the CSV artifact #575 has no type column
+    (the owners' format is not extensible), so the rule mirrors the
+    migration backfill. Applied at creation only: an in-place update keeps
+    the stored value (the admin's pick is authoritative) — see
+    ``_sync_tariffs``."""
+    return (
+        TariffType.INDIVIDUAL
+        if title.strip().lower() == "индивидуальный"
+        else TariffType.GROUP
+    )
+
+
 def _list_cell(value: str) -> list[str]:
     return [part.strip() for part in value.split(";") if part.strip()]
 
@@ -702,6 +720,7 @@ def _attach_service_children(
                 "description": row.cells["description"],
                 "price": _integer(row, "price"),
                 "audience": _audience(row),
+                "tariff_type": _tariff_type(row.cells["title"]),
             },
             row,
         )
@@ -1139,6 +1158,11 @@ async def _sync_tariffs(
     by_title = {tariff.title: tariff for tariff in existing}
     stats = summary.bucket("Тарифы")
     for item in rows:
+        # GH #676/#678: ``tariff_type`` is deliberately NOT in the update
+        # whitelist — the file has no type column, the value here is a
+        # title-derived guess, and an in-place update must keep the stored
+        # value (the admin's pick is authoritative). It is written only on
+        # the CREATE branch below.
         fields: dict[str, Any] = {
             "description": item.description,
             "price": item.price,
@@ -1153,6 +1177,7 @@ async def _sync_tariffs(
                     description=item.description,
                     price=item.price,
                     audience=item.audience,
+                    tariff_type=item.tariff_type,
                 )
             )
             stats.created += 1

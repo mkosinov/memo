@@ -49,6 +49,12 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 #: Today's alembic head — the last revision BEFORE the persona chain.
 OLD_HEAD = "d4f6a8b0c2e1"
+# The #611 downgrade guard lives in the 611 audit-role-snapshot
+# migration: its downgrade preflight raises BEFORE applying, so a
+# failing walk from head stops exactly here. Migrations stacked on
+# top (audience GH #284, tariff_type GH #676, ...) are clean and
+# get undone before the guard fires (GH #676 conformance update).
+AUDIT_SNAPSHOT_REVISION = "f2a4b6c8d0e2"
 
 #: Dev DB (real-data round trip). Recreated by backend/scripts/recreate_dev_db.sh.
 DEV_DB = BACKEND_DIR / "memo.db"
@@ -583,7 +589,6 @@ def test_downgrade_stops_when_role_null_without_client_link(mig_db: MigDB) -> No
     """A role-NULL user whose client card was unlinked cannot be mapped
     back to role='client' — downgrade stops loudly and fully."""
     command.upgrade(mig_db.cfg, "head")
-    head_version = _version(mig_db.path)
     _run(mig_db.path, "UPDATE clients SET user_id = NULL WHERE id = ?", (C_CLIENT,))
 
     with pytest.raises(Exception) as excinfo:
@@ -591,14 +596,20 @@ def test_downgrade_stops_when_role_null_without_client_link(mig_db: MigDB) -> No
     assert U_CLIENT in str(excinfo.value), (
         f"{U_CLIENT!r} missing from: {str(excinfo.value)!r}"
     )
-    assert _version(mig_db.path) == head_version, "a failed downgrade must not partially apply"
+    # The guard fires in the 611-audit-snapshot downgrade's own preflight,
+    # BEFORE that step touches anything: the walk stops exactly at its
+    # revision — the guarded step applied nothing, and nothing below it
+    # (the pre-#611 shape) was reached. Migrations stacked ABOVE the guard
+    # are clean (no data guards) and may already be undone at this point.
+    assert _version(mig_db.path) == AUDIT_SNAPSHOT_REVISION, (
+        "the guard must stop the downgrade at its own revision"
+    )
 
 
 def test_downgrade_stops_on_staff_link_without_staff_role(mig_db: MigDB) -> None:
     """A staff card pointing at a role-NULL user is unmappable back —
     downgrade stops loudly and fully."""
     command.upgrade(mig_db.cfg, "head")
-    head_version = _version(mig_db.path)
     _run(mig_db.path, "UPDATE staff SET user_id = ? WHERE id = ?", (U_CLIENT, S_MASTER))
 
     with pytest.raises(Exception) as excinfo:
@@ -606,7 +617,11 @@ def test_downgrade_stops_on_staff_link_without_staff_role(mig_db: MigDB) -> None
     assert U_CLIENT in str(excinfo.value), (
         f"{U_CLIENT!r} missing from: {str(excinfo.value)!r}"
     )
-    assert _version(mig_db.path) == head_version, "a failed downgrade must not partially apply"
+    # Same stop point as the client-link twin above: the guard raises in
+    # its own preflight, so the version rests at the guard revision.
+    assert _version(mig_db.path) == AUDIT_SNAPSHOT_REVISION, (
+        "the guard must stop the downgrade at its own revision"
+    )
 
 
 # ── 10. round trip

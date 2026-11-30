@@ -21,5 +21,8 @@ class Tariff(AbstractModelSoftDelete):
     audience: Mapped[str] = mapped_column(
         String(10), nullable=False, server_default="all"
     )
+    tariff_type: Mapped[str] = mapped_column(
+        String(10), nullable=False, server_default="group"
+    )
 
     service: Mapped["Service"] = relationship("Service", back_populates="tariffs")

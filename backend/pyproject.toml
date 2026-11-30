@@ -103,6 +103,10 @@ known-first-party = ["src"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["RUF001", "RUF002", "RUF003"]
 "scripts/generate_telegram_session.py" = ["RUF001"]
+# GH #650 — the Hawk event titles in src/error_tracking.py are spec-mandated
+# Russian constants («Запуск проверки звонком недоступен» …): the Hawk
+# grouping key, the same domain-data class as the tests/** literals.
+"src/error_tracking.py" = ["RUF001"]
 
 # ── Mypy ─────────────────────────────────────────────────────────────
 [tool.mypy]

@@ -50,7 +50,14 @@ from src.notification.models import (  # noqa: F401 — notification subsystem t
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # GH #650 — ``disable_existing_loggers=False`` (the alembic-canonical
+    # setting): the fileConfig default (True) sets ``disabled=True`` on every
+    # logger created BEFORE the upgrade — i.e. the whole host app in prod
+    # (alembic runs in the lifespan, after imports) and in tests (conftest's
+    # autouse ``reset_db`` → ``db_engine``). That silently killed app loggers
+    # (the GH #650 ``memo.error_tracking`` journal line among them) from the
+    # first migration run on.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 
 def _apply_env_database_url(alembic_config: Any) -> None:

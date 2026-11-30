@@ -41,11 +41,12 @@ Domain rules: docs/domain-rules/auth.md (Sessions, Public Access,
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 
+from src.auth.callcheck import hash_ip
 from src.auth.callcheck_provider import (
     CallcheckProviderError,
     DevCallcheckProvider,
@@ -62,6 +63,7 @@ from src.auth.permissions import (
     verify_fetch_metadata,
     verify_origin,
 )
+from src.auth.scope import mask_phone
 from src.auth.service import (
     get_auth_service,
     ip_failure_gate,
@@ -72,6 +74,7 @@ from src.core.config import settings
 from src.db import SessionDep
 from src.domain.errors import PhoneInvalidError
 from src.domain.phones import pretty_phone, validate_canonical_phone, validate_phone
+from src.error_tracking import capture_callcheck_unavailable
 from src.errors import ErrorCode, ErrorDetail
 from src.models.client import Client
 from src.models.staff import Staff
@@ -540,13 +543,20 @@ async def call_initiate(
     except PhoneInvalidError as exc:
         raise _phone_invalid(str(exc)) from exc
 
+    client_ip = _client_ip(request)
     try:
         initiation = await initiate_auth_call(
             db_session,
             phone=phone,
-            client_ip=_client_ip(request),
+            client_ip=client_ip,
         )
     except (CallcheckUnavailableError, CallcheckProviderError) as exc:
+        # GH #650 §5.3: the «availability» capture at the mapping point —
+        # the same event class for both causes (no transport / provider
+        # failure). Impersonal arguments only; no gate tag here (the
+        # router cannot know whether a gate tripped — the gates capture
+        # their own refusals).
+        capture_callcheck_unavailable(cast("str", mask_phone(phone)), hash_ip(client_ip))
         raise _transport_unavailable() from exc
 
     if initiation is None:  # the silent staff skip — indistinguishable 202

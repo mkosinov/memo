@@ -37,10 +37,17 @@ Domain rules: docs/domain-rules/auth.md «Методы авторизации к
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import cast
 
 from fastapi import HTTPException
 
+from src.auth.callcheck import hash_ip
+from src.auth.scope import mask_phone
 from src.auth.service import AuthService
+from src.error_tracking import (
+    capture_callcheck_rate_limit,
+    capture_callcheck_unavailable,
+)
 from src.errors import ErrorCode, ErrorDetail
 from src.util.utc import utc_now
 
@@ -170,17 +177,38 @@ def call_initiate_gate(phone: str, client_ip: str) -> HTTPException | None:
 
     Spec order: phone wire, IP wire, distinct-phones wire, global
     ceiling. Returns the 429/503 to raise, or None when allowed.
+
+    A refusal captures its Hawk event HERE (GH #650 §5.3) — the gates
+    are the only place the tripped wire's identity is known (the shared
+    ``AuthService._locked_out`` 429 builder cannot tell a callcheck
+    wire from an OTP one). The capture arguments are impersonal:
+    ``mask_phone`` / ``hash_ip`` — never the raw values.
     """
     now = utc_now()
     _prune(now)
-    for key in (f"call_send:phone:{phone}", f"call:ip:{client_ip}"):
+    # ``phone`` is the caller-validated canonical string, so the mask is
+    # never None — the narrowing cast mirrors ``callcheck_login`` usage.
+    masked = cast("str", mask_phone(phone))
+    ip_hash = hash_ip(client_ip)
+    for key, gate_name in (
+        (f"call_send:phone:{phone}", "phone"),
+        (f"call:ip:{client_ip}", "ip"),
+    ):
         exc = _counter_exception(key, now)
         if exc is not None:
+            capture_callcheck_rate_limit(masked, ip_hash, gate_name)
             return exc
     exc = _phones_exception(phone, client_ip, now)
     if exc is not None:
+        capture_callcheck_rate_limit(masked, ip_hash, "distinct-phones")
         return exc
-    return _global_exception(now)
+    ceiling = _global_exception(now)
+    if ceiling is not None:
+        # Fail-closed 503 — an availability failure, not a caller lockout:
+        # the same event class as the router's off-transport/provider mapping.
+        capture_callcheck_unavailable(masked, ip_hash, "global-cap")
+        return ceiling
+    return None
 
 
 def register_call_initiate(phone: str, client_ip: str) -> None:

@@ -12,6 +12,7 @@ import { ActivityDetail } from "./ui/ActivityDetail";
 import { BookingActivityOverlay } from "./ui/BookingActivityOverlay";
 import { BookingPrivateOverlay } from "./ui/BookingPrivateOverlay";
 import { HamburgerMenu } from "./ui/HamburgerMenu";
+import { toCardProps } from "./lib/mappers/to-card-props";
 import { useCalendarDays } from "./hooks/useCalendarDays";
 import { useSchedule } from "./hooks/useSchedule";
 import { useLocations } from "./hooks/useLocations";
@@ -26,23 +27,6 @@ import { getCurrentPosition } from "./lib/geolocation";
 
 // ── Backward compat: components still use ActivityView ─────
 import type { ActivityView, ActivityTag } from "./lib/model/view/activity";
-
-/** Map ScheduleView → MKCardProps for the carousel */
-function toCardProps(vm: ScheduleView): MKCardProps & { id: string } {
-  return {
-    id: vm.id,
-    imageUrl: vm.imageUrl,
-    category: vm.tags[0] as MKCardProps["category"],
-    title: vm.title,
-    time: vm.time,
-    duration: vm.duration,
-    guestsCount: vm.guestsCount,
-    free: vm.free,
-    capacity: vm.capacity,
-    priceMin: vm.priceMin,
-    priceMax: vm.priceMax,
-  };
-}
 
 /** Backward compat adapter: ScheduleView → ActivityView for old UI components */
 function toActivityView(s: ScheduleView): ActivityView {
@@ -173,8 +157,10 @@ export default function Home() {
 
   // ── Derived data ──
   const cards = useMemo(
-    () => filteredActivities.map(toCardProps),
-    [filteredActivities],
+    // GH #691: explicit arrow — a bare callback would receive the array index
+    // as includeLocation (0 → false, 1 → true), so pills would appear on odd cards.
+    () => filteredActivities.map((vm) => toCardProps(vm, selectedLocation === null)),
+    [filteredActivities, selectedLocation],
   );
   const locationOptions = useMemo(
     () => locations.map(toLocationOption),

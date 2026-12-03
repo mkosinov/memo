@@ -125,5 +125,8 @@ vi.mock("framer-motion", async () => {
     useSpring: (v: number) => ({ get: () => v }),
     useInView: () => false,
     usePresence: () => [true, null],
+    // #697: the swipe-to-close fixed panel starts its drag from the grabber
+    // strip via drag controls — the mock exposes a no-op starter.
+    useDragControls: () => ({ start: () => {} }),
   };
 });

@@ -21,6 +21,9 @@ export interface AuthCallScreenProps {
   /** Optional «←» in the header (rendered only when provided); back to
    * the caller's surface. */
   onBack?: () => void;
+  /** #697: inside the booking-flow overlay the panel header replaces this
+   * screen's own top bar. Standalone usage keeps the bar. */
+  hideHeader?: boolean;
 }
 
 /** мм:сс — the visible remaining-window timer (#593 рев.6). */
@@ -45,27 +48,30 @@ export function AuthCallScreen({
   initiating,
   onRetry,
   onBack,
+  hideHeader = false,
 }: AuthCallScreenProps) {
   const dead = phase !== "calling";
   return (
     <div data-testid="auth-call-screen">
       {/* Top bar — the «←» arrow appears only when the caller provides
           onBack (booking form / cabinet phone form differ). */}
-      <div className="flex items-center gap-3 mb-6">
-        {onBack && (
-          <button
-            type="button"
-            onClick={onBack}
-            className="text-[#555555] hover:text-[#1a1a1a] text-xl transition"
-            aria-label="Назад"
-          >
-            ←
-          </button>
-        )}
-        <h2 className="text-xl font-semibold text-[#1a1a1a]">
-          Подтвердите телефон звонком
-        </h2>
-      </div>
+      {!hideHeader && (
+        <div className="flex items-center gap-3 mb-6">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="text-[#555555] hover:text-[#1a1a1a] text-xl transition"
+              aria-label="Назад"
+            >
+              ←
+            </button>
+          )}
+          <h2 className="text-xl font-semibold text-[#1a1a1a]">
+            Подтвердите телефон звонком
+          </h2>
+        </div>
+      )}
 
       {/* ONE persistent live slot for all phases: empty while calling,
           filled on a phase change (inserting it pre-filled would not

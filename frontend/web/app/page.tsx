@@ -257,8 +257,10 @@ export default function Home() {
       // GH #634: second defence layer — a sold-out activity (free === 0) must
       // not open the booking form even if the (disabled) button somehow fires.
       if (selectedActivity.free === 0) return;
+      // #697: the card STAYS mounted beneath the booking overlay — the form's
+      // back arrow is a real step back onto it. The success screen's exit and
+      // the flow menu clear BOTH states (handleExitBookingFlow).
       setBookingActivity(selectedActivity);
-      setSelectedActivity(null);
     }
   }, [selectedActivity]);
 
@@ -289,7 +291,17 @@ export default function Home() {
   );
 
   const handleCloseBooking = useCallback(() => {
+    // #697: the form/auth step's back arrow and swipe — a step back onto the
+    // still-mounted activity card (selectedActivity survives).
     setBookingActivity(null);
+  }, []);
+
+  /** #697: the WHOLE flow exit — the success screen's «Готово»/swipe and the
+   * flow menu clear the booking AND the card beneath, otherwise a post-booking
+   * close would reopen the card. */
+  const handleExitBookingFlow = useCallback(() => {
+    setBookingActivity(null);
+    setSelectedActivity(null);
   }, []);
 
   const handleMenuToggle = useCallback(() => {
@@ -396,6 +408,7 @@ export default function Home() {
         <BookingActivityOverlay
           isOpen={!!bookingActivity}
           onClose={handleCloseBooking}
+          onExitFlow={handleExitBookingFlow}
           activityId={bookingActivity.id}
           activities={adaptedActivities}
           tariffsStatus={tariffsStatus}

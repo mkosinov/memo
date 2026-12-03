@@ -4,6 +4,7 @@ import { useState, useCallback, useEffect } from "react";
 import { Overlay } from "./Overlay";
 import { Button } from "./Button";
 import { ContactForm, phoneToCompact } from "./ContactForm";
+import { OverlayMenuTrigger } from "./HamburgerMenu";
 import { createPrivateBookingView } from "@/app/lib/model/view/booking";
 import type { PrivateBookingView } from "@/app/lib/model/view/booking";
 
@@ -75,7 +76,17 @@ export function BookingPrivateOverlay({ isOpen, onClose, preferredDate, preferre
 
   if (isSuccess) {
     return (
-      <Overlay isOpen={isOpen} onClose={onClose} size="full">
+      // Terminal screen (#697): no back arrow — the button, the swipe and the
+      // menu all close the overlay (the private form is its own flow).
+      <Overlay
+        isOpen={isOpen}
+        onClose={onClose}
+        size="full"
+        title="Вы записаны!"
+        hideClose
+        swipeToClose
+        rightSlot={<OverlayMenuTrigger onExit={onClose} />}
+      >
         <div className="flex flex-col items-center justify-center min-h-[60vh] text-center px-4">
           {/* Palette icon */}
           <div className="w-20 h-20 rounded-full bg-[#004D56] flex items-center justify-center mb-6">
@@ -95,10 +106,9 @@ export function BookingPrivateOverlay({ isOpen, onClose, preferredDate, preferre
             </svg>
           </div>
 
-          <h2 className="text-2xl font-semibold text-[#1a1a1a] mb-2">Вы записаны!</h2>
-
           <div className="space-y-1 text-[#555555] mb-8">
             <p className="text-base">Индивидуальный мастер-класс</p>
+
             <p className="text-sm">{booking.date} {booking.time}</p>
             <p className="text-sm">Материал: {booking.material}</p>
             <p className="text-lg font-semibold text-[#1a1a1a] mt-2">
@@ -115,20 +125,18 @@ export function BookingPrivateOverlay({ isOpen, onClose, preferredDate, preferre
   }
 
   return (
-    <Overlay isOpen={isOpen} onClose={onClose} size="full">
-      {/* Top bar */}
-      <div className="flex items-center gap-3 mb-6">
-        <button
-          type="button"
-          onClick={handleBack}
-          className="text-[#555555] hover:text-[#1a1a1a] text-xl transition"
-          aria-label="Назад"
-        >
-          ←
-        </button>
-        <h2 className="text-xl font-semibold text-[#1a1a1a]">Индивидуальный мастер-класс</h2>
-      </div>
-
+    // #697: the private form is the FIRST and only step — the panel arrow
+    // closes the overlay (= back onto the page); the menu exits likewise.
+    <Overlay
+      isOpen={isOpen}
+      onClose={onClose}
+      size="full"
+      title="Индивидуальный мастер-класс"
+      onBack={handleBack}
+      hideClose
+      swipeToClose
+      rightSlot={<OverlayMenuTrigger onExit={onClose} />}
+    >
       {/* Activity summary */}
       <div className="flex items-center gap-4 mb-6">
         <div className="w-16 h-16 rounded-lg bg-[#004D56]/10 flex items-center justify-center flex-shrink-0">

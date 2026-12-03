@@ -384,7 +384,9 @@ describe("Home (page.tsx)", () => {
       const bookButton = screen.getByRole("button", { name: /участвовать/i });
       fireEvent.click(bookButton);
       expect(screen.getByText("Оформление записи")).toBeInTheDocument();
-      expect(screen.queryByText("Анна Иванова")).not.toBeInTheDocument();
+      // #697: the detail card STAYS mounted beneath the booking overlay —
+      // the form's back arrow is a real step back onto it.
+      expect(screen.getByText("Анна Иванова")).toBeInTheDocument();
     });
 
     it("passes service tariffs through to the booking overlay counters (#499)", () => {
@@ -396,14 +398,16 @@ describe("Home (page.tsx)", () => {
       expect(counter).toHaveTextContent("3 500 ₽");
     });
 
-    it("closes BookingOverlay when back button is clicked", () => {
+    it("returns to the activity card when the booking back button is clicked (#697)", () => {
       renderHome();
       tapCardTrigger();
       fireEvent.click(screen.getByRole("button", { name: /участвовать/i }));
       expect(screen.getByText("Оформление записи")).toBeInTheDocument();
       const backBtn = screen.getByRole("button", { name: /назад/i });
       fireEvent.click(backBtn);
+      // The booking overlay is gone, the card is back as the live surface.
       expect(screen.queryByText("Оформление записи")).not.toBeInTheDocument();
+      expect(screen.getByText("Анна Иванова")).toBeInTheDocument();
     });
   });
 

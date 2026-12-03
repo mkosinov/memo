@@ -23,6 +23,8 @@ export interface MKCardProps {
   description?: string;
   /** Single price for custom variant */
   price?: number;
+  /** Studio location title shown as a pill on the photo (#691); omitted when a specific location is selected */
+  locationTitle?: string;
 }
 
 const categoryColors: Record<NonNullable<MKCardProps["category"]>, string> = {
@@ -78,6 +80,7 @@ export function MKCard({
   variant = "default",
   description,
   price,
+  locationTitle,
 }: MKCardProps) {
   if (variant === "custom") {
     return (
@@ -177,6 +180,31 @@ export function MKCard({
             data-testid="activity-category"
           >
             {category}
+          </span>
+        )}
+        {/* Location pill (#691) — directly under the category pill, or at its anchor when there is no category */}
+        {locationTitle && (
+          <span
+            className={[
+              "absolute left-3 max-w-[calc(100%-24px)] px-2 py-0.5 rounded-full bg-white border border-[#E0E0E1] text-[13px] text-[#555555] overflow-hidden whitespace-nowrap text-ellipsis",
+              category ? "top-[36px]" : "top-3",
+            ].join(" ")}
+            data-testid="card-location"
+          >
+            <svg
+              className="w-3 h-3 inline-block mr-1"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+              <circle cx="12" cy="10" r="3" />
+            </svg>
+            {locationTitle}
           </span>
         )}
       </div>

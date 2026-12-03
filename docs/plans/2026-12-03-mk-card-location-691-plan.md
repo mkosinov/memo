@@ -15,7 +15,7 @@
 
 ## Tech Stack
 
-Next.js/React + Tailwind (frontend/web), Vitest + Testing Library, Playwright (web e2e, opt-in `E2E_VISUAL=1` для visual-спеков), GitHub Actions (`test.yml`, `update-snapshots.yml`).
+Next.js/React + Tailwind (frontend/web), Vitest + Testing Library, Playwright (web e2e: проекты `e2e` и `visual`; поправка IMPL 03.12 — переменной `E2E_VISUAL` в web нет, visual-проект собирается безусловно), GitHub Actions (`test.yml`, `update-snapshots.yml`).
 
 ---
 
@@ -56,7 +56,7 @@ Next.js/React + Tailwind (frontend/web), Vitest + Testing Library, Playwright (w
 
 ### Шаги
 
-1. `frontend/web/app/page.tsx`: экспортировать `toCardProps`; сигнатура — второй параметр `includeLocation: boolean`; при `true` в результат добавляется `locationTitle: vm.location.title`, при `false` поле не выставляется.
+1. Вынести `toCardProps` из `frontend/web/app/page.tsx` в не-роутинговый модуль `frontend/web/app/lib/mappers/to-card-props.ts` и экспортировать оттуда; `page.tsx` импортирует маппер. (Поправка IMPL 03.12: исходное «экспортировать из `page.tsx`» невыполнимо — Next 14.2 генерирует проверку типов роута `checkFields<Diff<…>>`, отвергающую любой именованный экспорт из `page.tsx`, кроме default/`metadata`/`generate*`; `tsc --noEmit` и `next build` падают.) Сигнатура — второй параметр `includeLocation: boolean`; при `true` в результат добавляется `locationTitle: vm.location.title`, при `false` поле не выставляется.
 2. Точка вызова (`page.tsx:176`): заменить голый callback на явную стрелку — `filteredActivities.map((vm) => toCardProps(vm, selectedLocation === null))`. Без этого `Array.map` передаст индекс вторым параметром (0 → false, 1 → true) и пилюли появятся на чётных карточках.
 3. Зависимости `useMemo` на той же строке вызова расширить до `[filteredActivities, selectedLocation]` — иначе при смене фильтра карточки не пересоберутся.
 4. Юнит-тест `frontend/web/app/__tests__/page.toCardProps.test.tsx` (новый файл):
@@ -74,7 +74,7 @@ Next.js/React + Tailwind (frontend/web), Vitest + Testing Library, Playwright (w
 
 ### Required Docs
 
-`docs/tests_workflow.md` — общие правила прогонов (док админ-центричен: web-стек в нём не описан, для web использовать рецепт ниже); web e2e стек — `frontend/web` → `pnpm run test:e2e:stack` (стартует бэкенд с тестовой базой + сайт; сид применяется при старте), visual-спеки — только с `E2E_VISUAL=1`.
+`docs/tests_workflow.md` — общие правила прогонов (док админ-центричен: web-стек в нём не описан, для web использовать рецепт ниже); web e2e стек — `frontend/web` → `pnpm run test:e2e:stack` (стартует бэкенд с тестовой базой + сайт; сид применяется при старте), visual-спеки — отдельный проект `--project=visual` (поправка IMPL 03.12: `E2E_VISUAL` в web нигде не читается).
 
 ### Шаги
 
@@ -106,12 +106,12 @@ E2E tests for scenarios 1–3 pass (RED-GREEN-REFACTOR).
 ### Шаги
 
 1. Расширить `.github/workflows/update-snapshots.yml` на web-эталоны (сегодня workflow админ-only: инсталл и прогон из `frontend/admin`, `git add` трёх админских каталогов, артефакт-путь админский — строки ~83–184):
-   - шаг установки зависимостей и запуска Playwright для `frontend/web` (visual-спеки — только с env `E2E_VISUAL=1`, иначе конфиг web их пропускает);
+   - шаг установки зависимостей и запуска Playwright для `frontend/web` (visual-спеки — отдельный проект `--project=visual`; поправка IMPL 03.12: `E2E_VISUAL` в web нигде не читается, конфиг ничего не пропускает);
    - `git add` каталога(ов) `frontend/web/e2e/**/*-snapshots`;
    - артефакт-путь для web-эталонов;
    - админская ветка workflow сохраняется без изменений поведения.
 2. На ветке задачи (после Task 1) запустить workflow с ref ветки; забрать обновлённые эталоны `frontend/web/e2e/free-slots-visual.spec.ts-snapshots/`.
-3. Дифф-ревью эталонов: ожидаются изменения только в области фото карточек (пилюля), высота карточек не меняется; админские эталоны в диффе отсутствуют.
+3. Дифф-ревью эталонов: ожидаются изменения только в области фото карточек (пилюля), высота карточек не меняется; админские эталоны в диффе отсутствуют. (Поправка IMPL 03.12: дифф также поглотил дрейф цены «2 000 – 4 000 ₽» → «2 000 – 2 800 ₽» в двух карточках и в детальном оверлее — от #688 (tariff_type, смержен 30.11 после последней записи эталонов 28.11); до этого web-эталоны перебазировались вне CI и прошли бы в режиме `changed` лишь за счёт допуска `maxDiffPixels: 2000`. Перебаза сделана в CI с `mode=all`, вердикт визуального ревью: пилюля только на фото под пилюлей категории, остальное — цена из #688.)
 4. Закоммитить web-эталоны в ветку PR.
 
 ### Dispatch:

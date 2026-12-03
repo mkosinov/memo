@@ -200,5 +200,35 @@ describe("MKCard", () => {
       expect(screen.queryByText("детям")).not.toBeInTheDocument();
       expect(screen.queryByText(/Уже \d+/)).not.toBeInTheDocument();
     });
+
+    it("does not render the location pill in the custom variant even with locationTitle", () => {
+      render(<MKCard {...customProps} locationTitle="Студия на Пушкина" />);
+      expect(screen.queryByTestId("card-location")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("location pill (#691)", () => {
+    it("renders the location pill with title text and an aria-hidden pin icon when locationTitle is set", () => {
+      render(<MKCard {...defaultProps} locationTitle="Студия на Пушкина" />);
+      const pill = screen.getByTestId("card-location");
+      expect(pill).toBeInTheDocument();
+      expect(screen.getByText("Студия на Пушкина")).toBeInTheDocument();
+      const icon = pill.querySelector("svg");
+      expect(icon).not.toBeNull();
+      expect(icon).toHaveAttribute("aria-hidden", "true");
+    });
+
+    it("places the location pill inside the photo container, after the category pill in the tree", () => {
+      render(<MKCard {...defaultProps} locationTitle="Студия на Пушкина" />);
+      const pill = screen.getByTestId("card-location");
+      const photoContainer = pill.closest('[class*="relative"]');
+      expect(photoContainer).not.toBeNull();
+      expect(photoContainer?.querySelector("img")).not.toBeNull();
+      const categoryPill = screen.getByTestId("activity-category");
+      expect(
+        categoryPill.compareDocumentPosition(pill) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
   });
 });

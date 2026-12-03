@@ -22,6 +22,11 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { qk } from './queryKeys';
 
+/** Shared instance: distinctFamilies dedupes by reference identity, so the
+ *  records/visits cascade (GH #680) must reuse ONE array to collapse in a
+ *  mixed event batch. */
+const ACTIVITIES_FAMILY: readonly unknown[] = ['activities'];
+
 /** Mirrors the backend canonical entity names (backend/src/events/entities.py)
  *  MINUS `users` and `positions` — the backend emits both (StaffService
  *  archive/restore also flips user.is_active; PositionService is GH #266
@@ -51,7 +56,9 @@ export type EntityName =
  * - clients:     useClientsMutations.ts (every mutation: ['clients'] + ['records'])
  * - records:     useDeleteRecord.ts (['records'] + ['visitors'] — the visits
  *                cascade shrinks per-client visitor counts); hooks keep the
- *                point key ['record', id] ON TOP
+ *                point key ['record', id] ON TOP;
+ *                + ['activities'] (GH #680: занятые места на карточке занятия
+ *                считаются из записей)
  * - activities:  ScheduleDataContext.tsx (activityRange prefix — covers
  *                activitiesForRecords readers too)
  * - masters:     useMastersMutations.ts + MastersTable.tsx
@@ -70,7 +77,9 @@ export type EntityName =
  * - photos:      usePhotosMutations.ts
  * - visitors:    ['visitors'] prefix (visitors(clientId) readers)
  * - visits:      no ['visits'] family exists — a visit write recalcs the
- *                parent record (backend VisitService hooks mark `records`)
+ *                parent record (backend VisitService hooks mark `records`);
+ *                + ['activities'] (GH #680: занятые места на карточке занятия
+ *                считаются из записей)
  * - payments:    ['payments'] covers recordPayments(id) + paymentTotals(ids);
  *                plus ['records'] (R4/US-4: RecordsTable reads `paid` from
  *                the view row — useRecordMutations payment paths)
@@ -78,7 +87,7 @@ export type EntityName =
  */
 export const INVALIDATION_MAP: Record<EntityName, readonly (readonly unknown[])[]> = {
   clients: [qk.clients, qk.records],
-  records: [qk.records, qk.visitorsList],
+  records: [qk.records, qk.visitorsList, ACTIVITIES_FAMILY],
   activities: [['activities']],
   masters: [qk.masters, qk.records],
   staff: [qk.staff, qk.masters, qk.records],
@@ -88,7 +97,7 @@ export const INVALIDATION_MAP: Record<EntityName, readonly (readonly unknown[])[
   tags: [qk.tags],
   photos: [qk.photos],
   visitors: [qk.visitorsList],
-  visits: [qk.records],
+  visits: [qk.records, ACTIVITIES_FAMILY],
   payments: [['payments'], qk.records],
   user_settings: [],
 };

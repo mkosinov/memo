@@ -128,7 +128,9 @@ Every committed transaction publishes what went stale; subscribers refetch.
   no row ids, no diffs. React Query refetches via normal GETs through the
   shared family map in `frontend/admin/lib/invalidate.ts`
   (`INVALIDATION_MAP` — the single source of family-level invalidation rules,
-  consumed by both the SSE provider and the own-mutation sites).
+  consumed by both the SSE provider and the own-mutation sites). Record and
+  visit writes also invalidate the `['activities']` family, because the grid
+  card's `occupied` is server-derived from records (GH #680).
 - **Origin:** mutating requests carry `X-Memo-Tab-Id`; events caused by this
   tab invalidate silently, others also raise the «Данные обновлены» toast.
 - **No delivery guarantees / replay:** missed events are covered by

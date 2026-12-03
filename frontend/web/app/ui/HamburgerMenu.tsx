@@ -4,6 +4,7 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
+import { ContactUsChannels } from "./ContactUsChannels";
 
 export interface HamburgerMenuProps {
   isOpen: boolean;
@@ -70,6 +71,11 @@ export function HamburgerMenu({ isOpen, onClose, onItemSelect }: HamburgerMenuPr
                 ))}
               </ul>
             </nav>
+            <div data-testid="menu-contact-channels" className="px-6 pb-6">
+              <div className="border-t border-[#E0E0E1] pt-4">
+                <ContactUsChannels />
+              </div>
+            </div>
           </motion.div>
         </motion.div>
       )}

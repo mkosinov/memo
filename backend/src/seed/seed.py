@@ -145,6 +145,14 @@ WEB_STAND_WEEK_START = datetime.now(UTC).replace(
     tzinfo=None, hour=0, minute=0, second=0, microsecond=0
 )
 
+# The stand parks on days WEB_STAND_FIRST_DAY_OFFSET..+5 of the carousel
+# window (today..today+13): existing web e2e specs create their factory
+# activity on day offsets 0..5 and expect it to be the SOLE card of its
+# day (the home card stack mounts only cards[0..1]), and «Сегодня» must
+# stay empty out of the box (individual-tariff-group S5). Days 6..11 are
+# free (chips cover today..today+13, specs max out at +5).
+WEB_STAND_FIRST_DAY_OFFSET = 6
+
 # Fixed rising created_at for the 9 seed photos (aliases ph1–ph7 +
 # ph_c1_private, ph_c2_private): consecutive days at noon starting at
 # WEEK_FIXED_START — pins photos visual baselines to the fixed week
@@ -276,16 +284,18 @@ _ACTIVITIES_RAW_FIXED: list[_ActivityRow] = [
 ]
 
 # Guest web stand week (GH #691): non-private rows of public services in
-# all three locations. Day 0 carries one activity per location so the web
-# carousel's default "today" view shows ≥2 studios with distinct names;
-# days 1–5 add depth across the 14-day window. Dates derive from
-# WEB_STAND_WEEK_START (= seed-run midnight), not pinned.
+# all three locations. The table's days 0..5 are RELATIVE — they land on
+# carousel-window days WEB_STAND_FIRST_DAY_OFFSET..+5 (i.e. 6..11 of
+# today..today+13), keeping web-e2e factory days 0..5 sole-card and
+# «Сегодня» empty out of the box (see the constant above). Day 0 of the
+# table still carries one activity per location (≥2 studios visible
+# in-window); the rest adds depth. Not pinned to fixed dates.
 _ACTIVITIES_RAW_WEB_STAND: list[_ActivityRow] = [
-    # today — one studio per location
+    # window day +WEB_STAND_FIRST_DAY_OFFSET — one studio per location
     (0, "m1", 10, 3, "Морской пейзаж", "grand", 8, False),
     (0, "m2", 12, 1.5, "Ручная лепка", "alpika", 6, False),
     (0, "m3", 16, 2, "Картина акрилом", "p1389", 10, False),
-    # days 1-5 — depth for the rest of the carousel window
+    # window days +1..+5 — depth for the rest of the carousel window
     (1, "m3", 11, 2, "Картина акрилом", "alpika", 10, False),
     (1, "m1", 15, 1.5, "Мини-картина акрилом", "grand", 8, False),
     (2, "m4", 16, 2.5, "Акварель", "p1389", 6, False),
@@ -701,13 +711,19 @@ async def _seed_activities(session: AsyncSession, ids: _SeedIds) -> None:
         ],
     )
     # Guest web stand (GH #691): anchored to the seed-run date (see
-    # WEB_STAND_WEEK_START) so the web carousel window stays populated.
+    # WEB_STAND_WEEK_START) so the web carousel window stays populated;
+    # the anchor is pushed WEB_STAND_FIRST_DAY_OFFSET days forward — the
+    # table's days 0..5 land on window days 6..11, clear of the web e2e
+    # factory zone (days 0..5, see the constant).
     await _seed_activities_for(
         session,
         ids,
         "ev_web",
         [
-            (WEB_STAND_WEEK_START, _ACTIVITIES_RAW_WEB_STAND),
+            (
+                WEB_STAND_WEEK_START + timedelta(days=WEB_STAND_FIRST_DAY_OFFSET),
+                _ACTIVITIES_RAW_WEB_STAND,
+            ),
         ],
     )
 

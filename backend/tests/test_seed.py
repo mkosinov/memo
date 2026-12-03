@@ -374,27 +374,50 @@ async def _public_locations_with_activities(db_manager: DBManager, where: str) -
         return list(result.all())
 
 
-async def test_seed_web_stand_today_in_two_public_locations(db_manager: DBManager) -> None:
-    """GH #691: activities of >=2 public locations dated TODAY.
+async def test_seed_web_stand_clears_days_zero_to_five(db_manager: DBManager) -> None:
+    """GH #691 fix round: the stand block must not collide with web e2e factories.
 
-    The web home page's default selected date is the current day and it has
-    no fixed-week navigation (?date= is admin-only) — the stand must show
-    master-classes of at least two studios right after seeding.
+    Existing web e2e specs create their factory activity on day offsets
+    0..5 relative to today and expect it to be the ONLY card of its day
+    (the home card stack mounts only cards[0..1]); «Сегодня» must stay
+    EMPTY out of the box (individual-tariff-group S5). The stand therefore
+    parks on days 6..11: nothing dated today..today+5, and every activity
+    from today onward lies within [today+6, today+11].
     """
-    from datetime import datetime, time
+    from datetime import datetime, time, timedelta
 
     from src.seed.seed import seed_data
 
     await seed_data(db_manager)
 
-    today_start = datetime.combine(datetime.now(UTC).date(), time.min)
-    today_end = datetime.combine(datetime.now(UTC).date(), time.max)
-    rows = await _public_locations_with_activities(
-        db_manager,
-        f"a.start >= '{today_start.isoformat(sep=' ')}' AND a.start <= '{today_end.isoformat(sep=' ')}'",
+    today = datetime.now(UTC).date()
+    factory_zone_end = datetime.combine(today + timedelta(days=6), time.min)
+    stand_lo = datetime.combine(today + timedelta(days=6), time.min)
+    stand_hi = datetime.combine(today + timedelta(days=11), time.max)
+    today_start = datetime.combine(today, time.min)
+    async with db_manager.async_session() as session:
+        factory_zone = await session.execute(
+            text(
+                "SELECT COUNT(*) FROM activities"
+                f" WHERE start >= '{today_start.isoformat(sep=' ')}'"
+                f"   AND start < '{factory_zone_end.isoformat(sep=' ')}'"
+            )
+        )
+        outside_stand = await session.execute(
+            text(
+                "SELECT COUNT(*) FROM activities"
+                f" WHERE start >= '{today_start.isoformat(sep=' ')}'"
+                f"   AND (start < '{stand_lo.isoformat(sep=' ')}'"
+                f"        OR start > '{stand_hi.isoformat(sep=' ')}')"
+            )
+        )
+    assert factory_zone.scalar() == 0, (
+        f"expected NO activities on days 0..5 (today {today}..+5d) — "
+        "web e2e factories need each day sole; the seed stand collides"
     )
-    assert len(rows) >= 2, (
-        f"expected activities of >=2 public locations TODAY ({today_start.date()}), got: {rows}"
+    assert outside_stand.scalar() == 0, (
+        "expected every activity from today onward inside "
+        f"[{stand_lo.date()}..{stand_hi.date()}] (stand days 6..11)"
     )
 
 

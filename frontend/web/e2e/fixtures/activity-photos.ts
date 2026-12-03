@@ -61,7 +61,7 @@ const US1_ACT_OLD = '/images/guest-5.jpg';
 const US1_ACT_NEW = '/images/guest-6.jpg';
 const US2_SVC_OLD = '/images/guest-7.jpg';
 const US2_SVC_NEW = '/images/guest-8.jpg';
-const US3_ACT_OLD = '/images/hero-bg.jpg';
+const US3_ACT_OLD = '/images/public/wallpaper/main.jpeg';
 const US3_ACT_NEW = '/images/guest-1.jpg';
 
 export interface StripScenario {

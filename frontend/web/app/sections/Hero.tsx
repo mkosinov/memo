@@ -47,8 +47,10 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
     >
       {/* Background image */}
       <img
-        src="/images/hero-bg.jpg"
+        src="/images/public/wallpaper/main.jpeg"
         alt=""
+        data-testid="hero-bg"
+        fetchpriority="high"
         className="absolute inset-0 w-full h-full object-cover"
       />
 

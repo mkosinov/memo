@@ -53,3 +53,13 @@
 
 - [ ] фон Hero на первой странице — img с data-testid="hero-bg" присутствует и его src оканчивается на "/images/public/wallpaper/main.jpeg" url="/"
 - [ ] градиентная подложка поверх фона сохранена (затемнение для читаемости текста поверх фото) — ручная проверка
+
+## Verification
+
+Маршрут: быстрый (решение пользователя 03.12 — спека в теле PR, без плана и контейнерной IMPL; реализация на хосте). Механические проверки вместо плана:
+
+- `grep -rn "hero-bg" frontend/web backend deploy` — пусто (ссылки web на удалённый файл исчезли; файл-тёзка `frontend/admin/public/images/hero-bg.jpg` остаётся — вне скоупа, #670).
+- `frontend/web/public/images/public/wallpaper/main.jpeg` существует; sha256 совпадает с файлом на томе VPS (`/opt/memo/media/public/wallpaper/main.jpeg`) — сверено 03.12: `6456be38…4fc41`.
+- `node scripts/visual-compliance-parser.js docs/specs/2026-12-03-hero-wallpaper-volume-685-design.md /tmp/checks.json` — `applicable:true`, ≥1 машинная зацепка.
+- web-e2e в контейнере: новый `frontend/web/e2e/hero-background.spec.ts` зелёный; существующий `activity-photos.spec.ts` зелёный (фикстура переведена с удалённого файла).
+- Гейт мержа: CI PR-события зелёный целиком (lint + unit + e2e-шарды), мерж по правилу зелёного CI (`gh pr checks --watch`, без `--auto`).

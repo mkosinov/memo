@@ -91,7 +91,8 @@
 Полевые подсказки (перенос из инструкций прежних YAML-шаблонов):
 
 - **locations**: `image_url` — путь к картинке в репозитории фронта
-  (`frontend/web/public`), например `/images/hero-bg.jpg`. `is_public` —
+  (`frontend/web/public`), например `/images/public/wallpaper/main.jpeg`.
+  `is_public` —
   видно ли локацию клиентам на сайте: False = скрыта только с витрины, в
   админке полностью рабочая.
 - **services**: `description` — текст карточки на сайте; `image_url` —

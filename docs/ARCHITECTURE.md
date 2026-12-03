@@ -140,11 +140,12 @@ Every committed transaction publishes what went stale; subscribers refetch.
 fanout — a multi-process deploy would need Redis pub/sub or PG
 LISTEN/NOTIFY behind the same hub interface (SQLite single-process is the
 current design invariant). Direct DB / sqladmin writes do **not** emit events
-(sqladmin bypasses `@transactional`) — known, accepted gap. The channel ships
-unauthenticated like the whole API; auth arrives with #247, and native
-EventSource cannot set headers — the tab-id origin scheme is headerless by
-that constraint (cookie-session / token-in-query / fetch-SSE are the recorded
-integration paths).
+(sqladmin bypasses `@transactional`) — known, accepted gap. The channel sits
+behind the session guard (#247 — `require_session`; the session cookie rides
+the native `EventSource` via `withCredentials`). Native `EventSource` cannot
+set request headers — that is why the tab-id origin scheme is headerless: the
+tab id travels on mutating requests only (`X-Memo-Tab-Id`), never on the
+stream.
 
 ### Shared-key `staleTime` alignment
 

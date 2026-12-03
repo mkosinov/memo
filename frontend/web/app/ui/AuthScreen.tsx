@@ -85,6 +85,11 @@ export interface AuthScreenProps {
    * step, "call" initiates at once. null/undefined (default) → the method
    * picker, as in the booking form. */
   initialMethod?: "sms" | "call" | null;
+  /** #697: inside the booking-flow overlay the PANEL header (back arrow +
+   * step title + menu) replaces this screen's own top bars — every view
+   * renders header-less content. The standalone cabinet login never passes
+   * it and keeps its headers. */
+  embedded?: boolean;
 }
 
 /**
@@ -107,6 +112,7 @@ export function AuthScreen({
   onBack,
   backButton = true,
   initialMethod = null,
+  embedded = false,
 }: AuthScreenProps) {
   const registry = useAuthMethods();
   const call: CallAuth = useCallAuth();
@@ -188,13 +194,14 @@ export function AuthScreen({
           phase={toScreenPhase(call.phase, lastDeadRef.current)}
           initiating={call.phase === "initiating"}
           onRetry={() => void retryCallCheck()}
-          onBack={backButton ? onBack : undefined}
+          onBack={embedded ? undefined : backButton ? onBack : undefined}
+          hideHeader={embedded}
         />
       ) : view === "call" && call.error !== null ? (
         /* The transport-refusal frame (rev.9): the call screen's frame with
            the step-local error; «Обновить» re-initiates with the same number. */
         <div>
-          <CallFrameHeader backButton={backButton} onBack={onBack} />
+          {!embedded && <CallFrameHeader backButton={backButton} onBack={onBack} />}
           <p
             data-testid="otp-step-error"
             role="alert"
@@ -215,7 +222,7 @@ export function AuthScreen({
         /* The launching skeleton (rev.9): same frame, no check yet — the
            initiate is in flight (or about to start). */
         <div data-testid="auth-call-launching">
-          <CallFrameHeader backButton={backButton} onBack={onBack} />
+          {!embedded && <CallFrameHeader backButton={backButton} onBack={onBack} />}
           <p className="text-sm text-[#555555]" role="status">
             Запускаем звонок…
           </p>
@@ -231,23 +238,27 @@ export function AuthScreen({
           onRequestCode={() => void otp.requestCode(phone)}
           onVerify={onSmsVerify}
           onBack={backToPicker}
+          hideHeader={embedded}
         />
       ) : (
         <div>
-          {/* Top bar */}
-          <div className="flex items-center gap-3 mb-6">
-            <button
-              type="button"
-              onClick={onBack}
-              className="text-[#555555] hover:text-[#1a1a1a] text-xl transition"
-              aria-label="Назад"
-            >
-              ←
-            </button>
-            <h2 className="text-xl font-semibold text-[#1a1a1a]">
-              Подтвердите телефон
-            </h2>
-          </div>
+          {/* Top bar — the panel header replaces it in the booking flow
+              overlay (#697, embedded) */}
+          {!embedded && (
+            <div className="flex items-center gap-3 mb-6">
+              <button
+                type="button"
+                onClick={onBack}
+                className="text-[#555555] hover:text-[#1a1a1a] text-xl transition"
+                aria-label="Назад"
+              >
+                ←
+              </button>
+              <h2 className="text-xl font-semibold text-[#1a1a1a]">
+                Подтвердите телефон
+              </h2>
+            </div>
+          )}
 
           <p className="text-sm text-[#555555] mb-6">
             Выберите, как подтвердить телефон{" "}

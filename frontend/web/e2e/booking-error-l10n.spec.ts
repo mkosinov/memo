@@ -74,8 +74,9 @@ async function openFormOnCard(page: Page, activityId: string, name: string): Pro
   await detail.getByRole('button', { name: 'Участвовать' }).click();
 
   // Booking form: one seat + the contact name (booking-closed-activity's
-  // authenticated-fill pattern).
-  const panel = page.locator('[data-testid="overlay-panel"]');
+  // authenticated-fill pattern). #697: the form's panel is booking-panel —
+  // the detail stays open beneath it.
+  const panel = page.locator('[data-testid="booking-panel"]');
   await expect(panel).toBeVisible();
   await panel.locator('#contact-name').fill(name);
   await panel.getByLabel('Increase').first().click();
@@ -126,7 +127,7 @@ test.describe('#538 — блок ошибки брони говорит по-р�
       await openBookingForm(page, activity.id, 'Завтра', 'Тест Гонка');
       const firstPost = page.waitForResponse(isBookingPost);
       await page
-        .locator('[data-testid="overlay-panel"]')
+        .locator('[data-testid="booking-panel"]')
         .getByRole('button', { name: 'Записаться' })
         .click();
       const firstResp = await firstPost;
@@ -141,9 +142,10 @@ test.describe('#538 — блок ошибки брони говорит по-р�
       expect(Number(record!.seats)).toBe(1);
 
       // ACT 2 — WITHOUT reloading the page: close the success screen and
-      // reopen the form. «Участвовать» is still enabled — the page data
-      // is stale (loaded before ACT 1; no auto-refresh), free slots > 0.
+      // reopen the form. #697: «Готово» exits the WHOLE flow (booking +
+      // detail); wait for the exit animations to drain before reopening.
       await page.getByRole('button', { name: 'Готово' }).click();
+      await expect(page.locator('[data-testid="booking-panel"]')).toHaveCount(0);
       await openFormOnCard(page, activity.id, 'Тест Гонка');
 
       // THE HONEST RACE: while the form stays open, a competitive
@@ -154,7 +156,7 @@ test.describe('#538 — блок ошибки брони говорит по-р�
       // (the waitForResponse is registered BEFORE the submit click).
       const refusalPost = page.waitForResponse(isBookingPost);
       await page
-        .locator('[data-testid="overlay-panel"]')
+        .locator('[data-testid="booking-panel"]')
         .getByRole('button', { name: 'Записаться' })
         .click();
       const refusal = await refusalPost;
@@ -205,7 +207,7 @@ test.describe('#538 — блок ошибки брони говорит по-р�
       // The submit now hits a missing id → 404 ACTIVITY_NOT_FOUND.
       const submitPost = page.waitForResponse(isBookingPost);
       await page
-        .locator('[data-testid="overlay-panel"]')
+        .locator('[data-testid="booking-panel"]')
         .getByRole('button', { name: 'Записаться' })
         .click();
       const refusal = await submitPost;

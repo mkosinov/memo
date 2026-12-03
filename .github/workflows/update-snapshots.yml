@@ -23,17 +23,24 @@ name: Update Snapshots
 #                           the dynamic 28000-32700 window), then
 #                           Playwright re-records the project's baselines
 #                           (free-slots-visual.spec.ts) with
-#                           `--update-snapshots`. E2E_VISUAL=1 is the
-#                           opt-in the visual specs document.
+#                           `--update-snapshots`. The leg is selected by
+#                           `--project=visual` — a separate Playwright
+#                           project (testMatch visual.spec.ts$) collected
+#                           UNCONDITIONALLY: no env gate (E2E_VISUAL is an
+#                           admin-only mechanism and is referenced nowhere
+#                           under frontend/web), and the PR CI job
+#                           web-e2e-tests runs it too.
 #
 # Regenerated PNGs are committed and pushed back to the dispatched branch
 # automatically (#316): one dispatch → baselines committed exactly once;
 # an empty diff skips the commit. The artifact uploads stay as a manual
 # fallback (e.g. if a push fails). In `both` mode the web job `needs` the
 # admin job: the admin write-back lands FIRST, then the web job checks
-# out the branch fresh and `git pull --rebase`s before its own write-back
-# — never a rejected push. Dispatches on the same branch are serialized
-# by the `concurrency` group — no parallel double-triggers.
+# out the branch fresh, makes its own bot commit and `git pull --rebase`s
+# after the commit (a pull before the commit refuses on the dirty tree —
+# run 47172762017) before pushing — never a rejected push. Dispatches on
+# the same branch are serialized by the `concurrency` group — no parallel
+# double-triggers.
 #
 # Usage:
 #   gh workflow run update-snapshots.yml --ref feat-ci-green
@@ -301,17 +308,17 @@ jobs:
           echo "Spec-file guard OK: ${spec_count} spec files in project 'visual'."
         working-directory: frontend/web
         env:
-          E2E_VISUAL: "1"
           BACKEND_URL: http://127.0.0.1:8000
           NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
 
       # test-e2e.sh raises the stack (tag WEB_E2E_RUN_TAG → its own DB,
       # never the admin job's test_memo_shard2.db), waits for READY,
       # forwards the extra args to `playwright test` and ALWAYS tears
-      # the stack down. E2E_VISUAL=1 is the visual specs' documented
-      # opt-in; --workers=1 mirrors the admin regeneration step.
+      # the stack down. --project=visual is the selector: a separate
+      # Playwright project collected unconditionally (no env gate);
+      # --workers=1 mirrors the admin regeneration step.
       - name: Regenerate visual snapshots (web)
-        run: E2E_VISUAL=1 bash frontend/web/scripts/test-e2e.sh --project=visual --update-snapshots=${{ inputs.mode }} --workers=1
+        run: bash frontend/web/scripts/test-e2e.sh --project=visual --update-snapshots=${{ inputs.mode }} --workers=1
 
       # #316 write-back, web leg: bot identity like the admin step, then
       # add → empty-diff check → commit → pull --rebase → push. The

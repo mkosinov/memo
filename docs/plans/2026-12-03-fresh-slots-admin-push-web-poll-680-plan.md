@@ -2,7 +2,7 @@
 
 Спека: `docs/specs/2026-12-03-fresh-slots-admin-push-web-poll-680-design.md` (в main, f56f14e0, ревизия 3). Поведенческая дельта — в спеке (§4), сценарии — §5, тесты — §6, риски — §7. Закрывается PR реализации.
 
-Правки по отчётам план-ревьюера (03.12, две проходки) внесены: уточнён путь собственного добавления визита (перечитывание занятий приходит эхом события, хук не меняется); тест `ServerEventsProvider.test.tsx` не меняется — подтверждённое архитектором уточнение списка §6 спеки (тест закрепляет списки сущностей, а не семейства); задача 3 не заявляет закрытие риска 2 спеки; полный юнит-набор в задаче 1 заменён точечным прогоном — полные наборы проверяет только тестировщик. Правка после гейта C (03.12, слово юзера): приёмка web исполняется тестировщиком в конвейере, а не владельцем на каждом PR — спека §6 поправлена в том же коммите.
+Правки по отчётам план-ревьюера (03.12, три проходки) внесены: уточнён путь собственного добавления визита (перечитывание занятий приходит эхом события, хук не меняется); список юнит-тестов спеки §6 сверен с планом (`ServerEventsProvider.test.tsx` — без изменений); во втором e2e ожидаемое число мест равно числу созданных записей (спека §6 поправлена так же); полный юнит-набор admin с путём починки выявленных закреплений — в задаче 1 у тестировщика; закрепление опций в задаче 2 — частичное соответствие; задача 3 не заявляет закрытие риска 2 спеки. Правка после гейта C (03.12, слово юзера): приёмка web исполняется тестировщиком в конвейере, а не владельцем на каждом PR — спека §6 поправлена в том же коммите.
 
 ## Goal
 
@@ -48,30 +48,30 @@ TypeScript, TanStack Query 5.100.14 (`@tanstack/react-query`), Next.js (admin, w
 
 1. Та же подготовка (вместимость 20, длительность 120), тот же выход на сетку и базовая линия `0/20`.
 2. `openFrameLogger(browser)` — журнал кадров для проверки подавления тоста.
-3. `expectNoOwnEchoToast(pageA, log, doOwnWrite)` — собственная запись через быстрое добавление на карточке тестового занятия: кнопка `btn-quick-add` внутри `[data-testid="activity-<id>"]` (действующий `openAddTab` берёт первую попавшуюся карточку и не подходит). До клика вооружить на странице A ожидание ответа, URL которого содержит `/api/v1/records` и `activity_id=` (таймаут 10 с, ошибки проглатываются), — дословно приём частной функции `waitForModalRecords` из `fixtures/helpers.ts`; она не экспортирована, в спеке пишется строкой кода. Если обычный клик по кнопке не срабатывает — `dispatchEvent('click')`. Заполнение и создание — по образцу `createRecordViaUI`: `input-phone`, `input-client-name`, ответ POST `/api/v1/records` со статусом 201. Каждый созданный объект (`id`, `client_id`) попадает в список теста — хелпер может повторить запись при помехе от параллельных тестов.
+3. `expectNoOwnEchoToast(pageA, log, doOwnWrite)` — собственная запись через быстрое добавление на карточке тестового занятия: кнопка `btn-quick-add` внутри `[data-testid="activity-<id>"]` (действующий `openAddTab` берёт первую попавшуюся карточку и не подходит). До клика вооружить на странице A ожидание ответа, URL которого содержит `/api/v1/records` и `activity_id=` (таймаут 10 с, ошибки проглатываются), — дословно приём частной функции `waitForModalRecords` из `fixtures/helpers.ts`; она не экспортирована, в спеке пишется строкой кода — сознательно без экспорта: экспорт расширял бы поверхность правки общих фикстур (седьмой файл). Если обычный клик по кнопке не срабатывает — `dispatchEvent('click')`. Заполнение и создание — по образцу `createRecordViaUI`: `input-phone`, `input-client-name`, ответ POST `/api/v1/records` со статусом 201. Каждый созданный объект (`id`, `client_id`) попадает в список теста — хелпер может повторить запись при помехе от параллельных тестов.
 4. После хелпера — утверждение в окне push: карточка содержит `<число созданных записей>/20`.
 5. Уборка в `finally`: все созданные записи, их клиенты, занятие; `log.close()`.
 
-**Красный до исправления:** оба теста падают на утверждении `1/20` — карточка остаётся `0/20` дольше окна push.
+**Красный до исправления:** оба теста падают на утверждении роста числа мест — карточка остаётся `0/20` дольше окна push.
 
 **B. Каскад в карте (`frontend/admin/lib/invalidate.ts`).** Значения: `records: [qk.records, qk.visitorsList, ['activities']]`, `visits: [qk.records, ['activities']]`. В комментарии `FAMILY RULES` — по одной строке-обоснованию у записей `records` и `visits`: «+ `['activities']` (GH #680: занятые места на карточке занятия считаются из записей)». Полного повторения правила в коде нет — оно живёт в `docs/ARCHITECTURE.md` (пункт D).
 
 **C. Юнит-закрепления.**
 
 - `invalidate.test.ts`: в таблице точных наборов — `records: [qk.records, qk.visitorsList, ['activities']]`, `visits: [qk.records, ['activities']]`; тест «invalidates each family prefix» для пары `['records', 'visits']` ожидает 3 вызова, включая `{ queryKey: ['activities'] }`; тест асинхронного варианта «resolves only after every family refetch has landed» ожидает 3 вызова.
-- `useRecordMutations.test.ts`, тест `addPayment` (строка с `expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['activities'] })`): утверждение переворачивается в `toHaveBeenCalledWith` — платёжный путь идёт через карту и получает лишнее перечитывание недели (риск 1 спеки, принято). Комментарий «No blanket 5-key» дополняется: перечитывание занятий — каскад карты, а не «молотковая» чистка.
+- `useRecordMutations.test.ts`, тест `addPayment` — «invalidates record queries on success (no 5-key blanket; payments synced via helper)», строка с `expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['activities'] })`: утверждение переворачивается в `toHaveBeenCalledWith` — платёжный путь идёт через карту и получает лишнее перечитывание недели (риск 1 спеки, принято). Комментарий «No blanket 5-key» дополняется: перечитывание занятий — каскад карты, а не «молотковая» чистка.
 - `useRecordMutations.test.ts`, тест `addVisit`: отрицательное утверждение про `['activities']` **остаётся**. Этот путь в хуке перечитывает только `['visitors', clientId]` и карту не вызывает — юнит-тест работает без канала событий. В приложении запрос недели после своего добавления визита всё равно появляется, как говорит риск 1 спеки: создание визита публикует сущность `visits`, эхо события приходит в ту же вкладку, и карта перечитывает занятия. Хук не меняется — спека §6 не добавляет перечитываний в хуки, каскад живёт только в карте.
 - `useDeleteRecord.test.ts`, утверждение после фиксации отложенного удаления: `not.toHaveBeenCalledWith({ queryKey: ['activities'] })` переворачивается в `toHaveBeenCalledWith`; комментарий о наборе перечитываний дополняется `['activities']`.
-- `ServerEventsProvider.test.tsx` не меняется: он закрепляет списки сущностей, передаваемые в `invalidateEntities`, а не семейства. Спека §6 называет его среди «известных» тестов — подтверждённое архитектором уточнение (гейт C): менять нечего.
+- `ServerEventsProvider.test.tsx` не меняется: он закрепляет списки сущностей, передаваемые в `invalidateEntities`, а не семейства (спека §6: прогоняется, ожидается без изменений).
 
 **D. Документация (`docs/ARCHITECTURE.md`).** В раздел «Server push invalidation channel», пункт **Payload**, после предложения про общую карту семейств — одно предложение на английском (язык раздела): record and visit writes also invalidate the `['activities']` family, because the grid card's `occupied` is server-derived from records (GH #680).
 
 ### Dispatch:
 
 1. e2e-спека — @frontend-coder — `pnpm exec tsc --noEmit` в `frontend/admin` чистый; `pnpm exec playwright test e2e/server-push-occupied.spec.ts --list` с переменными стека шарды из шапки родственной спеки печатает 2 теста.
-2. Красный прогон — @tester — на стеке шарды, до правки карты: оба теста падают на утверждении `1/20`; вывод прогона — в отчёт задачи.
-3. Каскад, юнит-закрепления, документация — @frontend-coder — точечный прогон затронутых тестов зелёный: `pnpm exec vitest run __tests__/invalidate.test.ts __tests__/useRecordMutations.test.ts __tests__/useDeleteRecord.test.ts __tests__/ServerEventsProvider.test.tsx` в `frontend/admin`; `git diff --stat` показывает ровно 6 файлов задачи. Полный юнит-набор — у тестировщика в Task 3.
-4. Зелёный прогон — @tester — на стеке шарды: `pnpm exec playwright test e2e/server-push-occupied.spec.ts` — 2 из 2 зелёные; сценарий С1 `server-push-invalidation.spec.ts` остаётся зелёным.
+2. Красный прогон — @tester — на стеке шарды, до правки карты: оба теста падают на утверждении роста числа мест (карточка остаётся `0/20`); вывод прогона — в отчёт задачи.
+3. Каскад, юнит-закрепления, документация — @frontend-coder — точечный прогон затронутых тестов зелёный: `pnpm exec vitest run __tests__/invalidate.test.ts __tests__/useRecordMutations.test.ts __tests__/useDeleteRecord.test.ts __tests__/ServerEventsProvider.test.tsx` в `frontend/admin`; `git diff --stat` показывает ровно 6 файлов задачи (больше — только если строка 4 вернула дополнительные тесты).
+4. Зелёный прогон — @tester — на стеке шарды: `pnpm exec playwright test e2e/server-push-occupied.spec.ts` — 2 из 2 зелёные; сценарий С1 `server-push-invalidation.spec.ts` остаётся зелёным; полный юнит-набор admin (`pnpm test` в `frontend/admin`) зелёный. Если полный набор выявил ещё тесты, закрепляющие точный набор перечитываний, тестировщик возвращает их список в строку 3 (правка ожиданий под новый набор, без новых утверждений) и повторяет полный прогон здесь.
 
 ### Required Docs
 
@@ -87,7 +87,7 @@ TypeScript, TanStack Query 5.100.14 (`@tanstack/react-query`), Next.js (admin, w
 - E2E test for scenario US-2 passes (RED-GREEN-REFACTOR): «внешняя запись», удаление записи → `0/20`.
 - E2E test for scenario US-3 passes (RED-GREEN-REFACTOR): «своя запись», рост без тоста «Данные обновлены».
 - E2E test for scenario US-4 passes (регрессия): сценарий С1 родственной спеки.
-- Юнит-набор admin зелёный; правило записано в `docs/ARCHITECTURE.md`.
+- Полный юнит-набор admin зелёный; правило записано в `docs/ARCHITECTURE.md`.
 
 ## Task 2: Web — перечитывание при возврате видимости вкладки
 
@@ -103,7 +103,7 @@ TypeScript, TanStack Query 5.100.14 (`@tanstack/react-query`), Next.js (admin, w
 
 **Зелёное.** В запросе публичного расписания хука (`useSchedule.ts`, тот же объект, где стоят `staleTime: 0` и `refetchInterval: 60_000`) — одна строка `refetchOnWindowFocus: true` с комментарием: перечитать, как только вкладка снова видима (боевая глобальная настройка это выключает); опора — `staleTime: 0` этого же запроса. Прогон — тест зелёный.
 
-**Закрепление.** Тест «интервал и свежесть запроса расписания закреплены (GH #680)»: `queryClient.getQueryCache().find({ queryKey: ['activities', 'public'] })` (поиск по префиксу) → `options` соответствует `{ refetchInterval: 60_000, staleTime: 0, refetchOnWindowFocus: true }`.
+**Закрепление.** Тест «интервал и свежесть запроса расписания закреплены (GH #680)»: `queryClient.getQueryCache().find({ queryKey: ['activities', 'public'] })` (поиск по префиксу) → `options` частично соответствует `{ refetchInterval: 60_000, staleTime: 0, refetchOnWindowFocus: true }` — утверждение `toMatchObject`, не строгое равенство: объект опций содержит и слитые значения по умолчанию.
 
 Границы: `frontend/web/app/providers.tsx` не менять; опцию «тикает и в фоне» (`refetchIntervalInBackground`) не включать — решение гейта B спеки.
 

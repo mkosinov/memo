@@ -600,7 +600,7 @@ jobs:
         run: bash frontend/web/scripts/test-e2e.sh
 
       # Flake gate (GH #415, inherited as-is from the admin e2e-tests job):
-      # ≥1 test that passed only on retry → exit 1, the job goes red red even on
+      # ≥1 test that passed only on retry → exit 1, the job goes red even on
       # an otherwise green run. Missing/broken results.json → warning, exit 0
       # (a stack boot failure must not get a second red cause). Runs from the
       # REPO ROOT — the results.json path is relative to it.
@@ -618,7 +618,6 @@ jobs:
             frontend/web/test-results/**
           if-no-files-found: warn
           retention-days: 7
-
 
   # GH #616 (spec §4.2, §7 scenario 5): prod-build guard on every PR —
   # build the 3 prod images WITHOUT pushing and actually RUN the stack:

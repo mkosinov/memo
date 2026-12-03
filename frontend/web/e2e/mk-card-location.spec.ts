@@ -8,11 +8,19 @@
  * still fails by construction on a pre-#691 build: it checks the pill
  * testid AND its exact studio text, never just "some element exists".
  *
- *   US-1: home page at «Все локации» — every mounted carousel activity
- *         card carries [data-testid="card-location"] whose text equals
- *         the record's studio (location) title; precondition — today's
- *         public records span ≥2 studios with distinct names (the #691
- *         seed stand block: Альпика / Гранд Отель Поляна / Поляна 1389).
+ * Stand day: the #691 seed stand parks on carousel-window days
+ * WEB_STAND_FIRST_DAY_OFFSET..+5 (backend/src/seed/seed.py) — days 0..5
+ * stay EMPTY out of the box (commit ed3f7a3c). The factory specs own
+ * days 0-5 and need their card to be the stack's only card (the carousel
+ * mounts only cards[0..1] + the custom card), and «Сегодня» must be
+ * empty for individual-tariff-group S5 — so this spec looks at the
+ * stand's FIRST day, today+6, and selects its numbered calendar chip.
+ *
+ *   US-1: home page at «Все локации», stand-day chip selected — every
+ *         mounted carousel activity card carries
+ *         [data-testid="card-location"] whose text equals the record's
+ *         studio (location) title; precondition — the stand day spans
+ *         ≥2 studios with distinct names (3 studios × 1 activity each).
  *   US-2: a specific studio picked in the location filter — the pills
  *         are gone and the mounted cards are only that studio's.
  *   US-3: back to «Все локации» — the pills return with their texts.
@@ -31,25 +39,50 @@ import { resolveBackendUrl } from './lib/backend-url';
 
 const BACKEND = resolveBackendUrl();
 
-/** UTC date string — exactly how page.tsx derives its 14-day fetch
- * window (toISOString → UTC date); the #691 seed stand anchors to the
- * same clock (seed-run midnight, naive UTC). */
-function isoDate(d: Date): string {
-  return d.toISOString().slice(0, 10);
+/** The seed stand's first carousel-window day (see the docstring):
+ * mirror of WEB_STAND_FIRST_DAY_OFFSET in backend/src/seed/seed.py. */
+const STAND_DAY_OFFSET = 6;
+
+/** UTC ISO date `daysAhead` from now — the same derivation as the page's
+ * fetch window (toISOString → UTC date) and the activity-photos fixture's
+ * isoDateDaysAhead; the playwright tz is UTC. */
+function isoDateDaysAhead(daysAhead: number): string {
+  return new Date(Date.now() + daysAhead * 24 * 3600 * 1000)
+    .toISOString()
+    .slice(0, 10);
 }
 
-interface TodayRecord {
+/** RU day abbreviations — CalendarLine's chip labels (browser tz = UTC;
+ * the activity-photos donor). */
+const RU_DAY_NAMES = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+
+/** Role-name matcher for the numbered calendar chip of a UTC ISO date.
+ * The chip renders the day name UPPERCASED by CSS with a line break
+ * before the number (accessible name «ПТ 13») — match case-insensitively
+ * on whitespace-flexible text (the activity-photos donor). */
+function dayChipName(isoDate: string): RegExp {
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  return new RegExp(
+    `^${RU_DAY_NAMES[date.getUTCDay()]}\\s+${date.getUTCDate()}$`,
+    'i',
+  );
+}
+
+interface StandDayRecord {
   id: string;
   locationId: string;
   locationTitle: string;
 }
 
-/** Today's slice of the public schedule joined to studio titles — the
- * same composite the home page builds (activities that survive the
+/** The stand day's slice of the public schedule joined to studio titles —
+ * the same composite the home page builds (activities that survive the
  * public dictionaries' join, date = UTC day of `start`). */
-async function fetchTodaySchedule(request: APIRequestContext): Promise<TodayRecord[]> {
-  const today = isoDate(new Date());
-  const windowEnd = isoDate(new Date(Date.now() + 14 * 24 * 60 * 60 * 1000));
+async function fetchStandDaySchedule(
+  request: APIRequestContext,
+  standDayIso: string,
+): Promise<StandDayRecord[]> {
+  const today = isoDateDaysAhead(0);
+  const windowEnd = isoDateDaysAhead(14);
 
   const actsResp = await request.get(
     `${BACKEND}/api/v1/public/activities?date_from=${today}&date_to=${windowEnd}&per_page=100`,
@@ -75,14 +108,14 @@ async function fetchTodaySchedule(request: APIRequestContext): Promise<TodayReco
   const masterIds = new Set(masters.map((m) => m.id));
 
   // buildSchedule.ts skips any row a dictionary misses; the date is the
-  // UTC day of `start` (extractDate) — keep today's rows only.
+  // UTC day of `start` (extractDate) — keep the stand day's rows only.
   return acts.items
     .filter(
       (a) =>
         serviceIds.has(a.service_id) &&
         masterIds.has(a.master_id) &&
         locationTitles.has(a.location_id) &&
-        a.start.slice(0, 10) === today,
+        a.start.slice(0, 10) === standDayIso,
     )
     .map((a) => ({
       id: a.id,
@@ -134,14 +167,23 @@ async function overlayFullyClosed(page: Page): Promise<void> {
   );
 }
 
-/** Pick a studio in the location filter from the «Все локации» state. */
+/** Pick a studio in the location filter while «Все локации» is selected. */
 async function selectStudio(page: Page, studioTitle: string): Promise<void> {
   await filterTrigger(page, 'Все локации').click({ timeout: 30_000 });
   await overlayOption(page, studioTitle).click();
   await overlayFullyClosed(page);
 }
 
-test.describe('#691 US-1 — пилюля студии на карточках при «Все локации»', () => {
+/** Select the stand day's calendar chip. Re-clicking after a filter
+ * change is deliberate: MKCarousel resets its stack index whenever the
+ * cards array identity changes (MKCarousel.tsx:55-60), and a defensive
+ * chip re-select re-anchors both the day and the stack top (no-op when
+ * the day survived the filter change). */
+async function selectStandDay(page: Page, standDayIso: string): Promise<void> {
+  await page.getByRole('button', { name: dayChipName(standDayIso) }).click({ timeout: 30_000 });
+}
+
+test.describe('#691 US-1 — пилюля студии на карточках в день стенда (+6)', () => {
   // Anonymous guest — the home carousel is a public view (the #601
   // storageState opt-out pattern).
   test.use({ storageState: { cookies: [], origins: [] } });
@@ -150,27 +192,31 @@ test.describe('#691 US-1 — пилюля студии на карточках �
     page,
     request,
   }) => {
-    // 1. SETUP (read-only): today's public schedule with studio titles.
-    const todays = await fetchTodaySchedule(request);
+    // 1. SETUP (read-only): the stand day's public schedule with studio
+    // titles (stand day = today + STAND_DAY_OFFSET).
+    const standDayIso = isoDateDaysAhead(STAND_DAY_OFFSET);
+    const standRecords = await fetchStandDaySchedule(request, standDayIso);
 
-    // Precondition (the #691 stand contract): today holds activities of
-    // ≥2 studios with DISTINCT names — otherwise the pill-text assert
-    // could not tell studios apart.
-    const studioTitles = new Set(todays.map((r) => r.locationTitle));
-    expect(todays.length, 'today has public activities').toBeGreaterThan(0);
-    expect(studioTitles.size, 'today spans ≥2 distinct studios').toBeGreaterThanOrEqual(2);
+    // Precondition (the #691 stand contract): the stand day holds
+    // activities of ≥2 studios with DISTINCT names — otherwise the
+    // pill-text assert could not tell studios apart.
+    const studioTitles = new Set(standRecords.map((r) => r.locationTitle));
+    expect(standRecords.length, 'the stand day has public activities').toBeGreaterThan(0);
+    expect(studioTitles.size, 'the stand day spans ≥2 distinct studios').toBeGreaterThanOrEqual(2);
 
-    // 2. ACT: the home page, location filter untouched («Все локации»).
+    // 2. ACT: the home page, location filter untouched («Все локации»),
+    // the stand day's chip selected.
     await page.goto('/');
+    await selectStandDay(page, standDayIso);
 
     // 3. VERIFY UI: positive settle on the terminal stack (at most two
     // regular cards are mounted while the custom booking card exists),
     // then per-record pill asserts — presence AND exact studio text.
-    const mounted = Math.min(2, todays.length);
-    await expect(activityCards(page), 'the today stack settled').toHaveCount(mounted, {
+    const mounted = Math.min(2, standRecords.length);
+    await expect(activityCards(page), 'the stand-day stack settled').toHaveCount(mounted, {
       timeout: 30_000, // cold '/' compilation on a fresh stack (the #600 donor budget)
     });
-    for (const rec of todays.slice(0, mounted)) {
+    for (const rec of standRecords.slice(0, mounted)) {
       await expect(cardPill(page, rec.id)).toBeVisible();
       await expect(cardPill(page, rec.id)).toHaveText(rec.locationTitle);
     }
@@ -184,18 +230,23 @@ test.describe('#691 US-2 — выбранная студия: пилюль не�
     page,
     request,
   }) => {
-    const todays = await fetchTodaySchedule(request);
+    const standDayIso = isoDateDaysAhead(STAND_DAY_OFFSET);
+    const standRecords = await fetchStandDaySchedule(request, standDayIso);
     const STUDIO_TITLE = 'Альпика';
-    const studioRecords = todays.filter((r) => r.locationTitle === STUDIO_TITLE);
-    expect(studioRecords.length, 'the studio has activities today').toBeGreaterThan(0);
+    const studioRecords = standRecords.filter((r) => r.locationTitle === STUDIO_TITLE);
+    expect(studioRecords.length, 'the studio has stand-day activities').toBeGreaterThan(0);
 
     await page.goto('/');
+    await selectStandDay(page, standDayIso);
     // ACT: open the location filter (the workspace trigger reads
-    // «Все локации» while nothing is selected) and pick the studio.
+    // «Все локации» while nothing is selected) and pick the studio; the
+    // chip re-click re-anchors the stand day + stack top after the
+    // cards-array change (see selectStandDay).
     await selectStudio(page, STUDIO_TITLE);
+    await selectStandDay(page, standDayIso);
 
-    // VERIFY UI: only that studio's cards are mounted (positive settle),
-    // then the new-behaviour assert — the pills are GONE.
+    // VERIFY UI: only that studio's stand-day cards are mounted (positive
+    // settle), then the new-behaviour assert — the pills are GONE.
     await expect(activityCards(page)).toHaveCount(Math.min(2, studioRecords.length));
     for (const rec of studioRecords.slice(0, 2)) {
       await expect(page.locator(`[data-card-id="${rec.id}"]`)).toBeVisible();
@@ -211,32 +262,36 @@ test.describe('#691 US-3 — возврат к «Все локации»: пил
     page,
     request,
   }) => {
-    const todays = await fetchTodaySchedule(request);
+    const standDayIso = isoDateDaysAhead(STAND_DAY_OFFSET);
+    const standRecords = await fetchStandDaySchedule(request, standDayIso);
     const STUDIO_TITLE = 'Альпика';
-    const studioRecords = todays.filter((r) => r.locationTitle === STUDIO_TITLE);
-    expect(studioRecords.length, 'the studio has activities today').toBeGreaterThan(0);
+    const studioRecords = standRecords.filter((r) => r.locationTitle === STUDIO_TITLE);
+    expect(studioRecords.length, 'the studio has stand-day activities').toBeGreaterThan(0);
 
     await page.goto('/');
+    await selectStandDay(page, standDayIso);
     // Arrange the US-2 state: a studio is selected, pills are gone.
     await selectStudio(page, STUDIO_TITLE);
     await expect(page.locator('[data-testid="card-location"]')).toHaveCount(0);
 
     // ACT: return to «Все локации» — reopen via the workspace trigger
-    // (exact name; the Hero's «📍 <студия>» pill must not match) and
-    // pick the overlay's «Все локации» option scoped to the backdrop.
+    // (exact name; the Hero's «📍 <студия>» pill must not match), pick
+    // the overlay's «Все локации» option scoped to the backdrop, then
+    // re-anchor the stand day (see selectStandDay).
     await filterTrigger(page, STUDIO_TITLE).click();
     await overlayOption(page, 'Все локации').click();
+    await selectStandDay(page, standDayIso);
 
     // VERIFY UI: the pills are back — same settle + exact texts as US-1.
-    const mounted = Math.min(2, todays.length);
+    const mounted = Math.min(2, standRecords.length);
     await expect(activityCards(page)).toHaveCount(mounted);
-    for (const rec of todays.slice(0, mounted)) {
+    for (const rec of standRecords.slice(0, mounted)) {
       await expect(cardPill(page, rec.id)).toBeVisible();
       await expect(cardPill(page, rec.id)).toHaveText(rec.locationTitle);
     }
-    // The overlay's frame-starved exit (see overlayFullyClosed) must
-    // finish before the trigger-label assert — otherwise the still-
-    // mounted option collides with the trigger in strict mode.
+    // The overlay's frame-starved exit must finish before the trigger
+    // assert — otherwise the still-mounted option collides with the
+    // trigger in strict mode (see overlayFullyClosed).
     await overlayFullyClosed(page);
     // The trigger reads «Все локации» again (exact name — the Hero's
     // «📍 …» pill reads «Рядом с вами» once the selection is reset).

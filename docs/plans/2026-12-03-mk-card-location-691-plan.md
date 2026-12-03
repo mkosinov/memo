@@ -56,7 +56,7 @@ Next.js/React + Tailwind (frontend/web), Vitest + Testing Library, Playwright (w
 
 ### Шаги
 
-1. `frontend/web/app/page.tsx`: экспортировать `toCardProps`; сигнатура — второй параметр `includeLocation: boolean`; при `true` в результат добавляется `locationTitle: vm.location.title`, при `false` поле не выставляется.
+1. Вынести `toCardProps` из `frontend/web/app/page.tsx` в не-роутинговый модуль `frontend/web/app/lib/mappers/to-card-props.ts` и экспортировать оттуда; `page.tsx` импортирует маппер. (Поправка IMPL 03.12: исходное «экспортировать из `page.tsx`» невыполнимо — Next 14.2 генерирует проверку типов роута `checkFields<Diff<…>>`, отвергающую любой именованный экспорт из `page.tsx`, кроме default/`metadata`/`generate*`; `tsc --noEmit` и `next build` падают.) Сигнатура — второй параметр `includeLocation: boolean`; при `true` в результат добавляется `locationTitle: vm.location.title`, при `false` поле не выставляется.
 2. Точка вызова (`page.tsx:176`): заменить голый callback на явную стрелку — `filteredActivities.map((vm) => toCardProps(vm, selectedLocation === null))`. Без этого `Array.map` передаст индекс вторым параметром (0 → false, 1 → true) и пилюли появятся на чётных карточках.
 3. Зависимости `useMemo` на той же строке вызова расширить до `[filteredActivities, selectedLocation]` — иначе при смене фильтра карточки не пересоберутся.
 4. Юнит-тест `frontend/web/app/__tests__/page.toCardProps.test.tsx` (новый файл):

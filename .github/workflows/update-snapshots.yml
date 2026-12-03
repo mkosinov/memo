@@ -223,11 +223,19 @@ jobs:
   # (E2E_STACK=1 → no webServer) and always releases everything. The
   # extra CLI args are forwarded to `playwright test` verbatim.
   update-snapshots-web:
-    # A skipped `needs` job satisfies the dependency: scope=web → this
-    # job starts at once; scope=both → it waits for the admin job's
-    # write-back (its push must land before this checkout+rebase).
+    # GH Actions rule (run 47169982924 lesson): every dependent of a
+    # SKIPPED `needs` job is itself skipped unless its `if` contains
+    # `always()`. The plain `if: inputs.scope != 'admin'` skipped this
+    # job too when scope=web skipped the admin job (both jobs dead in
+    # 3 s, zero steps). The fix: `always()` defeats the implicit skip,
+    # and the rest of the expression stays the definitive guard —
+    #   scope=admin → skipped (scope check false);
+    #   scope=web   → runs AT ONCE although the admin job is skipped;
+    #   scope=both  → runs only after the admin job SUCCEEDED (its
+    #                 write-back landed before this checkout+rebase);
+    #                 skipped if the admin job failed.
     needs: update-snapshots
-    if: ${{ inputs.scope != 'admin' }}
+    if: ${{ always() && inputs.scope != 'admin' && (inputs.scope == 'web' || needs.update-snapshots.result == 'success') }}
     runs-on: ubuntu-24.04
 
     env:

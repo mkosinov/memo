@@ -18,10 +18,12 @@ export function Header({ onMenuToggle, isScrolled = false, position }: HeaderPro
         .join(" ")}
     >
       <img src="/logo_horizontal_color.png" alt="Colour Mountains" className="h-8 w-auto" />
+      {/* A light plate in the page background color: over the hero photo the
+          dark stripes are invisible without it (#648 review on the stand). */}
       <button
         type="button"
         onClick={onMenuToggle}
-        className="p-2 rounded-lg hover:bg-[#004D56]/10 transition"
+        className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full border border-[#E0E0E1] bg-[#EDEDEE] transition hover:bg-white"
         aria-label="Menu"
       >
         <svg

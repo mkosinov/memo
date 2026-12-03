@@ -81,7 +81,8 @@ async function openAuthStep(
   await detail.getByRole('button', { name: 'Участвовать' }).click();
 
   // Booking form: one seat + valid contacts → anonymous submit → auth step.
-  const panel = page.locator('[data-testid="overlay-panel"]');
+  // (#697: the form's panel is booking-panel — the detail stays open beneath.)
+  const panel = page.locator('[data-testid="booking-panel"]');
   await expect(panel).toBeVisible();
 
   // GH #649: the unified field — RU selector and the honest national

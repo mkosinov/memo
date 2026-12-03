@@ -1,9 +1,18 @@
+"use client";
+
+import { useState } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
 
 export interface HamburgerMenuProps {
   isOpen: boolean;
   onClose: () => void;
+  /** #697: fired in ADDITION to onClose when a menu item is chosen — the
+   * flow overlays close themselves (abandon the flow) before the Link's
+   * navigation. Item choice is an action; a backdrop/«×» tap is a plain
+   * dismissal and must NOT leave the flow. */
+  onItemSelect?: () => void;
 }
 
 // #683: только «Главная» и «Личный кабинет» — пункты-якоря возвращаются
@@ -13,7 +22,7 @@ const menuItems = [
   { label: "Личный кабинет", href: "/cabinet" },
 ];
 
-export function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
+export function HamburgerMenu({ isOpen, onClose, onItemSelect }: HamburgerMenuProps) {
   return (
     <AnimatePresence>
       {isOpen && (
@@ -50,7 +59,10 @@ export function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
                     <Link
                       href={item.href}
                       className="block text-lg text-[#1a1a1a] hover:text-[#004D56] transition py-2"
-                      onClick={onClose}
+                      onClick={() => {
+                        onClose();
+                        onItemSelect?.();
+                      }}
                     >
                       {item.label}
                     </Link>
@@ -62,6 +74,48 @@ export function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+/** #697: the «Меню» trigger for the overlay panel headers. The menu itself
+ * renders through a portal to document.body — the panel is an animated
+ * (transformed) container, and a transform ancestor turns the menu's fixed
+ * positioning relative to that ancestor instead of the viewport. Item
+ * selection abandons the overlay flow via onExit («Главная» on / changes no
+ * route, so the explicit close in the handler is the point). */
+export function OverlayMenuTrigger({ onExit }: { onExit: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label="Меню"
+        aria-haspopup="true"
+        aria-expanded={open}
+        className="text-[#1a1a1a] hover:text-[#004D56] transition flex-shrink-0 p-1 -m-1"
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          className="w-6 h-6"
+        >
+          <path d="M4 6h16M4 12h16M4 18h16" />
+        </svg>
+      </button>
+      {createPortal(
+        <HamburgerMenu
+          isOpen={open}
+          onClose={() => setOpen(false)}
+          onItemSelect={onExit}
+        />,
+        document.body,
+      )}
+    </>
   );
 }
 

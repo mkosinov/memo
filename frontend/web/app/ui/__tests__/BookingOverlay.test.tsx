@@ -227,76 +227,11 @@ describe("BookingActivityOverlay — tariff-free service (US-2)", () => {
   });
 });
 
-describe("BookingActivityOverlay — visitors names table", () => {
-  it("is hidden until «Указать имена посетителей» is clicked", () => {
+describe("BookingActivityOverlay — visitors names table (#698: hidden until v1.2)", () => {
+  it("renders NO names toggle and NO visitors table", () => {
     renderOverlay();
 
-    expect(screen.queryByTestId("visitors-names-table")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Указать имена посетителей/i }));
-    expect(screen.getByTestId("visitors-names-table")).toBeInTheDocument();
-  });
-
-  it("shows one row per selected seat with name/age inputs and read-only tariff", () => {
-    renderOverlay();
-
-    increaseTariffSeats("tariff-counter-tariff-adult", 2);
-    increaseTariffSeats("tariff-counter-tariff-kid", 1);
-    fireEvent.click(screen.getByRole("button", { name: /Указать имена посетителей/i }));
-
-    const table = screen.getByTestId("visitors-names-table");
-    expect(within(table).getByText("Имя")).toBeInTheDocument();
-    expect(within(table).getByText("Возраст")).toBeInTheDocument();
-    expect(within(table).getByText("Тариф")).toBeInTheDocument();
-
-    const rows = within(table).getAllByRole("row");
-    // header + 3 seat rows
-    expect(rows.length).toBe(4);
-    expect(within(rows[1]).getByText("Взрослый")).toBeInTheDocument();
-    expect(within(rows[2]).getByText("Взрослый")).toBeInTheDocument();
-    expect(within(rows[3]).getByText("Детский (5–11 лет)")).toBeInTheDocument();
-
-    // name and age are inputs; tariff is plain read-only text
-    expect(within(rows[1]).getAllByRole("textbox").length).toBe(2);
-    expect(within(rows[1]).getByText("Взрослый").tagName).toBe("TD");
-  });
-
-  it("accepts typed names and ages", () => {
-    renderOverlay();
-
-    increaseTariffSeats("tariff-counter-tariff-adult", 1);
-    fireEvent.click(screen.getByRole("button", { name: /Указать имена посетителей/i }));
-
-    const nameInput = screen.getByLabelText("Имя посетителя");
-    const ageInput = screen.getByLabelText("Возраст посетителя");
-    fireEvent.change(nameInput, { target: { value: "Иван" } });
-    fireEvent.change(ageInput, { target: { value: "9" } });
-
-    expect(nameInput).toHaveValue("Иван");
-    expect(ageInput).toHaveValue("9");
-  });
-
-  it("adds and removes rows when seat counts change", () => {
-    renderOverlay();
-
-    increaseTariffSeats("tariff-counter-tariff-adult", 2);
-    fireEvent.click(screen.getByRole("button", { name: /Указать имена посетителей/i }));
-
-    let table = screen.getByTestId("visitors-names-table");
-    expect(within(table).getAllByRole("row").length).toBe(3);
-
-    const adultCounter = screen.getByTestId("tariff-counter-tariff-adult");
-    fireEvent.click(within(adultCounter).getByRole("button", { name: /decrease/i }));
-    table = screen.getByTestId("visitors-names-table");
-    expect(within(table).getAllByRole("row").length).toBe(2);
-  });
-
-  it("hides the table when the toggle is clicked again", () => {
-    renderOverlay();
-
-    const toggle = screen.getByRole("button", { name: /Указать имена посетителей/i });
-    fireEvent.click(toggle);
-    expect(screen.getByTestId("visitors-names-table")).toBeInTheDocument();
-    fireEvent.click(toggle);
+    expect(screen.queryByRole("button", { name: /Указать имена посетителей/i })).not.toBeInTheDocument();
     expect(screen.queryByTestId("visitors-names-table")).not.toBeInTheDocument();
   });
 });
@@ -401,14 +336,7 @@ describe("BookingActivityOverlay — auth step for anonymous submit (US-1, #593)
     });
     increaseTariffSeats("tariff-counter-tariff-adult", 2);
     increaseTariffSeats("tariff-counter-tariff-kid", 1);
-    // Names for the first adult seat only; the rest stay anonymous.
-    fireEvent.click(screen.getByRole("button", { name: /Указать имена посетителей/i }));
-    fireEvent.change(screen.getAllByLabelText("Имя посетителя")[0], {
-      target: { value: "Иван" },
-    });
-    fireEvent.change(screen.getAllByLabelText("Возраст посетителя")[0], {
-      target: { value: "9" },
-    });
+    // #698: the names UI is hidden — every seat stays anonymous.
 
     await clickSubmit();
     await chooseSmsMethod();
@@ -428,14 +356,15 @@ describe("BookingActivityOverlay — auth step for anonymous submit (US-1, #593)
       expect(mockedVerifyOtpCode).toHaveBeenCalledWith("+79991234567", "123456"),
     );
 
-    // Step 3: automatic re-submission — no extra click.
+    // Step 3: automatic re-submission — no extra click. #698: the names UI
+    // is hidden, so every seat goes anonymous (name/age null).
     await waitFor(() => expect(mockedCreateMyRecord).toHaveBeenCalledTimes(1));
     expect(mockedCreateMyRecord).toHaveBeenCalledWith({
       activity_id: "act-1",
       phone: "+79991234567",
       comment: "Нужен стул для ребёнка",
       visits: [
-        { name: "Иван", age: 9, tariff_id: "tariff-adult" },
+        { name: null, age: null, tariff_id: "tariff-adult" },
         { name: null, age: null, tariff_id: "tariff-adult" },
         { name: null, age: null, tariff_id: "tariff-kid" },
       ],
@@ -887,13 +816,13 @@ describe("BookingActivityOverlay — вход звонком (#593)", () => {
     expect(screen.getByTestId("auth-call-refresh")).toHaveTextContent(
       "Обновить",
     );
-    // The removed routes are gone: the dead screen offers exactly the
-    // back arrow and «Обновить» — nothing else.
+    // The dead screen offers exactly «Обновить» (#697: the step-local top
+    // bar is gone in the embedded render — the panel header owns the arrow).
     const deadScreen = screen.getByTestId("auth-call-screen");
     const buttonNames = within(deadScreen)
       .getAllByRole("button")
       .map((b) => b.getAttribute("aria-label") ?? b.textContent);
-    expect(buttonNames).toEqual(["Назад", "Обновить"]);
+    expect(buttonNames).toEqual(["Обновить"]);
     expect(mockedCreateMyRecord).not.toHaveBeenCalled();
   });
 });
@@ -1100,7 +1029,7 @@ describe("BookingActivityOverlay — free-slots sum invariant (#634)", () => {
     expect(kidPlus).not.toBeDisabled();
   });
 
-  it("fully resets counters, visitors and contacts when the overlay is reopened", () => {
+  it("fully resets counters and contacts when the overlay is reopened", () => {
     // One stable wrapper (one QueryClient) so the overlay KEEPS its state
     // across close/reopen rerenders — the point of this test.
     const Wrapper = createQueryWrapper();
@@ -1117,12 +1046,10 @@ describe("BookingActivityOverlay — free-slots sum invariant (#634)", () => {
     const { rerender } = render(<OverlayAt open />);
 
     increaseTariffSeats("tariff-counter-tariff-adult", 2);
-    fireEvent.click(screen.getByRole("button", { name: /Указать имена посетителей/i }));
     fillContactForm("Иван", "+79991234567");
     fireEvent.change(screen.getByLabelText(/Комментарий/i), {
       target: { value: "Нужен стул" },
     });
-    expect(screen.getByTestId("visitors-names-table")).toBeInTheDocument();
 
     rerender(<OverlayAt open={false} />);
     rerender(<OverlayAt open />);
@@ -1130,7 +1057,7 @@ describe("BookingActivityOverlay — free-slots sum invariant (#634)", () => {
     // Counters back to 0…
     const adultCounter = screen.getByTestId("tariff-counter-tariff-adult");
     expect(within(adultCounter).getByText("0")).toBeInTheDocument();
-    // …the visitors table is hidden again…
+    // …the names UI stays hidden (#698)…
     expect(screen.queryByTestId("visitors-names-table")).not.toBeInTheDocument();
     // …and the contact fields are empty.
     expect(screen.getByLabelText("Имя")).toHaveValue("");

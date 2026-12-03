@@ -27,7 +27,8 @@
  *      panel ([data-testid="overlay-panel"]) frame.
  *   4. form-sum-cap        — capacity 3 on the two-tariff service,
  *      counters raised 2 + 1 → BOTH «+» buttons disabled (the counter
- *      SUM is capped by the free slots); overlay panel frame.
+ *      SUM is capped by the free slots); booking panel
+ *      ([data-testid="booking-panel"], #697) frame.
  *
  * Every finally runs the shared leftover-records drill
  * (assertNoLeftoverRecords, fixtures/free-slots-flow.ts) after the

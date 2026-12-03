@@ -188,9 +188,11 @@ test.describe('#634 — свободные места на карточке и �
       expect(resp.status()).toBe(201);
 
       // VERIFY UI: the success screen the other booking specs assert.
+      // (#697: the «Вы записаны!» title moved into the panel header —
+      // assert it on the panel, not inside the success content block.)
       const success = page.locator('[data-testid="booking-success"]');
       await expect(success).toBeVisible();
-      await expect(success).toContainText('Вы записаны!');
+      await expect(page.locator('[data-testid="booking-panel"]')).toContainText('Вы записаны!');
 
       // VERIFY DB: ONE record for the activity with seats = 3.
       const row = queryDBRow(

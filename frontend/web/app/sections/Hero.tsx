@@ -50,7 +50,7 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
         src="/images/public/wallpaper/main.jpeg"
         alt=""
         data-testid="hero-bg"
-        fetchpriority="high"
+        fetchPriority="high"
         className="absolute inset-0 w-full h-full object-cover"
       />
 

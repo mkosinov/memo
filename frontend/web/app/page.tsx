@@ -12,6 +12,7 @@ import { ActivityDetail } from "./ui/ActivityDetail";
 import { BookingActivityOverlay } from "./ui/BookingActivityOverlay";
 import { BookingPrivateOverlay } from "./ui/BookingPrivateOverlay";
 import { HamburgerMenu } from "./ui/HamburgerMenu";
+import { toCardProps } from "./lib/mappers/to-card-props";
 import { useCalendarDays } from "./hooks/useCalendarDays";
 import { useSchedule } from "./hooks/useSchedule";
 import { useLocations } from "./hooks/useLocations";
@@ -26,23 +27,6 @@ import { getCurrentPosition } from "./lib/geolocation";
 
 // ── Backward compat: components still use ActivityView ─────
 import type { ActivityView, ActivityTag } from "./lib/model/view/activity";
-
-/** Map ScheduleView → MKCardProps for the carousel */
-function toCardProps(vm: ScheduleView): MKCardProps & { id: string } {
-  return {
-    id: vm.id,
-    imageUrl: vm.imageUrl,
-    category: vm.tags[0] as MKCardProps["category"],
-    title: vm.title,
-    time: vm.time,
-    duration: vm.duration,
-    guestsCount: vm.guestsCount,
-    free: vm.free,
-    capacity: vm.capacity,
-    priceMin: vm.priceMin,
-    priceMax: vm.priceMax,
-  };
-}
 
 /** Backward compat adapter: ScheduleView → ActivityView for old UI components */
 function toActivityView(s: ScheduleView): ActivityView {
@@ -173,8 +157,10 @@ export default function Home() {
 
   // ── Derived data ──
   const cards = useMemo(
-    () => filteredActivities.map(toCardProps),
-    [filteredActivities],
+    // GH #691: explicit arrow — a bare callback would receive the array index
+    // as includeLocation (0 → false, 1 → true), so pills would appear on odd cards.
+    () => filteredActivities.map((vm) => toCardProps(vm, selectedLocation === null)),
+    [filteredActivities, selectedLocation],
   );
   const locationOptions = useMemo(
     () => locations.map(toLocationOption),
@@ -257,8 +243,10 @@ export default function Home() {
       // GH #634: second defence layer — a sold-out activity (free === 0) must
       // not open the booking form even if the (disabled) button somehow fires.
       if (selectedActivity.free === 0) return;
+      // #697: the card STAYS mounted beneath the booking overlay — the form's
+      // back arrow is a real step back onto it. The success screen's exit and
+      // the flow menu clear BOTH states (handleExitBookingFlow).
       setBookingActivity(selectedActivity);
-      setSelectedActivity(null);
     }
   }, [selectedActivity]);
 
@@ -289,7 +277,17 @@ export default function Home() {
   );
 
   const handleCloseBooking = useCallback(() => {
+    // #697: the form/auth step's back arrow and swipe — a step back onto the
+    // still-mounted activity card (selectedActivity survives).
     setBookingActivity(null);
+  }, []);
+
+  /** #697: the WHOLE flow exit — the success screen's «Готово»/swipe and the
+   * flow menu clear the booking AND the card beneath, otherwise a post-booking
+   * close would reopen the card. */
+  const handleExitBookingFlow = useCallback(() => {
+    setBookingActivity(null);
+    setSelectedActivity(null);
   }, []);
 
   const handleMenuToggle = useCallback(() => {
@@ -396,6 +394,7 @@ export default function Home() {
         <BookingActivityOverlay
           isOpen={!!bookingActivity}
           onClose={handleCloseBooking}
+          onExitFlow={handleExitBookingFlow}
           activityId={bookingActivity.id}
           activities={adaptedActivities}
           tariffsStatus={tariffsStatus}

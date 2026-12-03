@@ -1,5 +1,7 @@
 """Tests for the seed data script."""
 
+from datetime import UTC
+
 import pytest
 from sqlalchemy import text
 
@@ -339,14 +341,108 @@ async def test_seed_has_guest_tag(db_manager: DBManager) -> None:
 
 
 async def test_seed_populates_activities(db_manager: DBManager) -> None:
-    """Seed script creates 55 activities (three-week + fixed reference week)."""
+    """Seed script creates 64 activities (three-week + fixed reference + web stand)."""
     from src.seed.seed import seed_data
 
     await seed_data(db_manager)
 
     async with db_manager.async_session() as session:
         result = await session.execute(text("SELECT COUNT(*) FROM activities"))
-        assert result.scalar() == 55
+        assert result.scalar() == 64
+
+
+async def _public_locations_with_activities(db_manager: DBManager, where: str) -> list:
+    """Grouped (location title, activity count) behind the public-list WHERE.
+
+    Mirrors the visibility filter of ``GET /api/v1/public/activities``
+    (services/activity.py): non-private activity, active+public location,
+    active+public service — plus the caller's date predicate.
+    """
+    query = (
+        "SELECT l.title, COUNT(*) AS n"
+        " FROM activities a"
+        " JOIN locations l ON a.location_id = l.id"
+        " JOIN services s ON a.service_id = s.id"
+        " WHERE a.is_private = 0"
+        "   AND l.is_active = 1 AND l.is_public = 1"
+        "   AND s.is_active = 1 AND s.is_public = 1"
+        f"  AND {where}"
+        " GROUP BY l.title ORDER BY l.title"
+    )
+    async with db_manager.async_session() as session:
+        result = await session.execute(text(query))
+        return list(result.all())
+
+
+async def test_seed_web_stand_clears_days_zero_to_five(db_manager: DBManager) -> None:
+    """GH #691 fix round: the stand block must not collide with web e2e factories.
+
+    Existing web e2e specs create their factory activity on day offsets
+    0..5 relative to today and expect it to be the ONLY card of its day
+    (the home card stack mounts only cards[0..1]); «Сегодня» must stay
+    EMPTY out of the box (individual-tariff-group S5). The stand therefore
+    parks on days 6..11: nothing dated today..today+5, and every activity
+    from today onward lies within [today+6, today+11].
+    """
+    from datetime import datetime, time, timedelta
+
+    from src.seed.seed import seed_data
+
+    await seed_data(db_manager)
+
+    today = datetime.now(UTC).date()
+    factory_zone_end = datetime.combine(today + timedelta(days=6), time.min)
+    stand_lo = datetime.combine(today + timedelta(days=6), time.min)
+    stand_hi = datetime.combine(today + timedelta(days=11), time.max)
+    today_start = datetime.combine(today, time.min)
+    async with db_manager.async_session() as session:
+        factory_zone = await session.execute(
+            text(
+                "SELECT COUNT(*) FROM activities"
+                f" WHERE start >= '{today_start.isoformat(sep=' ')}'"
+                f"   AND start < '{factory_zone_end.isoformat(sep=' ')}'"
+            )
+        )
+        outside_stand = await session.execute(
+            text(
+                "SELECT COUNT(*) FROM activities"
+                f" WHERE start >= '{today_start.isoformat(sep=' ')}'"
+                f"   AND (start < '{stand_lo.isoformat(sep=' ')}'"
+                f"        OR start > '{stand_hi.isoformat(sep=' ')}')"
+            )
+        )
+    assert factory_zone.scalar() == 0, (
+        f"expected NO activities on days 0..5 (today {today}..+5d) — "
+        "web e2e factories need each day sole; the seed stand collides"
+    )
+    assert outside_stand.scalar() == 0, (
+        "expected every activity from today onward inside "
+        f"[{stand_lo.date()}..{stand_hi.date()}] (stand days 6..11)"
+    )
+
+
+async def test_seed_web_stand_window_in_two_public_locations(db_manager: DBManager) -> None:
+    """GH #691: activities of >=2 public locations inside the visible window.
+
+    The web carousel fetches date_from=today .. date_to=today+14; the seed
+    stand block must populate that whole window, not only the first day.
+    """
+    from datetime import datetime, time, timedelta
+
+    from src.seed.seed import seed_data
+
+    await seed_data(db_manager)
+
+    today = datetime.now(UTC).date()
+    window_start = datetime.combine(today, time.min)
+    window_end = datetime.combine(today + timedelta(days=14), time.max)
+    rows = await _public_locations_with_activities(
+        db_manager,
+        f"a.start >= '{window_start.isoformat(sep=' ')}' AND a.start <= '{window_end.isoformat(sep=' ')}'",
+    )
+    assert len(rows) >= 2, (
+        f"expected activities of >=2 public locations in {today}..+14d, got: {rows}"
+    )
 
 
 async def test_seed_populates_clients(db_manager: DBManager) -> None:
@@ -470,7 +566,7 @@ async def test_seed_fixed_week_dates_in_range(db_manager: DBManager) -> None:
 
 
 async def test_seed_activities_pinned_to_functional_weeks(db_manager: DBManager) -> None:
-    """GH #422: all ev_* activities land exactly in the three fixed weeks.
+    """GH #422: all fixed-week seed activities land exactly in their spans.
 
     Guard canon #341: expected spans and counts are LITERALS here —
     deliberately NOT imported from the seed's WEEK_*/FUNC_WEEK_START
@@ -483,8 +579,11 @@ async def test_seed_activities_pinned_to_functional_weeks(db_manager: DBManager)
       week 2 (WEEK2_START): 2026-05-25…31 —  8 activities
       week 3 (WEEK3_START): 2026-06-01…07 —  9 activities
     Together with the 10 ev_fixed_* in 2026-06-15…21 (guarded above) these
-    account for every seeded activity: nothing may sit outside all four
-    spans (the 2026-06-08…14 gap included).
+    fixed spans account for 55 of the 64 seeded rows. The remaining 9 are
+    the GH #691 guest web stand (ev_web_*): anchored to the seed-run
+    midnight, deliberately OUTSIDE all four fixed spans — their placement
+    (today / +14d window, ≥2 public locations) is guarded by the
+    test_seed_web_stand_* tests; THIS test pins only their count (9).
     """
     from src.seed.seed import seed_data
 
@@ -498,16 +597,16 @@ async def test_seed_activities_pinned_to_functional_weeks(db_manager: DBManager)
                 "WHEN start >= '2026-05-25' AND start < '2026-06-01' THEN 'w2' "
                 "WHEN start >= '2026-06-01' AND start < '2026-06-08' THEN 'w3' "
                 "WHEN start >= '2026-06-15' AND start < '2026-06-22' THEN 'fixed' "
-                "ELSE 'outside' END AS bucket, COUNT(*) AS n "
+                "ELSE 'web' END AS bucket, COUNT(*) AS n "
                 "FROM activities GROUP BY bucket"
             )
         )
         buckets = {row.bucket: row.n for row in result}
 
-    expected = {"w1": 28, "w2": 8, "w3": 9, "fixed": 10}
+    expected = {"w1": 28, "w2": 8, "w3": 9, "fixed": 10, "web": 9}
     assert buckets == expected, (
         f"Seed activity week distribution drifted from the fixed weeks "
-        f"(expected {expected}, got {buckets})"
+        f"(+ 9-row GH #691 web stand) (expected {expected}, got {buckets})"
     )
 
 

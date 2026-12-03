@@ -556,6 +556,68 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # GH #652: browser e2e of the web app (frontend/web) — one job, no shards
+  # (20 spec files / 48 tests, ~4 min serial), on EVERY PR like the admin
+  # e2e-tests: a browser scenario exercises the whole stack (web + backend +
+  # shared packages), so a backend-only change can break it. The stack is
+  # raised and torn down by frontend/web/scripts/test-e2e.sh itself (it
+  # allocates the ports and the test DB, waits for READY, returns Playwright's
+  # exit code); no secrets — both login transports are dev imitators.
+  web-e2e-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install backend dependencies
+        run: uv sync --extra dev
+        working-directory: backend
+
+      - name: Install web dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: frontend/web
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+        working-directory: frontend/web
+
+      - name: Run web e2e (stack + Playwright)
+        run: bash frontend/web/scripts/test-e2e.sh
+
+      # Flake gate (GH #415, inherited as-is from the admin e2e-tests job):
+      # ≥1 test that passed only on retry → exit 1, the job goes red even on
+      # an otherwise green run. Missing/broken results.json → warning, exit 0
+      # (a stack boot failure must not get a second red cause). Runs from the
+      # REPO ROOT — the results.json path is relative to it.
+      - name: Flake summary
+        if: always()
+        run: node scripts/e2e-report-summary.mjs frontend/web/results.json
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-e2e-report
+          path: |
+            frontend/web/playwright-report/**
+            frontend/web/test-results/**
+          if-no-files-found: warn
+          retention-days: 7
 
   # GH #616 (spec §4.2, §7 scenario 5): prod-build guard on every PR —
   # build the 3 prod images WITHOUT pushing and actually RUN the stack:

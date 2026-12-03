@@ -8,12 +8,8 @@ import { Button } from "./Button";
 import { Counter } from "./Counter";
 import { ContactForm, phoneToCompact } from "./ContactForm";
 import { AuthScreen } from "./AuthScreen";
-import {
-  buildMyRecordCreate,
-  SEATS_KEY,
-  visitorRowKey,
-  type VisitorFormValue,
-} from "@/app/lib/model/domain/booking";
+import { OverlayMenuTrigger } from "./HamburgerMenu";
+import { buildMyRecordCreate, SEATS_KEY } from "@/app/lib/model/domain/booking";
 import { useClientSession } from "@/app/hooks/useClientSession";
 import { useOtpLogin } from "@/app/hooks/useOtpLogin";
 import { useCreateMyRecord } from "@/app/hooks/useCreateMyRecord";
@@ -23,7 +19,13 @@ export type TariffsStatus = "ready" | "loading" | "error";
 
 export interface BookingActivityOverlayProps {
   isOpen: boolean;
+  /** Form/auth step back and swipe — a step back onto the still-mounted
+   * activity card (#697). */
   onClose: () => void;
+  /** #697: the WHOLE flow exit — the success screen's exit and the flow menu
+   * clear the booking AND the activity card beneath. Falls back to onClose
+   * when the caller doesn't distinguish (standalone renders). */
+  onExitFlow?: () => void;
   activityId: string;
   activities: ActivityView[];
   tariffsStatus?: TariffsStatus;
@@ -36,14 +38,7 @@ interface SeatCounter {
   testId?: string;
 }
 
-/** One row of the optional visitors-names table: a seat with its read-only tariff. */
-interface VisitorRow {
-  key: string;
-  tariffLabel: string;
-}
-
 const SEATS_LABEL = "Места";
-const NO_TARIFF_LABEL = "—";
 
 function formatPrice(price: number): string {
   return `${price.toLocaleString("ru-RU")} ₽`;
@@ -72,6 +67,7 @@ type Step = "form" | "auth" | "success";
 export function BookingActivityOverlay({
   isOpen,
   onClose,
+  onExitFlow,
   activityId,
   activities,
   tariffsStatus = "ready",
@@ -91,8 +87,6 @@ export function BookingActivityOverlay({
     : [{ id: SEATS_KEY, label: SEATS_LABEL, price: 0 }];
 
   const [counts, setCounts] = useState<Record<string, number>>({});
-  const [visitors, setVisitors] = useState<Record<string, VisitorFormValue>>({});
-  const [showVisitors, setShowVisitors] = useState(false);
   const [isFormValid, setIsFormValid] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
@@ -111,16 +105,14 @@ export function BookingActivityOverlay({
   const [pendingPayload, setPendingPayload] = useState<MyRecordCreate | null>(null);
 
   // Full reset on open AND on activity change (#634): a stale form (counters,
-  // visitors, contacts, an in-flight submission) must never leak between
-  // activities. Fires only on open / activityId change — otp.reset and
-  // submission.reset are stable useCallback identities, so keystrokes on the
-  // SAME activity never re-trigger it.
+  // contacts, an in-flight submission) must never leak between activities.
+  // Fires only on open / activityId change — otp.reset and submission.reset
+  // are stable useCallback identities, so keystrokes on the SAME activity
+  // never re-trigger it.
   useEffect(() => {
     if (isOpen) {
       setStep("form");
       setCounts({});
-      setVisitors({});
-      setShowVisitors(false);
       setContactName("");
       setFormPhone("");
       setComment("");
@@ -131,6 +123,13 @@ export function BookingActivityOverlay({
       submission.reset();
     }
   }, [isOpen, activityId, otp.reset, submission.reset]);
+
+  /** Whole-flow exit: the success screen and the flow menu — booking AND card. */
+  const exitFlow = onExitFlow ?? onClose;
+
+  /** #697: the flow menu trigger shared by every step; choosing an item
+   * abandons the whole booking flow, then the Link navigates. */
+  const menuTrigger = <OverlayMenuTrigger onExit={exitFlow} />;
 
   const authenticated = session.client !== null;
   const phoneValue = session.client !== null ? session.client.phone : formPhone;
@@ -152,32 +151,12 @@ export function BookingActivityOverlay({
     session.status !== "checking" &&
     submission.status !== "submitting";
 
-  /** One row per selected seat; the trailing seats of each counter keep a stable key. */
-  const visitorRows: VisitorRow[] = hasTariffs
-    ? tariffs.flatMap((t) =>
-        Array.from({ length: counts[t.id] ?? 0 }, (_, k) => ({
-          key: visitorRowKey(t.id, k),
-          tariffLabel: t.title,
-        })),
-      )
-    : Array.from({ length: counts[SEATS_KEY] ?? 0 }, (_, k) => ({
-        key: visitorRowKey(SEATS_KEY, k),
-        tariffLabel: NO_TARIFF_LABEL,
-      }));
-
   const handleValidityChange = useCallback((valid: boolean) => {
     setIsFormValid(valid);
   }, []);
 
   const handleCountChange = (counterId: string, value: number) => {
     setCounts((prev) => ({ ...prev, [counterId]: value }));
-  };
-
-  const handleVisitorChange = (rowKey: string, field: keyof VisitorFormValue, value: string) => {
-    setVisitors((prev) => ({
-      ...prev,
-      [rowKey]: { ...(prev[rowKey] ?? { name: "", age: "" }), [field]: value },
-    }));
   };
 
   /** Send (or re-send) the record; 201 → success screen, refusal → booking-error block. */
@@ -196,7 +175,9 @@ export function BookingActivityOverlay({
       phone: phoneToCompact(phoneValue),
       comment,
       counts,
-      visitors,
+      // #698: the visitors-names UI is hidden until v1.2 — every seat goes
+      // anonymous (buildMyRecordCreate fills name/age with null).
+      visitors: {},
       tariffs,
     });
     setPendingPayload(payload);
@@ -226,6 +207,7 @@ export function BookingActivityOverlay({
     if (pendingPayload) void sendRecord(pendingPayload);
   };
 
+  /** #697: the auth step's back arrow — a real step back to the form. */
   const handleAuthBack = () => {
     setStep("form");
     otp.reset();
@@ -237,16 +219,23 @@ export function BookingActivityOverlay({
     }
   };
 
-  const handleBack = () => {
-    onClose();
-  };
-
   if (!activity) return null;
 
   if (step === "success") {
     const time = `${activity.dateFormatted}, ${activity.time}`;
     return (
-      <Overlay isOpen={isOpen} onClose={onClose} size="full">
+      // Terminal step (#697): no back arrow — every exit (the button, the
+      // swipe, the menu) leaves the WHOLE flow: booking AND activity card.
+      <Overlay
+        isOpen={isOpen}
+        onClose={exitFlow}
+        size="full"
+        panelTestId="booking-panel"
+        title="Вы записаны!"
+        hideClose
+        swipeToClose
+        rightSlot={menuTrigger}
+      >
         <div
           data-testid="booking-success"
           className="flex flex-col items-center justify-center min-h-[60vh] text-center px-4"
@@ -268,8 +257,6 @@ export function BookingActivityOverlay({
               />
             </svg>
           </div>
-
-          <h2 className="text-2xl font-semibold text-[#1a1a1a] mb-2">Вы записаны!</h2>
 
           <div className="space-y-1 text-[#555555] mb-8">
             <p className="text-base">{activity.title}</p>
@@ -293,7 +280,7 @@ export function BookingActivityOverlay({
             )}
           </div>
 
-          <Button variant="primary" size="lg" onClick={onClose}>
+          <Button variant="primary" size="lg" onClick={exitFlow}>
             Готово
           </Button>
         </div>
@@ -303,33 +290,45 @@ export function BookingActivityOverlay({
 
   if (step === "auth") {
     return (
-      <Overlay isOpen={isOpen} onClose={onClose} size="full">
+      // #697: the panel header carries the step (arrow = back to the form);
+      // the AuthScreen renders embedded — without its own top bars.
+      <Overlay
+        isOpen={isOpen}
+        onClose={onClose}
+        size="full"
+        panelTestId="booking-panel"
+        title="Подтвердите телефон"
+        onBack={handleAuthBack}
+        hideClose
+        swipeToClose
+        rightSlot={menuTrigger}
+      >
         <AuthScreen
           phone={phoneValue}
           otp={otp}
           onSmsVerify={handleVerifyCode}
           onCallConfirmed={handleCallConfirmed}
           onBack={handleAuthBack}
+          embedded
         />
       </Overlay>
     );
   }
 
   return (
-    <Overlay isOpen={isOpen} onClose={onClose} size="full">
-      {/* Top bar */}
-      <div className="flex items-center gap-3 mb-6">
-        <button
-          type="button"
-          onClick={handleBack}
-          className="text-[#555555] hover:text-[#1a1a1a] text-xl transition"
-          aria-label="Назад"
-        >
-          ←
-        </button>
-        <h2 className="text-xl font-semibold text-[#1a1a1a]">Оформление записи</h2>
-      </div>
-
+    // Form step (#697): the arrow is a REAL step back onto the activity card —
+    // the page keeps selectedActivity mounted beneath this overlay.
+    <Overlay
+      isOpen={isOpen}
+      onClose={onClose}
+      size="full"
+      panelTestId="booking-panel"
+      title="Оформление записи"
+      onBack={onClose}
+      hideClose
+      swipeToClose
+      rightSlot={menuTrigger}
+    >
       {/* Activity summary */}
       <div className="flex items-center gap-4 mb-6">
         <img
@@ -371,66 +370,6 @@ export function BookingActivityOverlay({
               />
             ))}
           </div>
-
-          {/* Visitors names table toggle */}
-          <div className="mb-4">
-            <button
-              type="button"
-              onClick={() => setShowVisitors((prev) => !prev)}
-              className="text-sm text-[#004D56] underline underline-offset-2 hover:opacity-80 transition"
-            >
-              Указать имена посетителей
-            </button>
-          </div>
-
-          {showVisitors && (
-            <div className="mb-6">
-              <table
-                data-testid="visitors-names-table"
-                className="w-full text-sm border-collapse"
-              >
-                <thead>
-                  <tr className="text-left text-[#888888]">
-                    <th className="py-1 pr-2 font-medium">Имя</th>
-                    <th className="py-1 pr-2 font-medium">Возраст</th>
-                    <th className="py-1 font-medium">Тариф</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visitorRows.map((row) => (
-                    <tr key={row.key} className="border-t border-[#E0E0E1]/60">
-                      <td className="py-1.5 pr-2">
-                        <input
-                          type="text"
-                          aria-label="Имя посетителя"
-                          placeholder="Имя"
-                          value={visitors[row.key]?.name ?? ""}
-                          onChange={(e) => handleVisitorChange(row.key, "name", e.target.value)}
-                          className="w-full rounded-lg border border-[#E0E0E1] px-2 py-1.5 text-sm text-[#1a1a1a] placeholder-[#cccccc] transition focus:border-[#004D56] focus:outline-none"
-                        />
-                      </td>
-                      <td className="py-1.5 pr-2 w-24">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          aria-label="Возраст посетителя"
-                          placeholder="Возраст"
-                          value={visitors[row.key]?.age ?? ""}
-                          onChange={(e) => handleVisitorChange(row.key, "age", e.target.value)}
-                          className="w-full rounded-lg border border-[#E0E0E1] px-2 py-1.5 text-sm text-[#1a1a1a] placeholder-[#cccccc] transition focus:border-[#004D56] focus:outline-none"
-                        />
-                      </td>
-                      {/* Read-only tariff column */}
-                      <td className="py-1.5 text-[#555555]">{row.tariffLabel}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <p className="text-xs text-[#888888] mt-2">
-                Пустые имена останутся анонимными — уточним детали на месте.
-              </p>
-            </div>
-          )}
 
           {/* Total / price hint */}
           {hasTariffs ? (

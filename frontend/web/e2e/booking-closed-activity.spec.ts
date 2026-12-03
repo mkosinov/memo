@@ -94,8 +94,10 @@ test.describe('#634 US-2 — закрытое занятие: «Мест нет�
       const bookButton = detail.getByRole('button', { name: 'Участвовать' });
       await expect(bookButton).toBeDisabled();
       await expect(detail).toContainText('Мест нет');
-      const formHeading = page.getByRole('heading', { name: 'Оформление записи' });
-      await expect(formHeading).toHaveCount(0);
+      // #697: the form's step title lives in the panel header (a span, no
+      // longer a heading) — the booking-panel absence is the honest guard.
+      const formPanel = page.locator('[data-testid="booking-panel"]');
+      await expect(formPanel).toHaveCount(0);
       await expect(page.locator('#contact-name')).toHaveCount(0);
 
       // The wire stayed silent: no POST to any /records URL flew.

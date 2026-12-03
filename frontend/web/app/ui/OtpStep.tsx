@@ -19,6 +19,9 @@ export interface OtpStepProps {
   onRequestCode: () => void;
   onVerify: (code: string) => void;
   onBack: () => void;
+  /** #697: inside the booking-flow overlay the panel header replaces this
+   * step's own top bar. Standalone usage keeps the bar. */
+  hideHeader?: boolean;
 }
 
 const CODE_LENGTH = 6;
@@ -34,23 +37,26 @@ export function OtpStep({
   onRequestCode,
   onVerify,
   onBack,
+  hideHeader = false,
 }: OtpStepProps) {
   const [code, setCode] = useState("");
 
   return (
     <div>
       {/* Top bar */}
-      <div className="flex items-center gap-3 mb-6">
-        <button
-          type="button"
-          onClick={onBack}
-          className="text-[#555555] hover:text-[#1a1a1a] text-xl transition"
-          aria-label="Назад"
-        >
-          ←
-        </button>
-        <h2 className="text-xl font-semibold text-[#1a1a1a]">Подтвердите телефон</h2>
-      </div>
+      {!hideHeader && (
+        <div className="flex items-center gap-3 mb-6">
+          <button
+            type="button"
+            onClick={onBack}
+            className="text-[#555555] hover:text-[#1a1a1a] text-xl transition"
+            aria-label="Назад"
+          >
+            ←
+          </button>
+          <h2 className="text-xl font-semibold text-[#1a1a1a]">Подтвердите телефон</h2>
+        </div>
+      )}
 
       <p className="text-sm text-[#555555] mb-6">
         Мы отправим код на телефон{" "}

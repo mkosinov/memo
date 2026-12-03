@@ -3,8 +3,8 @@
  * specs (extracted from free-slots-capacity.spec.ts so the behavioural
  * spec and the visual-baseline spec drive the SAME route through the
  * product: «Завтра» calendar tab → card by data-card-id → detail
- * overlay ([data-testid="overlay-panel"]) → booking form (the same
- * overlay element swaps content) → tariff counters).
+ * overlay ([data-testid="overlay-panel"]) → booking form (its own
+ * [data-testid="booking-panel"] panel, #697) → tariff counters).
  *
  * Each helper RETURNS the locator the caller asserts on — the specs'
  * assertions stay in the specs (the behavioural spec's asserts are
@@ -51,13 +51,14 @@ export async function openDetailOverlay(card: Locator): Promise<Locator> {
 
 /**
  * Move from the detail window to the booking form («Участвовать»);
- * returns the overlay panel locator once the form swapped in (the form
- * rides the SAME overlay-panel element). Derives the Page from the
+ * returns the form's panel locator once visible. #697: the booking
+ * overlay opens ON TOP of the still-mounted detail — its panel carries
+ * the dedicated booking-panel testid. Derives the Page from the
  * locator — the same convention as openDetailOverlay.
  */
 export async function openBookingForm(detail: Locator): Promise<Locator> {
   await detail.getByRole('button', { name: 'Участвовать' }).click();
-  const panel = detail.page().locator('[data-testid="overlay-panel"]');
+  const panel = detail.page().locator('[data-testid="booking-panel"]');
   await expect(panel).toBeVisible();
   return panel;
 }

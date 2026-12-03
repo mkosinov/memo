@@ -4,6 +4,7 @@
 Соглашение: каждый `test.skip`/`test.fixme` (Playwright) или
 `pytest.mark.skip`/`pytest.mark.xfail` (pytest) обязан ссылаться на
 GitHub issue в формате `GH #NNN` в комментарии/строке skip'а.
+Область: спеки админки (frontend/admin/e2e), спеки сайта (frontend/web/e2e), тесты бэкенда (backend/tests).
 
 Режимы:
   default (warning): печатает ::warning аннотации GitHub Actions и
@@ -41,7 +42,10 @@ from typing import Iterable
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-PLAYWRIGHT_SPEC_GLOB = "frontend/admin/e2e/**/*.spec.ts"
+PLAYWRIGHT_SPEC_GLOBS = (
+    "frontend/admin/e2e/**/*.spec.ts",
+    "frontend/web/e2e/**/*.spec.ts",
+)
 PYTEST_TEST_GLOB = "backend/tests/**/*.py"
 
 # Безусловные skip'ы (нарушение, если без GH #NNN)
@@ -191,8 +195,9 @@ def find_pytest_skips(path: Path) -> list[SkipHit]:
 
 def find_all_skips() -> list[SkipHit]:
     out: list[SkipHit] = []
-    for p in discover_files(PLAYWRIGHT_SPEC_GLOB):
-        out.extend(find_playwright_skips(p))
+    for spec_glob in PLAYWRIGHT_SPEC_GLOBS:
+        for p in discover_files(spec_glob):
+            out.extend(find_playwright_skips(p))
     for p in discover_files(PYTEST_TEST_GLOB):
         out.extend(find_pytest_skips(p))
     return out

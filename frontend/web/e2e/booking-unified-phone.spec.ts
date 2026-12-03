@@ -72,7 +72,8 @@ test.describe('#649 — единое поле: BY-кейс записи на rec
       await expect(detail).toBeVisible();
       await detail.getByRole('button', { name: 'Участвовать' }).click();
 
-      const panel = page.locator('[data-testid="overlay-panel"]');
+      // #697: the form's panel is booking-panel — the detail stays open beneath.
+      const panel = page.locator('[data-testid="booking-panel"]');
       await expect(panel).toBeVisible();
 
       // US-3 for a non-RU session: the phone is LOCKED, the selector shows

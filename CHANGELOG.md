@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — 2026-12-03
+
+### Added
+- **GH #652 — браузерные e2e сайта в CI** — на проверке каждого PR
+  запускается новая джоба `web-e2e-tests` (Playwright по `frontend/web`,
+  по образцу admin-джобы `e2e-tests`): строгий флейк-гейт из #415 —
+  флейк красит PR как провал, при падении выгружается артефакт отчёта
+  Playwright `web-e2e-report` (7 дней); отключённые (`test.skip`) тесты
+  сайта теперь считает skip-tracker (`check_skipped_tests.py`,
+  warning-only). CI-only, код приложения не менялся; branch
+  `feat/652-web-e2e-ci`.
+
 ## [Unreleased] — 2026-11-30
 
 ### Added

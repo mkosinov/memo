@@ -314,24 +314,30 @@ jobs:
         run: E2E_VISUAL=1 bash frontend/web/scripts/test-e2e.sh --project=visual --update-snapshots=${{ inputs.mode }} --workers=1
 
       # #316 write-back, web leg: bot identity like the admin step, then
-      # `git pull --rebase` FIRST — in `both` mode the admin job has
-      # already pushed its own baseline commit (needs: fixes the order),
-      # so this job must rebase onto it before pushing or the push is
-      # rejected as non-fast-forward. Explicit snapshot DIR, no globs:
-      # the runner's git (2.55+) stopped matching `**` pathspecs
-      # (GH #491 round 5 — `git add` fatal: pathspec did not match).
+      # add → empty-diff check → commit → pull --rebase → push. The
+      # ORDER MATTERS (run 47172762017 lesson): a pull before the add
+      # refuses on the dirty tree (`cannot pull with rebase: You have
+      # unstaged changes` — the rewritten PNGs ARE the unstaged
+      # changes), so the bot commit is made FIRST; the rebase after the
+      # commit replays it on top of a preceding admin-job push in
+      # `scope=both` mode (needs: fixes the order — the admin write-back
+      # landed before this checkout, the pull just guards a late race)
+      # so the push is never rejected as non-fast-forward. Explicit
+      # snapshot DIR, no globs: the runner's git (2.55+) stopped
+      # matching `**` pathspecs (GH #491 round 5 — `git add` fatal:
+      # pathspec did not match).
       - name: Commit and push regenerated snapshots (web)
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git pull --rebase
           git add -- frontend/web/e2e/free-slots-visual.spec.ts-snapshots
           if git diff --cached --quiet; then
             echo "No snapshot changes — nothing to commit."
             exit 0
           fi
           git commit -m "chore(snapshots): regenerate web visual baselines (mode=${{ inputs.mode }}, run ${{ github.run_number }})"
+          git pull --rebase
           git push
 
       - name: Upload updated snapshots (web visual)

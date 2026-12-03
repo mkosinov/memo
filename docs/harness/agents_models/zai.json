@@ -1,7 +1,7 @@
 {
   "name": "z.ai (paid subscription) — snapshot 2026-11-25 of the live container state; glm-5.4 must be declared in the container opencode.jsonc before applying",
   "provider": "zai",
-  "updated": "2026-11-25",
+  "updated": "2026-12-03",
   "agents": {
     "explore": "zai/glm-5.3-flash",
     "general": "zai/glm-5.3",
@@ -20,7 +20,7 @@
     "spec-panel-best-practices": "opencode/deepseek-v4.1-flash-free",
     "spec-panel-completeness": "opencode/nemotron-3.5-lightning-free",
     "spec-panel-consistency": "opencode/iceman-free",
-    "spec-panel-feasibility": "opencode/beam-free",
+    "spec-panel-feasibility": "opencode/mimo-v2.6-flash-free",
     "spec-panel-security": "opencode/deepseek-v4.1-flash-free",
     "spec-panel-simplicity": "opencode/mimo-v2.6-flash-free",
     "spec-panel-test-design": "opencode/flint-40b-free",

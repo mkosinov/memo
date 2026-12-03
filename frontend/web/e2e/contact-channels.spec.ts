@@ -83,3 +83,35 @@ test('the Max mark is served as a vector file and renders', async ({ page }) => 
   expect(response.status()).toBe(200);
   expect(response.headers()['content-type']).toContain('image/svg+xml');
 });
+
+test('the menu trigger over the hero photo sits on a light plate: ≥ 44×44, stripes contrast ≥ 3:1', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const trigger = page.getByRole('button', { name: 'Menu', exact: true });
+  await expect(trigger).toBeVisible();
+  // The whole button is the touch target — at least 44×44 px.
+  const box = await trigger.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.width).toBeGreaterThanOrEqual(44);
+  expect(box!.height).toBeGreaterThanOrEqual(44);
+
+  const colors = await trigger.evaluate((el) => {
+    // Relative luminance of an sRGB color (WCAG 2.x); transparent → null.
+    const luminance = (css: string) => {
+      const [r = 0, g = 0, b = 0, a = 1] = css.match(/[\d.]+/g)!.map(Number);
+      if (a === 0) return null;
+      const channel = (c: number) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    };
+    const style = getComputedStyle(el);
+    return { plate: luminance(style.backgroundColor), stripes: luminance(style.color) };
+  });
+  // An opaque plate — and the stripes stand out from it (WCAG 1.4.11).
+  expect(colors.plate).not.toBeNull();
+  const [light, dark] = [colors.plate!, colors.stripes!].sort((x, y) => y - x);
+  expect((light + 0.05) / (dark + 0.05)).toBeGreaterThanOrEqual(3);
+});

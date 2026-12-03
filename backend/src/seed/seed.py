@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 # ruff: noqa: RUF001, RUF002, RUF003  -- Cyrillic text is intentional (Russian language app)
@@ -134,6 +134,16 @@ WEEK3_START = FUNC_WEEK_START  # 2026-06-01 — reference functional week
 # page.clock.install({ time: '2026-06-15' }) in visual tests produces
 # consistent screenshots regardless of when tests are run.
 WEEK_FIXED_START = datetime(2026, 6, 15)  # Monday, 2026-06-15 (original — for visual baselines)
+
+# Guest web stand block (GH #691): anchored to the seed-run date — a
+# deliberate exception to the fixed-week invariant above. The web home page
+# computes its carousel window from the current date (today .. today+14,
+# no ?date= navigation on the web), so pinned dates would leave the guest
+# stand empty. Naive UTC midnight — the same "naive column, UTC day
+# bounds" convention the public activity list applies.
+WEB_STAND_WEEK_START = datetime.now(UTC).replace(
+    tzinfo=None, hour=0, minute=0, second=0, microsecond=0
+)
 
 # Fixed rising created_at for the 9 seed photos (aliases ph1–ph7 +
 # ph_c1_private, ph_c2_private): consecutive days at noon starting at
@@ -263,6 +273,25 @@ _ACTIVITIES_RAW_FIXED: list[_ActivityRow] = [
     (4, "m2", 10, 2, "Ручная лепка", "alpika", 6, False),  # ev_fixed_7 (filler)
     (5, "m1", 10, 2, "Морской пейзаж", "grand", 8, False),  # ev_fixed_8 → r6
     (6, "m2", 11, 1.5, "Мини-картина акрилом", "grand", 6, False),  # ev_fixed_9 (filler)
+]
+
+# Guest web stand week (GH #691): non-private rows of public services in
+# all three locations. Day 0 carries one activity per location so the web
+# carousel's default "today" view shows ≥2 studios with distinct names;
+# days 1–5 add depth across the 14-day window. Dates derive from
+# WEB_STAND_WEEK_START (= seed-run midnight), not pinned.
+_ACTIVITIES_RAW_WEB_STAND: list[_ActivityRow] = [
+    # today — one studio per location
+    (0, "m1", 10, 3, "Морской пейзаж", "grand", 8, False),
+    (0, "m2", 12, 1.5, "Ручная лепка", "alpika", 6, False),
+    (0, "m3", 16, 2, "Картина акрилом", "p1389", 10, False),
+    # days 1-5 — depth for the rest of the carousel window
+    (1, "m3", 11, 2, "Картина акрилом", "alpika", 10, False),
+    (1, "m1", 15, 1.5, "Мини-картина акрилом", "grand", 8, False),
+    (2, "m4", 16, 2.5, "Акварель", "p1389", 6, False),
+    (3, "m2", 10.5, 2, "Роспись одежды", "alpika", 10, False),
+    (4, "m7", 12, 2, "Картина акрилом", "grand", 10, False),
+    (5, "m5", 13, 2.5, "Картина маслом", "p1389", 8, False),
 ]
 
 
@@ -669,6 +698,16 @@ async def _seed_activities(session: AsyncSession, ids: _SeedIds) -> None:
         "ev_fixed",
         [
             (WEEK_FIXED_START, _ACTIVITIES_RAW_FIXED),
+        ],
+    )
+    # Guest web stand (GH #691): anchored to the seed-run date (see
+    # WEB_STAND_WEEK_START) so the web carousel window stays populated.
+    await _seed_activities_for(
+        session,
+        ids,
+        "ev_web",
+        [
+            (WEB_STAND_WEEK_START, _ACTIVITIES_RAW_WEB_STAND),
         ],
     )
 

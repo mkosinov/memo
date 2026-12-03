@@ -1,30 +1,54 @@
 name: Update Snapshots
 
 # Manually-triggered workflow to regenerate Playwright `toHaveScreenshot`
-# baselines for the `e2e` project ON the exact `ubuntu-latest` CI
-# runner image. This guarantees the font stack / browser build matches the
-# environment where the `e2e-tests` job runs, avoiding font-render drift.
+# baselines ON the exact CI runner image. This guarantees the font stack /
+# browser build matches the environment where the e2e jobs run, avoiding
+# font-render drift.
 #
-# It mirrors the `e2e-tests` job in test.yml (shard-2 stack: SHARD_ID=2,
-# SHARD_PORT=3003, BACKEND_PORT=8002) but adds `--update-snapshots`.
-# Unlike a CI shard it runs the WHOLE `e2e` project (no `--shard`):
-# since #415 that is all 99 spec files, schedule ones included (spec #415
-# §3.6 — an accepted consequence; the run is manual, not a PR gate).
+# Two jobs:
+#   update-snapshots      — the ADMIN `e2e` project (frontend/admin). It
+#                           mirrors the `e2e-tests` job in test.yml
+#                           (shard-2 stack: SHARD_ID=2, SHARD_PORT=3003,
+#                           BACKEND_PORT=8002) but adds
+#                           `--update-snapshots`. Unlike a CI shard it
+#                           runs the WHOLE `e2e` project (no `--shard`):
+#                           since #415 that is all 99 spec files, schedule
+#                           ones included (spec #415 §3.6 — an accepted
+#                           consequence; the run is manual, not a PR gate).
+#   update-snapshots-web  — the WEB `visual` project (frontend/web, GH
+#                           #691): the stack is raised AND torn down by
+#                           frontend/web/scripts/test-e2e.sh itself (run
+#                           tag 000691 → its own DB
+#                           backend/test_memo_web_000691.db, ports from
+#                           the dynamic 28000-32700 window), then
+#                           Playwright re-records the project's baselines
+#                           (free-slots-visual.spec.ts) with
+#                           `--update-snapshots`. E2E_VISUAL=1 is the
+#                           opt-in the visual specs document.
 #
 # Regenerated PNGs are committed and pushed back to the dispatched branch
 # automatically (#316): one dispatch → baselines committed exactly once;
-# an empty diff skips the commit. The artifact upload stays as a manual
-# fallback (e.g. if the push fails). Dispatches on the same branch are
-# serialized by the `concurrency` group — no parallel double-triggers.
+# an empty diff skips the commit. The artifact uploads stay as a manual
+# fallback (e.g. if a push fails). In `both` mode the web job `needs` the
+# admin job: the admin write-back lands FIRST, then the web job checks
+# out the branch fresh and `git pull --rebase`s before its own write-back
+# — never a rejected push. Dispatches on the same branch are serialized
+# by the `concurrency` group — no parallel double-triggers.
 #
 # Usage:
 #   gh workflow run update-snapshots.yml --ref feat-ci-green
-# Baselines land on that branch as a bot commit — no manual step.
+#   gh workflow run update-snapshots.yml --ref feat-ci-green -f scope=web
+#   gh workflow run update-snapshots.yml --ref feat-ci-green -f scope=both -f mode=all
+# Baselines land on that branch as bot commits — no manual step.
 #
 # `mode` (default `changed`) maps to `playwright --update-snapshots=<mode>`:
 # `changed` rewrites only failing comparisons (a test passing within
 # maxDiffPixels keeps its old baseline); `all` rewrites every baseline
 # unconditionally — the only way to refresh a baseline of a green test.
+#
+# `scope` (default `admin`) selects the leg: `admin` — the admin e2e job
+# only (the historical behaviour — every pre-#691 dispatch is unchanged);
+# `web` — the web visual job only; `both` — admin first, then web.
 
 on:
   workflow_dispatch:
@@ -34,6 +58,11 @@ on:
         type: choice
         options: [changed, all]
         default: changed
+      scope:
+        description: "Which baselines to regenerate: admin | web | both"
+        type: choice
+        options: [admin, web, both]
+        default: admin
 
 # Write-back (#316): the workflow pushes the baseline commit itself.
 permissions:
@@ -49,6 +78,7 @@ concurrency:
 
 jobs:
   update-snapshots:
+    if: ${{ inputs.scope != 'web' }}
     runs-on: ubuntu-24.04
 
     env:
@@ -182,4 +212,124 @@ jobs:
         with:
           name: updated-snapshots-e2e
           path: frontend/admin/e2e/**/*-snapshots/**
+          retention-days: 7
+
+  # WEB leg (GH #691): regenerate the `visual` project's baselines of the
+  # guest web app. The stack is raised AND torn down by
+  # frontend/web/scripts/test-e2e.sh itself (the web-e2e-tests job's
+  # orchestrator in test.yml): it allocates the run tag + 4 dynamic ports
+  # from the 28000-32700 window, starts backend (fresh seeded TEST DB) +
+  # web dev server, waits for READY, runs Playwright against it
+  # (E2E_STACK=1 → no webServer) and always releases everything. The
+  # extra CLI args are forwarded to `playwright test` verbatim.
+  update-snapshots-web:
+    # A skipped `needs` job satisfies the dependency: scope=web → this
+    # job starts at once; scope=both → it waits for the admin job's
+    # write-back (its push must land before this checkout+rebase).
+    needs: update-snapshots
+    if: ${{ inputs.scope != 'admin' }}
+    runs-on: ubuntu-24.04
+
+    env:
+      # Run tag for scripts/test-e2e.sh (6-lowercase-hex canon): suffixes
+      # the run DB (backend/test_memo_web_000691.db), the lease, the
+      # storageState — explicitly distinct from the admin job's
+      # test_memo_shard2.db and from the script's default #513 tag.
+      WEB_E2E_RUN_TAG: "000691"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install backend dependencies
+        run: uv sync --extra dev
+        working-directory: backend
+
+      - name: Install web dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: frontend/web
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+        working-directory: frontend/web
+
+      # Same CI guard as the admin job (#209): fail EARLY if the `visual`
+      # Playwright project resolves 0 spec files (project-name typo,
+      # testMatch regression) — before the stack starts. `--list` only
+      # collects: no server is contacted, no globalSetup runs.
+      # BACKEND_URL/NEXT_PUBLIC_API_URL just pass the config's bare-run
+      # fence (GH #387; same host) — the run's real ports are dynamic.
+      - name: Spec-file guard (visual)
+        run: |
+          list_output=$(mktemp)
+          if ! pnpm exec playwright test --project=visual --list > "$list_output"; then
+            echo "ERROR: playwright --list failed for project 'visual'."
+            echo "Likely cause: project name typo vs playwright.config.ts."
+            rm -f "$list_output"
+            exit 1
+          fi
+          spec_count=$(grep -c '\.spec\.ts' "$list_output" || true)
+          rm -f "$list_output"
+          if [ "$spec_count" -eq 0 ]; then
+            echo "ERROR: project 'visual' resolved 0 spec files."
+            echo "Likely cause: test-filter regression or testMatch drift"
+            echo "(frontend/web/playwright.config.ts, 'visual' project)."
+            exit 1
+          fi
+          echo "Spec-file guard OK: ${spec_count} spec files in project 'visual'."
+        working-directory: frontend/web
+        env:
+          E2E_VISUAL: "1"
+          BACKEND_URL: http://127.0.0.1:8000
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
+
+      # test-e2e.sh raises the stack (tag WEB_E2E_RUN_TAG → its own DB,
+      # never the admin job's test_memo_shard2.db), waits for READY,
+      # forwards the extra args to `playwright test` and ALWAYS tears
+      # the stack down. E2E_VISUAL=1 is the visual specs' documented
+      # opt-in; --workers=1 mirrors the admin regeneration step.
+      - name: Regenerate visual snapshots (web)
+        run: E2E_VISUAL=1 bash frontend/web/scripts/test-e2e.sh --project=visual --update-snapshots=${{ inputs.mode }} --workers=1
+
+      # #316 write-back, web leg: bot identity like the admin step, then
+      # `git pull --rebase` FIRST — in `both` mode the admin job has
+      # already pushed its own baseline commit (needs: fixes the order),
+      # so this job must rebase onto it before pushing or the push is
+      # rejected as non-fast-forward. Explicit snapshot DIR, no globs:
+      # the runner's git (2.55+) stopped matching `**` pathspecs
+      # (GH #491 round 5 — `git add` fatal: pathspec did not match).
+      - name: Commit and push regenerated snapshots (web)
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git pull --rebase
+          git add -- frontend/web/e2e/free-slots-visual.spec.ts-snapshots
+          if git diff --cached --quiet; then
+            echo "No snapshot changes — nothing to commit."
+            exit 0
+          fi
+          git commit -m "chore(snapshots): regenerate web visual baselines (mode=${{ inputs.mode }}, run ${{ github.run_number }})"
+          git push
+
+      - name: Upload updated snapshots (web visual)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: updated-snapshots-web-visual
+          path: frontend/web/e2e/free-slots-visual.spec.ts-snapshots/**
           retention-days: 7

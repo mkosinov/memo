@@ -557,7 +557,7 @@ jobs:
           retention-days: 7
 
   # GH #652: browser e2e of the web app (frontend/web) — one job, no shards
-  # (19 spec files / 45 tests, ~4 min serial), on EVERY PR like the admin
+  # (19 spec files / 44 tests, ~4 min serial), on EVERY PR like the admin
   # e2e-tests: a browser scenario exercises the whole stack (web + backend +
   # shared packages), so a backend-only change can break it. The stack is
   # raised and torn down by frontend/web/scripts/test-e2e.sh itself (it

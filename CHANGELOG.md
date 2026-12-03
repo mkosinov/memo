@@ -7,6 +7,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — 2026-12-03
+
+### Fixed
+- **GH #680 — Свежие свободные места: событие брони обновляет сетку
+  admin, возврат во вкладку web перечитывает сразу** — branch
+  `feat/680-fresh-slots-push-poll` (3 задачи; 3 коммита ветки
+  `6726d0f7..c751f0fb`, base `dae96a2e` = main; 8 файлов,
+  +285/−16; спека
+  `docs/specs/2026-12-03-fresh-slots-admin-push-web-poll-680-design.md`
+  рев.3 + правка после гейта C и план
+  `docs/plans/2026-12-03-fresh-slots-admin-push-web-poll-680-plan.md`
+  3/3 — оба на main с фазы DESIGN): бронь с телефона или из другого
+  окна не меняла число свободных мест — в admin карточка занятия
+  держала старое число до перезагрузки или смены недели (события
+  `records`/`visits` не затрагивали семейство сетки расписания), в web
+  после возврата во вкладку старые числа держались ещё до минуты
+  (глобальное `refetchOnWindowFocus: false` глушило перечитывание при
+  возврате видимости).
+  - Admin (T1 standard, two-stage review ✅; `6726d0f7` RED e2e +
+    `357d5b73`): карта семейств в
+    `frontend/admin/lib/invalidate.ts` — сущности `records` и
+    `visits` теперь тоже перечитывают занятия через общую константу
+    `ACTIVITIES_FAMILY` (`records` → `[qk.records, qk.visitorsList,
+    ['activities']]`, `visits` → `[qk.records, ['activities']]`);
+    число на карточке меняется сразу по событию server push — чужая
+    бронь с тостом «Данные обновлены», свои действия сотрудника без
+    тоста; правило каскада записано одним источником в
+    `docs/ARCHITECTURE.md` («Server push invalidation channel» →
+    Payload).
+  - Web (T2 small, compliance review ✅; `c751f0fb`): запросу
+    публичного расписания в `frontend/web/app/hooks/useSchedule.ts`
+    включён `refetchOnWindowFocus: true` — вернулись во вкладку,
+    числа свежие сразу; свёрнутая вкладка по-прежнему не опрашивается
+    (решение гейта B), видимая — как была, раз в минуту; глобальный
+    `frontend/web/app/providers.tsx` не тронут.
+  - Tests (T3 standard — сквозная проверка, без кода): admin e2e
+    `server-push-occupied.spec.ts` **2/2** («внешняя запись» =
+    US-1/US-2, «своя запись» = US-3; RED до исправления подтверждён),
+    регрессия канала — сценарий С1 `server-push-invalidation.spec.ts`
+    зелёный; юнит-закрепления `invalidate.test.ts`,
+    `useRecordMutations.test.ts`, `useDeleteRecord.test.ts`; web
+    юнит `useSchedule.test.tsx` (возврат видимости перечитывает,
+    интервал 60 с + `staleTime: 0`); admin vitest **3214/3214**, web
+    vitest **650/650**; `tsc --noEmit` чисто в обоих приложениях;
+    lint — admin 0 warnings, web 21 pre-existing (новых нет); полный
+    admin e2e — 23 падения классифицированы как load-флейки (каждый
+    зелёный на одиночном повторе), полный web e2e **45/45**, 0 flaky
+    на свежем стеке; visual gate N/A → exit 0.
+  - Приёмка в браузере (спека §6, тестировщик): «admin» — закрыт
+    прогоном e2e 2/2; «web, видимая вкладка» — механизм опроса
+    подтверждён (строка обновилась на тике 60-с опроса; замер
+    60.4–60.5 с от POST — интервал + fetch/render ~0.4 с); «web,
+    возврат» — НЕ подтверждена автоматикой: ни один режим браузера
+    контейнера (headless-shell, headed Xvfb без оконного менеджера,
+    full Chrome new-headless) не переключает
+    `document.visibilityState` на `bringToFront()` — механизм покрыт
+    юнит-тестом (RED→GREEN), остаётся ручная приёмка владельца
+    (открыть сайт на ПК и на телефоне, записаться с другого
+    устройства, вернуться на вкладку ПК → строка свободных мест
+    обновляется сразу).
+  - Принятые ограничения (спека §7): лишний запрос недели на пути
+    платежа и после своей записи сотрудника (SSE-эхо); окно отмены
+    удаления занятия 5 с — как было; 60-с опрос видимой вкладки не
+    менялся. Status:
+    `docs/status/2026-12-03-fresh-slots-admin-push-web-poll-680.md`
+
 ## [Unreleased] — 2026-11-30
 
 ### Added

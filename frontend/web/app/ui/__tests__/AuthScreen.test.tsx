@@ -63,8 +63,7 @@ function pendingInitiate(): Promise<unknown> {
   });
 }
 
-/** Wires the real useOtpLogin into the screen (the parents' pattern).
- * No contactMessage — deprecated in rev.9 (#648 removes the prop). */
+/** Wires the real useOtpLogin into the screen (the parents' pattern). */
 function Harness(props: Partial<React.ComponentProps<typeof AuthScreen>>) {
   const otp = useOtpLogin();
   return (
@@ -111,15 +110,17 @@ describe("AuthScreen — форма записи (initialMethod null): пике�
       screen.getByRole("button", { name: /Подтвердить звонком/i }),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Код по SMS/i })).toBeInTheDocument();
-    const toggle = screen.getByTestId("auth-contact-toggle");
+    const toggle = screen.getByTestId("contact-toggle");
     expect(toggle).toHaveTextContent("Связаться с нами");
   });
 
-  it("«Связаться с нами» reveals the contact panel (no prefilled message)", async () => {
+  it("«Связаться с нами» reveals the contact block — four channel icons", async () => {
     renderScreen();
 
-    fireEvent.click(await screen.findByTestId("auth-contact-toggle"));
-    expect(await screen.findByTestId("auth-contact-channels")).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId("contact-toggle"));
+    const panel = await screen.findByTestId("contact-channels");
+    expect(panel).toBeInTheDocument();
+    expect(panel.querySelectorAll("a")).toHaveLength(4);
   });
 
   it("empty registry → «Вход временно недоступен» + «Связаться с нами», no method buttons", async () => {
@@ -136,7 +137,7 @@ describe("AuthScreen — форма записи (initialMethod null): пике�
     expect(
       screen.queryByRole("button", { name: /Код по SMS/i }),
     ).not.toBeInTheDocument();
-    expect(screen.getByTestId("auth-contact-toggle")).toHaveTextContent(
+    expect(screen.getByTestId("contact-toggle")).toHaveTextContent(
       "Связаться с нами",
     );
   });
@@ -334,7 +335,7 @@ describe("AuthScreen — initialMethod=\"call\" (кабинет, рев.9: од�
 
     expect(screen.getByRole("button", { name: "Назад" })).toBeInTheDocument();
     expect(screen.queryByTestId("auth-back-to-phone")).not.toBeInTheDocument();
-    expect(screen.getByTestId("auth-contact-toggle")).toBeInTheDocument();
+    expect(screen.getByTestId("contact-toggle")).toBeInTheDocument();
   });
 });
 

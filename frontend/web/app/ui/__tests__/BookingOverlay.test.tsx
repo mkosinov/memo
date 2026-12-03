@@ -40,12 +40,6 @@ import {
   ApiError,
 } from "@memo/api-client";
 import { createQueryWrapper } from "../../__tests__/fixtures/cabinet";
-import {
-  CONTACT_PHONE_PRETTY,
-  CONTACT_PHONE_TEL,
-  CONTACT_MAX_URL,
-  CONTACT_TELEGRAM_URL,
-} from "../../lib/contacts";
 
 const mockedGetMyClient = getMyClient as unknown as Mock;
 const mockedRequestOtpCode = requestOtpCode as unknown as Mock;
@@ -651,37 +645,30 @@ describe("BookingActivityOverlay — вход звонком (#593)", () => {
     expect(screen.queryByTestId("auth-call-screen")).not.toBeInTheDocument();
   });
 
-  it("«Связаться с нами» reveals the static contact list — three links, no request text, no copy button", async () => {
+  it("«Связаться с нами» reveals the contact block — four channel icons, no request text, no copy button", async () => {
     renderOverlay();
 
     fillContactForm("Иван", "+79991234567");
     increaseTariffSeats("tariff-counter-tariff-adult", 2);
     await clickSubmit();
 
-    fireEvent.click(await screen.findByTestId("auth-contact-toggle"));
-    const panel = await screen.findByTestId("auth-contact-channels");
-    // Static list of three links: phone / Max / Telegram (hardcoded constants).
-    expect(within(panel).getAllByRole("link")).toHaveLength(3);
-    expect(
-      within(panel).getByRole("link", { name: CONTACT_PHONE_PRETTY }),
-    ).toHaveAttribute("href", CONTACT_PHONE_TEL);
-    expect(within(panel).getByRole("link", { name: "Max" })).toHaveAttribute(
-      "href",
-      CONTACT_MAX_URL,
-    );
-    expect(
-      within(panel).getByRole("link", { name: "Telegram" }),
-    ).toHaveAttribute("href", CONTACT_TELEGRAM_URL);
-    // The request details are NOT prefilled into the panel (rev.9).
-    expect(
-      within(panel).queryByText("Тестовое мероприятие"),
-    ).not.toBeInTheDocument();
-    expect(within(panel).queryByText("20 мая")).not.toBeInTheDocument();
-    expect(within(panel).queryByText("+79991234567")).not.toBeInTheDocument();
-    expect(within(panel).queryByText("Иван")).not.toBeInTheDocument();
-    // No copy button — the request text is not copied anymore (no buttons
-    // at all inside the static list).
-    expect(within(panel).queryByRole("button")).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId("contact-toggle"));
+    const block = await screen.findByTestId("contact-channels");
+    // Four channel icons (#648), each named by its visible caption.
+    const links = within(block).getAllByRole("link");
+    expect(links).toHaveLength(4);
+    for (const caption of ["Max", "Telegram", "Телефон", "Почта"]) {
+      expect(
+        within(block).getByRole("link", { name: new RegExp(`^${caption}`) }),
+      ).toBeInTheDocument();
+    }
+    // The request details are NOT prefilled into the block (rev.9, #648).
+    expect(within(block).queryByText("Тестовое мероприятие")).not.toBeInTheDocument();
+    expect(within(block).queryByText("20 мая")).not.toBeInTheDocument();
+    expect(within(block).queryByText("+79991234567")).not.toBeInTheDocument();
+    expect(within(block).queryByText("Иван")).not.toBeInTheDocument();
+    // No copy button — no buttons at all inside the block.
+    expect(within(block).queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("empty registry → «Вход временно недоступен» + «Связаться», no record", async () => {

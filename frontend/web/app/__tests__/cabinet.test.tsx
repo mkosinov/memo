@@ -346,32 +346,23 @@ describe("Cabinet page — вход звонком (US-2, rev.9)", () => {
     expect(mockedRequestOtpCode).not.toHaveBeenCalled();
   });
 
-  it("«Связаться с нами» opens the static contacts panel (rev.9: no message, no copying)", async () => {
+  it("«Связаться с нами» opens the contact block — four channel icons (no message, no copying)", async () => {
     renderCabinet();
     await screen.findByTestId("cabinet-phone-input");
     typePhone("8 999 123-45-67");
     fireEvent.click(screen.getByTestId("cabinet-phone-submit"));
     await screen.findByTestId("auth-call-screen");
 
-    fireEvent.click(await screen.findByTestId("auth-contact-toggle"));
-    const panel = await screen.findByTestId("auth-contact-channels");
-    expect(
-      within(panel).getByRole("link", { name: "+7 999 630 09 00" }),
-    ).toHaveAttribute("href", "tel:+79996300900");
-    expect(within(panel).getByRole("link", { name: "Max" })).toHaveAttribute(
-      "href",
-      "https://max.ru/u/f9LHodD0cOJ1ba2LoN-nJvqyfZH0JkrJTeTeDgLhrGEwNb5Au9RpikY_pQ4",
-    );
-    expect(within(panel).getByRole("link", { name: "Max" })).toHaveAttribute(
-      "rel",
-      "noopener noreferrer",
-    );
-    expect(
-      within(panel).getByRole("link", { name: "Telegram" }),
-    ).toHaveAttribute("href", "https://t.me/colourmountains");
-    expect(
-      within(panel).getByRole("link", { name: "Telegram" }),
-    ).toHaveAttribute("rel", "noopener noreferrer");
+    fireEvent.click(await screen.findByTestId("contact-toggle"));
+    const block = await screen.findByTestId("contact-channels");
+    // Four channel icons (#648), each named by its visible caption.
+    const links = within(block).getAllByRole("link");
+    expect(links).toHaveLength(4);
+    for (const caption of ["Max", "Telegram", "Телефон", "Почта"]) {
+      expect(
+        within(block).getByRole("link", { name: new RegExp(`^${caption}`) }),
+      ).toBeInTheDocument();
+    }
     expect(screen.queryByText(/скопировать/i)).not.toBeInTheDocument();
   });
 });

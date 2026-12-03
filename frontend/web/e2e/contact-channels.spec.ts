@@ -90,11 +90,17 @@ test('the menu trigger over the hero photo sits on a light plate: ≥ 44×44, st
   await page.goto('/');
   const trigger = page.getByRole('button', { name: 'Menu', exact: true });
   await expect(trigger).toBeVisible();
-  // The whole button is the touch target — at least 44×44 px.
-  const box = await trigger.boundingBox();
-  expect(box).not.toBeNull();
-  expect(box!.width).toBeGreaterThanOrEqual(44);
-  expect(box!.height).toBeGreaterThanOrEqual(44);
+  // The whole button is the touch target — at least 44×44 px. The box read is
+  // retried: right after the load event a hydration commit can transiently
+  // leave the resolved node without a layout box — a null is a measurement
+  // artifact of Locator.boundingBox() (a single non-retried read), not an
+  // invisible button.
+  await expect(async () => {
+    const box = await trigger.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.width).toBeGreaterThanOrEqual(44);
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+  }).toPass();
 
   const colors = await trigger.evaluate((el) => {
     // Relative luminance of an sRGB color (WCAG 2.x); transparent → null.

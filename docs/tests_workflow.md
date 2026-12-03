@@ -359,8 +359,9 @@ What a spec author must know:
 | type-check (tsc, admin) | ~⁵ | — | ✅ | ✅ (`frontend-checks`) |
 | web checks (lint + type-check + vitest) | — | — | — | ✅ (`web-checks` workflow — path-filtered: only PRs touching `frontend/web/**`, GH #314) |
 | backend lint (ruff/mypy ratchet) | — | — | ✅ (diff touches `backend/`: `cd backend && uv run python scripts/lint_budget.py` — GH #521) | ✅ (`backend-lint`) |
-| script guards (z-token, skip-tracker, shard dryrun; parser/smoke of visual scripts) | — | — | — | ✅ (z-token in `frontend-checks`; skip-tracker warning-only; `shard-script-checks` — GH #415; parser/smoke local-only via `test:all`) |
-| e2e Playwright (4 CI shards) | — | — | forbidden⁶ | ✅ |
+| script guards (z-token, skip-tracker, shard dryrun; parser/smoke of visual scripts) | — | — | — | ✅ (z-token in `frontend-checks`; skip-tracker warning-only (admin e2e + web e2e + backend); `shard-script-checks` — GH #415; parser/smoke local-only via `test:all`) |
+| e2e Playwright admin (4 CI shards) | — | — | forbidden⁶ | ✅ |
+| e2e Playwright web (1 job, no shards — GH #652) | — | — | forbidden⁶ | ✅ (`web-e2e-tests`: стек поднимает `frontend/web/scripts/test-e2e.sh`; строгий флейк-гейт как у админки; 4 сравнения скриншотов идут внутри прогона) |
 | visual compliance | ✅ (UI) | ✅ | — | ✅ (inside e2e) |
 
 ¹ G6: whole pytest / whole vitest by language; UI changes add playwright-visual (`test:all`). Mandatory only for Standard/Large tasks (review budget).

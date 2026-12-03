@@ -339,6 +339,12 @@ What a spec author must know:
 - **Retries snapshot the DB first.** When a test is retried (`testInfo.retry > 0`; CI sets `retries: 1`), the fixture saves a consistent pre-reset copy (`db-before-reset.sqlite`) into the test's output dir — the crashed state survives the reset as failure evidence.
 - **Семантика канона закреплена pytest-сьютом (GH #373).** Контракт `resetToSeed` — что канон восстанавливает и что намеренно щадит — закреплён в `backend/tests/test_seed_canon.py` (маркер `misc`): реальная схема и реальный сид, генерация канона боевым `scripts/gen_seed_canon.py`, применение той же командой sqlite3, что и обёртка; 7 семантик — полный restore, канонический `sort_order`, пользователи по сиду, очистка `user_settings` целиком, исключения `audit_logs`/`sessions`/таблицы notification-журнала, `notification_templates` в каноне, идемпотентность. Витест-файл обёртки (`frontend/admin/__tests__/seed-reset.test.ts`) проверяет только чистые функции обёртки и громкую ошибку отсутствующего canon-файла. Мотивировка — в [спеке переноса](specs/2026-10-21-seed-canon-pytest-move-design.md).
 
+### Web e2e: день-диапазоны спеков и сид-стенда (GH #691)
+- web e2e: фабричные занятия спеков живут на днях 0..5 относительно
+  сегодня и должны быть единственной карточкой дня; сид-стенд
+  `ev_web_*` занимает дни 6..11 (`WEB_STAND_FIRST_DAY_OFFSET`);
+  «Сегодня» из коробки пуст.
+
 ## CI vs local
 
 **Trigger scheme** (details in [the CI-triggers spec](specs/2026-09-07-ci-triggers-and-gates-split-design.md)):
@@ -425,7 +431,11 @@ comparison is therefore pure environment noise, and it is disabled:
 - **Re-recording baselines is a CI-only operation.** Always run
   `.github/workflows/update-snapshots.yml`; never commit locally recorded
   PNGs. Locally `test:e2e:update` can no longer touch visual baselines at
-  all (the specs are not collected).
+  all (the specs are not collected). The workflow input `scope`
+  (`admin` | `web` | `both`, default `admin`; GH #691) selects the leg:
+  `update-snapshots-web` re-records the 4 `free-slots-visual` baselines
+  of `frontend/web` in CI — web visual specs are collected
+  unconditionally (`E2E_VISUAL` is admin-only).
 
 Precedent: 2026-07-29 (IMPL #182) — 6 visual e2e failures in a local
 worktree run while CI was green, classified as environment drift (before

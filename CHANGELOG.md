@@ -19,6 +19,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   warning-only). CI-only, код приложения не менялся; branch
   `feat/652-web-e2e-ci`.
 
+### Fixed
+- **GH #691 — карусель мастер-классов не показывала, где проводится
+  занятие, пока локация не выбрана** — при фильтре «Все локации» на
+  каждой карточке карусели поверх фото видна белая пилюля локации
+  (значок карты + название студии, `data-testid="card-location"`, под
+  пилюлей категории); при выбранной локации пилюли нет. `MKCard`
+  получил проп `locationTitle`, условие вынесено в чистый маппер
+  `toCardProps(vm, includeLocation)` в новом модуле
+  `frontend/web/app/lib/mappers/to-card-props.ts` (Next 14.2 не
+  допускает именованных экспортов из route-файла). Тестовая
+  инфраструктура: сид-стенд `ev_web_*` (3 публичные студии × 3
+  занятия) на днях 6..11 относительно сегодня
+  (`WEB_STAND_FIRST_DAY_OFFSET = 6`; дни 0..5 и «Сегодня» остаются за
+  фабричными спеками); e2e `mk-card-location.spec.ts` US-1…US-3;
+  `update-snapshots.yml` — вход `scope` (`admin|web|both`, default
+  `admin`) + джоба `update-snapshots-web` (перебаза 4 web-эталонов
+  `free-slots-visual` в CI, дифф также поглотил дрейф цены от #688).
+  Branch `feat/691-mk-card-location`.
+
 ## [Unreleased] — 2026-11-30
 
 ### Added

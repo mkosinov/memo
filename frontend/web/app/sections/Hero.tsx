@@ -6,7 +6,8 @@ import { Overlay } from "../ui/Overlay";
 
 export interface HeroProps {
   onMenuToggle?: () => void;
-  locations?: { id: string; title: string }[];
+  /** GH #708: the item carries the link key — the layer from spec §5. */
+  locations?: { id: string; title: string; shortTitle?: string }[];
   selectedLocation?: string | null;
   onSelectLocation?: (locationId: string | null) => void;
 }

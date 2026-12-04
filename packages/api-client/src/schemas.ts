@@ -302,12 +302,14 @@ export const LocationResponseSchema = z.object({
 export type LocationResponse = z.infer<typeof LocationResponseSchema>;
 
 /** #601: public location dictionary item — minimal audience schema
- * (ADR-015, naming per PhotoPublicResponseSchema): exactly the 4 fields
+ * (ADR-015, naming per PhotoPublicResponseSchema): exactly the 5 fields
  * the web consumes; archived and is_public=false rows are excluded
- * server-side, `is_public` itself never leaves through this schema. */
+ * server-side, `is_public` itself never leaves through this schema.
+ * #708: `short_title` is the `?locations=` link key (null — no key). */
 export const LocationPublicResponseSchema = z.object({
   id: z.string(),
   title: z.string(),
+  short_title: z.string().nullable(),
   address: z.string().nullable(),
   location_hint: z.string().nullable(),
 });

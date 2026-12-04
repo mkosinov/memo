@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import Home from "../page";
+import { HomeView } from "../HomeView";
+import { HomeUrlState } from "../HomeUrlState";
 
 // ── Mock the client-branch API (#499): the booking overlay detects the
 // session on open — keep these tests hermetic (anonymous by default).
@@ -24,12 +25,34 @@ vi.mock("@memo/api-client", () => {
   };
 });
 
+// ── GH #708: mock the shared url-state hook — the factory remembers the
+// config HomeUrlState declares and serves the keys each test installs. ──
+const urlStateMocks = vi.hoisted(() => ({
+  update: vi.fn(),
+  navigate: vi.fn(),
+  keys: [] as string[],
+  config: undefined as Record<string, unknown> | undefined,
+}));
+
+vi.mock("@memo/url-state", () => ({
+  useTableUrlState: (config: Record<string, unknown>) => {
+    urlStateMocks.config = config;
+    return {
+      state: { locations: urlStateMocks.keys },
+      update: urlStateMocks.update,
+      navigate: urlStateMocks.navigate,
+    };
+  },
+}));
+
 // ── Mock hooks ──────────────────────────────────────────────
 const mocks = vi.hoisted(() => ({
   selectDate: vi.fn(),
   setTab: vi.fn(),
   getByDate: vi.fn(),
   useGallery: vi.fn(),
+  useSchedule: vi.fn(),
+  useLocations: vi.fn(),
 }));
 
 const mockSchedules = [
@@ -116,8 +139,40 @@ const mockSchedules = [
 ];
 
 const mockLocations = [
-  { id: "loc-1", title: "Студия на Арбате", address: "ул. Арбат, 1" },
-  { id: "loc-2", title: "Парк Горького", address: "ул. Крымский Вал, 9" },
+  { id: "loc-1", title: "Студия на Арбате", shortTitle: "arbat", address: "ул. Арбат, 1" },
+  { id: "loc-2", title: "Парк Горького", shortTitle: "gorky", address: "ул. Крымский Вал, 9" },
+];
+
+/** GH #708 link dictionary — mirrors the e2e mock (keys grand/alpika/1389)
+ * plus a legacy row without a short title (must stay out of the selector). */
+const linkLocations = [
+  { id: "loc-708-grand", title: "Гранд Отель Поляна", shortTitle: "grand", address: "ул. Тестовая, 1" },
+  { id: "loc-708-alpika", title: "Альпика", shortTitle: "alpika", address: "ул. Тестовая, 1" },
+  { id: "loc-708-1389", title: "Поляна 1389", shortTitle: "1389", address: "ул. Тестовая, 1" },
+  { id: "loc-708-nokey", title: "Без ключа", address: "ул. Тестовая, 1" },
+];
+
+/** Schedules for the link dictionary, spread from the full mockSchedules[0]
+ * shape; unique titles discriminate the cards. */
+const linkSchedules = [
+  {
+    ...mockSchedules[0],
+    id: "act-grand",
+    title: "Занятие grand",
+    location: { id: "loc-708-grand", title: "Гранд Отель Поляна", address: "ул. Тестовая, 1" },
+  },
+  {
+    ...mockSchedules[0],
+    id: "act-alpika",
+    title: "Занятие alpika",
+    location: { id: "loc-708-alpika", title: "Альпика", address: "ул. Тестовая, 1" },
+  },
+  {
+    ...mockSchedules[0],
+    id: "act-1389",
+    title: "Занятие 1389",
+    location: { id: "loc-708-1389", title: "Поляна 1389", address: "ул. Тестовая, 1" },
+  },
 ];
 
 /** View-model photos as mapped from PhotoPublicResponse via getPublicPhotos
@@ -152,20 +207,11 @@ vi.mock("../hooks/useCalendarDays", () => ({
 }));
 
 vi.mock("../hooks/useSchedule", () => ({
-  useSchedule: () => ({
-    schedules: mockSchedules,
-    getByDate: mocks.getByDate,
-    isLoading: false,
-    error: null,
-  }),
+  useSchedule: (...args: unknown[]) => mocks.useSchedule(...args),
 }));
 
 vi.mock("../hooks/useLocations", () => ({
-  useLocations: () => ({
-    locations: mockLocations,
-    isLoading: false,
-    error: null,
-  }),
+  useLocations: () => mocks.useLocations(),
 }));
 
 vi.mock("../hooks/useGallery", () => ({
@@ -181,7 +227,7 @@ vi.mock("../hooks/useServicePhotos", () => ({
 // ── Helpers ─────────────────────────────────────────────────
 
 function renderHome() {
-  return render(<Home />);
+  return render(<HomeView locationKeys={[]} onSelectLocations={vi.fn()} />);
 }
 
 /**
@@ -193,13 +239,23 @@ function tapCardTrigger() {
 
 // ── Tests ───────────────────────────────────────────────────
 
-describe("Home (page.tsx)", () => {
+describe("Home (HomeView)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.selectDate.mockClear();
-    mocks.setTab.mockClear();
-    mocks.getByDate.mockClear();
+    urlStateMocks.keys = [];
+    urlStateMocks.config = undefined;
     mocks.getByDate.mockReturnValue(mockSchedules);
+    mocks.useSchedule.mockReturnValue({
+      schedules: mockSchedules,
+      getByDate: mocks.getByDate,
+      isLoading: false,
+      error: null,
+    });
+    mocks.useLocations.mockReturnValue({
+      locations: mockLocations,
+      isLoading: false,
+      error: null,
+    });
     mocks.useGallery.mockReturnValue({
       photos: mockGalleryPhotos,
       isLoading: false,
@@ -479,6 +535,177 @@ describe("Home (page.tsx)", () => {
       await waitFor(() => {
         expect(screen.queryByTestId("menu-overlay")).not.toBeInTheDocument();
       });
+    });
+  });
+
+  // ── GH #708: url-state wiring ──────────────────────────────
+
+  describe("HomeUrlState — url-state wiring (GH #708)", () => {
+    it("reads exactly one param (locations, arrayOf ≤10) through useTableUrlState", () => {
+      render(<HomeUrlState />);
+      expect(urlStateMocks.config).toBeDefined();
+      expect(Object.keys(urlStateMocks.config!)).toEqual(["locations"]);
+      expect(urlStateMocks.config!.locations).toMatchObject({
+        kind: "arrayOf",
+        maxItems: 10,
+        defaultValue: [],
+      });
+      const preset = urlStateMocks.config!.locations as { validate?: unknown };
+      expect(typeof preset.validate).toBe("function");
+    });
+
+    it("selecting «Гранд Отель Поляна» writes { locations: ['grand'] } through update", () => {
+      mocks.useLocations.mockReturnValue({
+        locations: linkLocations,
+        isLoading: false,
+        error: null,
+      });
+      render(<HomeUrlState />);
+      fireEvent.click(screen.getByTestId("location-filter-trigger"));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Гранд Отель Поляна" })
+      );
+      expect(urlStateMocks.update).toHaveBeenCalledWith({ locations: ["grand"] });
+    });
+
+    it("«Все локации» writes { locations: [] } through update", () => {
+      mocks.useLocations.mockReturnValue({
+        locations: linkLocations,
+        isLoading: false,
+        error: null,
+      });
+      urlStateMocks.keys = ["grand"];
+      render(<HomeUrlState />);
+      fireEvent.click(screen.getByTestId("location-filter-trigger"));
+      fireEvent.click(screen.getByRole("button", { name: "Все локации" }));
+      expect(urlStateMocks.update).toHaveBeenCalledWith({ locations: [] });
+    });
+  });
+
+  // ── GH #708: no flicker on a keyed address (spec §2) ───────
+
+  describe("no flicker on a keyed address (GH #708, spec §2)", () => {
+    it("with keys and a loading dictionary — no card titles; once loaded — only that studio's card", () => {
+      mocks.useLocations.mockReturnValue({
+        locations: linkLocations,
+        isLoading: true,
+        error: null,
+      });
+      const { rerender } = render(
+        <HomeView locationKeys={["grand"]} onSelectLocations={vi.fn()} />
+      );
+      // Dictionary still loading — no cards, even though activities arrived.
+      expect(screen.queryByText("Акварельный пейзаж")).not.toBeInTheDocument();
+      expect(screen.queryByText("Занятие grand")).not.toBeInTheDocument();
+
+      // Dictionary arrives: only the grand studio's card shows.
+      mocks.useLocations.mockReturnValue({
+        locations: linkLocations,
+        isLoading: false,
+        error: null,
+      });
+      mocks.getByDate.mockReturnValue([linkSchedules[0]]);
+      rerender(<HomeView locationKeys={["grand"]} onSelectLocations={vi.fn()} />);
+      expect(screen.getByText("Занятие grand")).toBeInTheDocument();
+      expect(screen.queryByText("Занятие alpika")).not.toBeInTheDocument();
+      // The pill carries the single studio's full title.
+      expect(screen.getByTestId("location-filter-trigger")).toHaveTextContent(
+        "Гранд Отель Поляна"
+      );
+    });
+  });
+
+  // ── GH #708: fallback mode (Suspense fallback, spec §2/§4) ──
+
+  describe("fallback mode (GH #708)", () => {
+    it("shows no cards even with activities arrived and disables useSchedule", () => {
+      render(<HomeView locationKeys={[]} onSelectLocations={vi.fn()} fallback />);
+      expect(screen.queryByText("Акварельный пейзаж")).not.toBeInTheDocument();
+      expect(screen.queryByText("Семейное рисование")).not.toBeInTheDocument();
+      expect(mocks.useSchedule).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dateStart: expect.any(String),
+          dateEnd: expect.any(String),
+        }),
+        { enabled: false }
+      );
+    });
+
+    it("the real page (no fallback) enables useSchedule", () => {
+      renderHome();
+      expect(mocks.useSchedule).toHaveBeenCalledWith(expect.anything(), {
+        enabled: true,
+      });
+    });
+  });
+
+  // ── GH #708: multi-key and unknown-key addresses ───────────
+
+  describe("multi-key and unknown-key addresses (GH #708)", () => {
+    it("two known keys — both studios' cards, pill «Гранд Отель Поляна, Альпика», the third studio out", () => {
+      mocks.useLocations.mockReturnValue({
+        locations: linkLocations,
+        isLoading: false,
+        error: null,
+      });
+      // 1389 first: if the selectedIds filter failed, it would take the top
+      // slot and alpika would drop below the two-card visible window.
+      mocks.getByDate.mockReturnValue([
+        linkSchedules[2],
+        linkSchedules[0],
+        linkSchedules[1],
+      ]);
+      render(
+        <HomeView
+          locationKeys={["alpika", "grand"]}
+          onSelectLocations={vi.fn()}
+        />
+      );
+      expect(screen.getByText("Занятие grand")).toBeInTheDocument();
+      expect(screen.getByText("Занятие alpika")).toBeInTheDocument();
+      expect(screen.queryByText("Занятие 1389")).not.toBeInTheDocument();
+      // Pill joins the titles in DICTIONARY order (grand, alpika, 1389).
+      expect(screen.getByTestId("location-filter-trigger")).toHaveTextContent(
+        "Гранд Отель Поляна, Альпика"
+      );
+    });
+
+    it("unknown key — full catalogue, pill «Все локации»", () => {
+      mocks.useLocations.mockReturnValue({
+        locations: linkLocations,
+        isLoading: false,
+        error: null,
+      });
+      mocks.getByDate.mockReturnValue([
+        linkSchedules[2],
+        linkSchedules[0],
+        linkSchedules[1],
+      ]);
+      render(
+        <HomeView locationKeys={["old-name"]} onSelectLocations={vi.fn()} />
+      );
+      // The unknown key hides nothing: 1389 keeps the top slot.
+      expect(screen.getByText("Занятие 1389")).toBeInTheDocument();
+      expect(screen.getByText("Занятие grand")).toBeInTheDocument();
+      expect(screen.getByTestId("location-filter-trigger")).toHaveTextContent(
+        "Все локации"
+      );
+    });
+
+    it("a studio without shortTitle is absent from the selector list", () => {
+      mocks.useLocations.mockReturnValue({
+        locations: linkLocations,
+        isLoading: false,
+        error: null,
+      });
+      render(<HomeView locationKeys={[]} onSelectLocations={vi.fn()} />);
+      fireEvent.click(screen.getByTestId("location-filter-trigger"));
+      expect(
+        screen.getByRole("button", { name: "Поляна 1389" })
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Без ключа" })
+      ).not.toBeInTheDocument();
     });
   });
 });

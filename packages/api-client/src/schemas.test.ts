@@ -1732,16 +1732,18 @@ describe('PhotoPublicResponseSchema (#493: ADR-015 audience schema)', () => {
 });
 
 describe('LocationPublicResponseSchema (#601: ADR-015 audience schema)', () => {
-  it('accepts the 4-field public dictionary row', () => {
+  it('accepts the 5-field public dictionary row', () => {
     const parsed = LocationPublicResponseSchema.parse({
       id: 'l1',
       title: 'Альпика',
+      short_title: 'alpika',
       address: 'Альпика, 1 этаж',
       location_hint: '1 этаж, светлая студия с панорамными окнами',
     });
     expect(parsed).toStrictEqual({
       id: 'l1',
       title: 'Альпика',
+      short_title: 'alpika',
       address: 'Альпика, 1 этаж',
       location_hint: '1 этаж, светлая студия с панорамными окнами',
     });
@@ -1751,6 +1753,7 @@ describe('LocationPublicResponseSchema (#601: ADR-015 audience schema)', () => {
     const parsed = LocationPublicResponseSchema.parse({
       id: 'l2',
       title: 'Поляна 1389',
+      short_title: '1389',
       address: null,
       location_hint: null,
       capacity: 30,
@@ -1761,6 +1764,28 @@ describe('LocationPublicResponseSchema (#601: ADR-015 audience schema)', () => {
     expect(parsed).not.toHaveProperty('is_public');
   });
 
+  it('accepts short_title — the schedule-link key (#708)', () => {
+    const parsed = LocationPublicResponseSchema.parse({
+      id: 'l4',
+      title: 'Гранд Отель Поляна',
+      short_title: 'grand',
+      address: null,
+      location_hint: null,
+    });
+    expect(parsed.short_title).toBe('grand');
+  });
+
+  it('accepts a null short_title — studio without a link key (#708)', () => {
+    const parsed = LocationPublicResponseSchema.parse({
+      id: 'l5',
+      title: 'Альпика',
+      short_title: null,
+      address: null,
+      location_hint: null,
+    });
+    expect(parsed.short_title).toBeNull();
+  });
+
   it('rejects a row missing title', () => {
     expect(() =>
       LocationPublicResponseSchema.parse({ id: 'l3', address: null, location_hint: null }),
@@ -1769,7 +1794,7 @@ describe('LocationPublicResponseSchema (#601: ADR-015 audience schema)', () => {
 
   it('list schema parses the dictionary as a bare array (no envelope)', () => {
     const rows = LocationPublicListResponseSchema.parse([
-      { id: 'l1', title: 'А', address: null, location_hint: null },
+      { id: 'l1', title: 'А', short_title: null, address: null, location_hint: null },
     ]);
     expect(rows).toHaveLength(1);
   });

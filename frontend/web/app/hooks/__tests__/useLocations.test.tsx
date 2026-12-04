@@ -34,11 +34,11 @@ const mockedGetPublicActivities = getPublicActivities as Mock;
 const mockedGetPublicServices = getPublicServices as Mock;
 const mockedGetPublicMasters = getPublicMasters as Mock;
 
-// #601: public dictionary rows — bare 4-field objects, no envelope.
+// #601/#708: public dictionary rows — bare 5-field objects, no envelope.
 const mockLocationRows = [
-  { id: 'u1', title: 'Альпика', address: 'Альпика, 1 этаж', location_hint: '1 этаж' },
-  { id: 'u2', title: 'Гранд Отель Поляна', address: 'Гранд Отель, лобби', location_hint: null },
-  { id: 'u3', title: 'Поляна 1389', address: null, location_hint: null },
+  { id: 'u1', title: 'Альпика', short_title: 'alpika', address: 'Альпика, 1 этаж', location_hint: '1 этаж' },
+  { id: 'u2', title: 'Гранд Отель Поляна', short_title: 'grand', address: 'Гранд Отель, лобби', location_hint: null },
+  { id: 'u3', title: 'Поляна 1389', short_title: null, address: null, location_hint: null },
 ];
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -79,9 +79,9 @@ describe('useLocations', () => {
     // #601: the staff-guarded paginated list must never be called by the web.
     expect(mockedGetLocations).not.toHaveBeenCalled();
     expect(result.current.locations).toStrictEqual([
-      { id: 'u1', title: 'Альпика', address: 'Альпика, 1 этаж' },
-      { id: 'u2', title: 'Гранд Отель Поляна', address: 'Гранд Отель, лобби' },
-      { id: 'u3', title: 'Поляна 1389', address: '' },
+      { id: 'u1', title: 'Альпика', shortTitle: 'alpika', address: 'Альпика, 1 этаж' },
+      { id: 'u2', title: 'Гранд Отель Поляна', shortTitle: 'grand', address: 'Гранд Отель, лобби' },
+      { id: 'u3', title: 'Поляна 1389', shortTitle: undefined, address: '' },
     ]);
     expect(result.current.error).toBeNull();
   });

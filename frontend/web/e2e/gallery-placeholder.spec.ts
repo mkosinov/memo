@@ -43,7 +43,7 @@ async function expectPlaceholder(page: Page, text: string) {
   await expect(band).toHaveCSS('height', '128px');
   await expect(band).toHaveCSS('background-color', 'rgb(244, 244, 246)');
   await expect(band).toHaveCSS('border-top-style', 'dashed');
-  await expect(band.locator('p')).toHaveCSS('font-size', '18px');
+  await expect(band.locator('p')).toHaveCSS('font-size', '14px');
   await expect(band.locator('p')).toHaveCSS('color', 'rgb(85, 85, 85)');
   await expect(gallery.locator('img')).toHaveCount(0);
 }
@@ -74,18 +74,29 @@ test.describe('guest gallery placeholder (GH #694)', () => {
   test('US-3: the answer is on its way — the band says it is loading', async ({ page }) => {
     // Hold the answer so the loading band is OBSERVABLE: a fast local backend
     // resolves before an assertion could see it (cabinet-callcheck.spec.ts).
-    const releases: (() => void)[] = [];
+    // The server-rendered page carries the same band, so the first check can
+    // pass before the app has even asked for photos: wait until the request
+    // is in the handler's hands, and only then let it go.
+    let requestHeld!: () => void;
+    const held = new Promise<void>((resolve) => {
+      requestHeld = resolve;
+    });
+    let letGo!: () => void;
+    const released = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
     await page.route(PUBLIC_PHOTOS, async (route) => {
-      await new Promise<void>((resolve) => {
-        releases.push(resolve);
-      });
+      requestHeld();
+      await released;
       await route.continue();
     });
 
     await page.goto('/');
     await expectPlaceholder(page, LOADING_TEXT);
+    await held;
+    await expectPlaceholder(page, LOADING_TEXT);
 
-    releases.forEach((release) => release());
+    letGo();
     const gallery = page.locator('[data-testid="guest-gallery"]');
     await expect(gallery.locator('img').first()).toBeAttached();
     await expect(gallery.getByTestId('guest-gallery-placeholder')).toHaveCount(0);

@@ -204,6 +204,7 @@ describe("Home (page.tsx)", () => {
       photos: mockGalleryPhotos,
       isLoading: false,
       error: null,
+      isLoaded: true,
     });
   });
 
@@ -270,27 +271,76 @@ describe("Home (page.tsx)", () => {
     });
   });
 
-  describe("gallery visibility rule (GH #479: no data → no section)", () => {
-    it("hides the gallery section while photos are loading", () => {
-      mocks.useGallery.mockReturnValue({ photos: [], isLoading: true, error: null });
+  describe("gallery placeholder states (GH #694: the section is never hidden — the band mirrors the data state)", () => {
+    it("shows the loading band while the first request is in flight", () => {
+      mocks.useGallery.mockReturnValue({
+        photos: [],
+        isLoading: true,
+        error: null,
+        isLoaded: false,
+      });
       renderHome();
-      expect(screen.queryByTestId("guest-gallery")).not.toBeInTheDocument();
+      expect(screen.getByTestId("guest-gallery")).toBeInTheDocument();
+      expect(screen.getByText("Загружаем фото…")).toBeInTheDocument();
     });
 
-    it("hides the gallery section on a failed fetch", () => {
+    it("shows the error band when the first request failed", () => {
       mocks.useGallery.mockReturnValue({
         photos: [],
         isLoading: false,
         error: new Error("backend down"),
+        isLoaded: false,
       });
       renderHome();
-      expect(screen.queryByTestId("guest-gallery")).not.toBeInTheDocument();
+      expect(screen.getByTestId("guest-gallery")).toBeInTheDocument();
+      expect(screen.getByText("Ошибка загрузки фотографий…")).toBeInTheDocument();
     });
 
-    it("hides the gallery section when there are no public photos", () => {
-      mocks.useGallery.mockReturnValue({ photos: [], isLoading: false, error: null });
+    it("shows the empty band when loaded with no public photos", () => {
+      mocks.useGallery.mockReturnValue({
+        photos: [],
+        isLoading: false,
+        error: null,
+        isLoaded: true,
+      });
       renderHome();
-      expect(screen.queryByTestId("guest-gallery")).not.toBeInTheDocument();
+      expect(screen.getByTestId("guest-gallery")).toBeInTheDocument();
+      expect(screen.getByText(/Скоро здесь будут фотографии/)).toBeInTheDocument();
+    });
+
+    it("keeps the empty band when a background refresh failed after a successful load", () => {
+      mocks.useGallery.mockReturnValue({
+        photos: [],
+        isLoading: false,
+        error: new Error("backend down"),
+        isLoaded: true,
+      });
+      renderHome();
+      expect(screen.getByTestId("guest-gallery")).toBeInTheDocument();
+      expect(screen.getByText(/Скоро здесь будут фотографии/)).toBeInTheDocument();
+      // The successful answer is still in force — the error must not surface.
+      expect(screen.queryByText("Ошибка загрузки фотографий…")).not.toBeInTheDocument();
+    });
+
+    it("keeps the empty band while a background refresh is in flight after a successful load", () => {
+      mocks.useGallery.mockReturnValue({
+        photos: [],
+        isLoading: true,
+        error: null,
+        isLoaded: true,
+      });
+      renderHome();
+      expect(screen.getByTestId("guest-gallery")).toBeInTheDocument();
+      expect(screen.getByText(/Скоро здесь будут фотографии/)).toBeInTheDocument();
+      // No loading flash over an effective result.
+      expect(screen.queryByText("Загружаем фото…")).not.toBeInTheDocument();
+    });
+
+    it("renders the photo strip without a placeholder band when photos exist", () => {
+      renderHome();
+      expect(screen.getByTestId("guest-gallery")).toBeInTheDocument();
+      expect(screen.queryByTestId("guest-gallery-placeholder")).not.toBeInTheDocument();
+      expect(screen.getAllByAltText(/Guest photo/).length).toBeGreaterThanOrEqual(1);
     });
 
     it("renders tag-based captions on gallery photos", () => {

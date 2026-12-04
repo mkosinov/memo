@@ -14,8 +14,6 @@ const CATEGORY_ITEMS = [
   { id: "вместе", label: "вместе", icon: "👪", desc: "Семейный формат и отдых с друзьями" },
   { id: "вдвоём", label: "вдвоём", icon: "❤️", desc: "Свидания и парное творчество" },
   { id: "есть только 1 час", label: "есть только 1 час", icon: "⏱️", desc: "Быстрые мастер-классы" },
-  { id: "в дождливую погоду", label: "в дождливую погоду", icon: "🌧️", desc: "Уютное творчество под крышей" },
-  { id: "на свежем воздухе", label: "на свежем воздухе", icon: "🌿", desc: "Пленэры и творчество на природе" },
   { id: "для компаний", label: "для компаний", icon: "🥳", desc: "Для праздников и тимбилдингов" },
 ] as const;
 
@@ -27,7 +25,7 @@ export function ActivityTagFilter({
 
   const currentLabel = selectedCategory
     ? CATEGORY_ITEMS.find((c) => c.id === selectedCategory)?.label ?? "Для кого"
-    : "Для всех";
+    : "Без фильтра";
 
   return (
     <>
@@ -90,7 +88,7 @@ export function ActivityTagFilter({
           >
             <span className="text-xl">🌟</span>
             <div className="flex flex-col">
-              <span className="font-medium text-sm">Для всех</span>
+              <span className="font-medium text-sm">Без фильтра</span>
               <span className="text-xs opacity-60">Показать все мастер-классы</span>
             </div>
             {!selectedCategory && (

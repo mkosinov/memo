@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { GuestGallery, toGalleryEmptyState } from "../sections/GuestGallery";
 
 /** View-model photos as mapped from PhotoPublicResponse via getPublicPhotos
@@ -39,10 +39,11 @@ describe("GuestGallery", () => {
 
   it("renders a placeholder band when photos are empty (GH #694)", () => {
     render(<GuestGallery photos={[]} />);
-    expect(screen.getByTestId("guest-gallery")).toBeInTheDocument();
-    expect(screen.getByTestId("guest-gallery-placeholder")).toBeInTheDocument();
+    const section = screen.getByTestId("guest-gallery");
+    const band = within(section).getByTestId("guest-gallery-placeholder");
+    expect(band).toBeInTheDocument();
     expect(
-      screen.getByText("Скоро здесь будут фотографии с наших мастер-классов")
+      within(band).getByText("Скоро здесь будут фотографии с наших мастер-классов")
     ).toBeInTheDocument();
     expect(screen.queryAllByRole("img")).toHaveLength(0);
   });

@@ -192,42 +192,6 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
             Выберите локацию
           </h3>
 
-          {/* Сначала попробовать гео: "Рядом с вами" */}
-          <button
-            type="button"
-            onClick={() => {
-              // Геолокация — попробуем определить
-              if ("geolocation" in navigator) {
-                navigator.geolocation.getCurrentPosition(
-                  () => {
-                    // Если получилось — выбираем первую локацию
-                    if (locations && locations.length > 0) {
-                      onSelectLocation?.(locations[0].id);
-                    }
-                    setActivePill(null);
-                  },
-                  () => {
-                    // Если нет доступа — просто открываем список
-                    onSelectLocation?.(null);
-                    setActivePill(null);
-                  },
-                );
-              } else {
-                onSelectLocation?.(null);
-                setActivePill(null);
-              }
-            }}
-            className="w-full text-left px-4 py-3 rounded-xl transition flex items-center gap-3 hover:bg-gray-50 text-[#004D56] font-medium"
-          >
-            <svg className="w-5 h-5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 22s-8-6-8-12a8 8 0 0 1 16 0c0 6-8 12-8 12z" />
-              <circle cx="12" cy="10" r="3" />
-            </svg>
-            <span>📍 Рядом с вами</span>
-          </button>
-
-          <div className="h-px bg-[#E0E0E1] my-2" />
-
           {/* Все локации */}
           <button
             type="button"

@@ -63,39 +63,6 @@ export function LocationFilter({
       {/* Overlay with location list */}
       <Overlay isOpen={isOpen} onClose={() => setIsOpen(false)} size="half" title="Выберите локацию">
         <div className="px-2">
-          {/* Рядом с вами — геолокация */}
-          <button
-            type="button"
-            onClick={() => {
-              if ("geolocation" in navigator) {
-                navigator.geolocation.getCurrentPosition(
-                  () => {
-                    if (locations.length > 0) {
-                      onSelectLocation(locations[0].id);
-                    }
-                    setIsOpen(false);
-                  },
-                  () => {
-                    onSelectLocation(null);
-                    setIsOpen(false);
-                  },
-                );
-              } else {
-                onSelectLocation(null);
-                setIsOpen(false);
-              }
-            }}
-            className="w-full text-left px-4 py-3 rounded-xl transition flex items-center gap-3 hover:bg-gray-50 text-[#004D56] font-medium"
-          >
-            <svg className="w-5 h-5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 22s-8-6-8-12a8 8 0 0 1 16 0c0 6-8 12-8 12z" />
-              <circle cx="12" cy="10" r="3" />
-            </svg>
-            <span>📍 Рядом с вами</span>
-          </button>
-
-          <div className="h-px bg-[#E0E0E1] my-2" />
-
           {/* All locations option */}
           <button
             type="button"

@@ -138,8 +138,9 @@ class EntityConfig(NamedTuple):
     not_found_code: str  # e.g. "MASTER_NOT_FOUND" — explicit, NOT derived (activities → ACTIVITY, spec D15)
     response_schema: type  # <Entity>Response — model_validate + exact-keys on HTTP bodies
     # Column with a DB unique constraint that multi-row tests must vary per row
-    # (only Tag.title is unique=True among the 8 models). Trailing fields below
-    # all have defaults so unspecified entries keep working.
+    # (Tag.title is unique=True; GH #708 added the partial unique index on
+    # ``lower(trim(locations.short_title))`` — NULL/empty keys are exempt, so
+    # keyed configs must suffix rows per the same mechanism).
     unique_row_field: str | None = None
     # Field overrides that produce a row sorting BEFORE ``create_data`` per
     # §4.4 default order (GH #205 Task 4). Used by the ``/all`` default-order
@@ -168,6 +169,13 @@ class EntityConfig(NamedTuple):
     # call ``create_via(db_session, input_schema)`` instead. None → the
     # generic service.create path (every other entity).
     create_via: Any = None
+    # GH #708: per-field query overrides for the substring matrix's per-field
+    # rows (``test_each_substring_field_matches_independently``). The default
+    # ``search_query`` is a Cyrillic probe (M5); latin-only fields (e.g.
+    # ``locations.short_title`` — latin/digits/hyphen) cannot carry it, so
+    # such a field declares its own probe value + matching query here.
+    # None → every field is found by the shared ``search_query``.
+    search_field_queries: dict[str, str] | None = None
 
 
 async def _create_staff_via_scenario(db_session: Any, input_schema: Any) -> Any:
@@ -243,7 +251,8 @@ CONTRACT_CONFIG: dict[type, EntityConfig] = {
         model=Location,
         create_schema=LocationCreate,
         patch_schema=LocationPatch,
-        create_data={"title": "Loc", "capacity": 5, "address": "addr"},
+        # GH #708: a public studio (the default) needs a free latin link key.
+        create_data={"title": "Loc", "capacity": 5, "address": "addr", "short_title": "loc-contract"},
         fk_map={},
         not_null_field="title",
         not_null_sentinel="Loc2",
@@ -255,6 +264,9 @@ CONTRACT_CONFIG: dict[type, EntityConfig] = {
         router_prefix="/api/v1/locations",
         not_found_code="LOCATION_NOT_FOUND",
         response_schema=LocationResponse,
+        # GH #708: partial unique index on lower(trim(short_title)) —
+        # multi-row tests must suffix the key per row (mirror of Tag.title).
+        unique_row_field="short_title",
         # GH #345 §4.1 — deferred-delete commit state (mirror of the tags
         # contract): bare DELETE → 422; the harness's clean-row deletes
         # carry the empty expected snapshot.
@@ -262,18 +274,23 @@ CONTRACT_CONFIG: dict[type, EntityConfig] = {
         # §4.4 default order: sort_order ASC, title ASC, id ASC. Both rows share
         # sort_order=0 (column default), so ``title`` decides. "!" (0x21) < "L"
         # (0x4C) → sentinel sorts BEFORE the default ``title="Loc"``.
-        earlier_create_data={"title": "!AAA-contract"},
+        # GH #708: the sentinel row needs its own key — reusing the default
+        # would trip the short_title unique index.
+        earlier_create_data={"title": "!AAA-contract", "short_title": "loc-earlier"},
         # GH #212 search matrix probe (spec §5.2/§5.4 M5): uppercase Cyrillic
         # stored value found by a lowercase substring query. All 4 substring
         # fields carry the probe; URL fields are exact-kind and covered by a
-        # dedicated full-URL test (partial URLs never match).
+        # dedicated full-URL test (partial URLs never match). GH #708: the
+        # short_title probe went latin (the key is latin/digits/hyphen only)
+        # and carries its own query via search_field_queries.
         search_override={
             "title": "Флигель",
-            "short_title": "Флигель",
+            "short_title": "fligel",
             "address": "Флигель, дом 1",
             "description": "Флигель с мансардой",
         },
         search_query="флиг",
+        search_field_queries={"short_title": "flig"},
     ),
     # GH #266 Task 3: StaffService overrides the generic CRUD semantics
     # (composite card) → it stays in GENERIC_CONTRACT_EXCEPTIONS for the CRUD

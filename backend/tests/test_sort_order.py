@@ -83,6 +83,8 @@ class TestLocationSortOrder:
         resp = api_client.post("/api/v1/locations", json={
             "title": "Тест Локация",
             "capacity": 10,
+            # GH #708: a public studio needs a free latin link key.
+            "short_title": "loc-sort-default",
         })
         assert resp.status_code == 201
         body = resp.json()
@@ -95,6 +97,8 @@ class TestLocationSortOrder:
             "title": "Локация С",
             "capacity": 15,
             "sort_order": 7,
+            # GH #708: a public studio needs a free latin link key.
+            "short_title": "loc-sort-explicit",
         })
         assert resp.status_code == 201
         assert resp.json()["sort_order"] == 7
@@ -105,16 +109,20 @@ class TestLocationSortOrder:
             "title": "Гранд",
             "capacity": 12,
             "sort_order": 2,
+            # GH #708: public studios need free latin link keys.
+            "short_title": "loc-sort-grand",
         })
         api_client.post("/api/v1/locations", json={
             "title": "Альпика",
             "capacity": 10,
             "sort_order": 1,
+            "short_title": "loc-sort-alpika",
         })
         api_client.post("/api/v1/locations", json={
             "title": "Поляна",
             "capacity": 8,
             "sort_order": 3,
+            "short_title": "loc-sort-polyana",
         })
 
         resp = api_client.get("/api/v1/locations")
@@ -139,9 +147,12 @@ class TestLocationsReorder:
         """Reorder endpoint updates sort_order for each location."""
         l1 = api_client.post("/api/v1/locations", json={
             "title": "Локация1", "capacity": 10,
+            # GH #708: public studios need free latin link keys.
+            "short_title": "loc-sort-reorder-1",
         }).json()
         l2 = api_client.post("/api/v1/locations", json={
             "title": "Локация2", "capacity": 15,
+            "short_title": "loc-sort-reorder-2",
         }).json()
 
         resp = api_client.put("/api/v1/locations/reorder", json={

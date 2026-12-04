@@ -50,6 +50,8 @@ LOCATION_PAYLOAD = {
     "title": "Studio 1",
     "address": "123 Main St",
     "capacity": 20,
+    # GH #708: a public studio needs a free latin link key.
+    "short_title": "loc-activities",
 }
 
 
@@ -57,7 +59,11 @@ def _create_prerequisites(api_client) -> dict:
     """Create master, service, location and return their IDs."""
     master = api_client.post("/api/v1/staff", json=MASTER_PAYLOAD).json()
     service = api_client.post("/api/v1/services", json=SERVICE_PAYLOAD).json()
-    location = api_client.post("/api/v1/locations", json=LOCATION_PAYLOAD).json()
+    # GH #708: a public studio needs a free latin link key — unique per call.
+    location = api_client.post("/api/v1/locations", json={
+        **LOCATION_PAYLOAD,
+        "short_title": f"loc-activities-{uuid.uuid4().hex[:6]}",
+    }).json()
     return {
         "master_id": master["id"],
         "service_id": service["id"],

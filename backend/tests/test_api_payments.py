@@ -42,6 +42,8 @@ LOCATION_PAYLOAD = {
     "title": "Studio 1",
     "address": "123 Main St",
     "capacity": 20,
+    # GH #708: a public studio needs a free latin link key.
+    "short_title": "loc-payments",
 }
 
 CLIENT_PAYLOAD = {
@@ -62,11 +64,17 @@ PAYMENT_PAYLOAD = {
 
 def _create_record(api_client) -> str:
     """Create all prerequisites and return a record_id."""
+    import uuid
     from datetime import UTC, datetime, timedelta
 
     master = api_client.post("/api/v1/staff", json=MASTER_PAYLOAD).json()
     service = api_client.post("/api/v1/services", json=SERVICE_PAYLOAD).json()
-    location = api_client.post("/api/v1/locations", json=LOCATION_PAYLOAD).json()
+    # GH #708: a public studio needs a free latin link key — unique per call
+    # (some tests create TWO records, each seeding its own location).
+    location = api_client.post("/api/v1/locations", json={
+        **LOCATION_PAYLOAD,
+        "short_title": f"loc-payments-{uuid.uuid4().hex[:6]}",
+    }).json()
     created_client = api_client.post("/api/v1/clients", json=CLIENT_PAYLOAD).json()
 
     visitor_data = {**VISITOR_PAYLOAD, "client_id": created_client["id"]}

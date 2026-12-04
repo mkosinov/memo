@@ -50,6 +50,8 @@ class TestBookingFlow:
         }).json()
         location = api_client.post("/api/v1/locations", json={
             "title": "Студия", "address": "ул. Тестовая, 1", "capacity": 20,
+            # GH #708: a public studio needs a free latin link key.
+            "short_title": "loc-flow-record",
         }).json()
 
         from datetime import UTC, datetime, timedelta
@@ -330,6 +332,8 @@ class TestCapacityFlow:
         }).json()
         location = api_client.post("/api/v1/locations", json={
             "title": "Малый зал", "address": "ул. Тестовая", "capacity": 5,
+            # GH #708: a public studio needs a free latin link key.
+            "short_title": "loc-flow-capacity",
         }).json()
         activity = api_client.post("/api/v1/activities", json={
             "master_id": master["id"],

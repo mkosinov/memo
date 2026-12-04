@@ -80,12 +80,14 @@ class TestLocationApiShortTitle:
             json={
                 "title": "Гранд Отель Поляна 1389",
                 "capacity": 30,
-                "short_title": "Гранд",
+                # GH #708: the key format is latin letters/digits/hyphen —
+                # «Гранд» (cyrillic) is not a legal key.
+                "short_title": "grand",
             },
         )
         assert resp.status_code == 201, f"Create failed: {resp.text}"
         body = resp.json()
-        assert body["short_title"] == "Гранд"
+        assert body["short_title"] == "grand"
 
     def test_create_location_without_short_title_returns_null(
         self, api_client
@@ -93,7 +95,13 @@ class TestLocationApiShortTitle:
         """POST /api/v1/locations omitting short_title → null."""
         resp = api_client.post(
             "/api/v1/locations",
-            json={"title": "Альпика", "capacity": 15},
+            json={
+                "title": "Альпика",
+                "capacity": 15,
+                # GH #708: a public studio REQUIRES the key — a keyless
+                # studio must be hidden from the site.
+                "is_public": False,
+            },
         )
         assert resp.status_code == 201, f"Create failed: {resp.text}"
         assert resp.json()["short_title"] is None
@@ -118,7 +126,13 @@ class TestLocationApiShortTitle:
         """PUT /api/v1/locations/{id} with short_title updates it."""
         create_resp = api_client.post(
             "/api/v1/locations",
-            json={"title": "Studio", "capacity": 10},
+            json={
+                "title": "Studio",
+                "capacity": 10,
+                # GH #708: the keyless studio is hidden (the create above
+                # omits short_title).
+                "is_public": False,
+            },
         )
         loc_id = create_resp.json()["id"]
         assert create_resp.json()["short_title"] is None
@@ -144,6 +158,10 @@ class TestLocationApiShortTitle:
                 "title": "Studio",
                 "capacity": 10,
                 "short_title": "S",
+                # GH #708: clearing the key on a PUBLIC studio is illegal —
+                # the studio stays hidden (PUT is a full replacement, so
+                # the flag must ride along explicitly).
+                "is_public": False,
             },
         )
         loc_id = create_resp.json()["id"]
@@ -155,6 +173,7 @@ class TestLocationApiShortTitle:
                 "title": "Studio",
                 "capacity": 10,
                 "short_title": None,
+                "is_public": False,
             },
         )
         assert resp.status_code == 200

@@ -912,7 +912,8 @@ def _seed_service_and_location(api_client) -> tuple[str, str]:
     ).json()
     location = api_client.post(
         "/api/v1/locations",
-        json={"title": "L", "address": "a", "capacity": 5},
+        # GH #708: a public studio needs a free latin link key.
+        json={"title": "L", "address": "a", "capacity": 5, "short_title": "loc-staff-del"},
     ).json()
     return service["id"], location["id"]
 

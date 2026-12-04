@@ -608,8 +608,11 @@ class TestGenericApiSearchContract:
     14 (archived row hidden under default status). Non-generic paths
     (clients/records/activities custom lists) get dedicated blocks in
     later tasks. Config contract: ``search_query`` is a lowercase substring
-    of EVERY ``search_override`` value, matches no default-``create_data``
-    row, and no partial-id fragment of a created row matches it.
+    of EVERY ``search_override`` value EXCEPT latin-only fields, which
+    declare their own matching query in ``search_field_queries`` (GH #708 —
+    ``locations.short_title`` is latin/digits/hyphen); ``search_query``
+    matches no default-``create_data`` row, and no partial-id fragment of a
+    created row matches it.
     """
 
     @pytest.mark.parametrize("service_cls,cfg", _search_params())
@@ -681,7 +684,14 @@ class TestGenericApiSearchContract:
         probe = _search_probe_value(cfg)
         wild_val = f"{probe[:3]}%{probe[3:5]}_{probe[5:]}"
         key = next(iter(cfg.search_override))
-        wild = _create_search_row(api_client, cfg, fk_ids, overrides={key: wild_val})
+        # GH #708: the wild row's key must differ from the plain decoy's
+        # (short_title carries a unique index); the q slices below come from
+        # the title probe, so the key value never affects the match.
+        wild_extra = (
+            {"short_title": "loc-wild-card"}
+            if "short_title" in cfg.search_override else {}
+        )
+        wild = _create_search_row(api_client, cfg, fk_ids, overrides={key: wild_val, **wild_extra})
         _create_search_row(api_client, cfg, fk_ids)  # plain probe decoy (no wildcards)
         q_percent = wild_val[1:6]  # carries the literal %
         q_underscore = wild_val[4:9]  # carries the literal _
@@ -718,6 +728,11 @@ class TestGenericApiSearchContract:
         variant_ids = []
         for suffix in ("А", "Б", "В"):  # vary the LAST char: search_query span untouched
             variant = {k: v[:-1] + suffix for k, v in cfg.search_override.items()}
+            # GH #708: short_title only takes latin/digits/hyphen — keep the
+            # variant valid (and unique); the row still matches q via the
+            # Cyrillic probe fields.
+            if "short_title" in variant:
+                variant["short_title"] = f"loc-variant-{len(variant_ids)}"
             variant_ids.append(_create_search_row(api_client, cfg, fk_ids, overrides=variant)["id"])
         _create_entity(api_client, cfg, fk_ids)  # non-matching decoy
         page1 = api_client.get(
@@ -743,11 +758,20 @@ class TestGenericApiSearchContract:
         last_name), which the all-fields-probe matrix row cannot prove
         alone (it would pass if any single field were wired)."""
         fk_ids = _resolve_fk_ids(request, cfg)
-        decoys = {k: "Хх-декой" for k in cfg.search_override if k != field}
+        # GH #708: a short_title decoy must stay latin (the key format rejects
+        # Cyrillic); "xx-decoy" matches no probe query.
+        decoys = {
+            k: ("xx-decoy" if k == "short_title" else "Хх-декой")
+            for k in cfg.search_override if k != field
+        }
         target = _create_search_row(api_client, cfg, fk_ids, overrides=decoys)
         _create_entity(api_client, cfg, fk_ids)  # default non-matching decoy
+        # GH #708: latin-only probe fields (short_title) carry their own query
+        # (cfg.search_field_queries) — the shared Cyrillic search_query cannot
+        # match them.
+        query = (cfg.search_field_queries or {}).get(field, cfg.search_query)
         _assert_q_match(
-            api_client.get(cfg.router_prefix, params={"q": cfg.search_query}),
+            api_client.get(cfg.router_prefix, params={"q": query}),
             [target["id"]],
         )
 

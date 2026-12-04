@@ -85,8 +85,9 @@ PUBLIC_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # GH #600: the anonymous schedule list — minimal audience schema,
         # private rows excluded server-side (is_private IS NOT TRUE).
         ("GET", "/api/v1/public/activities"),
-        # GH #601: the anonymous location dictionary — minimal 4-field
-        # audience schema, archived and non-public (is_public = false)
+        # GH #601: the anonymous location dictionary — minimal 5-field
+        # audience schema (GH #708 added ``short_title``, the site link
+        # key), archived and non-public (is_public = false)
         # rows excluded server-side.
         ("GET", "/api/v1/public/locations"),
         # GH #606: the anonymous masters dictionary — minimal 5-field

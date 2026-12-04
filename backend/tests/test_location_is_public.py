@@ -128,7 +128,8 @@ class TestLocationApiIsPublic:
         """POST /api/v1/locations omitting is_public → true (back-compat)."""
         resp = api_client.post(
             "/api/v1/locations",
-            json={"title": "Обычная студия", "capacity": 15},
+            # GH #708: the row stays visible → it needs a free latin key.
+            json={"title": "Обычная студия", "capacity": 15, "short_title": "loc-vis-default"},
         )
         assert resp.status_code == 201, f"Create failed: {resp.text}"
         assert resp.json()["is_public"] is True
@@ -149,7 +150,8 @@ class TestLocationApiIsPublic:
         """PUT /api/v1/locations/{id} with is_public=false updates it."""
         create_resp = api_client.post(
             "/api/v1/locations",
-            json={"title": "Studio", "capacity": 10},
+            # GH #708: visible at create → needs a free latin key.
+            json={"title": "Studio", "capacity": 10, "short_title": "loc-put-hide"},
         )
         loc_id = create_resp.json()["id"]
         assert create_resp.json()["is_public"] is True
@@ -174,7 +176,9 @@ class TestLocationApiIsPublic:
 
         resp = api_client.put(
             f"/api/v1/locations/{loc_id}",
-            json={"title": "Studio", "capacity": 10},
+            # GH #708: omitting is_public flips the row public → the final
+            # state must carry a key.
+            json={"title": "Studio", "capacity": 10, "short_title": "loc-put-default"},
         )
         assert resp.status_code == 200, f"PUT failed: {resp.text}"
         assert resp.json()["is_public"] is True
@@ -183,7 +187,8 @@ class TestLocationApiIsPublic:
         """PATCH /api/v1/locations/{id} with is_public=false updates it."""
         create_resp = api_client.post(
             "/api/v1/locations",
-            json={"title": "Studio", "capacity": 10},
+            # GH #708: visible at create → needs a free latin key.
+            json={"title": "Studio", "capacity": 10, "short_title": "loc-patch-hide"},
         )
         loc_id = create_resp.json()["id"]
 

@@ -63,6 +63,11 @@ describe("MKCard", () => {
     expect(screen.getByText("3500 – 5500 ₽")).toBeInTheDocument();
   });
 
+  it("renders a single price when the group tariffs cost the same", () => {
+    render(<MKCard {...defaultProps} priceMin={5000} priceMax={5000} />);
+    expect(screen.getByTestId("price-range")).toHaveTextContent("5000 ₽");
+  });
+
   // #676: the price block is the visual-compliance anchor for the group-only
   // range (E2E targets the testid, not the localized text).
   it("marks the price range block with data-testid=price-range", () => {

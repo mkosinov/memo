@@ -240,13 +240,15 @@ export function MKCard({
           </p>
         )}
 
-        {/* Price */}
+        {/* Price — a range only when the prices really differ */}
         {priceMin !== undefined && priceMax !== undefined && (
           <p
             className="text-base font-bold text-[#1a1a1a] mt-2"
             data-testid="price-range"
           >
-            {priceMin} – {priceMax} ₽
+            {priceMin === priceMax
+              ? `${priceMin} ₽`
+              : `${priceMin} – ${priceMax} ₽`}
           </p>
         )}
 

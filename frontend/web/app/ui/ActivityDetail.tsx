@@ -212,7 +212,9 @@ export function ActivityDetail({
             <div className="text-[#888888] text-xs">Стоимость</div>
             <div className="relative inline-block mt-0.5">
               <HintText details={activity.priceDetails} align="right">
-                {formatPrice(activity.priceMin)} – {formatPrice(activity.priceMax)} ₽
+                {activity.priceMin === activity.priceMax
+                  ? `${formatPrice(activity.priceMin)} ₽`
+                  : `${formatPrice(activity.priceMin)} – ${formatPrice(activity.priceMax)} ₽`}
               </HintText>
             </div>
           </div>

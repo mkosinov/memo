@@ -60,7 +60,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   левой, боксы не пересекаются) добавлен в `mk-card-location.spec.ts`
   — 4/4, RED→GREEN на неизменённом компоненте. Visual compliance gate
   — exit 0 (3 автоматизируемые проверки, viewport mobile 390×844,
-  два прогона из HEAD ветки). Спека рев.3 и план (2 задачи) — на main
+  два прогона из HEAD ветки). Перебаза web-визуальных эталонов в CI
+  (`update-snapshots.yml` (GH #316), `mode=changed`, `scope=web`,
+  run 47337814771, бот-коммит `ffc99804`): 2 карточных эталона
+  `free-slots-visual` были сняты с пилюлями, слепленными в левом
+  верхнем углу фото, — развод по углам закономерно их меняет;
+  верификационный прогон 47338115128 — «No snapshot changes».
+  Спека рев.3 и план (2 задачи) — на main
   с фазы DESIGN (`8149beca`); branch
   `fix/713-web-activity-tag-filter`.
 

@@ -10,7 +10,7 @@ describe("ActivityTagFilter", () => {
         onSelectCategory={vi.fn()}
       />
     );
-    expect(screen.getByRole("button", { name: /для всех/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /без фильтра/i })).toBeInTheDocument();
   });
 
   it("renders the active category label when selected", () => {
@@ -41,18 +41,17 @@ describe("ActivityTagFilter", () => {
         onSelectCategory={vi.fn()}
       />
     );
-    const trigger = screen.getByRole("button", { name: /для всех/i });
+    const trigger = screen.getByRole("button", { name: /без фильтра/i });
     fireEvent.click(trigger);
 
     expect(screen.getByText("Для кого мастер-класс")).toBeInTheDocument();
+    expect(screen.getByText("Показать все мастер-классы")).toBeInTheDocument();
     expect(screen.getByText("вместе")).toBeInTheDocument();
     expect(screen.getByText("взрослым")).toBeInTheDocument();
     expect(screen.getByText("детям")).toBeInTheDocument();
     expect(screen.getByText("вдвоём")).toBeInTheDocument();
     expect(screen.getByText("для компаний")).toBeInTheDocument();
     expect(screen.getByText("есть только 1 час")).toBeInTheDocument();
-    expect(screen.getByText("в дождливую погоду")).toBeInTheDocument();
-    expect(screen.getByText("на свежем воздухе")).toBeInTheDocument();
   });
 
   it("calls onSelectCategory when an option is clicked", () => {
@@ -63,7 +62,7 @@ describe("ActivityTagFilter", () => {
         onSelectCategory={onSelect}
       />
     );
-    const trigger = screen.getByRole("button", { name: /для всех/i });
+    const trigger = screen.getByRole("button", { name: /без фильтра/i });
     fireEvent.click(trigger);
 
     fireEvent.click(screen.getByText("вместе"));

@@ -220,7 +220,7 @@ describe("Home (page.tsx)", () => {
 
     it("renders ActivityTagFilter with default option", () => {
       renderHome();
-      expect(screen.getByRole("button", { name: /для всех/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /без фильтра/i })).toBeInTheDocument();
     });
 
     it("renders LocationFilter trigger button", () => {
@@ -309,15 +309,15 @@ describe("Home (page.tsx)", () => {
   });
 
   describe("category filter selection", () => {
-    it("has 'Для всех' selected by default", () => {
+    it("has 'Без фильтра' selected by default", () => {
       renderHome();
-      const trigger = screen.getByRole("button", { name: /для всех/i });
+      const trigger = screen.getByRole("button", { name: /без фильтра/i });
       expect(trigger).not.toHaveClass("bg-[#004D56]");
     });
 
     it("calls onSelectCategory when a category is clicked inside overlay", () => {
       renderHome();
-      const trigger = screen.getByRole("button", { name: /для всех/i });
+      const trigger = screen.getByRole("button", { name: /без фильтра/i });
       fireEvent.click(trigger);
 
       const options = screen.getAllByText("взрослым");

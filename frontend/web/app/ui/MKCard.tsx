@@ -170,11 +170,11 @@ export function MKCard({
             className="w-full h-full object-cover rounded-t-2xl"
           />
         </div>
-        {/* Category pill */}
+        {/* Category pill — top-right corner (#713): the location pill owns the top-left */}
         {category && (
           <span
             className={[
-              "absolute top-3 left-3 px-2 py-0.5 rounded-full text-xs text-white font-medium",
+              "absolute top-3 right-3 px-2 py-0.5 rounded-full text-xs text-white font-medium",
               categoryColors[category],
             ].join(" ")}
             data-testid="activity-category"
@@ -182,13 +182,12 @@ export function MKCard({
             {category}
           </span>
         )}
-        {/* Location pill (#691) — directly under the category pill, or at its anchor when there is no category */}
+        {/* Location pill (#691) — always the top-left corner of the photo; the
+            corners no longer collide, so the conditional binding "under the
+            category" is gone (#713) */}
         {locationTitle && (
           <span
-            className={[
-              "absolute left-3 max-w-[calc(100%-24px)] px-2 py-0.5 rounded-full bg-white border border-[#E0E0E1] text-[13px] text-[#555555] overflow-hidden whitespace-nowrap text-ellipsis",
-              category ? "top-[36px]" : "top-3",
-            ].join(" ")}
+            className="absolute left-3 top-3 max-w-[calc(100%-24px)] px-2 py-0.5 rounded-full bg-white border border-[#E0E0E1] text-[13px] text-[#555555] overflow-hidden whitespace-nowrap text-ellipsis"
             data-testid="card-location"
           >
             <svg

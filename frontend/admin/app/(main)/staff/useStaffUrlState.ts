@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useMemo } from 'react';
-import { useTableUrlState } from '@/hooks/useTableUrlState';
-import type { TableUrlConfig, TableUrlState } from '@/hooks/useTableUrlState';
+import { useTableUrlState } from '@memo/url-state';
+import type { TableUrlConfig, TableUrlState } from '@memo/url-state';
 
 // #349 Task 8 — staff page URL state (wave group 3). The page-scoped hook
 // owns the canonical table params (q/status/sort_by/sort_order/page/per_page)

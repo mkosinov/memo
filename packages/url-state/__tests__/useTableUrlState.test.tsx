@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, render, act } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { useTableUrlState, type TableUrlConfig } from '../hooks/useTableUrlState';
+import { useTableUrlState, type TableUrlConfig } from '../src/useTableUrlState';
 
 // #349: useTableUrlState — URL as source of truth for admin table pages.
 // Read: silent fallbacks per preset. Write: update() is the single writer —

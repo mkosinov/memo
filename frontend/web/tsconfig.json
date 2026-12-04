@@ -40,6 +40,9 @@
       ],
       "@memo/phone/components": [
         "../../packages/phone/src/components.ts"
+      ],
+      "@memo/url-state": [
+        "../../packages/url-state/src/index.ts"
       ]
     }
   },

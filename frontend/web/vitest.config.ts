@@ -23,6 +23,7 @@ export default defineConfig({
       // so '@memo/phone' would swallow '@memo/phone/components' otherwise.
       "@memo/phone/components": path.resolve(__dirname, "../../packages/phone/src/components.ts"),
       "@memo/phone": path.resolve(__dirname, "../../packages/phone/src/index.ts"),
+      "@memo/url-state": path.resolve(__dirname, "../../packages/url-state/src/index.ts"),
     },
   },
 });

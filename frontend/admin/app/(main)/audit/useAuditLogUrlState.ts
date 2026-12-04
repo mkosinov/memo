@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useMemo } from 'react';
-import { useTableUrlState } from '@/hooks/useTableUrlState';
-import type { TableUrlConfig, TableUrlState } from '@/hooks/useTableUrlState';
+import { useTableUrlState } from '@memo/url-state';
+import type { TableUrlConfig, TableUrlState } from '@memo/url-state';
 import { ACTION_LABELS, ENTITY_LABELS } from './auditLabels';
 
 // #349 Task 9 — audit page URL state (wave group 4). The page-scoped hook

@@ -442,6 +442,16 @@ worktree run while CI was green, classified as environment drift (before
 the local skip existed). 2026-10-07 (#278) — the measurement above led to
 the CI-only policy.
 
+### Проверка YAML workflow-файлов (2026-12-04)
+
+В контейнере нет PyYAML, actionlint и ruby — синтаксис
+`.github/workflows/*.yml` проверяется через uv (работает и на хосте, и в
+контейнере):
+
+```bash
+uv run --with pyyaml python -c "import yaml, glob; [yaml.safe_load(open(f, encoding='utf-8')) for f in glob.glob('.github/workflows/*.y*ml')]"
+```
+
 ## See also
 
 - `CONTRIBUTING.md` — local setup, pre-push hook, manual test commands

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
-import { GuestGallery } from "../sections/GuestGallery";
+import { render, screen, fireEvent, within } from "@testing-library/react";
+import { GuestGallery, toGalleryEmptyState } from "../sections/GuestGallery";
 
 /** View-model photos as mapped from PhotoPublicResponse via getPublicPhotos
  * (/api/v1/public/photos, ADR-015 — GH #493): url = allowlisted filename,
@@ -37,10 +37,43 @@ describe("GuestGallery", () => {
     expect(badges.map((b) => b.textContent)).toEqual(["масло · акварель", "акрил"]);
   });
 
-  it("does not render the section at all when photos are empty (loading/error/empty rule)", () => {
+  it("renders a placeholder band when photos are empty (GH #694)", () => {
     render(<GuestGallery photos={[]} />);
-    expect(screen.queryByTestId("guest-gallery")).not.toBeInTheDocument();
+    const section = screen.getByTestId("guest-gallery");
+    const band = within(section).getByTestId("guest-gallery-placeholder");
+    expect(band).toBeInTheDocument();
+    expect(
+      within(band).getByText("Скоро здесь будут фотографии с наших мастер-классов")
+    ).toBeInTheDocument();
     expect(screen.queryAllByRole("img")).toHaveLength(0);
+  });
+
+  it("placeholder text names the emptyState (loading, error)", () => {
+    const { rerender } = render(<GuestGallery photos={[]} emptyState="loading" />);
+    expect(screen.getByText("Загружаем фото…")).toBeInTheDocument();
+    rerender(<GuestGallery photos={[]} emptyState="error" />);
+    expect(screen.getByText("Ошибка загрузки фотографий…")).toBeInTheDocument();
+  });
+
+  it("placeholder band has the strip height and dashed border; text has status role", () => {
+    render(<GuestGallery photos={[]} />);
+    const placeholder = screen.getByTestId("guest-gallery-placeholder");
+    expect(placeholder).toHaveClass("h-32");
+    expect(placeholder).toHaveClass("border-dashed");
+    expect(screen.getByRole("status")).toBeInTheDocument();
+  });
+
+  it("toGalleryEmptyState: loaded wins over any later loading or failed refresh", () => {
+    expect(toGalleryEmptyState(true, true)).toBe("empty");
+    expect(toGalleryEmptyState(true, false)).toBe("empty");
+    expect(toGalleryEmptyState(false, true)).toBe("loading");
+    expect(toGalleryEmptyState(false, false)).toBe("error");
+  });
+
+  it("renders no placeholder when photos are non-empty, whatever emptyState says", () => {
+    render(<GuestGallery photos={SAMPLE_PHOTOS} emptyState="error" />);
+    expect(screen.queryByTestId("guest-gallery-placeholder")).not.toBeInTheDocument();
+    expect(screen.getByTestId("guest-gallery")).toBeInTheDocument();
   });
 
   it("calls onPhotoClick when a photo is clicked", () => {

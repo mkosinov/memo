@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Hero } from "./sections/Hero";
 import { Reviews } from "./sections/Reviews";
-import { GuestGallery } from "./sections/GuestGallery";
+import { GuestGallery, toGalleryEmptyState } from "./sections/GuestGallery";
 import { CalendarLine } from "./ui/CalendarLine";
 import { ActivityTagFilter } from "./ui/ActivityTagFilter";
 import { LocationFilter } from "./ui/LocationFilter";
@@ -134,7 +134,11 @@ export default function Home() {
   }, [selectedDateStr, selectedLocation, selectedTag, schedules, getByDate]);
 
   const { locations } = useLocations();
-  const { photos: galleryPhotos } = useGallery();
+  const {
+    photos: galleryPhotos,
+    isLoading: galleryLoading,
+    isLoaded: galleryLoaded,
+  } = useGallery();
 
   // ── Geolocation: detect user location on mount ──
   useEffect(() => {
@@ -368,7 +372,10 @@ export default function Home() {
 
         {/* GuestGallery — final section of the page */}
         <div className="pb-6">
-          <GuestGallery photos={guestPhotos} />
+          <GuestGallery
+            photos={guestPhotos}
+            emptyState={toGalleryEmptyState(galleryLoaded, galleryLoading)}
+          />
         </div>
       </div>
 

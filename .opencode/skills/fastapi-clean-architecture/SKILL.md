@@ -152,6 +152,17 @@ def get_some_service(session: AsyncSession = Depends(get_db_session)) -> SomeSer
 - Throw custom Domain Exceptions from the `Service` layer (e.g. `ItemNotFoundError`).
 - Catch them in the `Router` or global Exception Handlers and convert them to `HTTPException`.
 
+### 4. Enums and Schema Validation Bounds (memo lessons)
+
+- **New enums use `enum.StrEnum`, not `(str, Enum)`** (2026-12-04): ruff UP042 flags the legacy
+  pattern, and the backend lint budget gate (#521) fails CI on ANY new warning — a new
+  `class X(str, Enum)` turns the build red immediately. The `(str, Enum)` shape of neighboring
+  older files is not a license to copy it.
+- **Value bounds (`ge`/`le`, length limits) go ONLY on Create/Update/Patch schemas, never on the
+  base schema** (2026-12-04): the Response schema inherits the base and re-validates every read
+  (`response_model`), so a bound on the base schema turns any legacy row outside the bound into a
+  500 on read — the loud failure belongs on write, not silent breakage of reads.
+
 ---
 
 ## Before Coding

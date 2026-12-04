@@ -1,6 +1,6 @@
 ---
 name: vercel-composition-patterns
-description: Use when building ui/ components in clean architecture — designing component APIs, refactoring prop proliferation, or composing complex UI. Based on Vercel composition-patterns for scalable React.
+description: Use when building ui/ components in clean architecture — designing component APIs, refactoring prop proliferation, or composing complex UI. Based on Vercel composition-patterns for scalable React. Also carries the memo-web Next.js runtime pitfalls (fetchPriority casing, next/image + basePath).
 ---
 
 # React Composition Patterns
@@ -22,6 +22,7 @@ description: Use when building ui/ components in clean architecture — designin
 | 1 | Component Architecture | HIGH | Avoid boolean props, compound components |
 | 2 | State Management | MEDIUM | Lift state, context interface, decouple implementation |
 | 3 | Implementation Patterns | MEDIUM | Explicit variants, children over render props |
+| 4 | Next.js Runtime Pitfalls | HIGH (build-breaking) | `fetchPriority` camelCase, `next/image` basePath |
 
 ---
 
@@ -281,6 +282,20 @@ function FilterPills() {
 | Provider + context | State shared across unrelated siblings | Carousel + indicators, Filters + pills |
 | Composition (children) | Flexible layout with slots | Overlay, Card sections |
 | Generic context interface | Same UI needs to work with different backends | ActivityCard (mock vs real API) |
+
+## 4. Next.js Runtime Pitfalls (memo web, 2026-12-04)
+
+- **JSX attribute casing: `fetchPriority`, never `fetchpriority`.** The lowercase HTML spelling
+  breaks the TypeScript check and the build — JSX takes the camelCase React prop.
+- **`next/image` with `unoptimized` does NOT prepend `basePath` to `src`.** Under a basePath
+  deploy (admin runs under `/admin`), prefix manually:
+
+  ```tsx
+  src={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}/logo-white.png`}
+  ```
+
+  Precedent #673: the admin logo 404'd in production because the automatic prefix did not happen
+  (dev has no basePath, so the breakage only shows in prod).
 
 ## Anti-Patterns
 

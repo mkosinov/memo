@@ -68,7 +68,7 @@ Close DESIGN with the task list, spec and plan paths, and the handoff instructio
 
 ## FAST-TRACK
 
-FAST-TRACK is limited to docs-only or harness-only work with no application code and no unresolved behavior or contract decision. It uses Gate A to confirm the exact mechanical change, then performs the work in the same Codex task; it does not create a plan or run the spec panel. If investigation finds a design choice, a three-task decomposition, or verification needing design, switch to STANDARD before editing. For fast-track, record the agreed scope in the change itself, use a PR, and follow the repository's green-CI-only merge gate. Never use `gh pr merge --auto`.
+FAST-TRACK is limited to docs-only or harness-only work with no application code and no unresolved behavior or contract decision. It uses Gate A to confirm the exact mechanical change, then performs the work in the same Codex task; it does not create a plan or run the spec panel. If investigation finds a design choice, a three-task decomposition, or verification needing design, switch to STANDARD before editing. For fast-track, record the agreed scope in the change itself, use a PR, and follow the repository's green-CI-only merge gate. Never use `gh pr merge --auto`. Application code is not fast-track material by default: a small application-code fix may fast-track only with the owner's explicit choice recorded in the issue and the spec still produced (user decision 2026-12-04; full conditions in the host design-phase skill, `.zcode/skills/design-phase/SKILL.md` §2). A red-CI-job fix is verified on a separate trial PR — CI runs on PR events only, so pushing the fix to `main` proves nothing.
 
 ## Completion rules
 

@@ -250,6 +250,11 @@ re-dispatches it, and the post-merge handoff (@manager board flip) stalls indefi
   itself. Never rely on your own future wake-up.
 - @manager-side counterpart: an intermediate "awaiting X" return from any subagent → @manager
   immediately sets its OWN watch/timer on X (Awaiting-Handoff Rule, `agents/manager.md`).
+- **`gh pr checks --watch` started immediately after the push can fail with `no checks reported`**
+  (2026-12-04) — the checks are not registered yet; that is not a red CI. Make sure the checks
+  exist first (a short wait + `gh run list --branch <branch>`), then start the watch. And when the
+  watch runs inside a pipeline (`| tee …`), `$?` belongs to the last command — take gh's exit code
+  from `${PIPESTATUS[0]}`.
 
 ### Step 5.6: Suggest Post-Merge Reflection
 

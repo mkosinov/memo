@@ -82,6 +82,17 @@ lands in the change PR; the card goes `PR (G7)` while the PR is open →
 in the PR description only; no handoff message. Full details:
 superagents canon `docs/workflow/design-phase.md` §Fast-track (v3.10).
 
+**Application-code fast-track (user decision 2026-12-04, applied to #673, #676+#678+#679, #685):**
+fast-track is not docs/harness-only by definition — it may cover small application-code fixes when
+ALL of: (1) small scope; (2) the spec is still written and panel-reviewed — Gate B stands, the
+spec is never skipped; (3) the owner's explicit fast-track choice is recorded in the issue
+(the «Fast-track — решение владельца» pattern). Anything bigger, or with an open behavior or
+contract choice, is a normal design.
+
+**A red-CI-job fix is verified on a separate trial PR** (user decision 2026-12-04): CI runs on
+PR events only — pushes to `main` start nothing — so a fix for a red check cannot be proven by
+pushing it to `main`; open a small trial PR carrying the fix and watch it green first.
+
 ## 3. Artifacts
 
 - Spec: `docs/specs/YYYY-MM-DD-<feature>-design.md`. Must include a `## User Scenarios` section — 3–7 user tasks the feature enables, each mapping to an E2E test (anchors the plan's E2E-in-DoD rule; the completeness panelist checks it) — a `## Behavioral Delta` section — what changes for the user, before → after (written at spec time, so the panel reviews it and Gate B prints it) — and a `## Visual Compliance Checks` section (canon — next bullet). **Self-contained BEFORE the panel**: the panel does not read GH issues — the scope check against the issue is done by the main session itself, with findings baked into the spec text.
@@ -122,6 +133,7 @@ superagents canon `docs/workflow/design-phase.md` §Fast-track (v3.10).
 6. best-practices returned `Verdict: FAILED` (web research unavailable) → note it in the report and exclude it from the verdict — that is its designed refusal, not a crash.
 7. The panel sees the repo at origin/main only (the script syncs the clean clone); uncommitted host-side state is invisible to it — keep the spec self-contained (§3).
 8. Fallback: container unreachable → dispatch the 7 host agents `.zcode/agents/spec-panel-*.md` the pre-D-flow way; aggregation unchanged.
+9. A killed panel run leaves an empty `/root/workspace/panel.lock` behind (the lock file survives the kill) — before a re-run, verify the file (content + mtime) and remove it.
 
 ## 5. Gate C — plan review (container runner)
 

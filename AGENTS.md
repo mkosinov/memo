@@ -15,3 +15,8 @@ Non-obvious conventions a fresh session must know. Keep short; details live in t
 - Codex repo setup: this root `AGENTS.md` is the durable instruction file; project settings and custom agent roles live in `.codex/config.toml`, and Codex skills live in `.agents/skills/<name>/SKILL.md`.
 - Harness files (skills, agents, scripts) are English; specs, plans, and domain rules are Russian.
 - Design pipeline protocol: `.zcode/skills/auto-design/SKILL.md` (watcher) and `.zcode/skills/design-phase/SKILL.md` (host DESIGN phase); container merge/finish flow: `.opencode/skills/finishing-a-development-branch/SKILL.md`.
+- Machine visual-compliance hints carry UI text in straight double quotes only (`"..."`); the parser (`scripts/visual-compliance-parser.js`) does not recognize «guillemets».
+- Shared working tree (the user switches branches in the same checkout): run `git branch --show-current` before every commit. A commit that landed on a foreign branch: `git reset --soft HEAD~1` + `git push origin <sha>:refs/heads/<intended-branch>`. A foreign dirty file blocking `git pull --rebase`: `git stash push -- <file>` → rebase → push → `git stash pop`.
+- CI: the full test run is triggered by the PR event only; pushes and merges to `main` run no tests — by design, not a gap (do not propose a push trigger).
+- After any opencode container stop or restart, check the tail of `auto-impl-watch.log` for a fresh start line and restart the script with the start command from its header if there is none — pty watchers of live sessions do not wake it.
+- `backend/.env.dev` is git-tracked (unlike `.env`, `.env.local`, `.env.production` — those are ignored): `git reset --hard` wipes manual edits to it.

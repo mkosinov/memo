@@ -139,7 +139,7 @@ Every task MUST have a `### Required Docs` section listing which docs the implem
 
 **When:** Task involves adding/modifying SQLAlchemy model fields.
 
-**Rule:** Architect MUST explicitly specify database migration in task description.
+**Rule:** Architect MUST explicitly specify database migration in task description. When the migration changes a table shape, the plan MUST also include the e2e-factory cleanup: fixtures/factories that seed rows via raw SQL (`INSERT INTO …`) are written against the OLD schema — a migration without the matching factory update breaks the e2e fixtures (memo: `frontend/admin/e2e/fixtures/factories.ts`).
 
 **Task template:**
 ```markdown

@@ -37,6 +37,10 @@ export function useSchedule(filters: ScheduleFiltersView = {}): UseScheduleResul
         queryFn: () => getPublicActivities({ date_from, date_to, per_page: 100 }),
         staleTime: 0,
         refetchInterval: 60_000,
+        // #680: refetch as soon as the tab is visible again — the production
+        // global default turns this off (providers.tsx); this query leans on
+        // its own staleTime: 0.
+        refetchOnWindowFocus: true,
       },
       {
         // #606: anonymous public services dictionary (bare array) — the

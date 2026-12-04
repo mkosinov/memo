@@ -1,5 +1,5 @@
 import { renderHook, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
 import { useSchedule, computeDateRange } from '../useSchedule';
 import type { ReactNode } from 'react';
 import type { ScheduleFiltersView } from '@/app/lib/model/view/schedule';
@@ -147,6 +147,8 @@ function createWrapperWithClient() {
       queries: {
         retry: 0,
         gcTime: 0,
+        // повторяет боевую глобальную настройку `providers.tsx` (GH #680)
+        refetchOnWindowFocus: false,
       },
     },
   });
@@ -314,6 +316,30 @@ describe('useSchedule', () => {
     expect(queryClient.getQueryData(['activities', '2026-07-01', '2026-07-10'])).toBeUndefined();
   });
 
+  // GH #680: the pinned polling/freshness trio of the public-schedule query
+  // (toMatchObject, not strict equality — options carry merged library defaults).
+  it('интервал и свежесть запроса расписания закреплены (GH #680)', async () => {
+    mockDefaultResolve();
+    const { wrapper, queryClient } = createWrapperWithClient();
+    const { result } = renderHook(() => useSchedule(), { wrapper });
+
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    // prefix search: find() defaults to exact:true in query-core 5.x —
+    // the real key carries the date suffixes ['activities','public',from,to]
+    const query = queryClient
+      .getQueryCache()
+      .find({ queryKey: ['activities', 'public'], exact: false });
+    expect(query).toBeDefined();
+    expect(query?.options).toMatchObject({
+      refetchInterval: 60_000,
+      staleTime: 0,
+      refetchOnWindowFocus: true,
+    });
+  });
+
   it('filters by date with getByDate', async () => {
     mockDefaultResolve();
     const { result } = renderHook(() => useSchedule(), {
@@ -397,5 +423,46 @@ describe('useSchedule', () => {
     expect(result.current.schedules).toEqual([]);
     expect(result.current.schedules.length).toBe(0);
     expect(result.current.error).toBeNull();
+  });
+});
+
+// GH #680: focusManager is the library's global singleton — its state leaks
+// across tests without a reset, hence the dedicated beforeEach/afterEach.
+describe('useSchedule — возврат видимости вкладки (GH #680)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    focusManager.setFocused(undefined);
+  });
+
+  it('перечитывает расписание при возврате видимости вкладки (GH #680)', async () => {
+    mockDefaultResolve();
+    // Answers come in turn: act-1 with occupied: 2, then the same activity
+    // with occupied: 3 — the screen model must show the fresh value.
+    mockedGetPublicActivities
+      .mockResolvedValueOnce({ items: [mockActivities[0]], total: 1 })
+      .mockResolvedValueOnce({ items: [{ ...mockActivities[0], occupied: 3 }], total: 1 });
+
+    // Start from the hidden state — the tab is in the background.
+    focusManager.setFocused(false);
+
+    const { result } = renderHook(() => useSchedule(), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => {
+      expect(result.current.schedules.find((s) => s.id === 'act-1')?.guestsCount).toBe(2);
+    });
+
+    // The tab becomes visible again — the schedule must refetch right away.
+    focusManager.setFocused(true);
+
+    await waitFor(() => {
+      expect(result.current.schedules.find((s) => s.id === 'act-1')?.guestsCount).toBe(3);
+    });
   });
 });

@@ -803,8 +803,9 @@ describe('useRecordMutations', () => {
       // Reader: RecordModal visit + visit cells use ['record',id] only.
       // The new payment is pushed to both ['payments', recordId] and ['payments'] via upsertPayment helper.
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['record', recordId] });
-      // No blanket 5-key
-      expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['activities'] });
+      // No blanket 5-key; перечитывание ['activities'] — каскад карты
+      // (GH #680), а не «молотковая» чистка (риск 1 спеки, принят).
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activities'] });
       expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['clients'] });
     });
 

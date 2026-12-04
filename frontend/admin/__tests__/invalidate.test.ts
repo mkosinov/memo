@@ -62,7 +62,7 @@ describe('INVALIDATION_MAP', () => {
     // exhaustively, so removing or swapping a family breaks this test.
     const expected: Record<string, readonly (readonly unknown[])[]> = {
       clients: [qk.clients, qk.records],
-      records: [qk.records, qk.visitorsList],
+      records: [qk.records, qk.visitorsList, ['activities']],
       activities: [['activities']],
       masters: [qk.masters, qk.records],
       staff: [qk.staff, qk.masters, qk.records],
@@ -72,7 +72,7 @@ describe('INVALIDATION_MAP', () => {
       tags: [qk.tags],
       photos: [qk.photos],
       visitors: [qk.visitorsList],
-      visits: [qk.records],
+      visits: [qk.records, ['activities']],
       payments: [['payments'], qk.records],
       user_settings: [],
     };
@@ -94,12 +94,14 @@ describe('invalidateEntities', () => {
   it('invalidates each family prefix via the query client', () => {
     const qc = new QueryClient();
     const spy = vi.spyOn(qc, 'invalidateQueries');
-    // records → [qk.records, qk.visitorsList]; visits → [qk.records] (no
-    // visits prefix — a visit write recalcs the parent record).
+    // records → [qk.records, qk.visitorsList, ['activities']]; visits →
+    // [qk.records, ['activities']] (GH #680: занятые места на карточке
+    // занятия считаются из записей — неделя перечитывается тоже).
     invalidateEntities(qc, ['records', 'visits']);
     expect(spy).toHaveBeenCalledWith({ queryKey: qk.records });
     expect(spy).toHaveBeenCalledWith({ queryKey: qk.visitorsList });
-    expect(spy).toHaveBeenCalledTimes(2); // one per DISTINCT family in the union
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['activities'] });
+    expect(spy).toHaveBeenCalledTimes(3); // one per DISTINCT family in the union
   });
 
   it('deduplicates shared family targets across the union', () => {
@@ -178,7 +180,7 @@ describe('invalidateEntitiesAsync', () => {
     // GH #140: mutateAsync().then() must run AFTER the refetches land.
     expect(recordsLanded).toBe(true);
     expect(visitorsLanded).toBe(true);
-    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy).toHaveBeenCalledTimes(3);
   });
 
   it('keeps dedup + unknown-entity semantics of the sync variant', async () => {

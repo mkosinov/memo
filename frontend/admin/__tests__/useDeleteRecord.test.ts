@@ -275,12 +275,13 @@ describe('useDeleteRecord (deferred #285)', () => {
       expect(mockResolveDeleteRecord.mock.invocationCallOrder[0]).toBeLessThan(
         invalidateCalls[0],
       );
-      // Invalidation union (#127/#239): ['records'] + ['visitors'] + point key
+      // Invalidation union (#127/#239): ['records'] + ['visitors'] +
+      // ['activities'] (GH #680, каскад карты) + point key
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['records'] });
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['record', recordId] });
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['visitors'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activities'] });
       expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['clients'] });
-      expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['activities'] });
     });
 
     it('commit failure → the throw is NOT caught in the hook (onError lands in Task 6)', async () => {

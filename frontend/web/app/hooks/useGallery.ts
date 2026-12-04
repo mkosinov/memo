@@ -10,6 +10,9 @@ export interface UseGalleryResult {
   photos: GalleryPhotoView[];
   isLoading: boolean;
   error: Error | null;
+  /** True while the result of a successful request is in effect (GH #694):
+   * stays true when a later background refresh fails — the cached answer is kept. */
+  isLoaded: boolean;
 }
 
 /** Public photos via the dedicated public route (GH #493, ADR-015):
@@ -32,5 +35,5 @@ export function useGallery(): UseGalleryResult {
     [data],
   );
 
-  return { photos, isLoading, error };
+  return { photos, isLoading, error, isLoaded: data !== undefined };
 }

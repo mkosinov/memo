@@ -16,6 +16,18 @@ describe("Header", () => {
     expect(hamburger).toBeInTheDocument();
   });
 
+  it("menu button sits on a light plate — visible over the hero photo (#648)", () => {
+    render(<Header />);
+    const hamburger = screen.getByRole("button", { name: /menu/i });
+    expect(hamburger).toHaveClass(
+      "h-11",
+      "w-11",
+      "rounded-full",
+      "bg-[#EDEDEE]",
+      "border-[#E0E0E1]",
+    );
+  });
+
   it("calls onMenuToggle when hamburger is clicked", () => {
     const handleToggle = vi.fn();
     render(<Header onMenuToggle={handleToggle} />);

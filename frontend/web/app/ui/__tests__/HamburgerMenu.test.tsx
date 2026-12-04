@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { HamburgerMenu } from "../HamburgerMenu";
 
 describe("HamburgerMenu", () => {
@@ -59,5 +59,19 @@ describe("HamburgerMenu", () => {
   it("renders backdrop", () => {
     render(<HamburgerMenu isOpen onClose={vi.fn()} />);
     expect(screen.getByTestId("menu-overlay")).toBeInTheDocument();
+  });
+
+  it("shows the «Всегда на связи:» contact block with four channel links when open (#648)", () => {
+    render(<HamburgerMenu isOpen onClose={vi.fn()} />);
+    const block = within(screen.getByTestId("menu-contact-channels"));
+    const group = block.getByRole("group", { name: "Всегда на связи:" });
+    // Count and captions only: the href matrix is pinned in exactly two
+    // places (the component unit test and the menu e2e) — the spec's rule.
+    expect(within(group).getAllByRole("link")).toHaveLength(4);
+    for (const caption of ["Max", "Telegram", "Телефон", "Почта"]) {
+      expect(
+        within(group).getByRole("link", { name: new RegExp(`^${caption}`) }),
+      ).toBeInTheDocument();
+    }
   });
 });

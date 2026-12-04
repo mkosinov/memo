@@ -13,9 +13,9 @@
  * - US-3 «Пикер показывает только живые методы»: the picker mirrors
  *   GET /auth/methods — the call button always (dev transport on), the
  *   SMS button exactly when the registry reports it available.
- * - US-4 «Связаться» (рев.9): the toggle opens the STATIC contact list —
- *   exactly three links with the exact administrator contacts, NO
- *   prefilled booking-request text and NO copy button.
+ * - US-4 «Связаться» (#648): the toggle opens the contact block — four
+ *   channel icons named by their captions, NO prefilled booking-request
+ *   text and NO copy button.
  *
  * The seed schedule lives in the past while the home page lists
  * today+30 days — each test plants a factory activity for TOMORROW
@@ -36,16 +36,6 @@ import {
 import { createTomorrowActivity, deleteTestActivity } from './fixtures/admin-activity';
 import { queryDBRow } from './fixtures/db-query';
 import { resolveBackendUrl } from './lib/backend-url';
-
-/** The static administrator contacts (app/lib/contacts.ts, rev.9): the
- * values are hardcoded constants pinned by the component unit tests —
- * the e2e tree has no proven `@/` alias resolution under Playwright, so
- * the exact values are mirrored here. */
-const CONTACT_PHONE_PRETTY = '+7 999 630 09 00';
-const CONTACT_PHONE_TEL = 'tel:+79996300900';
-const CONTACT_MAX_URL =
-  'https://max.ru/u/f9LHodD0cOJ1ba2LoN-nJvqyfZH0JkrJTeTeDgLhrGEwNb5Au9RpikY_pQ4';
-const CONTACT_TELEGRAM_URL = 'https://t.me/colourmountains';
 
 /** Anonymous flows: opt out of the project-level storageState (the
  * globalSetup c1 session) — the admin e2e opt-out pattern. */
@@ -173,7 +163,7 @@ test.describe('#593 booking callcheck (dev transport)', () => {
     }
   });
 
-  test('US-4: «Связаться с нами» — the static contact list (no request text, no copy)', async ({
+  test('US-4: «Связаться с нами» — the contact block: four channel icons, no request text, no copy', async ({
     page,
   }) => {
     const phone = uniqueTestPhone();
@@ -187,36 +177,40 @@ test.describe('#593 booking callcheck (dev transport)', () => {
 
       await openAuthStep(page, activity.id, phone, 'Тест Связь');
 
-      // The entry point (rev.9): the «Связаться с нами» toggle.
-      await page.locator('[data-testid="auth-contact-toggle"]').click();
+      // The entry point (#648): the «Связаться с нами» toggle.
+      const toggle = page.locator('[data-testid="contact-toggle"]');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await toggle.click();
 
-      const channels = page.locator('[data-testid="auth-contact-channels"]');
-      await expect(channels).toBeVisible();
+      const block = page.locator('[data-testid="contact-channels"]');
+      await expect(block).toBeVisible();
+      await expect(block.getByRole('group', { name: 'Всегда на связи:' })).toBeVisible();
 
-      // EXACTLY three links — the static administrator contacts
-      // (app/lib/contacts.ts): the phone, Max and Telegram, with the
-      // exact hrefs; the messengers open safely in a new tab.
-      const links = channels.locator('a');
-      await expect(links).toHaveCount(3);
+      // Four channel icons named by their visible captions (the full href
+      // matrix is pinned by contact-channels.spec.ts); the messengers open
+      // safely in a new tab.
+      await expect(block.locator('a')).toHaveCount(4);
+      for (const caption of ['Max', 'Telegram', 'Телефон', 'Почта']) {
+        await expect(block.getByRole('link', { name: new RegExp(`^${caption}`) })).toBeVisible();
+      }
+      for (const caption of ['Max', 'Telegram']) {
+        await expect(block.getByRole('link', { name: new RegExp(`^${caption}`) })).toHaveAttribute(
+          'rel',
+          'noopener noreferrer',
+        );
+      }
 
-      const phoneLink = channels.getByRole('link', { name: CONTACT_PHONE_PRETTY });
-      await expect(phoneLink).toHaveAttribute('href', CONTACT_PHONE_TEL);
+      // No copy button and NO prefilled booking-request text — neither the
+      // greeting nor the request details leak into the block.
+      await expect(block.locator('[data-testid="auth-contact-copy"]')).toHaveCount(0);
+      await expect(block).not.toContainText('Хочу записаться');
+      await expect(block).not.toContainText(activityTitle);
+      await expect(block).not.toContainText(phone);
 
-      const max = channels.getByRole('link', { name: 'Max' });
-      await expect(max).toHaveAttribute('href', CONTACT_MAX_URL);
-      await expect(max).toHaveAttribute('rel', 'noopener noreferrer');
-
-      const telegram = channels.getByRole('link', { name: 'Telegram' });
-      await expect(telegram).toHaveAttribute('href', CONTACT_TELEGRAM_URL);
-      await expect(telegram).toHaveAttribute('rel', 'noopener noreferrer');
-
-      // rev.9: no copy button and NO prefilled booking-request text —
-      // neither the greeting nor the request details (the activity title,
-      // the client phone) leak into the panel anymore.
-      await expect(channels.locator('[data-testid="auth-contact-copy"]')).toHaveCount(0);
-      await expect(channels).not.toContainText('Хочу записаться');
-      await expect(channels).not.toContainText(activityTitle);
-      await expect(channels).not.toContainText(phone);
+      // #697: the same menu opens from the panel header of the booking flow —
+      // the contact block is reachable there too.
+      await page.getByRole('button', { name: 'Меню' }).click();
+      await expect(page.getByTestId('menu-contact-channels')).toBeVisible();
     } finally {
       cleanupCallcheckData(phone);
       await deleteTestActivity(activity.id);

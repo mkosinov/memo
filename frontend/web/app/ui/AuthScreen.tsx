@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthMethodPicker } from "./AuthMethodPicker";
 import { AuthCallScreen } from "./AuthCallScreen";
-import { AuthContactChannels } from "./AuthContactChannels";
+import { ContactUsButton } from "./ContactUsButton";
 import { OtpStep } from "./OtpStep";
 import { PRIMARY_BUTTON_CLASSES } from "./primary-button";
 import { useAuthMethods } from "@/app/hooks/useAuthMethods";
@@ -65,9 +65,6 @@ function CallFrameHeader({
 export interface AuthScreenProps {
   /** The phone being confirmed (existing field's value; normalized per method). */
   phone: string;
-  /** @deprecated rev.9 — the contact panel no longer takes a prefilled
-   * message; the callers still pass it until #648 removes the prop. */
-  contactMessage?: string;
   /** The SMS-branch hook instance (useOtpLogin from the caller — shared wiring). */
   otp: OtpLogin;
   /** The SMS code step's verify — the caller continues its own flow. */
@@ -124,7 +121,6 @@ export function AuthScreen({
   const [view, setView] = useState<AuthView>(
     initialMethod === "call" ? "call" : initialMethod === "sms" ? "sms" : "picker",
   );
-  const [contactOpen, setContactOpen] = useState(false);
 
   // `confirmed` continues the caller's flow exactly once per check (handle):
   // the parent unmounts this screen as it switches its own step.
@@ -274,10 +270,11 @@ export function AuthScreen({
         </div>
       )}
 
-      {/* The bottom bar (rev.9) — on every view: back to the phone form
+      {/* The bottom bar (rev.9; #648) — on every view: back to the phone form
           (cabinet, backButton={false}) and the always-available «Связаться
-          с нами» panel (#593). */}
-      <div className="mt-6 pt-6 border-t border-[#E0E0E1] flex items-center gap-4">
+          с нами» disclosure (#593). The bar wraps: the revealed contact block
+          is a sibling of the trigger and takes a full line under the row. */}
+      <div className="mt-6 pt-6 border-t border-[#E0E0E1] flex flex-wrap items-center gap-x-4 gap-y-3">
         {!backButton && (
           <button
             type="button"
@@ -288,21 +285,8 @@ export function AuthScreen({
             ← Вернуться к вводу телефона
           </button>
         )}
-        <button
-          type="button"
-          data-testid="auth-contact-toggle"
-          onClick={() => setContactOpen((prev) => !prev)}
-          className="ml-auto text-sm text-[#004D56] underline underline-offset-2 hover:opacity-80 transition"
-          aria-expanded={contactOpen}
-        >
-          Связаться с нами
-        </button>
+        <ContactUsButton className="ml-auto" />
       </div>
-      {contactOpen && (
-        <div className="mt-3">
-          <AuthContactChannels />
-        </div>
-      )}
     </div>
   );
 }

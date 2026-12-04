@@ -5,10 +5,10 @@ export interface ReviewsProps {
 }
 
 const DEFAULT_YANDEX_URL =
-  "https://yandex.ru/maps/org/tsvetnye_gory/";
+  "https://yandex.ru/maps/org/130452002134";
 
 export function Reviews({
-  rating = 4.9,
+  rating = 5.0,
   reviewCount,
   yandexMapsUrl = DEFAULT_YANDEX_URL,
 }: ReviewsProps) {
@@ -20,7 +20,7 @@ export function Reviews({
         rel="noopener noreferrer"
         className="text-[11px] text-ink-mid hover:text-ink transition-colors"
       >
-        {rating}★ Отзывы на Яндекс Картах →
+        {rating.toFixed(1)}★ Отзывы на Яндекс Картах →
       </a>
     </section>
   );

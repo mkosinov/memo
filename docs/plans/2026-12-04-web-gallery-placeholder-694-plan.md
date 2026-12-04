@@ -2,7 +2,7 @@
 
 ## Goal
 
-Главная страница гостевого сайта больше не теряет секцию галереи: есть публичные фото — лента; нет — на её месте заглушка той же высоты (136px) с текстом состояния: «Загружаем фото…», «Ошибка загрузки фотографий…», «Скоро здесь будут фотографии с наших мастер-классов». Вид заглушки — серая карточка последнего элемента карусели с тонким серым пунктиром; утверждён владельцем на гейте B 04.12. Спека: `docs/specs/2026-12-04-web-gallery-placeholder-694-design.md` (рев.6).
+Главная страница гостевого сайта больше не теряет секцию галереи: есть публичные фото — лента; нет — на её месте заглушка той же высоты (136px) с текстом состояния: «Загружаем фото…», «Ошибка загрузки фотографий…», «Скоро здесь будут фотографии с наших мастер-классов». Вид заглушки — серая карточка последнего элемента карусели с тонким серым пунктиром; утверждён владельцем на гейте B 04.12. Спека: `docs/specs/2026-12-04-web-gallery-placeholder-694-design.md` (рев.7).
 
 ## Architecture
 
@@ -30,7 +30,7 @@ Next.js/React + Tailwind (`frontend/web`), TanStack Query 5.100.14, Vitest + Tes
 
 ### Шаги
 
-1. Создать `frontend/web/e2e/gallery-placeholder.spec.ts` — файл целиком из Приложения А. Код проверен 04.12 двумя прогонами на стенде (5 из 5 зелёные) и не переписывается: тексты — литералы, утверждённые владельцем; `contentType` при `json` не задавать.
+1. Создать `frontend/web/e2e/gallery-placeholder.spec.ts` — файл целиком из Приложения А. Код проверен 04.12 на стенде: 5 из 5 зелёные, сценарий US-3 — 7 раз подряд, и не переписывается: тексты — литералы, утверждённые владельцем; `contentType` при `json` не задавать.
 2. RED — код задач 2–4 ещё не сделан: `cd frontend/web && pnpm run test:e2e:stack -- e2e/gallery-placeholder.spec.ts`. Ожидание (проверено 04.12 на коде `main`): падают US-2, US-2b, US-3, US-4 — заглушки в разметке нет; US-1 зелёный (лента на реальном стеке — сторожевой тест). Каждый красный тест ждёт заглушку 10 секунд, весь прогон — около минуты.
 3. Код приложения в этой задаче не трогать; красный спек не «чинить».
 
@@ -155,8 +155,9 @@ US-5 закреплён юнит-тестами: хук (случаи б–г з
 
 1. Юнит-набор web: `cd frontend/web && pnpm test && pnpm run type-check && pnpm run lint` — зелёные, без новых предупреждений.
 2. Визуальный гейт — один раз, по спеке: `bash scripts/visual-compliance-check.sh http://localhost:3000 docs/specs/2026-12-04-web-gallery-placeholder-694-design.md /tmp/visual-compliance-694 mobile` (из корня репозитория; адрес — как у запущенного сайта, в примере dev-сервер на порту 3000). Сайт нужен с бэкендом и сидом, чтобы на главной были публичные фото: dev-стек контейнера либо стек `frontend/web/scripts/e2e-stack.sh` (переменные — в заголовке скрипта). Ожидание: exit 0, в отчёте 2 автоматические проверки пройдены (секция на `/` есть; текста заглушки при фото нет) и 2 строки на ручной приёмке.
-3. Ручные строки чек-листа — снимки трёх состояний заглушки в мобильном виде 390×844, из прогона тех же сценариев US-2, US-3 и US-4 (та же подмена ответа). Состояние «без фото» на стенде с сидом не возникает, поэтому снимки делаются временным спеком `frontend/web/e2e/zz-gallery-694-shots.spec.ts` (в коммит не идёт): первой строкой `test.use({ viewport: { width: 390, height: 844 } })` — мобильный вид задаётся внутри спека и перекрывает настольный вид проекта `e2e`; дальше 3 теста — по одному на состояние (пустой конверт, придержанный и отпущенный запрос, ответ 500), в каждом дождаться заглушки и сохранить снимок всей страницы (`fullPage: true`: при открытии страницы сверху заглушка за нижним краем) и снимок блока. Прогон: `cd frontend/web && pnpm run test:e2e:stack -- e2e/zz-gallery-694-shots.spec.ts`. Сверить с утверждённым видом: серая карточка, тонкий серый пунктир, тень, текст по центру 18px; текст «Скоро здесь будут фотографии…» — в 2 строки, два других — в одну. Приём проверен 04.12 на стенде предпросмотра: мобильный вид из спека перекрыл настольный вид конфигурации, снимки пустого и ошибочного состояний получены; сам набор снимков там же сверен с утверждённым видом.
+3. Ручные строки чек-листа — снимки трёх состояний заглушки в мобильном виде 390×844, из прогона тех же сценариев US-2, US-3 и US-4 (та же подмена ответа). Состояние «без фото» на стенде с сидом не возникает, поэтому снимки делаются временным спеком `frontend/web/e2e/zz-gallery-694-shots.spec.ts` (в коммит не идёт): первой строкой `test.use({ viewport: { width: 390, height: 844 } })` — мобильный вид задаётся внутри спека и перекрывает настольный вид проекта `e2e`; дальше 3 теста — по одному на состояние (пустой конверт, придержанный и отпущенный запрос, ответ 500), в каждом дождаться заглушки и сохранить снимок всей страницы (`fullPage: true`: при открытии страницы сверху заглушка за нижним краем) и снимок блока. Прогон: `cd frontend/web && pnpm run test:e2e:stack -- e2e/zz-gallery-694-shots.spec.ts`. Сверить с утверждённым видом: серая карточка, тонкий серый пунктир, тень, текст по центру 14px; текст «Скоро здесь будут фотографии…» — в 2 строки, два других — в одну. Приём проверен 04.12 на стенде предпросмотра: мобильный вид из спека перекрыл настольный вид конфигурации, снимки пустого и ошибочного состояний получены; сам набор снимков там же сверен с утверждённым видом.
 4. Полный web e2e — джоба CI `web-e2e-tests` на PR (свой стек и флейк-гейт #415); отдельного ручного полного прогона нет. Красная джоба → разбор по отчёту (артефакт `web-e2e-report`).
+
 ### Dispatch:
 
 1. Юнит-набор web (полный `pnpm test`, типы, линт) — @tester — зелёные, без новых предупреждений.
@@ -221,7 +222,7 @@ async function expectPlaceholder(page: Page, text: string) {
   await expect(band).toHaveCSS('height', '128px');
   await expect(band).toHaveCSS('background-color', 'rgb(244, 244, 246)');
   await expect(band).toHaveCSS('border-top-style', 'dashed');
-  await expect(band.locator('p')).toHaveCSS('font-size', '18px');
+  await expect(band.locator('p')).toHaveCSS('font-size', '14px');
   await expect(band.locator('p')).toHaveCSS('color', 'rgb(85, 85, 85)');
   await expect(gallery.locator('img')).toHaveCount(0);
 }
@@ -252,18 +253,29 @@ test.describe('guest gallery placeholder (GH #694)', () => {
   test('US-3: the answer is on its way — the band says it is loading', async ({ page }) => {
     // Hold the answer so the loading band is OBSERVABLE: a fast local backend
     // resolves before an assertion could see it (cabinet-callcheck.spec.ts).
-    const releases: (() => void)[] = [];
+    // The server-rendered page carries the same band, so the first check can
+    // pass before the app has even asked for photos: wait until the request
+    // is in the handler's hands, and only then let it go.
+    let requestHeld!: () => void;
+    const held = new Promise<void>((resolve) => {
+      requestHeld = resolve;
+    });
+    let letGo!: () => void;
+    const released = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
     await page.route(PUBLIC_PHOTOS, async (route) => {
-      await new Promise<void>((resolve) => {
-        releases.push(resolve);
-      });
+      requestHeld();
+      await released;
       await route.continue();
     });
 
     await page.goto('/');
     await expectPlaceholder(page, LOADING_TEXT);
+    await held;
+    await expectPlaceholder(page, LOADING_TEXT);
 
-    releases.forEach((release) => release());
+    letGo();
     const gallery = page.locator('[data-testid="guest-gallery"]');
     await expect(gallery.locator('img').first()).toBeAttached();
     await expect(gallery.getByTestId('guest-gallery-placeholder')).toHaveCount(0);
@@ -369,7 +381,7 @@ export function GuestGallery({ photos, emptyState = 'empty', onPhotoClick }: Gue
           className="h-32 rounded-2xl bg-[#F4F4F6] border border-dashed border-line shadow-lg flex items-center justify-center px-4"
           data-testid="guest-gallery-placeholder"
         >
-          <p role="status" className="text-ink-mid text-center text-lg">
+          <p role="status" className="text-ink-mid text-center text-sm">
             {EMPTY_STATE_TEXT[emptyState]}
           </p>
         </div>

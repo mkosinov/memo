@@ -231,4 +231,35 @@ describe("MKCard", () => {
       ).toBeTruthy();
     });
   });
+
+  describe("pill positions (#713 — different corners)", () => {
+    it("places the category pill in the top-right corner: top-3 right-3, no left-3", () => {
+      render(<MKCard {...defaultProps} />);
+      const pill = screen.getByTestId("activity-category");
+      expect(pill).toHaveClass("top-3");
+      expect(pill).toHaveClass("right-3");
+      expect(pill).not.toHaveClass("left-3");
+    });
+
+    it("places the location pill in the top-left corner (top-3 left-3) even when a category is present — no 'under the category' binding", () => {
+      render(<MKCard {...defaultProps} locationTitle="Студия на Пушкина" />);
+      const pill = screen.getByTestId("card-location");
+      expect(pill).toHaveClass("top-3");
+      expect(pill).toHaveClass("left-3");
+      expect(pill).not.toHaveClass("top-[36px]");
+    });
+
+    it("keeps the location pill at top-3 when there is no category", () => {
+      render(
+        <MKCard
+          {...defaultProps}
+          category={undefined}
+          locationTitle="Студия на Пушкина"
+        />,
+      );
+      const pill = screen.getByTestId("card-location");
+      expect(pill).toHaveClass("top-3");
+      expect(pill).not.toHaveClass("top-[36px]");
+    });
+  });
 });

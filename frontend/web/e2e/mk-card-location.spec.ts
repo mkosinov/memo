@@ -24,6 +24,10 @@
  *   US-2: a specific studio picked in the location filter — the pills
  *         are gone and the mounted cards are only that studio's.
  *   US-3: back to «Все локации» — the pills return with their texts.
+ *   US-4 (#713): the pills sit in DIFFERENT corners of the photo — the
+ *         category pill entirely in the right half, the studio pill
+ *         entirely in the left half, both near the photo's top edge,
+ *         boxes disjoint (they do not overlap each other).
  *
  * Data: read-only through the anonymous public API, composed the same
  * way the page builds the carousel client-side (public activities ×
@@ -296,5 +300,101 @@ test.describe('#691 US-3 — возврат к «Все локации»: пил
     // The trigger reads «Все локации» again (exact name — the Hero's
     // «📍 …» pill reads «Рядом с вами» once the selection is reset).
     await expect(filterTrigger(page, 'Все локации')).toBeVisible();
+  });
+});
+
+test.describe('#713 US-4 — пилюли по разным углам фото: тег справа, студия слева', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('на «Все локации» тег целиком в правой половине фото, студия — в левой, без пересечения', async ({
+    page,
+    request,
+  }) => {
+    // 1. SETUP (read-only): the stand day's public schedule — the same
+    // stand-day mechanics as US-1 (days 0-5 empty, the stand card at
+    // today+6, reached by selecting its calendar chip). Every stand-day
+    // card carries a category pill too: the pill renders whenever the
+    // service has ≥1 tag, and all three stand services are tagged
+    // (s7 новинка/хит, s5 для детей, s2 популярное).
+    const standDayIso = isoDateDaysAhead(STAND_DAY_OFFSET);
+    const standRecords = await fetchStandDaySchedule(request, standDayIso);
+    expect(standRecords.length, 'the stand day has public activities').toBeGreaterThan(0);
+    expect(
+      new Set(standRecords.map((r) => r.locationTitle)).size,
+      'the stand day spans ≥2 distinct studios',
+    ).toBeGreaterThanOrEqual(2);
+
+    // 2. ACT: the home page, location filter untouched («Все локации»),
+    // the stand day's chip selected.
+    await page.goto('/');
+    await selectStandDay(page, standDayIso);
+
+    // 3. VERIFY UI: the same positive settle as US-1, then per-record
+    // geometry — measured with bounding boxes relative to the pills'
+    // POSITIONED ANCESTOR (the `relative` photo wrapper, not the whole
+    // card). Geometry is asserted per mounted record.
+    const mounted = Math.min(2, standRecords.length);
+    await expect(activityCards(page), 'the stand-day stack settled').toHaveCount(mounted, {
+      timeout: 30_000,
+    });
+    for (const rec of standRecords.slice(0, mounted)) {
+      const categoryPill = page.locator(
+        `[data-card-id="${rec.id}"] [data-testid="activity-category"]`,
+      );
+      const locationPill = cardPill(page, rec.id);
+      await expect(categoryPill, `category pill on ${rec.id}`).toBeVisible();
+      await expect(locationPill, `location pill on ${rec.id}`).toBeVisible();
+
+      // The photo container = the pills' offsetParent (their nearest
+      // positioned ancestor — exactly the `relative` photo wrapper).
+      const photoBox = await locationPill.evaluate((el) => {
+        const parent = (el as HTMLElement).offsetParent as HTMLElement | null;
+        if (!parent) throw new Error('the pill has no positioned ancestor');
+        const r = parent.getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height };
+      });
+      const [categoryBox, locationBox] = await Promise.all([
+        categoryPill.boundingBox(),
+        locationPill.boundingBox(),
+      ]);
+      expect(categoryBox, `category pill box on ${rec.id}`).not.toBeNull();
+      expect(locationBox, `location pill box on ${rec.id}`).not.toBeNull();
+
+      const photoCenterX = photoBox.x + photoBox.width / 2;
+
+      // The category pill lies ENTIRELY in the right half of the photo
+      // (its left edge is at or past the photo's horizontal center)…
+      expect(
+        categoryBox!.x,
+        `category pill left edge ≥ photo center (${rec.id})`,
+      ).toBeGreaterThanOrEqual(photoCenterX);
+      // …in the top area of the photo.
+      expect(
+        categoryBox!.y - photoBox.y,
+        `category pill hugs the photo top (${rec.id})`,
+      ).toBeLessThan(photoBox.height / 2);
+
+      // The studio pill lies ENTIRELY in the left half of the photo
+      // (its right edge is at or before the photo's horizontal center)…
+      expect(
+        locationBox!.x + locationBox!.width,
+        `location pill right edge ≤ photo center (${rec.id})`,
+      ).toBeLessThanOrEqual(photoCenterX);
+      // …in the top area of the photo.
+      expect(
+        locationBox!.y - photoBox.y,
+        `location pill hugs the photo top (${rec.id})`,
+      ).toBeLessThan(photoBox.height / 2);
+
+      // The two rectangles do not intersect (disjoint boxes) — by
+      // design both sit in the same top row, so this pins "the pills
+      // do not overlap each other" (spec US-4).
+      const disjoint =
+        categoryBox!.x >= locationBox!.x + locationBox!.width ||
+        locationBox!.x >= categoryBox!.x + categoryBox!.width ||
+        categoryBox!.y >= locationBox!.y + locationBox!.height ||
+        locationBox!.y >= categoryBox!.y + categoryBox!.height;
+      expect(disjoint, `the pills do not overlap (${rec.id})`).toBe(true);
+    }
   });
 });

@@ -4,6 +4,8 @@
 
 Дата: 2026-12-04 · Задача: mkosinov/memo#708 · Спека: `docs/specs/2026-12-04-web-location-link-708-design.md` (рев.3, гейты B и C пройдены)
 
+Поправка 05.12.2026 (после CI PR #726): в Task 3 добавлены правки тестовых данных двух старых сценариев сайта (шаг 3.9) и полный прогон сквозных тестов сайта (шаг 3.10). В плане их не было, из-за этого проверки CI были красными; код продукта не менялся.
+
 ## Goal
 
 Главная страница сайта хранит выбранные студии в адресе — `/?locations=<ключ>`, несколько студий повторением параметра; ключ — короткое название студии (`short_title`). Страница открывается по ссылке без мигания и прокручивается к расписанию. Сервер даёт короткому названию формат, обязательность при включённой видимости и уникальность; админка объясняет отказы; временные перенаправления #710 становятся одним общим правилом.
@@ -560,15 +562,18 @@ export function HomeUrlState() {
   5. `/?locations=grand` → в списке «Все локации»: параметра в адресе нет, видны все 3 занятия.
   6. `/?locations=old-name`: подпись «Все локации», 3 занятия; `/?locations=old-name&locations=grand`: только «Занятие grand», адрес не переписан (оба ключа на месте).
   7. `/?locations=alpika&locations=grand`: 2 занятия, подпись «Гранд Отель Поляна, Альпика»; выбор «Альпика» → `['alpika']`; `page.goBack()` → снова два ключа и два занятия.
-- [ ] 3.9. Проверки E2E: `bash frontend/web/scripts/test-e2e.sh e2e/location-link.spec.ts` — 7 из 7; `cd frontend/web && pnpm run test` — полный прогон vitest сайта зелёный.
-- [ ] 3.10. Риск R1 спеки — мигание баннера при смене запасного содержимого на реальное. На работающем e2e-стеке открыть `/` и 5 раз перезагрузить страницу, следя за баннером. Заметного мигания нет — шаг завершён. Есть — в этой же задаче вынести фон баннера за Suspense-границу: в `page.tsx` вне границы отрисовать контейнер баннера той же высоты (`36svh`, минимум `240px`, максимум `300px`, `relative overflow-hidden`) с тем же `<img src="/images/public/wallpaper/main.jpeg" data-testid="hero-bg">` (классы `absolute inset-0 w-full h-full object-cover`), а из `frontend/web/app/sections/Hero.tsx` картинку убрать; e2e `hero-background.spec.ts` остаётся зелёным.
-- [ ] 3.11. Коммит: `feat(708): сайт — выбранные студии в адресе главной, ключ — короткое название; открытие по ссылке без мигания`.
+- [ ] 3.9. Тестовые данные двух старых сценариев сайта — привести к новым правилам:
+  - `frontend/web/e2e/fixtures/location-visibility-pair.ts` — в `INSERT INTO locations` добавить `short_title` обеим студиям пары (уникальные латинские ключи, например `e2e-601-hidden`, `e2e-601-visible`): студия без ключа в селектор не попадает, поэтому без правки падают US-2 и US-4 сценария `locations-web-visibility.spec.ts`;
+  - `frontend/web/e2e/activity-tag-filter.spec.ts` — в подмену `GET /api/v1/public/locations` (строка с `id: 'loc-713'`) добавить `short_title` (например `'arb'`): клиентская схема требует это поле, без него запрос справочника отклоняется, а `useSchedule` при ошибке словаря отдаёт пустое расписание — без правки падают сценарии 1–3.
+- [ ] 3.10. Проверки E2E: `bash frontend/web/scripts/test-e2e.sh e2e/location-link.spec.ts` — 7 из 7; полный прогон всех сценариев сайта — `bash frontend/web/scripts/test-e2e.sh` без аргументов — зелёный; `cd frontend/web && pnpm run test` — полный прогон vitest сайта зелёный.
+- [ ] 3.11. Риск R1 спеки — мигание баннера при смене запасного содержимого на реальное. На работающем e2e-стеке открыть `/` и 5 раз перезагрузить страницу, следя за баннером. Заметного мигания нет — шаг завершён. Есть — в этой же задаче вынести фон баннера за Suspense-границу: в `page.tsx` вне границы отрисовать контейнер баннера той же высоты (`36svh`, минимум `240px`, максимум `300px`, `relative overflow-hidden`) с тем же `<img src="/images/public/wallpaper/main.jpeg" data-testid="hero-bg">` (классы `absolute inset-0 w-full h-full object-cover`), а из `frontend/web/app/sections/Hero.tsx` картинку убрать; e2e `hero-background.spec.ts` остаётся зелёным.
+- [ ] 3.12. Коммит: `feat(708): сайт — выбранные студии в адресе главной, ключ — короткое название; открытие по ссылке без мигания`.
 
 ### Dispatch:
 
 1. Публичная схема в `@memo/api-client`, модель представления, `location-link.ts` с тестами — @frontend-coder — верификация: `location-link.test.ts`, `schemas.test.ts` пакета, `useLocations.test.tsx` — зелёные.
-2. Разделение страницы (`page.tsx`, `HomeUrlState`, `HomeView`), `LocationFilter`, запасной режим и параметр `enabled` в `useSchedule`, юнит-тесты, проверка риска R1 на стенде (шаг 3.10) — @frontend-coder — верификация: `page.test.tsx`, `LocationFilter.test.tsx`, `useSchedule.test.tsx` зелёные; `pnpm run lint`, `pnpm run type-check`, `pnpm run build` в `frontend/web` зелёные; баннер при перезагрузках не мигает (если мигал и фон вынесен — `hero-background.spec.ts` зелёный).
-3. E2E `location-link.spec.ts`, сценарии 1–7 — @tester — верификация: `bash frontend/web/scripts/test-e2e.sh e2e/location-link.spec.ts` зелёный; `pnpm run test` в `frontend/web` (полный прогон) зелёный.
+2. Разделение страницы (`page.tsx`, `HomeUrlState`, `HomeView`), `LocationFilter`, запасной режим и параметр `enabled` в `useSchedule`, юнит-тесты, проверка риска R1 на стенде (шаг 3.11) — @frontend-coder — верификация: `page.test.tsx`, `LocationFilter.test.tsx`, `useSchedule.test.tsx` зелёные; `pnpm run lint`, `pnpm run type-check`, `pnpm run build` в `frontend/web` зелёные; баннер при перезагрузках не мигает (если мигал и фон вынесен — `hero-background.spec.ts` зелёный).
+3. E2E `location-link.spec.ts`, сценарии 1–7, и тестовые данные двух старых сценариев (шаг 3.9) — @tester — верификация: `bash frontend/web/scripts/test-e2e.sh e2e/location-link.spec.ts` зелёный; полный прогон web e2e — `bash frontend/web/scripts/test-e2e.sh` без аргументов — зелёный; `pnpm run test` в `frontend/web` (полный прогон) зелёный.
 
 ### DoD
 
@@ -771,7 +776,7 @@ import { useEffect } from 'react';
 | Сценарий 8 | Task 2 (ответы сервера), Task 5 (форма, E2E админки) |
 | Visual Compliance Checks — 3 машинные проверки | Task 3 (кнопка и её подпись без параметров), Task 4 (блок расписания); исполняются скриптом конвейера |
 | «Порядок, зависимости и релиз» | Раздел «Перед развёртыванием — шаги владельца» |
-| Риски R1–R4 | R1 — шаг 3.10; R2 — приёмка (раздел «Перед развёртыванием»); R3 — шаг 2.8, арбитр — полный прогон серверных тестов; R4 — шаг владельца 1 |
+| Риски R1–R4 | R1 — шаг 3.11; R2 — приёмка (раздел «Перед развёртыванием»); R3 — шаг 2.8, арбитр — полный прогон серверных тестов; R4 — шаг владельца 1 |
 
 ## Замечания вне скоупа (в задачи не входят)
 

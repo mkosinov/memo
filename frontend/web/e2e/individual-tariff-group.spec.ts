@@ -26,9 +26,11 @@
  *        on the home page) renders NO «Отправить детали записи в…»
  *        block; full private coverage lives in booking-error-l10n.
  *   S6 (переключение типа): flipping the premium tariff to individual
- *        through the admin API (setTariffType) shrinks the card range
- *        to «2500 – 2500 ₽» and removes its counter after a reload;
- *        flipping back restores both — the admin select drives the web.
+ *        through the admin API (setTariffType) leaves ONE group tariff —
+ *        the card shows its single price «2500 ₽» (no degenerate
+ *        «2500 – 2500 ₽» range) and loses its counter after a reload;
+ *        flipping back restores the range and the counter — the admin
+ *        select drives the web.
  *
  * Every test books NOTHING (S4's submit-free limit is the #634 US-4
  * mechanics minus the submit) — the cleanup drill is still full:
@@ -237,11 +239,12 @@ test.describe('#676 — тип тарифа: групповые контекст
       // wire equivalent — the same PUT the modal submits).
       await setTariffType(service.id, groupB.id, 'individual');
 
-      // WEB REACTS after a reload: the range shrinks to the remaining
-      // group tariff; the premium counter is gone from the booking form.
+      // WEB REACTS after a reload: one group tariff is left, so the card
+      // shows its single price — not a degenerate «2500 – 2500 ₽» range;
+      // the premium counter is gone from the booking form.
       await page.reload();
       const cardAfter = await openTomorrowCard(page, activity.id);
-      await expect(cardAfter.getByTestId('price-range')).toHaveText('2500 – 2500 ₽');
+      await expect(cardAfter.getByTestId('price-range')).toHaveText('2500 ₽');
       const detail = await openDetailOverlay(cardAfter);
       const panel = await openBookingForm(detail);
       await expect(panel.getByTestId(`tariff-counter-${groupB.id}`)).toHaveCount(0);

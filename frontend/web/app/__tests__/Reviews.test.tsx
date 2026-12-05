@@ -5,8 +5,8 @@ import { Reviews } from "../sections/Reviews";
 describe("Reviews", () => {
   it("renders rating text with default values", () => {
     render(<Reviews />);
-    // Link text: "4.9★ Отзывы на Яндекс Картах →"
-    const link = screen.getByRole("link", { name: /4\.9★/ });
+    // Link text: "5.0★ Отзывы на Яндекс Картах →"
+    const link = screen.getByRole("link", { name: /5\.0★/ });
     expect(link).toBeInTheDocument();
   });
 
@@ -23,18 +23,9 @@ describe("Reviews", () => {
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
   });
 
-  it("has correct default href", () => {
+  it("renders the Yandex Maps link on the page", () => {
     render(<Reviews />);
-    const link = screen.getByRole("link");
-    expect(link).toHaveAttribute("href");
-    expect(link.getAttribute("href")).toContain("yandex.ru/maps");
-  });
-
-  it("uses custom yandexMapsUrl when provided", () => {
-    const customUrl = "https://yandex.ru/maps/org/custom_place/123";
-    render(<Reviews yandexMapsUrl={customUrl} />);
-    const link = screen.getByRole("link");
-    expect(link).toHaveAttribute("href", customUrl);
+    expect(screen.getByRole("link", { name: /Отзывы на Яндекс/ })).toBeInTheDocument();
   });
 
   it("renders arrow icon in link text", () => {

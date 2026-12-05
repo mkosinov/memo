@@ -107,6 +107,20 @@ describe("ActivityDetail", () => {
     expect(screen.getByText(/2 500.*3 500.*₽/)).toBeInTheDocument();
   });
 
+  it("displays a single price when the tariffs cost the same", () => {
+    render(
+      <ActivityDetail
+        isOpen
+        onClose={vi.fn()}
+        activityId="act-1"
+        activities={[{ ...mockActivity, priceMin: 2800, priceMax: 2800 }]}
+      />,
+    );
+    expect(screen.getByText("Стоимость")).toBeInTheDocument();
+    expect(screen.getAllByText(/2\s800\s₽/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/–\s*[\d\s]+₽/)).not.toBeInTheDocument();
+  });
+
   it("displays location section", () => {
     renderDetail();
     expect(screen.getByText("Локация")).toBeInTheDocument();

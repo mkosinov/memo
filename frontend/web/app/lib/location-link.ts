@@ -5,9 +5,13 @@ export const LOCATION_FILTER_LABEL_LOADING = 'Локация';
 
 /** Ключ студии — короткое название без крайних пробелов, в одном регистре;
  * пустое короткое название → undefined (студия без ключа). */
-function keyOf(location: LocationView): string | undefined {
-  const key = location.shortTitle?.trim();
+export function locationKey(shortTitle: string | null | undefined): string | undefined {
+  const key = shortTitle?.trim();
   return key ? key.toLowerCase() : undefined;
+}
+
+function keyOf(location: LocationView): string | undefined {
+  return locationKey(location.shortTitle);
 }
 
 /** Ключи из адреса → знакомые студии справочника. Сравнение без учёта регистра

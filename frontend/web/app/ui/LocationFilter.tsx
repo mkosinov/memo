@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Overlay } from "./Overlay";
 import { LOCATION_FILTER_LABEL_ALL } from "../lib/location-link";
+import { studioPageHrefByKey } from "../content/studios";
 
 export interface LocationFilterProps {
   /** GH #708: the selector item carries the link key — the layer from spec §5. */
@@ -118,50 +120,68 @@ export function LocationFilter({
           <div className="h-px bg-[#E0E0E1] my-1" />
 
           {/* Location options */}
-          {locations.map((loc) => (
-            <button
-              key={loc.id}
-              type="button"
-              onClick={() => {
-                onSelectLocation(loc.id);
-                setIsOpen(false);
-              }}
-              className={[
-                "w-full text-left px-4 py-3 rounded-xl transition flex items-center gap-3",
-                selectedLocation === loc.id
-                  ? "bg-[#004D56]/10 text-[#004D56] font-medium"
-                  : "text-[#555555] hover:bg-gray-50",
-              ].join(" ")}
-            >
-              {/* Pin icon */}
-              <svg
-                className="w-5 h-5 flex-shrink-0"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                <circle cx="12" cy="10" r="3" />
-              </svg>
-              <span>{loc.title}</span>
-              {selectedLocation === loc.id && (
-                <svg
-                  className="w-5 h-5 ml-auto text-[#004D56]"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+          {locations.map((loc) => {
+            // #731: ссылка на страницу студии — только у той студии из базы,
+            // для ключа которой есть статичная страница; сама строка выбора
+            // остаётся отдельной кнопкой со своим именем.
+            const pageHref = studioPageHrefByKey(loc.shortTitle);
+            return (
+              <div key={loc.id} className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectLocation(loc.id);
+                    setIsOpen(false);
+                  }}
+                  className={[
+                    "flex-1 min-w-0 text-left px-4 py-3 rounded-xl transition flex items-center gap-3",
+                    selectedLocation === loc.id
+                      ? "bg-[#004D56]/10 text-[#004D56] font-medium"
+                      : "text-[#555555] hover:bg-gray-50",
+                  ].join(" ")}
                 >
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-              )}
-            </button>
-          ))}
+                  {/* Pin icon */}
+                  <svg
+                    className="w-5 h-5 flex-shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                    <circle cx="12" cy="10" r="3" />
+                  </svg>
+                  <span>{loc.title}</span>
+                  {selectedLocation === loc.id && (
+                    <svg
+                      className="w-5 h-5 ml-auto text-[#004D56]"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  )}
+                </button>
+                {pageHref && (
+                  <Link
+                    href={pageHref}
+                    aria-label={`О студии ${loc.title}`}
+                    data-testid="location-page-link"
+                    onClick={() => setIsOpen(false)}
+                    className="flex-shrink-0 rounded-full border border-[#004D56]/30 px-3 py-1.5 text-sm text-[#004D56] hover:bg-[#004D56]/10 transition"
+                  >
+                    О студии
+                  </Link>
+                )}
+              </div>
+            );
+          })}
         </div>
       </Overlay>
     </>

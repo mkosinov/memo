@@ -31,12 +31,10 @@ vi.mock("next/navigation", () => ({
 }));
 
 // ── Page imports ────────────────────────────────────────────
-import ServicesPage from "../services/page";
-import LocationsPage from "../locations/page";
+// #731: «Студии», «Услуги», «О нас» и «Корпоративы» получили содержание —
+// их тесты живут в studio-pages.test.tsx и content-pages.test.tsx.
 import PleinairPage from "../pleinair/page";
-import CorporatePage from "../corporate/page";
 import ShopPage from "../shop/page";
-import AboutPage from "../about/page";
 import CabinetPage from "../cabinet/page";
 
 // ── Helpers ─────────────────────────────────────────────────
@@ -45,16 +43,12 @@ function renderPage(Page: React.ComponentType) {
   return render(<Page />);
 }
 
-// ── Simple placeholder pages (1-6) ─────────────────────────
+// ── Simple placeholder pages ─────────────────────────────────
 
 describe("Simple placeholder pages", () => {
   const pages = [
-    { Component: ServicesPage, title: "Услуги" },
-    { Component: LocationsPage, title: "Студии" },
     { Component: PleinairPage, title: "Пленэр" },
-    { Component: CorporatePage, title: "Корпоративы" },
     { Component: ShopPage, title: "Магазин" },
-    { Component: AboutPage, title: "О нас" },
   ];
 
   for (const { Component, title } of pages) {

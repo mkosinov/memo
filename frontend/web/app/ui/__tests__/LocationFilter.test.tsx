@@ -302,4 +302,56 @@ describe("LocationFilter", () => {
       .find((b) => b.getAttribute("data-testid") !== "location-filter-trigger")!;
     expect(row).toHaveClass("bg-[#004D56]/10");
   });
+
+  // ── GH #731: links to the static studio pages ──────────────────────────────
+
+  it("shows a «О студии» link beside every studio that has a page (#731)", () => {
+    render(
+      <LocationFilter
+        locations={locations}
+        label="Все локации"
+        active={false}
+        selectedLocation={null}
+        onSelectLocation={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByTestId("location-filter-trigger"));
+    expect(screen.getByRole("link", { name: "О студии Альпика" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "О студии Гранд Отель Поляна" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "О студии Поляна 1389" })).toBeInTheDocument();
+  });
+
+  it("shows no «О студии» link for a studio without a page or without a key (#731)", () => {
+    render(
+      <LocationFilter
+        locations={[
+          { id: "4", title: "Роза Хутор", shortTitle: "rosa" },
+          { id: "5", title: "Студия без ключа" },
+        ]}
+        label="Все локации"
+        active={false}
+        selectedLocation={null}
+        onSelectLocation={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByTestId("location-filter-trigger"));
+    expect(screen.getByRole("button", { name: "Роза Хутор" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Студия без ключа" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /О студии/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps the studio row button named by its title alone (#731)", () => {
+    render(
+      <LocationFilter
+        locations={locations}
+        label="Все локации"
+        active={false}
+        selectedLocation={null}
+        onSelectLocation={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByTestId("location-filter-trigger"));
+    // Exact accessible name — the link beside the row is a separate control.
+    expect(screen.getByRole("button", { name: "Гранд Отель Поляна" })).toBeInTheDocument();
+  });
 });

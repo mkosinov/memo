@@ -222,6 +222,16 @@ export function LocationModal({
         }
       }
     });
+    // GH #708: the link key mirrors the server rule (domain rules, locations.md):
+    // format always — charset and the 50-char ceiling, the server rule;
+    // required when the studio is shown on the site.
+    const shortTitle = String(formData.short_title ?? '').trim();
+    if (shortTitle.length > 50 || (shortTitle && !/^[A-Za-z0-9-]+$/.test(shortTitle))) {
+      newErrors.short_title = 'Только латинские буквы, цифры и дефис';
+    } else if (!shortTitle && formData.is_public === true) {
+      newErrors.short_title =
+        'Заполните короткое название — по нему студия находится в ссылках на сайт';
+    }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   }, [formData]);

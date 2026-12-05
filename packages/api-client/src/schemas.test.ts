@@ -2745,6 +2745,25 @@ describe('LocationCreateSchema', () => {
   it('rejects capacity 100 (write bounds 0–99)', () => {
     expect(() => LocationCreateSchema.parse({ title: 'Студия', capacity: 100 })).toThrow();
   });
+
+  // ─── GH #708: short_title is the ?locations= link key — client schema ───
+  // mirrors the server rule (strip → empty «не задано», else ^[A-Za-z0-9-]{1,50}$).
+  it('trims short_title (edges stripped, GH #708)', () => {
+    const result = LocationCreateSchema.parse({ ...validLocationCreate, short_title: '  grand ' });
+    expect(result.short_title).toBe('grand');
+  });
+
+  it('rejects a Cyrillic short_title (charset, GH #708)', () => {
+    expect(() =>
+      LocationCreateSchema.parse({ ...validLocationCreate, short_title: 'Гранд' }),
+    ).toThrow();
+  });
+
+  it('rejects a 51-char short_title (ceiling 50, GH #708)', () => {
+    expect(() =>
+      LocationCreateSchema.parse({ ...validLocationCreate, short_title: 'a'.repeat(51) }),
+    ).toThrow();
+  });
 });
 
 // ─── LocationUpdateSchema ────────────────────────────────────────────────

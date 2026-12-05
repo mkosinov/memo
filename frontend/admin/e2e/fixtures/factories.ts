@@ -343,7 +343,17 @@ export async function createTestMaster(
   });
 }
 
-/** Create a test location via backend API (capacity is the only required field). */
+/**
+ * Create a test location via backend API (capacity is the only required field).
+ *
+ * GH #708: the server requires a link key (short_title) for a VISIBLE
+ * studio (default is_public=true) — format ^[A-Za-z0-9-]{1,50}$ and
+ * globally unique. The default key derives from uid() (call counter →
+ * globally unique); underscores are replaced because the key format
+ * forbids them (loc-e2e-<ms>-<n>). Callers that need a specific key pass
+ * `short_title` in overrides; a hidden studio (is_public: false) may
+ * still override it away explicitly.
+ */
 export async function createTestLocation(
   api: APIRequestContext,
   overrides?: Record<string, unknown>,
@@ -351,6 +361,7 @@ export async function createTestLocation(
   const resp = await api.post(`${BACKEND}/api/v1/locations`, {
     data: {
       title: `Локация ${uid()}`,
+      short_title: `loc-${uid().replace(/_/g, '-')}`,
       capacity: 8,
       ...overrides,
     },

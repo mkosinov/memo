@@ -207,6 +207,9 @@ test.describe('GH #551 — вместимость 0–99 (0 = «запись з�
       // Exact regex: «Название» alone — a substring match would also hit
       // the «Короткое название» field (required fields carry a trailing *).
       await dialog.getByLabel(/^Название\s*\*?$/).fill(title);
+      // GH #708: a visible studio (default) needs a unique link key —
+      // the server 422s without it. `capacity` keeps the three saves distinct.
+      await dialog.getByLabel('Короткое название').fill(`cap-${stamp}-${capacity}`);
       await dialog.getByLabel('Вместимость').fill(capacity);
       await dialog.getByRole('button', { name: 'Сохранить' }).click();
       return dialog;

@@ -148,7 +148,8 @@ def make_entity(request, db_session):
 @pytest.fixture
 def seed_rows(request, db_session):
     """Create n rows via the entity's service. FK parents resolved ONCE and shared;
-    unique_row_field (Tag.title) suffixed per row to respect the DB unique constraint."""
+    unique_row_field (Tag.title / Location.short_title — GH #708 partial unique
+    index) suffixed per row to respect the DB unique constraint."""
 
     async def _seed(cfg: EntityConfig, n: int):
         base_data = dict(cfg.create_data)
@@ -772,6 +773,15 @@ class TestGenericServiceUpdateContract:
         assert cfg is not None, MISSING_MSG
         service, _, sent = await make_entity(cfg, with_input=True)  # entity only to build a valid payload
         payload = _update_kwargs(cfg, sent)
+        # GH #708: a keyed entity (unique_row_field) must send a FREE value
+        # here — the just-created row already holds the create_data key, and
+        # LocationService checks key uniqueness BEFORE the existence lookup
+        # (a taken key would raise instead of returning None).
+        if cfg.unique_row_field and cfg.unique_row_field in payload:
+            payload = {
+                **payload,
+                cfg.unique_row_field: f"{payload[cfg.unique_row_field]}-missing",
+            }
         assert await service.update(
             db_session, "nonexistent-id", cfg.update_schema(**payload)
         ) is None

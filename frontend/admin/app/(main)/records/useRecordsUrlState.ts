@@ -2,8 +2,8 @@
 
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { useTableUrlState } from '@/hooks/useTableUrlState';
-import type { TableUrlConfig } from '@/hooks/useTableUrlState';
+import { useTableUrlState } from '@memo/url-state';
+import type { TableUrlConfig } from '@memo/url-state';
 import { getMonday, toISODate } from '@/lib/datetime';
 import type { RecordFilters } from '@/contexts/RecordsContext';
 import type { VisitStatus } from '@memo/api-client';

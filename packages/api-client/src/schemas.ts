@@ -302,12 +302,14 @@ export const LocationResponseSchema = z.object({
 export type LocationResponse = z.infer<typeof LocationResponseSchema>;
 
 /** #601: public location dictionary item — minimal audience schema
- * (ADR-015, naming per PhotoPublicResponseSchema): exactly the 4 fields
+ * (ADR-015, naming per PhotoPublicResponseSchema): exactly the 5 fields
  * the web consumes; archived and is_public=false rows are excluded
- * server-side, `is_public` itself never leaves through this schema. */
+ * server-side, `is_public` itself never leaves through this schema.
+ * #708: `short_title` is the `?locations=` link key (null — no key). */
 export const LocationPublicResponseSchema = z.object({
   id: z.string(),
   title: z.string(),
+  short_title: z.string().nullable(),
   address: z.string().nullable(),
   location_hint: z.string().nullable(),
 });
@@ -880,7 +882,11 @@ export type ServiceUpdate = z.infer<typeof ServiceUpdateSchema>;
 
 export const LocationCreateSchema = z.object({
   title: z.string().min(1).max(200),
-  short_title: z.string().optional().default(''),
+  // GH #708: short_title is the ?locations= link key — client mirror of the
+  // server rule (strip → empty is «не задано»; else ^[A-Za-z0-9-]{1,50}$).
+  // Required-when-visible is a cross-field rule — enforced by the admin form
+  // and the server (422), not expressible in a single field schema.
+  short_title: z.string().trim().regex(/^[A-Za-z0-9-]*$/).max(50).optional().default(''),
   address: z.string().optional().default(''),
   description: z.string().optional().default(''),
   // GH #551 rev.3: write bounds 0–99 (server 422 parity; 0 = «вместимость не

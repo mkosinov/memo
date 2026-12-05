@@ -69,16 +69,19 @@ export function seedLocationVisibilityPair(): LocationVisibilityPair {
     date: slot.date,
   };
 
-  const insertLocation = (id: string, title: string, isPublic: 0 | 1): void => {
+  // #708: short_title is the site's public link key — a studio without a
+  // key is not offered in the location selector, so both seeded studios
+  // carry unique latin keys (format ^[A-Za-z0-9-]{1,50}$).
+  const insertLocation = (id: string, title: string, shortTitle: string, isPublic: 0 | 1): void => {
     queryDB(
-      `INSERT INTO locations (id, title, address, capacity, sort_order, ` +
+      `INSERT INTO locations (id, title, short_title, address, capacity, sort_order, ` +
         `created_at, updated_at, is_active, is_public) VALUES ` +
-        `('${id}', '${esc(title)}', 'E2E #601', 12, 0, datetime('now'), ` +
+        `('${id}', '${esc(title)}', '${esc(shortTitle)}', 'E2E #601', 12, 0, datetime('now'), ` +
         `datetime('now'), 1, ${isPublic})`,
     );
   };
-  insertLocation(pair.hiddenLocationId, HIDDEN_LOCATION_TITLE, 0);
-  insertLocation(pair.visibleLocationId, VISIBLE_LOCATION_TITLE, 1);
+  insertLocation(pair.hiddenLocationId, HIDDEN_LOCATION_TITLE, 'e2e-601-hidden', 0);
+  insertLocation(pair.visibleLocationId, VISIBLE_LOCATION_TITLE, 'e2e-601-visible', 1);
 
   const insertService = (id: string, title: string): void => {
     // GH #599: ``specialty`` is gone — the direction rides the

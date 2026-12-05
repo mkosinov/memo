@@ -58,6 +58,8 @@ _GUARDED_ENDPOINTS: list[tuple[str, str, str, dict | None]] = [
     ("masters-all-read", "GET", "/api/v1/masters/all", None),
     ("locations-write", "POST", "/api/v1/locations", {
         "title": "Гвард Студия", "address": "Гвард Адрес", "capacity": 20,
+        # GH #708: a public studio needs a free latin link key.
+        "short_title": f"loc-guard-{uuid.uuid4().hex[:8]}",
     }),
     ("services-write", "POST", "/api/v1/services", {
         "title": "Гвард Сервис", "description": "test",
@@ -192,6 +194,8 @@ def _fill_activity_body(api_client, label: str, body: dict | None) -> dict | Non
     }).json()
     location = api_client.post("/api/v1/locations", json={
         "title": "Гв Студия", "address": "Гв Адрес", "capacity": 20,
+        # GH #708: a public studio needs a free latin link key.
+        "short_title": f"loc-guard-act-{uuid.uuid4().hex[:6]}",
     }).json()
     from datetime import UTC, datetime, timedelta
     return {

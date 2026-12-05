@@ -7,6 +7,7 @@ A Location is a physical studio space where master classes take place.
 | Field | Type | Required | Min | Max | Default | Description |
 |-------|------|----------|-----|-----|---------|-------------|
 | title | string | ✅ | 1 | 100 | — | Название локации |
+| short_title | string | ❌ (✅ при `is_public = true`) | 1 | 50 | null | Короткое название — ключ ссылок на сайт (GH #708): латиница, цифры, дефис; обрезается по краям, пустое хранится как null; уникально без учёта регистра и крайних пробелов по всей таблице, включая архив. Показывается в админке (подпись студии на карточках расписания, колонка таблицы, поиск) |
 | address | string | ❌ | — | — | null | Адрес |
 | description | string | ❌ | — | — | null | Описание |
 | capacity | integer | ✅ | 0 | 99 | — | Вместимость (сервер валидирует 0–99 → 422 вне диапазона, GH #551 rev.3, 2026-11-13; прежний предел 500 отменён). **0 = «вместимость не задана»** — без операционного эффекта (бронь идёт по занятиям; скрытие/архив — отдельные механизмы) |
@@ -19,12 +20,13 @@ A Location is a physical studio space where master classes take place.
 | is_public | boolean | ❌ | — | — | true | Видимость в web: `true` = показывается на сайте; `false` = скрыта только с сайта, в админе полностью рабочая (#601) |
 
 ## Cross-field Rules
-- None.
+- `is_public = true` требует непустое `short_title`, иначе 422 (GH #708). Проверяется по итоговому состоянию записи: действует и при включении видимости студии без короткого названия. Архивирование и возврат из архива поля не меняют и проверок не требуют.
 
 ## Invariants
 - Locations can be hard-deleted via `DELETE /{id}` with the dependency-resolution mechanism; archived state via `POST /{id}/archive` (sets `archived: true`) and restored via `POST /{id}/restore`. See `_overview.md` → "Hard-delete FK dependency matrix".
 - capacity 0–99 enforced server-side on every mutation (GH #551 rev.3, 2026-11-13); **0 = «вместимость не задана»** — legal, no operational effect, treated as a deliberately set value. Activity capacity carries its own 0–99 rule (0 = «запись закрыта», см. `activities.md`); when an activity copies a location's capacity, the per-path rule applies (GH #551 rev.4): autofill (single-create) and multi-create #595 copy only a value ≥ 1 («missing OR 0 counts as no default» — блок до явного ввода); the grid stamp (WeekView/DayView) legally copies 0 as set, creating a closed activity with a loud toast «… запись закрыта (у зала не задана вместимость)» (US-7, вариант C); copy-week preserves values as-is (explicit duplication).
 - `is_public = false` скрывает локацию только с сайта: её нет в публичном словаре, её занятия исключены из публичной витрины серверно, бронь занятия по прямому id → 404 (#601, поверх #600). В админе локация полностью рабочая: сетка, формы, дропдауны. Архив — другое правило: «выведена из работы», скрывает и из админа (по умолчанию). Скрытие с сайта ≠ архив.
+- `short_title` уникален без учёта регистра и крайних пробелов по всей таблице, включая архивные студии: частичный уникальный индекс по `lower(trim(short_title))` при непустом значении; null у нескольких записей допустим. Создание, полное и частичное обновление с занятым значением → 409 `LOCATION_SHORT_TITLE_TAKEN` «Студия с таким коротким названием уже есть» (GH #708).
 
 ## Business Logic
 
@@ -34,11 +36,12 @@ A Location is a physical studio space where master classes take place.
 
 ### Frontend
 - EntityModal: title required, capacity required min(0) max(99) (GH #551 rev.3: server range 0–99, 0 = «не задана»; the field-config is the single source — «Минимум/Максимум» messages derive from it)
+- EntityModal: `short_title` проверяется формой с сообщением под полем (GH #708): формат «Только латинские буквы, цифры и дефис»; обязательность при включённой видимости «Заполните короткое название — по нему студия находится в ссылках на сайт». Подсказка поля — «Например: grand»
 
 ## API Endpoints
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | /api/v1/public/locations | Анонимный словарь для web: голый массив, без параметров; только неархивированные с `is_public = true`; схема ровно 4 поля (`id, title, address, location_hint`); порядок `sort_order ASC, title ASC, id ASC`; потолок `BARE_LIST_MAX_ROWS` (#601) |
+| GET | /api/v1/public/locations | Анонимный словарь для web: голый массив, без параметров; только неархивированные с `is_public = true`; схема ровно 5 полей (`id, title, short_title, address, location_hint`) (GH #708); порядок `sort_order ASC, title ASC, id ASC`; потолок `BARE_LIST_MAX_ROWS` (#601) |
 | GET | /api/v1/locations | List records — `?status=active` (default) \| `archived` \| `all` — требует `locations:read` (аноним/клиент → 401, #601) |
 | GET | /api/v1/locations/{id} | Get — требует `locations:read` (аноним/клиент → 401, #601) |
 | POST | /api/v1/locations | Create |
@@ -73,6 +76,7 @@ The Response schema exposes `archived: bool` instead of `is_active` (inversion: 
 | title: str (no constraints) | title: min(1).max(200) | ❌ Backend missing |
 | capacity: ge=0 le=99 (422; 0 = «не задана») | capacity: min(0).max(99) (write-схема; response — без границ) | ✅ (GH #551 rev.3 — сервер добавил 422-валидацию, Zod write-схема синхронизирована в том же IMPL) |
 | tag_ids: missing | tag_ids: present | ❌ Backend missing |
+| short_title: strip → null если пусто; `^[A-Za-z0-9-]{1,50}$`, иначе 422 (GH #708) | short_title: тот же формат (GH #708) | ✅ (GH #708) |
 
 ## Archive & delete semantics (GH #207)
 
@@ -88,3 +92,12 @@ Location is one of the 5 archive-aware entities. PUT/PATCH no longer accept `is_
 
 - **DELETE `/{id}` (no body):** zero deps → 204 hard delete (row gone). Any dep → 409 + dependency tree. `activities` present → 409 with `allowed_actions: []` (blocks DELETE; only archive is offered).
 - **DELETE `/{id}` (with body):** Location has no non-auto deps (`location_tags` and `photos` are auto) → the resolutions body is `{}`. Server resolves `location_tags` (auto-cascade) and `photos` (auto-nullify — GH #211) automatically, then hard-deletes the location row. Blocked (`activities` present) → 422 always.
+
+## Ссылка на расписание студий (GH #708)
+
+- Главная страница сайта читает выбранные студии из адреса: параметр `locations`, значения — ключи (`short_title`), повторением параметра: `/?locations=grand`, `/?locations=grand&locations=alpika`. Значение по умолчанию (ничего не выбрано) в адрес не пишется. Параметр `location` в единственном числе нигде не читается и не пишется.
+- Сопоставление ключа — без учёта регистра и крайних пробелов. Незнакомые ключи игнорируются; не осталось знакомых — общий каталог. Некорректный адрес не даёт страницу с ошибкой.
+- Адрес — единственный источник выбора: выбор студии на странице заменяет список одним ключом, сброс убирает параметр; каждая смена выбора — шаг истории браузера.
+- Студия с `is_public = true` без `short_title` (возможна только как старая запись) в селекторе сайта не показывается; её занятия видны в общем каталоге.
+- Тег и дата остаются внутренним состоянием страницы; их перевод в адрес — отдельные задачи.
+- Старые напечатанные ссылки: `/booking_<слово>` → 302 → `/?locations=<слово>` (`deploy/nginx.conf`, дословное зеркало `deploy/nginx.smoke.conf`).

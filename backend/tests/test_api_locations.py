@@ -1,8 +1,13 @@
 """Tests for the Locations CRUD API endpoints."""
 
-import pytest
+from uuid import uuid4
 
-from tests.conftest import query_db
+import pytest
+from sqlalchemy.exc import IntegrityError
+
+from src.errors import ErrorCode
+from src.services.location import get_location_service
+from tests.conftest import query_db, query_db_params
 
 pytestmark = pytest.mark.api
 
@@ -40,7 +45,11 @@ class TestLocationsCrud:
 
     def test_create_location_without_location_hint(self, api_client) -> None:
         """POST /api/locations omitting location_hint defaults to None."""
-        payload = {k: v for k, v in LOCATION_PAYLOAD.items() if k != "location_hint"}
+        payload = {
+            **{k: v for k, v in LOCATION_PAYLOAD.items() if k != "location_hint"},
+            # GH #708: a public studio needs a free link key on create.
+            "short_title": "loc-no-hint",
+        }
         response = api_client.post("/api/v1/locations", json=payload)
 
         assert response.status_code == 201
@@ -781,7 +790,12 @@ class TestLocationCapacityRange:
     def test_post_capacity_bounds(
         self, api_client, capacity: int, expected: int
     ) -> None:
-        payload = {**LOCATION_PAYLOAD, "capacity": capacity}
+        payload = {
+            **LOCATION_PAYLOAD,
+            "capacity": capacity,
+            # GH #708: a public create needs a free link key.
+            "short_title": "loc-cap-post",
+        }
 
         response = api_client.post("/api/v1/locations", json=payload)
 
@@ -795,7 +809,13 @@ class TestLocationCapacityRange:
         self, api_client, create_location, capacity: int, expected: int
     ) -> None:
         location = create_location()
-        payload = {**LOCATION_PAYLOAD, "capacity": capacity}
+        payload = {
+            **LOCATION_PAYLOAD,
+            "capacity": capacity,
+            # GH #708: PUT is a full replacement — the final state must
+            # carry a key while the row stays public.
+            "short_title": "loc-cap-put",
+        }
 
         response = api_client.put(
             f"/api/v1/locations/{location['id']}", json=payload
@@ -831,3 +851,356 @@ class TestLocationCapacityRange:
         )
 
         assert response.status_code == expected
+
+
+# ─── GH #708: the site link key (short_title) — mutation matrix §5 ─────────────
+
+
+class TestShortTitleMutationMatrix:
+    """Spec #708 §5 mutation matrix for the link key.
+
+    A studio shown on the site (``is_public = true``, the default) REQUIRES
+    a non-empty ``short_title`` — judged on the FINAL row state on every
+    write (create / PUT / PATCH merge); archive and restore flip no fields
+    and never need a key. Violations → 422 ``VALIDATION_ERROR``.
+    """
+
+    def test_create_public_without_short_title_422(self, api_client) -> None:
+        """Create: visibility on (default), no key → 422."""
+        payload = {k: v for k, v in LOCATION_PAYLOAD.items() if k != "short_title"}
+
+        resp = api_client.post("/api/v1/locations", json=payload)
+
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.VALIDATION_ERROR.value
+
+    def test_create_hidden_without_short_title_201(self, api_client) -> None:
+        """Create: keyless (whitespace-only → «not set») + hidden → 201."""
+        payload = {
+            **{k: v for k, v in LOCATION_PAYLOAD.items() if k != "short_title"},
+            "short_title": "   ",
+            "is_public": False,
+        }
+
+        resp = api_client.post("/api/v1/locations", json=payload)
+
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["short_title"] is None
+        assert body["is_public"] is False
+
+    def test_create_with_free_short_title_201(self, api_client) -> None:
+        """Create: key given and free → 201, key stored verbatim."""
+        payload = {**LOCATION_PAYLOAD, "short_title": "grand"}
+
+        resp = api_client.post("/api/v1/locations", json=payload)
+
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["short_title"] == "grand"
+        assert body["is_public"] is True
+
+    def test_put_rules_by_final_state(self, api_client, create_location) -> None:
+        """PUT: same rules on the FINAL state the payload describes."""
+        location = create_location()  # public, key test-studio-1
+        url = f"/api/v1/locations/{location['id']}"
+
+        # (a) Full update with a key on a public row → 200.
+        resp = api_client.put(
+            url, json={**LOCATION_PAYLOAD, "short_title": "loc-put-key"}
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["short_title"] == "loc-put-key"
+
+        # (b) Full update omitting the key on a public row → 422: the
+        # omitted key rides the schema default (None) → keyless final state.
+        resp = api_client.put(url, json=LOCATION_PAYLOAD)
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.VALIDATION_ERROR.value
+
+        # (c) Full update, keyless but hidden → 200 (legal final state);
+        # the stored key is REPLACED by None.
+        resp = api_client.put(
+            url, json={**LOCATION_PAYLOAD, "is_public": False}
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["short_title"] is None
+        assert body["is_public"] is False
+
+    def test_patch_enable_public_without_key_422(
+        self, api_client, create_location
+    ) -> None:
+        """PATCH: enabling visibility of a keyless row → 422, row unchanged."""
+        location = create_location(short_title="", is_public=False)
+
+        resp = api_client.patch(
+            f"/api/v1/locations/{location['id']}", json={"is_public": True}
+        )
+
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.VALIDATION_ERROR.value
+        body = api_client.get(f"/api/v1/locations/{location['id']}").json()
+        assert body["is_public"] is False
+
+    @pytest.mark.parametrize("value", ["", None])
+    def test_patch_clear_short_title_on_public_422(
+        self, api_client, create_location, value
+    ) -> None:
+        """PATCH: clearing the key of a visible row (``""`` and ``null``) → 422.
+
+        An explicitly SENT key (any value, ``None`` included) wins over the
+        stored one; the merged final state is public+keyless → 422.
+        """
+        location = create_location()  # public with a key
+
+        resp = api_client.patch(
+            f"/api/v1/locations/{location['id']}", json={"short_title": value}
+        )
+
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.VALIDATION_ERROR.value
+
+    def test_patch_other_fields_hidden_without_key_200(
+        self, api_client, create_location
+    ) -> None:
+        """PATCH: other fields of a hidden keyless row → 200, key stays None."""
+        location = create_location(short_title="", is_public=False)
+
+        resp = api_client.patch(
+            f"/api/v1/locations/{location['id']}",
+            json={"description": "обновлено без ключа"},
+        )
+
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["description"] == "обновлено без ключа"
+        assert body["short_title"] is None
+        assert body["is_public"] is False
+
+    def test_archive_restore_need_no_key(
+        self, api_client, create_location
+    ) -> None:
+        """Archive/restore flip no fields and need no key (public-with-key
+        AND keyless-hidden rows both round-trip)."""
+        public = create_location()  # key + visible
+        hidden = create_location(short_title="", is_public=False)  # keyless
+
+        for location in (public, hidden):
+            archived = api_client.post(
+                f"/api/v1/locations/{location['id']}/archive"
+            )
+            assert archived.status_code == 200, archived.text
+            assert archived.json()["archived"] is True
+            restored = api_client.post(
+                f"/api/v1/locations/{location['id']}/restore"
+            )
+            assert restored.status_code == 200, restored.text
+            assert restored.json()["archived"] is False
+
+        got_public = api_client.get(f"/api/v1/locations/{public['id']}").json()
+        assert got_public["short_title"] == public["short_title"]
+        assert got_public["is_public"] is True
+        got_hidden = api_client.get(f"/api/v1/locations/{hidden['id']}").json()
+        assert got_hidden["short_title"] is None
+        assert got_hidden["is_public"] is False
+
+
+# ─── GH #708: link-key uniqueness — whole table, case/edge-space-insensitive ────
+
+
+class TestShortTitleUniqueness:
+    """Whole-table uniqueness (archived included) on ``lower(trim(key))`` →
+    409 ``LOCATION_SHORT_TITLE_TAKEN`` («Студия с таким коротким названием
+    уже есть»). Reference mechanics: ``test_api_specialties.py`` — the
+    SELECT precheck is the UX-fast path, the partial unique index
+    ``ux_locations_lower_short_title`` + the ``IntegrityError`` catch is
+    the authoritative defense.
+    """
+
+    def test_create_taken_key_409(self, api_client, create_location) -> None:
+        existing = create_location()  # key test-studio-1
+
+        resp = api_client.post(
+            "/api/v1/locations",
+            json={**LOCATION_PAYLOAD, "short_title": existing["short_title"]},
+        )
+
+        assert resp.status_code == 409, resp.text
+        assert (
+            resp.json()["detail"]["code"]
+            == ErrorCode.LOCATION_SHORT_TITLE_TAKEN.value
+        )
+        assert (
+            resp.json()["detail"]["message"]
+            == "Студия с таким коротким названием уже есть"
+        )
+
+    def test_put_taken_key_409(self, api_client, create_location) -> None:
+        first = create_location()
+        second = create_location()
+
+        resp = api_client.put(
+            f"/api/v1/locations/{second['id']}",
+            json={**LOCATION_PAYLOAD, "short_title": first["short_title"]},
+        )
+
+        assert resp.status_code == 409, resp.text
+        assert (
+            resp.json()["detail"]["code"]
+            == ErrorCode.LOCATION_SHORT_TITLE_TAKEN.value
+        )
+
+    def test_patch_taken_key_409(self, api_client, create_location) -> None:
+        first = create_location()
+        second = create_location()
+
+        resp = api_client.patch(
+            f"/api/v1/locations/{second['id']}",
+            json={"short_title": first["short_title"]},
+        )
+
+        assert resp.status_code == 409, resp.text
+        assert (
+            resp.json()["detail"]["code"]
+            == ErrorCode.LOCATION_SHORT_TITLE_TAKEN.value
+        )
+
+    @pytest.mark.parametrize("variant", ["GRAND", " grand "])
+    def test_case_and_edge_space_variant_409(
+        self, api_client, variant
+    ) -> None:
+        """Collision is case- and edge-space-insensitive."""
+        api_client.post(
+            "/api/v1/locations", json={**LOCATION_PAYLOAD, "short_title": "grand"}
+        )
+
+        resp = api_client.post(
+            "/api/v1/locations", json={**LOCATION_PAYLOAD, "short_title": variant}
+        )
+
+        assert resp.status_code == 409, resp.text
+        assert (
+            resp.json()["detail"]["code"]
+            == ErrorCode.LOCATION_SHORT_TITLE_TAKEN.value
+        )
+
+    def test_rename_to_own_case_variant_ok(
+        self, api_client, create_location
+    ) -> None:
+        """Renaming a row to its OWN key in another case passes (own row
+        never conflicts)."""
+        location = create_location()  # key test-studio-1
+
+        resp = api_client.patch(
+            f"/api/v1/locations/{location['id']}",
+            json={"short_title": location["short_title"].upper()},
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["short_title"] == location["short_title"].upper()
+
+    def test_archived_row_holds_key_409(
+        self, api_client, create_location
+    ) -> None:
+        """The uniqueness scope is the WHOLE table — an archived holder
+        still blocks (the index is not scoped by ``is_active``)."""
+        keeper = create_location()
+        archive = api_client.post(f"/api/v1/locations/{keeper['id']}/archive")
+        assert archive.status_code == 200, archive.text
+
+        resp = api_client.post(
+            "/api/v1/locations",
+            json={**LOCATION_PAYLOAD, "short_title": keeper["short_title"]},
+        )
+
+        assert resp.status_code == 409, resp.text
+        assert (
+            resp.json()["detail"]["code"]
+            == ErrorCode.LOCATION_SHORT_TITLE_TAKEN.value
+        )
+
+    def test_integrity_error_path_409(
+        self, api_client, monkeypatch
+    ) -> None:
+        """TOCTOU defense: a key the SELECT precheck lets through must
+        still 409 when the write itself hits the unique index — the
+        ``IntegrityError`` catch maps it to the domain error (mirror of
+        ``TestSpecialtyTitleTaken.test_integrity_error_path_409``)."""
+        service = get_location_service()
+
+        async def _raise_integrity_error(_session, _obj, _table):
+            raise IntegrityError(
+                "INSERT INTO locations ...",
+                {},
+                Exception("UNIQUE constraint failed: index ux_locations_lower_short_title"),
+            )
+
+        monkeypatch.setattr(service._repository, "create", _raise_integrity_error)
+
+        resp = api_client.post(
+            "/api/v1/locations",
+            json={**LOCATION_PAYLOAD, "short_title": "loc-free-key"},
+        )
+
+        assert resp.status_code == 409, resp.text
+        assert (
+            resp.json()["detail"]["code"]
+            == ErrorCode.LOCATION_SHORT_TITLE_TAKEN.value
+        )
+
+    def test_validation_order_format_required_unique(
+        self, api_client, create_location
+    ) -> None:
+        """With several violations at once the FIRST violated rule wins:
+        format → required-ness → uniqueness.
+
+        1. format beats uniqueness: a key that is BOTH malformed AND
+           taken (a dirty raw-SQL row holds the malformed spelling — the
+           API can never store one) → 422 format, NOT 409;
+        2. required-ness beats uniqueness: an empty key (legal format)
+           on a public create while a taken key exists → 422 required,
+           NOT 409 (an empty key never even reaches uniqueness);
+        3. only once format and required-ness pass does a taken key → 409.
+        """
+        # Dirty holder: 'bad key' is un-storable via the API (format rule),
+        # seeded raw so the uniqueness precheck CAN match it.
+        query_db_params(
+            "INSERT INTO locations (id, title, short_title, capacity, is_public,"
+            " sort_order, is_active, created_at, updated_at)"
+            " VALUES (:id, 'Dirty Key Row', 'bad key', 10, 0, 0, 1,"
+            " '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+            {"id": str(uuid4())},
+        )
+
+        # 1. format wins over uniqueness.
+        resp = api_client.post(
+            "/api/v1/locations", json={**LOCATION_PAYLOAD, "short_title": "bad key"}
+        )
+        assert resp.status_code == 422, resp.text
+        assert resp.status_code != 409
+        detail = resp.json()["detail"]
+        assert detail["code"] == ErrorCode.VALIDATION_ERROR.value
+        assert "latin letters" in detail["message"]
+
+        # 2. required-ness wins over uniqueness (a taken key is present).
+        create_location()  # key test-studio-1 is now taken
+        resp = api_client.post(
+            "/api/v1/locations", json={**LOCATION_PAYLOAD, "short_title": "   "}
+        )
+        assert resp.status_code == 422, resp.text
+        assert resp.status_code != 409
+        detail = resp.json()["detail"]
+        assert detail["code"] == ErrorCode.VALIDATION_ERROR.value
+        assert "короткое название" in detail["message"]
+
+        # 3. uniqueness fires last, once format and required-ness pass.
+        resp = api_client.post(
+            "/api/v1/locations",
+            json={**LOCATION_PAYLOAD, "short_title": "test-studio-1"},
+        )
+        assert resp.status_code == 409, resp.text
+        assert (
+            resp.json()["detail"]["code"]
+            == ErrorCode.LOCATION_SHORT_TITLE_TAKEN.value
+        )

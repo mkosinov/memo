@@ -6,9 +6,9 @@
 # with the full-site edge config.
 #
 # Build (from repo root; the context MUST be the repo root — this is a pnpm
-# workspace: web imports @memo/api-client, @memo/domain and @memo/phone
-# from packages/, and the frozen install needs the root pnpm-lock.yaml; a
-# frontend/web-only context cannot see either):
+# workspace: web imports @memo/api-client, @memo/domain, @memo/phone and
+# @memo/url-state from packages/, and the frozen install needs the root
+# pnpm-lock.yaml; a frontend/web-only context cannot see either):
 #   docker build -f deploy/Dockerfile.edge -t memo-edge:test .
 #
 # Build args carry ONLY public values (spec §3.3: no secrets in image layers
@@ -42,8 +42,9 @@ ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
 
 WORKDIR /repo
 
-# Deps layer (cached unless manifests/lockfile change). All five workspace
-# manifests must exist for pnpm to resolve the workspace graph; scripts/
+# Deps layer (cached unless manifests/lockfile change). All six workspace
+# manifests (api-client, domain, phone, url-state) must exist for pnpm to
+# resolve the workspace graph; scripts/
 # because the root postinstall (install-hooks.sh) runs on install (bash is
 # installed for it above; the hook itself skips cleanly without a .git).
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -53,20 +54,24 @@ COPY frontend/web/package.json frontend/web/
 COPY packages/api-client/package.json packages/api-client/
 COPY packages/domain/package.json packages/domain/
 COPY packages/phone/package.json packages/phone/
+COPY packages/url-state/package.json packages/url-state/
 
 # web + its workspace deps only (--filter keeps frontend/admin and its
 # toolchain out of the layer).
 RUN pnpm install --frozen-lockfile --filter @memo/web...
 
-# Sources: web + the three workspace packages it imports.
+# Sources: web + the four workspace packages it imports (api-client,
+# domain, phone, url-state).
 COPY packages/api-client packages/api-client
 COPY packages/domain packages/domain
 COPY packages/phone packages/phone
+COPY packages/url-state packages/url-state
 COPY frontend/web frontend/web
 
-# Topo-ordered by pnpm: tsup builds @memo/api-client, @memo/domain and
-# @memo/phone first, then `next build` emits the static export to
-# frontend/web/dist (distDir default 'dist'; NEXT_DIST_DIR stays unset).
+# Topo-ordered by pnpm: tsup builds @memo/api-client, @memo/domain,
+# @memo/phone and @memo/url-state first, then `next build` emits the static
+# export to frontend/web/dist (distDir default 'dist'; NEXT_DIST_DIR stays
+# unset).
 RUN pnpm --filter @memo/web... run build
 
 # ---- Runtime stage: nginx — TLS termination + site routing ----------------

@@ -49,7 +49,7 @@ export type LocationFieldConfig =
 
 export const LOCATION_FIELDS: LocationFieldConfig[] = [
   { type: 'text', key: 'title', label: 'Название', required: true, placeholder: 'Студия на Тверской' },
-  { type: 'text', key: 'short_title', label: 'Короткое название', placeholder: 'Например: Гранд' },
+  { type: 'text', key: 'short_title', label: 'Короткое название', placeholder: 'Например: grand' },
   { type: 'text', key: 'address', label: 'Адрес', placeholder: 'ул. Тверская, д. 1' },
   { type: 'textarea', key: 'description', label: 'Описание', rows: 3, placeholder: 'Описание локации...' },
   // GH #551 rev.3: 0–99 mirrors the server bounds (0 = «вместимость не

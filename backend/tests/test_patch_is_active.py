@@ -49,6 +49,8 @@ class TestPatchRejectsIsActive:
     def test_patch_location_is_active_rejected_and_atomic(self, api_client) -> None:
         loc_id = api_client.post("/api/v1/locations", json={
             "title": "Active Studio", "capacity": 10,
+            # GH #708: a public studio needs a free latin link key.
+            "short_title": "loc-patch-active",
         }).json()["id"]
 
         resp = api_client.patch(

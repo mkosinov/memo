@@ -1,13 +1,47 @@
 """Pydantic schemas for the location domain."""
 
+import re
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    computed_field,
+)
 
 from src.models.enums import ArchiveStatus
 from src.schemas.common import SortParams
 from src.schemas.pagination import PaginationParams
+
+_SHORT_TITLE_RE = re.compile(r"^[A-Za-z0-9-]{1,50}$")
+
+
+def _normalize_short_title(value: object) -> object:
+    """Edge-trim; an empty or whitespace-only value becomes «not set» (None)."""
+    if not isinstance(value, str):
+        return value
+    return value.strip() or None
+
+
+def _check_short_title(value: str | None) -> str | None:
+    if value is not None and not _SHORT_TITLE_RE.fullmatch(value):
+        raise ValueError(
+            "short_title: latin letters, digits and hyphen only, 1-50 chars"
+        )
+    return value
+
+
+#: The site link key (GH #708) — WRITE schemas only (the response schema keeps
+#: the plain ``str | None`` so legacy rows keep parsing on reads).
+ShortTitle = Annotated[
+    str | None,
+    BeforeValidator(_normalize_short_title),
+    AfterValidator(_check_short_title),
+]
 
 # Sort whitelist for GET /api/v1/locations (#205 Task 3, spec §4.5; #172:
 # ``name`` → ``title`` — thing-title canon).
@@ -65,6 +99,9 @@ class LocationCreate(LocationBase):
     # out-of-range rows keep parsing.
     capacity: int = Field(ge=0, le=99)
 
+    # GH #708: the site link key — WRITE-format only (see ``ShortTitle``).
+    short_title: ShortTitle = None
+
 
 class LocationUpdate(LocationBase):
     """Request schema for updating a location (full replacement via PUT).
@@ -79,20 +116,27 @@ class LocationUpdate(LocationBase):
     # Same 0-99 range as LocationCreate (GH #551); read schemas unbounded.
     capacity: int = Field(ge=0, le=99)
 
+    # GH #708: the site link key — WRITE-format only (see ``ShortTitle``).
+    short_title: ShortTitle = None
+
 
 class LocationPatch(BaseModel):
     """Request schema for partial update (PATCH /api/v1/locations/{id}).
 
-    All fields optional. None means 'don't change'. ``is_active`` is NOT
-    accepted (#178 closed by Task 5): archive/restore is via the POST
-    endpoints (Task 11). A stray ``is_active`` is rejected with 422 via
-    ``extra="forbid"``.
+    All fields optional. None means 'don't change' — EXCEPT
+    ``short_title`` (GH #708): an explicitly sent key (``null`` or
+    ``""`` included) CLEARS it; an absent key leaves the stored value
+    alone (the service keys off ``model_dump(exclude_unset=True)``).
+    ``is_active`` is NOT accepted (#178 closed by Task 5): archive/restore
+    is via the POST endpoints (Task 11). A stray ``is_active`` is rejected
+    with 422 via ``extra="forbid"``.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     title: str | None = None
-    short_title: str | None = None
+    # GH #708: the site link key — WRITE-format only (see ``ShortTitle``).
+    short_title: ShortTitle = None
     address: str | None = None
     description: str | None = None
     # GH #551: 0-99 when sent; absent key leaves the stored value alone.
@@ -158,17 +202,21 @@ class LocationPublicResponse(BaseModel):
     """Public location dictionary item — deliberately NOT LocationResponse (ADR-015).
 
     Audience schema for the anonymous dictionary
-    ``GET /api/v1/public/locations`` (#601 spec §2.2): exactly the 4
-    fields the web consumes — ``address``/``location_hint`` are
-    nullable. Everything else (capacity, description, the URL trio,
-    ``is_public`` itself, timestamps) never leaves through this schema;
-    archived and hidden rows are excluded server-side on the route.
+    ``GET /api/v1/public/locations`` (#601 spec §2.2, GH #708): exactly
+    the 5 fields the web consumes — ``short_title`` is the site link key
+    (``/?locations=<ключ>``), ``address``/``location_hint`` are nullable.
+    Everything else (capacity, description, the URL trio, ``is_public``
+    itself, timestamps) never leaves through this schema; archived and
+    hidden rows are excluded server-side on the route.
     """
 
     model_config = ConfigDict(from_attributes=True)
 
     id: str
     title: str
+    # GH #708: the site link key — read-only passthrough (NO format check:
+    # legacy rows keep parsing; the format belongs to the write schemas).
+    short_title: str | None = None
     address: str | None = None
     location_hint: str | None = None
 

@@ -34,8 +34,16 @@ function switchEl(): HTMLElement {
 /** Fill the required fields so validation lets «Сохранить» reach onSubmit.
  *  Placeholder/role-scoped: label text carries the required `*` marker, so
  *  getByLabelText('Название') misses (and substring matching would hit
- *  «Короткое название»). */
+ *  «Короткое название»). GH #708: the link key rides along — visibility is
+ *  ON by default, and an empty short_title now blocks the submit. */
 function fillRequired(title: string) {
+  fireEvent.change(screen.getByPlaceholderText('Студия на Тверской'), { target: { value: title } });
+  fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '6' } });
+  fireEvent.change(screen.getByPlaceholderText('Например: grand'), { target: { value: 'grand' } });
+}
+
+/** Fill everything EXCEPT the link key (GH #708 tests control it explicitly). */
+function fillRequiredWithoutKey(title: string) {
   fireEvent.change(screen.getByPlaceholderText('Студия на Тверской'), { target: { value: title } });
   fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '6' } });
 }
@@ -100,5 +108,54 @@ describe('LocationModal — «Видно клиентам» switch (GH #601)', (
     await waitFor(() => expect(PROPS.onSubmit).toHaveBeenCalled());
     const payload = PROPS.onSubmit.mock.calls[0][0] as Record<string, unknown>;
     expect(payload.is_public).toBe(false);
+  });
+});
+
+describe('LocationModal — short_title link key (GH #708)', () => {
+  it('format: Cyrillic key shows the charset message and blocks submit', () => {
+    renderModal(null, 'Новая локация');
+    fillRequiredWithoutKey('Гранд Отель');
+    fireEvent.change(screen.getByPlaceholderText('Например: grand'), {
+      target: { value: 'Гранд' },
+    });
+    fireEvent.click(screen.getByText('Сохранить'));
+    expect(
+      screen.getByText('Только латинские буквы, цифры и дефис'),
+    ).toBeInTheDocument();
+    expect(PROPS.onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('format: 51 latin chars show the charset message and block submit', () => {
+    renderModal(null, 'Новая локация');
+    fillRequiredWithoutKey('Длинный ключ');
+    fireEvent.change(screen.getByPlaceholderText('Например: grand'), {
+      target: { value: 'a'.repeat(51) },
+    });
+    fireEvent.click(screen.getByText('Сохранить'));
+    expect(
+      screen.getByText('Только латинские буквы, цифры и дефис'),
+    ).toBeInTheDocument();
+    expect(PROPS.onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('required: visibility on + empty key shows the link-key message and blocks submit', () => {
+    renderModal(null, 'Новая локация');
+    fillRequiredWithoutKey('Видимая студия');
+    fireEvent.click(screen.getByText('Сохранить'));
+    expect(
+      screen.getByText(
+        'Заполните короткое название — по нему студия находится в ссылках на сайт',
+      ),
+    ).toBeInTheDocument();
+    expect(PROPS.onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('visibility off + empty key: submit reaches onSubmit', async () => {
+    renderModal(null, 'Новая локация');
+    fillRequiredWithoutKey('Скрытая студия');
+    fireEvent.click(switchEl());
+    expect(switchEl()).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(screen.getByText('Сохранить'));
+    await waitFor(() => expect(PROPS.onSubmit).toHaveBeenCalled());
   });
 });

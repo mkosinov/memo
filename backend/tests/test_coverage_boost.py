@@ -508,6 +508,8 @@ class TestRepositoryListFilters:
         """GET /api/v1/locations returns active locations."""
         api_client.post("/api/v1/locations", json={
             "title": "Test Studio", "address": "123 Main St", "capacity": 20,
+            # GH #708: a public studio needs a free latin link key.
+            "short_title": "loc-boost-list",
         })
         resp = api_client.get("/api/v1/locations")
         assert resp.status_code == 200
@@ -658,6 +660,7 @@ class TestPhotoEndpoints:
 
 def _create_prereqs(api_client) -> dict:
     """Create master, service, location and return IDs."""
+    import uuid
     master = api_client.post("/api/v1/staff", json={
         "first_name": "Test", "last_name": "Artist",
         "master": {"specialty": "живопись", "color": "#00FF00"},
@@ -666,8 +669,10 @@ def _create_prereqs(api_client) -> dict:
         "title": "Test Svc", "description": "Test", "image_url": "https://example.com/t.jpg",
         "specialty_id": _boost_specialty_id(api_client), "min_age": 6, "max_age": 99, "duration": 60, "record_info": "",
     }).json()
+    # GH #708: a public studio needs a free latin link key — unique per call.
     location = api_client.post("/api/v1/locations", json={
         "title": "Test Loc", "address": "123 Main", "capacity": 20,
+        "short_title": f"loc-boost-{uuid.uuid4().hex[:6]}",
     }).json()
     return {
         "master_id": master["id"],

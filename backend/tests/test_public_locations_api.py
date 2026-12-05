@@ -2,7 +2,8 @@
 
 ``GET /api/v1/public/locations`` — the anonymous web dictionary: bare
 JSON array (no envelope, no parameters), minimal ``LocationPublicResponse``
-schema (exactly the 4 fields the web consumes — spec §2.2), server-side
+schema (exactly the 5 fields the web consumes — spec §2.2 + GH #708:
+``short_title`` is the site link key), server-side
 exclusion of archived rows and rows hidden by ``is_public = false``,
 deterministic ``sort_order, title, id`` order, the ``BARE_LIST_MAX_ROWS``
 ceiling of the ``/all`` canon.
@@ -29,8 +30,9 @@ pytestmark = pytest.mark.api
 
 URL = "/api/v1/public/locations"
 
-#: GH #601 spec §2.2: exactly the 4 fields the web dictionary consumes.
-PUBLIC_FIELDS = {"id", "title", "address", "location_hint"}
+#: GH #601 spec §2.2 + GH #708: exactly the 5 fields the web dictionary
+#: consumes (``short_title`` — the site link key).
+PUBLIC_FIELDS = {"id", "title", "short_title", "address", "location_hint"}
 
 
 @pytest.fixture
@@ -91,10 +93,10 @@ class TestPublicLocationsList:
         # the archived row is not (archived ≠ hidden — a distinct rule)
         assert fx["archived"]["id"] not in ids, "archived row leaked"
 
-    def test_items_carry_exactly_the_four_public_fields(
+    def test_items_carry_exactly_the_five_public_fields(
         self, anon_client, dictionary_fixture
     ) -> None:
-        """Ключи каждого элемента — ровно 4 публичных поля, лишних нет;
+        """Ключи каждого элемента — ровно 5 публичных полей, лишних нет;
         nullable поля проходят как есть (``address`` → null)."""
         fx = dictionary_fixture
         body = anon_client.get(URL).json()
@@ -104,6 +106,17 @@ class TestPublicLocationsList:
         visible_row = next(i for i in body if i["id"] == fx["visible"]["id"])
         assert visible_row["address"] is None  # nullable passthrough
         assert visible_row["location_hint"] == "2nd floor"
+
+    def test_public_dictionary_returns_short_title(
+        self, anon_client, create_location
+    ) -> None:
+        """GH #708: the dictionary carries the link key — a studio's
+        ``short_title`` reaches the anonymous payload verbatim (the site
+        matches ``/?locations=<ключ>`` against it)."""
+        keyed = create_location(title="Keyed Studio", short_title="keyed-studio")
+        body = anon_client.get(URL).json()
+        row = next(item for item in body if item["id"] == keyed["id"])
+        assert row["short_title"] == "keyed-studio"
 
     def test_deterministic_order(self, anon_client, create_location) -> None:
         """``sort_order ASC, title ASC, id ASC`` (spec §2.2): pinned by

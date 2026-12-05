@@ -2,8 +2,8 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { useTableUrlState } from '@/hooks/useTableUrlState';
-import type { TableUrlConfig } from '@/hooks/useTableUrlState';
+import { useTableUrlState } from '@memo/url-state';
+import type { TableUrlConfig } from '@memo/url-state';
 import { parseClientIds } from '@/lib/client-id-param';
 import type { ArchiveFilter, SortOrder } from '@/contexts/createPagedListContext';
 import { defaultFilters as clientsDefaultFilters } from '@/contexts/ClientsContext';

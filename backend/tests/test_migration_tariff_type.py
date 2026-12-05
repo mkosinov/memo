@@ -25,6 +25,8 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 # Revision right BEFORE the #676 tariff_type column (the new migration's parent).
 LEGACY_REVISION = "f2a4b6c8d0e2"
+# The #676 tariff_type migration itself (child of LEGACY_REVISION).
+TARIFF_REVISION = "e9f3a5c7b1d9"
 
 from alembic.script import ScriptDirectory  # noqa: E402
 
@@ -159,12 +161,15 @@ def test_re_run_is_no_op_when_column_exists(tmp_path: Path) -> None:
     logging.getLogger("alembic").setLevel(logging.WARNING)
     cfg = _cfg(db_path)
     command.stamp(cfg, LEGACY_REVISION)
-    command.upgrade(cfg, "head")  # re-runs ONLY e9f3a5c7b1d9 — must not raise
+    # Re-run ONLY the tariff_type migration (its parent is LEGACY_REVISION):
+    # upgrading to head would also re-run every NEWER migration in the chain
+    # (e.g. the GH #708 locations index), which is out of this test's scope.
+    command.upgrade(cfg, TARIFF_REVISION)
 
     engine = create_engine(f"sqlite:///{db_path}")
     with engine.connect() as conn:
         rows = lambda sql: [tuple(r) for r in conn.execute(text(sql))]  # noqa: E731
-        assert rows("SELECT version_num FROM alembic_version") == [(HEAD_REVISION,)]
+        assert rows("SELECT version_num FROM alembic_version") == [(TARIFF_REVISION,)]
         # Drift preserved (guard skipped the backfill), the rest untouched.
         assert rows(
             "SELECT id, tariff_type FROM tariffs ORDER BY id"

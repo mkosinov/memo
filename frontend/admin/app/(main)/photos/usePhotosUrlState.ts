@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useMemo } from 'react';
-import { useTableUrlState } from '@/hooks/useTableUrlState';
-import type { TableUrlConfig, TableUrlState } from '@/hooks/useTableUrlState';
+import { useTableUrlState } from '@memo/url-state';
+import type { TableUrlConfig, TableUrlState } from '@memo/url-state';
 
 // #349 Task 8 — photos page URL state (wave group 3). Spec §5 п.6: the
 // photos URL contract is q + tag_id (REPEATABLE array — ?tag_id=1&tag_id=2)

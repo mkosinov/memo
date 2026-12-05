@@ -22,7 +22,12 @@ export function formatPrice(min: number, max?: number): string {
 }
 
 export function formatDate(isoDate: string): string {
-  const date = new Date(isoDate);
+  // GH #727: a bare "YYYY-MM-DD" is a calendar date as written. `new Date()`
+  // would parse it as a UTC instant and shift it a day back west of UTC;
+  // the fields are read from the string instead. A string with a time part
+  // is still parsed as a local date-time (no zone in it).
+  const bare = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  const date = bare ? new Date(Number(bare[1]), Number(bare[2]) - 1, Number(bare[3])) : new Date(isoDate);
   const day = date.getDate();
   const month = MONTHS_GENITIVE[date.getMonth()];
   return `${day} ${month}`;

@@ -14,6 +14,8 @@ import { BookingPrivateOverlay } from "./ui/BookingPrivateOverlay";
 import { HamburgerMenu } from "./ui/HamburgerMenu";
 import { toCardProps } from "./lib/mappers/to-card-props";
 import { useCalendarDays } from "./hooks/useCalendarDays";
+import { useToday } from "./hooks/useToday";
+import { addDays, businessDate, calendarDateKey, isSameCalendarDate } from "./lib/business-time";
 import { useSchedule } from "./hooks/useSchedule";
 import { useLocations } from "./hooks/useLocations";
 import { useGallery } from "./hooks/useGallery";
@@ -108,6 +110,8 @@ export function HomeView({
 }: HomeViewProps) {
   // ── Calendar state (managed by hook) ──
   const { days, selectedDate, selectDate } = useCalendarDays();
+  // GH #727: the same "today" the calendar strip uses — the studio's date.
+  const today = useToday();
 
   // ── Filter state ──
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
@@ -121,11 +125,11 @@ export function HomeView({
   const [lastViewedMaterial, setLastViewedMaterial] = useState<string | undefined>(undefined);
 
   // ── Build 14-day window for background fetch ──
-  const today = new Date();
-  const dateStart = today.toISOString().split("T")[0];
-  const dateEnd = new Date(today);
-  dateEnd.setDate(dateEnd.getDate() + 14);
-  const dateEndStr = dateEnd.toISOString().split("T")[0];
+  // GH #727: dates are the studio's calendar dates (business-time.ts), keyed
+  // from the calendar fields; toISOString() would give the UTC date.
+  const studioToday = businessDate();
+  const dateStart = calendarDateKey(studioToday);
+  const dateEndStr = calendarDateKey(addDays(studioToday, 14));
 
   // ── Location selection lives in the address (#708) ──
   const {
@@ -168,9 +172,7 @@ export function HomeView({
   const tariffsStatus = isLoading ? "loading" : error ? "error" : ("ready" as const);
 
   // Client-side filtering by date and tag
-  const selectedDateStr = selectedDate
-    ? selectedDate.toISOString().split("T")[0]
-    : null;
+  const selectedDateStr = selectedDate ? calendarDateKey(selectedDate) : null;
   const filteredActivities = useMemo(() => {
     let result = schedules;
     if (selectedDateStr) {
@@ -240,24 +242,17 @@ export function HomeView({
   );
 
   const carouselDateLabel = useMemo(() => {
-    if (!selectedDate) return "этот день";
-    const today = new Date();
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    // GH #727: the default selection is today, even before its date is known.
+    if (!selectedDate || today === null) return "сегодня";
 
-    const isSameDate = (d1: Date, d2: Date) =>
-      d1.getDate() === d2.getDate() &&
-      d1.getMonth() === d2.getMonth() &&
-      d1.getFullYear() === d2.getFullYear();
-
-    if (isSameDate(selectedDate, today)) return "сегодня";
-    if (isSameDate(selectedDate, tomorrow)) return "завтра";
+    if (isSameCalendarDate(selectedDate, today)) return "сегодня";
+    if (isSameCalendarDate(selectedDate, addDays(today, 1))) return "завтра";
 
     return selectedDate.toLocaleDateString("ru-RU", {
       day: "numeric",
       month: "long",
     });
-  }, [selectedDate]);
+  }, [selectedDate, today]);
 
   // ── Last card (custom booking card) ──
   const lastCard = useMemo(
@@ -379,9 +374,8 @@ export function HomeView({
   }, []);
 
   const handleNextDay = useCallback(() => {
-    const next = new Date(selectedDate);
-    next.setDate(next.getDate() + 1);
-    selectDate(next);
+    if (!selectedDate) return;
+    selectDate(addDays(selectedDate, 1));
   }, [selectedDate, selectDate]);
 
   return (
@@ -489,9 +483,7 @@ export function HomeView({
           isOpen={bookingFromLastCard}
           onClose={() => setBookingFromLastCard(false)}
           preferredDate={
-            selectedDate
-              ? selectedDate.toISOString().split("T")[0]
-              : undefined
+            selectedDate ? calendarDateKey(selectedDate) : undefined
           }
           preferredLocation={selectedLocation ?? undefined}
           defaultMaterial={lastViewedMaterial}

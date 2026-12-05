@@ -9,6 +9,7 @@ import { buildWebSchedule, type WebScheduleDTO } from '@/app/lib/mappers/buildSc
 import { toScheduleView } from '@/app/lib/mappers/to-schedule-vm';
 import type { ScheduleView, ScheduleFiltersView } from '@/app/lib/model/view/schedule';
 import type { ActivityResponse, ServicePublicResponse, MasterPublicResponse, LocationPublicResponse } from '@memo/api-client';
+import { addDays, businessDate, calendarDateKey } from '@/app/lib/business-time';
 
 export interface UseScheduleResult {
   schedules: ScheduleView[];
@@ -18,11 +19,11 @@ export interface UseScheduleResult {
 }
 
 export function computeDateRange(filters: ScheduleFiltersView): { date_from: string; date_to: string } {
-  const today = new Date();
-  const dateFrom = filters.dateStart ?? today.toISOString().slice(0, 10);
-  const dateTo =
-    filters.dateEnd ??
-    new Date(today.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  // GH #727: dates are the studio's calendar dates, keyed from the calendar
+  // fields (toISOString() would give the UTC date).
+  const today = businessDate();
+  const dateFrom = filters.dateStart ?? calendarDateKey(today);
+  const dateTo = filters.dateEnd ?? calendarDateKey(addDays(today, 30));
   return { date_from: dateFrom, date_to: dateTo };
 }
 

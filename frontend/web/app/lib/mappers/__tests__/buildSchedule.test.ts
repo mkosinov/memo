@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { buildWebSchedule, type WebScheduleDTO } from '../buildSchedule';
 import type { ActivityResponse, ServicePublicResponse, MasterPublicResponse, LocationPublicResponse } from '@memo/api-client';
 
@@ -427,6 +427,33 @@ describe('buildWebSchedule', () => {
 
     const firstDto = result.byId.get('act-1') as WebScheduleDTO;
     expect(((firstDto as unknown as Record<string, unknown>).nextTimes as unknown[])).toHaveLength(6);
+  });
+
+  // GH #727: "today" of the next_times floor is the studio's calendar date.
+  describe('next_times and the studio date (GH #727)', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("a past lesson's next_times do not reach back before the studio's today", () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-04T22:30:00Z')); // 05.12 01:30 Moscow, 04.12 in UTC
+
+      const activities = [
+        makeActivity({ id: 'act-1', start: '2026-12-04T10:00:00' }),
+        makeActivity({ id: 'act-2', start: '2026-12-04T18:00:00' }),
+      ];
+      const services = new Map([['service-1', makeService()]]);
+      const masters = new Map([['master-1', makeMaster()]]);
+      const locations = new Map([['loc-1', makeLocation()]]);
+
+      const result = buildWebSchedule(activities, services, masters, locations);
+
+      // Both lessons are yesterday by the studio clock: the later one is not
+      // a "next time" of the earlier one.
+      const dto1 = result.byId.get('act-1') as WebScheduleDTO;
+      expect((dto1 as unknown as Record<string, unknown>).nextTimes).toBeUndefined();
+    });
   });
 
   it('handles empty activities array', () => {

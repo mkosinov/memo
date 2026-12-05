@@ -2,20 +2,15 @@
 
 import useEmblaCarousel from "embla-carousel-react";
 import type { CalendarDay } from "@/app/lib/model/view/calendar";
+import { useToday } from "@/app/hooks/useToday";
+import { addDays, isSameCalendarDate } from "@/app/lib/business-time";
 
 export interface CalendarLineProps {
-  selectedDate: Date;
+  /** GH #727: null while the clock is unknown (markup built outside the browser). */
+  selectedDate: Date | null;
   days: CalendarDay[];
   onSelectDay: (date: Date) => void;
   disabled?: boolean;
-}
-
-function isSameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
 }
 
 export function CalendarLine({
@@ -24,9 +19,13 @@ export function CalendarLine({
   onSelectDay,
   disabled = false,
 }: CalendarLineProps) {
-  const today = new Date();
-  const tomorrow = new Date(today);
-  tomorrow.setDate(today.getDate() + 1);
+  // GH #727: today comes from useToday only (the studio's calendar date).
+  // Outside the browser it is unknown (null): the tabs keep their shape and
+  // the chips carry no labels until the app scripts connect. A chip without a date is
+  // disabled and hidden from assistive technology (a button without a name);
+  // the tab clicks do nothing until the date is known.
+  const today = useToday();
+  const tomorrow = today === null ? null : addDays(today, 1);
 
   const [emblaRef] = useEmblaCarousel({
     align: "start",
@@ -34,8 +33,14 @@ export function CalendarLine({
     dragFree: true,
   });
 
-  const todaySelected = isSameDay(selectedDate, today);
-  const tomorrowSelected = isSameDay(selectedDate, tomorrow);
+  // No picked day means today is selected by default — even before its date
+  // is known, so the underline is the same in the static markup and after.
+  const todaySelected =
+    selectedDate === null || (today !== null && isSameCalendarDate(selectedDate, today));
+  const tomorrowSelected =
+    selectedDate !== null &&
+    tomorrow !== null &&
+    isSameCalendarDate(selectedDate, tomorrow);
 
   return (
       <div
@@ -47,7 +52,7 @@ export function CalendarLine({
           {/* Сегодня */}
           <button
             type="button"
-            onClick={() => onSelectDay(today)}
+            onClick={() => today !== null && onSelectDay(today)}
             disabled={disabled}
             className={[
               "pb-1 text-sm font-medium transition-colors border-b-2",
@@ -63,7 +68,7 @@ export function CalendarLine({
           {/* Завтра */}
           <button
             type="button"
-            onClick={() => onSelectDay(tomorrow)}
+            onClick={() => tomorrow !== null && onSelectDay(tomorrow)}
             disabled={disabled}
             className={[
               "pb-1 text-sm font-medium transition-colors border-b-2",
@@ -77,12 +82,13 @@ export function CalendarLine({
           </button>
 
           {/* Numbered days — wall calendar style */}
-          {days.map((day) => (
+          {days.map((day, index) => (
             <button
-              key={day.date.toDateString()}
+              key={day.date?.toDateString() ?? `day-${index}`}
               type="button"
-              onClick={() => onSelectDay(day.date)}
-              disabled={disabled}
+              onClick={() => day.date !== null && onSelectDay(day.date)}
+              disabled={disabled || day.date === null}
+              aria-hidden={day.date === null}
               className={[
                 "flex flex-col items-center justify-center rounded-lg transition-colors min-w-[40px] py-1",
                 day.isSelected
@@ -93,7 +99,7 @@ export function CalendarLine({
             >
               <span
                 className={[
-                  "text-[9px] uppercase leading-none mb-0.5",
+                  "text-[9px] uppercase leading-none min-h-[9px] mb-0.5",
                   day.isSelected ? "text-[#C8503C]" : "text-ink-light",
                 ].join(" ")}
               >
@@ -101,7 +107,7 @@ export function CalendarLine({
               </span>
               <span
                 className={[
-                  "text-[16px] leading-none font-semibold",
+                  "text-[16px] leading-none min-h-[16px] font-semibold",
                   day.isSelected ? "text-[#C8503C] font-bold" : "text-ink-mid",
                 ].join(" ")}
               >

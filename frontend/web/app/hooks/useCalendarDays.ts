@@ -1,5 +1,7 @@
 import { useState, useMemo, useCallback } from "react";
 import type { CalendarDay } from "@/app/lib/model/view/calendar";
+import { useToday } from "@/app/hooks/useToday";
+import { addDays, isSameCalendarDate } from "@/app/lib/business-time";
 
 const RUSSIAN_DAY_NAMES = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"] as const;
 
@@ -10,43 +12,47 @@ export interface UseCalendarDaysOptions {
   daysCount?: number;
 }
 
-function isSameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
-}
-
 export function useCalendarDays(options?: UseCalendarDaysOptions) {
   const daysCount = options?.daysCount ?? 14;
-  const [selectedDate, setSelectedDate] = useState<Date>(() => {
-    if (options?.selectedDate) return options.selectedDate;
-    return new Date();
-  });
+  // GH #727: the date is read by useToday only (the studio's calendar date);
+  // outside the browser it is unknown (null) and the chips carry no labels.
+  const today = useToday();
+  // The day the visitor picked; null = today by default.
+  const [pickedDate, setPickedDate] = useState<Date | null>(
+    () => options?.selectedDate ?? null,
+  );
+  const selectedDate = pickedDate ?? today;
 
   const days = useMemo<CalendarDay[]>(() => {
-    const today = new Date();
+    if (today === null) {
+      return Array.from({ length: daysCount }, (_, i) => ({
+        date: null,
+        dayName: "",
+        dayNumber: null,
+        isToday: i === 0,
+        isSelected: i === 0,
+      }));
+    }
+
     const result: CalendarDay[] = [];
 
     for (let i = 0; i < daysCount; i++) {
-      const date = new Date(today);
-      date.setDate(today.getDate() + i);
+      const date = addDays(today, i);
 
       result.push({
         date,
         dayName: RUSSIAN_DAY_NAMES[date.getDay()],
         dayNumber: date.getDate(),
         isToday: i === 0,
-        isSelected: isSameDay(date, selectedDate),
+        isSelected: selectedDate !== null && isSameCalendarDate(date, selectedDate),
       });
     }
 
     return result;
-  }, [daysCount, selectedDate]);
+  }, [daysCount, selectedDate, today]);
 
   const selectDate = useCallback((date: Date) => {
-    setSelectedDate(date);
+    setPickedDate(date);
   }, []);
 
   return { days, selectedDate, selectDate };

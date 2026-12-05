@@ -23,6 +23,11 @@
 #   BACKEND_URL       backend URL for fixtures (http://127.0.0.1:<BACKEND_PORT>)
 #   NEXT_PUBLIC_API_URL  backend URL for the browser (same as BACKEND_URL)
 #
+# Fixed by this script (GH #727): NEXT_PUBLIC_BUSINESS_TIMEZONE=UTC for the
+# web server — the site's calendar zone is a build-time setting with the
+# studio zone (Europe/Moscow) as default; the stand pins it to UTC, the zone
+# of the browser (playwright.config.ts timezoneId), the seed and the helpers.
+#
 #   SHARD_RUN_TAG     optional (#317 canon): 6-lowercase-hex run tag. Set →
 #                     tag-suffixed resources (DB is named by the caller,
 #                     NEXT_DIST_DIR/test_files get the suffix) and a
@@ -223,7 +228,9 @@ echo "[web-e2e] Seed canon snapshotted."
 # ── Start the Next.js web dev server ──────────────────────────────────────
 cd "$WEB_DIR"
 echo "[web-e2e] Starting web dev server on :$WEB_PORT..."
+# GH #727: the stand's calendar zone is UTC (see the header).
 NEXT_PUBLIC_API_URL="$NEXT_PUBLIC_API_URL" \
+NEXT_PUBLIC_BUSINESS_TIMEZONE=UTC \
   pnpm exec next dev -p "$WEB_PORT" &
 FRONTEND_PID=$!
 echo "[web-e2e] Web PID: $FRONTEND_PID"

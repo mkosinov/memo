@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  deploy/com.memo.backup.plist — launchd schedule for the nightly prod backup
+  pull on the iMac (GH #618, spec rev.4 §Дизайн п.3). @HOME@ is replaced by
+  install_backup_schedule.sh at install time. Catch-up semantics (owner
+  decision at gate B): sleep at 04:00 → run on wake; power-off → RunAtLoad
+  fires at the next load (boot/login); backup_pull.sh skips an existing
+  today's folder, so the RunAtLoad run right after an installed install is a
+  no-op unless the day's backup is genuinely missing.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.memo.backup</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>@HOME@/dev/memo-backup/backup_pull.sh</string>
+    </array>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>4</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>@HOME@/dev/memo-backup/backup.log</string>
+    <key>StandardErrorPath</key>
+    <string>@HOME@/dev/memo-backup/backup.log</string>
+</dict>
+</plist>

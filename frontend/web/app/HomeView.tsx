@@ -396,8 +396,14 @@ export function HomeView({
         onSelectLocation={handleSelectLocation}
       />
 
-      {/* 2–6. Workspace — sticks to viewport when scrolled into view */}
-      <div className="sticky top-0 h-[100dvh] flex flex-col bg-surface">
+      {/* 2–6. Workspace — sticks to viewport when scrolled into view.
+           id="schedule" — якорь для скрипта прокрутки по ссылке (GH #708,
+           раздел 3), data-testid — подпись для тестов. */}
+      <div
+        id="schedule"
+        data-testid="schedule-section"
+        className="sticky top-0 h-[100dvh] flex flex-col bg-surface"
+      >
         {/* CalendarLine */}
         <CalendarLine
           selectedDate={selectedDate}

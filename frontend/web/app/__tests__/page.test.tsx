@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { HomeView } from "../HomeView";
 import { HomeUrlState } from "../HomeUrlState";
@@ -636,6 +636,58 @@ describe("Home (HomeView)", () => {
       expect(mocks.useSchedule).toHaveBeenCalledWith(expect.anything(), {
         enabled: true,
       });
+    });
+  });
+
+  // ── GH #708, spec §3: scroll to the schedule block ─────────
+
+  describe("scroll to schedule on a keyed address (GH #708, spec §3)", () => {
+    // jsdom does not implement scrollIntoView — stub it to record calls,
+    // same approach as lib/__tests__/location-link-scroll.test.ts.
+    const scrollIntoViewMock = vi.fn();
+
+    beforeEach(() => {
+      Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+        configurable: true,
+        writable: true,
+        value: scrollIntoViewMock,
+      });
+    });
+
+    afterEach(() => {
+      window.history.replaceState({}, "", "/");
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    });
+
+    it("HomeView renders the schedule block as id=\"schedule\" with data-testid=\"schedule-section\"", () => {
+      renderHome();
+      const schedule = screen.getByTestId("schedule-section");
+      expect(schedule.id).toBe("schedule");
+    });
+
+    it("HomeUrlState with a non-empty locations key scrolls the schedule block into view once", () => {
+      mocks.useLocations.mockReturnValue({
+        locations: linkLocations,
+        isLoading: false,
+        error: null,
+      });
+      urlStateMocks.keys = ["grand"];
+      window.history.pushState({}, "", "/?locations=grand");
+
+      render(<HomeUrlState />);
+
+      expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+      expect(scrollIntoViewMock.mock.instances[0]).toBe(
+        document.getElementById("schedule")
+      );
+    });
+
+    it("HomeUrlState without keys never scrolls", () => {
+      window.history.pushState({}, "", "/");
+
+      render(<HomeUrlState />);
+
+      expect(scrollIntoViewMock).not.toHaveBeenCalled();
     });
   });
 

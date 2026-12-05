@@ -24,8 +24,12 @@
  * the address keys = new URL(page.url()).searchParams.getAll('locations').
  * Anonymous visitor — the project-level c1 storageState is opted out
  * (the locations-web-visibility.spec.ts donor pattern). Each scenario is
- * a separate test with its own page open; scroll GEOMETRY is Task 4 —
- * only сценарий 2 compares window.scrollY before/after selection here.
+ * a separate test with its own page open; scroll GEOMETRY (план 4.6,
+ * Task 4): сценарии 1/3/6 assert the schedule block sits at the top of
+ * the screen via expectScheduleOnScreen; сценарий 2 compares
+ * window.scrollY before/after selection. RED-first for the scroll step:
+ * until the block carries data-testid="schedule-section", the helper's
+ * element lookup fails (plan 4.6, подзадача 3a).
  * Read-only spec: the API is mocked, no seed data touched, no cleanup.
  */
 import { test, expect, type Page } from 'playwright/test';
@@ -174,6 +178,21 @@ async function expectNoStudioCard(page: Page, key: string): Promise<void> {
   ).toHaveCount(0);
 }
 
+/** Scroll geometry (план 4.6; спека «Тесты»): the schedule block's top
+ * edge coincides with the top of the screen (2 px tolerance). Wait chain:
+ * fonts loaded → network settled → the block's viewport-relative box
+ * (boundingBox is viewport-relative, so y ≈ 0 right after the scroll). */
+async function expectScheduleOnScreen(page: Page): Promise<void> {
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForLoadState('networkidle');
+  const box = await page.getByTestId('schedule-section').boundingBox();
+  expect(box, 'блок расписания присутствует на странице').not.toBeNull();
+  expect(
+    Math.abs(box!.y),
+    'верх блока расписания совпадает с верхним краем экрана (±2 px)',
+  ).toBeLessThanOrEqual(2);
+}
+
 /** Select a studio in the selector: open the pill, click the list item
  * (exact accessible name = the studio's full title), wait out the
  * overlay's exit animation (the mk-card-location donor pattern — the
@@ -237,6 +256,9 @@ test.describe('#708 — прямая ссылка на расписание ст
     await expectStudioCard(page, 'grand');
     await expectNoStudioCard(page, 'alpika');
 
+    // The schedule block sits at the top of the screen on open (план 4.6).
+    await expectScheduleOnScreen(page);
+
     // Exactly one call per endpoint for this page open.
     expect(locationsCalls, 'одно обращение к справочнику за открытие').toBe(1);
     expect(activitiesCalls, 'одно обращение к занятиям за открытие').toBe(1);
@@ -265,6 +287,7 @@ test.describe('#708 — прямая ссылка на расписание ст
 
     // Arrange guard: the choice is applied BEFORE the reload.
     await expect(pill(page)).toHaveText('Гранд Отель Поляна');
+    await expectScheduleOnScreen(page);
 
     await page.reload();
     await expect(activityCards(page).first(), 'mock schedule settled').toBeVisible({
@@ -273,6 +296,7 @@ test.describe('#708 — прямая ссылка на расписание ст
 
     // The pill still reads the studio after the reload.
     await expect(pill(page)).toHaveText('Гранд Отель Поляна');
+    await expectScheduleOnScreen(page);
   });
 
   test('сценарий 4: «назад» возвращает предыдущую студию без перезагрузки, «вперёд» — следующую', async ({
@@ -332,6 +356,7 @@ test.describe('#708 — прямая ссылка на расписание ст
     await swipeTopCard(page);
     await expectStudioCard(page, 'alpika');
     await expectStudioCard(page, '1389');
+    await expectScheduleOnScreen(page);
 
     // 6b: unknown + known — only the known studio's activity, and the
     // address keeps BOTH keys verbatim (no rewrite/normalization).
@@ -346,6 +371,7 @@ test.describe('#708 — прямая ссылка на расписание ст
       'old-name',
       'grand',
     ]);
+    await expectScheduleOnScreen(page);
   });
 
   test('сценарий 7: две студии в адресе — пилюля из двух названий, выбор одной и «назад»', async ({

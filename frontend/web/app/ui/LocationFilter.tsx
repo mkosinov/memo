@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Overlay } from "./Overlay";
+import { LOCATION_FILTER_LABEL_ALL } from "../lib/location-link";
 
 export interface LocationFilterProps {
   /** GH #708: the selector item carries the link key — the layer from spec §5. */
@@ -32,6 +33,8 @@ export function LocationFilter({
       <button
         type="button"
         data-testid="location-filter-trigger"
+        aria-haspopup="true"
+        aria-expanded={isOpen}
         onClick={() => setIsOpen(true)}
         className={[
           "rounded-full px-3 py-1.5 text-sm whitespace-nowrap transition flex items-center gap-1.5",
@@ -96,7 +99,7 @@ export function LocationFilter({
               <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
               <polyline points="9 22 9 12 15 12 15 22" />
             </svg>
-            <span>Все локации</span>
+            <span>{LOCATION_FILTER_LABEL_ALL}</span>
             {!active && (
               <svg
                 className="w-5 h-5 ml-auto text-[#004D56]"

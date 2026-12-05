@@ -181,6 +181,38 @@ describe("LocationFilter", () => {
     expect(screen.getByTestId("location-filter-trigger")).toBeInTheDocument();
   });
 
+  // ── GH #729: accessibility attributes on the trigger ─────────────────────
+
+  it("exposes aria-haspopup=true and aria-expanded=false on the closed trigger", () => {
+    render(
+      <LocationFilter
+        locations={locations}
+        label="Все локации"
+        active={false}
+        selectedLocation={null}
+        onSelectLocation={vi.fn()}
+      />
+    );
+    const trigger = screen.getByTestId("location-filter-trigger");
+    expect(trigger).toHaveAttribute("aria-haspopup", "true");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("flips aria-expanded to true while the overlay is open", () => {
+    render(
+      <LocationFilter
+        locations={locations}
+        label="Все локации"
+        active={false}
+        selectedLocation={null}
+        onSelectLocation={vi.fn()}
+      />
+    );
+    const trigger = screen.getByTestId("location-filter-trigger");
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+  });
+
   // ── GH #708: `active` drives the pill fill and the «Все локации» row ─────
 
   it("fills the pill with the brand colour when active", () => {

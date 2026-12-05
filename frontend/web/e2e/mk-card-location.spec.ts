@@ -40,37 +40,13 @@
  */
 import { test, expect, type Page, type APIRequestContext } from 'playwright/test';
 import { resolveBackendUrl } from './lib/backend-url';
+import { dayChipName, isoDateDaysAhead } from './fixtures/calendar';
 
 const BACKEND = resolveBackendUrl();
 
 /** The seed stand's first carousel-window day (see the docstring):
  * mirror of WEB_STAND_FIRST_DAY_OFFSET in backend/src/seed/seed.py. */
 const STAND_DAY_OFFSET = 6;
-
-/** UTC ISO date `daysAhead` from now — the same derivation as the page's
- * fetch window (toISOString → UTC date) and the activity-photos fixture's
- * isoDateDaysAhead; the playwright tz is UTC. */
-function isoDateDaysAhead(daysAhead: number): string {
-  return new Date(Date.now() + daysAhead * 24 * 3600 * 1000)
-    .toISOString()
-    .slice(0, 10);
-}
-
-/** RU day abbreviations — CalendarLine's chip labels (browser tz = UTC;
- * the activity-photos donor). */
-const RU_DAY_NAMES = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
-
-/** Role-name matcher for the numbered calendar chip of a UTC ISO date.
- * The chip renders the day name UPPERCASED by CSS with a line break
- * before the number (accessible name «ПТ 13») — match case-insensitively
- * on whitespace-flexible text (the activity-photos donor). */
-function dayChipName(isoDate: string): RegExp {
-  const date = new Date(`${isoDate}T00:00:00Z`);
-  return new RegExp(
-    `^${RU_DAY_NAMES[date.getUTCDay()]}\\s+${date.getUTCDate()}$`,
-    'i',
-  );
-}
 
 interface StandDayRecord {
   id: string;

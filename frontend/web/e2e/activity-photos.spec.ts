@@ -31,23 +31,9 @@ import type {
   ActivityPhotosFixtures,
   StripScenario,
 } from './fixtures/activity-photos';
+import { dayChipName } from './fixtures/calendar';
 
 let fx: ActivityPhotosFixtures | null = null;
-
-/** RU day abbreviations — CalendarLine's chip labels (browser tz = UTC). */
-const RU_DAY_NAMES = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
-
-/** Role-name matcher for the numbered calendar chip of a UTC ISO date.
- * The chip renders the day name UPPERCASED by CSS with a line break
- * before the number (accessible name «ПТ 13») — match case-insensitively
- * on whitespace-flexible text. */
-function dayChipName(isoDate: string): RegExp {
-  const date = new Date(`${isoDate}T00:00:00Z`);
-  return new RegExp(
-    `^${RU_DAY_NAMES[date.getUTCDay()]}\\s+${date.getUTCDate()}$`,
-    'i',
-  );
-}
 
 /** Open a scenario's activity detail: select its calendar day, tap the
  * card, and return the service-scoped public/photos response promise —

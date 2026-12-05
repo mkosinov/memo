@@ -38,6 +38,7 @@
 import { expect, request as playwrightRequest } from 'playwright/test';
 import type { APIRequestContext } from 'playwright/test';
 import { resolveBackendUrl } from '../lib/backend-url';
+import { isoDateDaysAhead } from './calendar';
 import { resolveWebPort } from '../lib/stack-port';
 
 /** Seed staff admin — the canon admin-e2e credentials (admin-activity.ts,
@@ -113,13 +114,7 @@ interface ActivityRow {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** UTC ISO date `daysAhead` from now — noon slots keep dates stable. */
-function isoDateDaysAhead(daysAhead: number): string {
-  return new Date(Date.now() + daysAhead * 24 * 3600 * 1000)
-    .toISOString()
-    .slice(0, 10);
-}
-
+// UTC ISO date `daysAhead` from now — noon slots keep dates stable.
 async function staffContext(): Promise<APIRequestContext> {
   const ctx = await playwrightRequest.newContext({
     baseURL: resolveBackendUrl(),

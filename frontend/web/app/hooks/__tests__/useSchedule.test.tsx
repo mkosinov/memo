@@ -208,6 +208,23 @@ describe('computeDateRange', () => {
     const result = computeDateRange(filters);
     expect(result.date_from <= result.date_to).toBe(true);
   });
+
+  // GH #727: the fallback window starts from the studio's calendar date.
+  describe('без переданного окна (GH #727)', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('окно начинается с даты студии, пока UTC ещё во вчерашнем дне', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-04T22:30:00Z')); // 05.12 01:30 МСК
+
+      const result = computeDateRange({});
+
+      expect(result.date_from).toBe('2026-12-05');
+      expect(result.date_to).toBe('2027-01-04');
+    });
+  });
 });
 
 describe('useSchedule', () => {

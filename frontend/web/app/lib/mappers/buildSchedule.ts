@@ -2,6 +2,7 @@ import { ScheduleDTO, buildSchedule, resolveById } from '@memo/domain';
 import type { ScheduleIndex } from '@memo/domain';
 import type { ActivityResponse, ServicePublicResponse, MasterPublicResponse, LocationPublicResponse } from '@memo/api-client';
 import type { TariffView } from '@/app/lib/model/view/tariff';
+import { businessDateKey } from '@/app/lib/business-time';
 
 // ─── Re-export for backward compatibility ──────────────────────────────────
 export type { ScheduleIndex } from '@memo/domain';
@@ -120,8 +121,8 @@ export function buildWebSchedule(
   });
 
   // Phase 3: nextTimes post-processing
-  const today = new Date();
-  const todayStr = today.toISOString().slice(0, 10);
+  // GH #727: the studio's calendar date, keyed from the calendar fields.
+  const todayStr = businessDateKey();
 
   for (const dto of dtos) {
     const locIdx = index.byLocation[dto.locationId];

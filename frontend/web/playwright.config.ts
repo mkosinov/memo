@@ -96,10 +96,16 @@ export default defineConfig({
   // Standalone: Playwright starts the web dev server itself, reusing one
   // already on the port. NOTE: the standalone backend is NOT started by
   // Playwright — see the recipe in e2e/lib/backend-url.ts.
+  // GH #727: the dev server gets the stand's calendar zone, UTC — the same
+  // value scripts/e2e-stack.sh sets (the browser, the seed and the helpers
+  // are UTC-dated). A dev server reused from the port was started without it
+  // and keeps the studio zone.
   ...(process.env.E2E_STACK ? {} : {
     webServer: {
       command: `pnpm exec next dev -p ${WEB_PORT}`,
       url: `http://localhost:${WEB_PORT}`,
+      // The stack script owns the value in stack mode; this is the default.
+      env: { NEXT_PUBLIC_BUSINESS_TIMEZONE: 'UTC' },
       reuseExistingServer: true,
       cwd: '.',
     },

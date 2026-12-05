@@ -29,9 +29,9 @@ const greatVibes = Great_Vibes({
 });
 
 export const metadata: Metadata = {
-  title: "Цветные Горы — Студия рисования",
+  title: "Арт-студия Цветные Горы",
   description:
-    "Творческая студия Colour Mountains — мастер-классы по рисованию для взрослых и детей в Москве",
+    "Арт-студия Цветные Горы — мастер-классы по живописи и керамике для взрослых и детей в Красной Поляне, Сириусе и Сочи",
 };
 
 export default function RootLayout({

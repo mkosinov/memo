@@ -3,10 +3,10 @@ import { render, screen, fireEvent, within } from "@testing-library/react";
 import { HamburgerMenu } from "../HamburgerMenu";
 
 describe("HamburgerMenu", () => {
-  // #683: menu reduced to «Главная» + «Личный кабинет»; section anchors
-  // return one by one as their pages appear.
-  const menuItems = ["Главная", "Личный кабинет"];
-  const hiddenItems = ["Услуги", "Студии", "Пленэр", "Корпоративы", "Магазин", "О нас"];
+  // #683/#731: section items return one by one as their pages appear
+  // («Пленэр» and «Магазин» are still placeholders).
+  const menuItems = ["Главная", "Услуги", "Студии", "Корпоративы", "О нас", "Личный кабинет"];
+  const hiddenItems = ["Пленэр", "Магазин"];
 
   it("does not render when isOpen is false", () => {
     const { container } = render(
@@ -33,6 +33,10 @@ describe("HamburgerMenu", () => {
   it("renders all items as links", () => {
     const expectedHrefs: Record<string, string> = {
       "Главная": "/",
+      "Услуги": "/services",
+      "Студии": "/locations",
+      "Корпоративы": "/corporate",
+      "О нас": "/about",
       "Личный кабинет": "/cabinet",
     };
     render(<HamburgerMenu isOpen onClose={vi.fn()} />);
@@ -43,7 +47,7 @@ describe("HamburgerMenu", () => {
     }
   });
 
-  it("hides section anchors until their pages exist (#683)", () => {
+  it("hides section items until their pages exist (#683/#731)", () => {
     render(<HamburgerMenu isOpen onClose={vi.fn()} />);
     for (const item of hiddenItems) {
       expect(screen.queryByText(item)).not.toBeInTheDocument();

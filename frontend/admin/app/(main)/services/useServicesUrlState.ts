@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useMemo, useState } from 'react';
-import { useTableUrlState } from '@/hooks/useTableUrlState';
-import type { TableUrlConfig, TableUrlState } from '@/hooks/useTableUrlState';
+import { useTableUrlState } from '@memo/url-state';
+import type { TableUrlConfig, TableUrlState } from '@memo/url-state';
 import type { ArchiveFilter, SortOrder } from '@/contexts/createPagedListContext';
 import { defaultServiceFilters } from '@/contexts/ServicesContext';
 import type { ServiceListFilters } from '@/contexts/ServicesContext';

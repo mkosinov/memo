@@ -141,6 +141,7 @@ async function mockScheduleRoutes(page: Page): Promise<void> {
         {
           id: 'loc-713',
           title: 'Студия на Арбате',
+          short_title: 'arb',
           address: 'ул. Арбат, 1',
           location_hint: null,
         },

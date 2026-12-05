@@ -16,7 +16,11 @@ from src.domain.deletion import (
     collect_dependency_ids,
     stale_expected_entities,
 )
-from src.domain.errors import BareListLimitExceededError
+from src.domain.errors import (
+    BareListLimitExceededError,
+    LocationShortTitleRequiredError,
+    LocationShortTitleTakenError,
+)
 from src.domain.sorting import SortExpr, SortKeyMap, SortKeySpec, apply_sort
 from src.errors import ErrorCode, ErrorDetail
 from src.models.location import Location
@@ -75,6 +79,30 @@ _LOCATION_SORT_KEYS: SortKeyMap = {
 # The typed ``?id=`` contract (UUID-only, MAX_LIST_IDS ceiling, dedup of
 # repeats BEFORE the cap) rides inheritance from ``PaginationParams``
 # (#232 contract, #371 §4.1 shape: one model-as-query entry).
+
+
+def _short_title_taken() -> HTTPException:
+    """409 — another location (archived included) holds the link key
+    (GH #708; the ``SpecialtyTitleTakenError`` builder precedent)."""
+    return HTTPException(
+        status_code=409,
+        detail=ErrorDetail(
+            code=ErrorCode.LOCATION_SHORT_TITLE_TAKEN,
+            message="Студия с таким коротким названием уже есть",  # noqa: RUF001
+        ).model_dump(),
+    )
+
+
+def _short_title_required(exc: LocationShortTitleRequiredError) -> HTTPException:
+    """422 — a location shown on the site has no link key (GH #708,
+    checked on the FINAL row state; generic validation envelope)."""
+    return HTTPException(
+        status_code=422,
+        detail=ErrorDetail(
+            code=ErrorCode.VALIDATION_ERROR,
+            message=str(exc),
+        ).model_dump(),
+    )
 
 
 @router.get("", response_model=PaginatedResponse[LocationResponse],
@@ -205,8 +233,15 @@ async def create_location(
     service: _ServiceDep,
     session: SessionDep,
 ) -> LocationResponse:
-    """Create a new location."""
-    return await service.create(db_session=session, data=data)
+    """Create a new location (GH #708: a public studio requires the link
+    key → 422 ``VALIDATION_ERROR``; a taken key → 409
+    ``LOCATION_SHORT_TITLE_TAKEN``)."""
+    try:
+        return await service.create(db_session=session, data=data)
+    except LocationShortTitleTakenError as exc:
+        raise _short_title_taken() from exc
+    except LocationShortTitleRequiredError as exc:
+        raise _short_title_required(exc) from exc
 
 
 @router.put("/{location_id}", response_model=LocationResponse, dependencies=_WRITE_GUARD)
@@ -216,8 +251,14 @@ async def update_location(
     service: _ServiceDep,
     session: SessionDep,
 ) -> LocationResponse:
-    """Full-update a location by ID (PUT, not PATCH)."""
-    location = await service.update(db_session=session, id=location_id, data=data)
+    """Full-update a location by ID (PUT, not PATCH) — the link-key rules
+    are judged on the final state the payload describes (GH #708)."""
+    try:
+        location = await service.update(db_session=session, id=location_id, data=data)
+    except LocationShortTitleTakenError as exc:
+        raise _short_title_taken() from exc
+    except LocationShortTitleRequiredError as exc:
+        raise _short_title_required(exc) from exc
     if not location:
         raise HTTPException(
             status_code=404,
@@ -236,8 +277,15 @@ async def patch_location(
     service: _ServiceDep,
     session: SessionDep,
 ) -> LocationResponse:
-    """Partial-update a location by ID (PATCH)."""
-    location = await service.patch(db_session=session, id=location_id, data=data)
+    """Partial-update a location by ID (PATCH) — the link-key rules are
+    judged on the MERGED final state (stored + sent), so flipping
+    visibility on a keyless studio or clearing its key → 422 (GH #708)."""
+    try:
+        location = await service.patch(db_session=session, id=location_id, data=data)
+    except LocationShortTitleTakenError as exc:
+        raise _short_title_taken() from exc
+    except LocationShortTitleRequiredError as exc:
+        raise _short_title_required(exc) from exc
     if not location:
         raise HTTPException(
             status_code=404,

@@ -100,6 +100,28 @@ class SpecialtyTitleTakenError(Exception):
         self.title = title
 
 
+class LocationShortTitleTakenError(Exception):
+    """Another location (archived included) holds this link key case- and
+    edge-space-insensitively (GH #708). Raised by the SELECT precheck AND by
+    the IntegrityError catch. The router maps it to 409
+    ``LOCATION_SHORT_TITLE_TAKEN``."""
+
+    def __init__(self, short_title: str) -> None:
+        super().__init__(f"Location short title {short_title!r} is already taken")
+        self.short_title = short_title
+
+
+class LocationShortTitleRequiredError(Exception):
+    """A location shown on the site (``is_public = true``) has no link key
+    (GH #708). Checked against the FINAL row state on every write. The router
+    maps it to 422 ``VALIDATION_ERROR``."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "У студии, видимой на сайте, должно быть заполнено короткое название"  # noqa: RUF001
+        )
+
+
 class ColorRequiredError(Exception):
     """Master section without a color (GH #266 D5 — обязателен).
 

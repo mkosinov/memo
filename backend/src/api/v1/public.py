@@ -76,8 +76,9 @@ async def list_public_locations(
     array — no parameters at all (the ``/all`` canon, spec §2.2). Forced
     server-side visibility: only rows that are both not archived and
     ``is_public = true`` (a hidden location is a site-only concern —
-    inside the admin it stays fully working). Minimal 4-field
-    ``LocationPublicResponse`` schema; pinned order ``sort_order, title,
+    inside the admin it stays fully working). Minimal 5-field
+    ``LocationPublicResponse`` schema (GH #708 — ``short_title``, the
+    site link key); pinned order ``sort_order, title,
     id``; capped by ``BARE_LIST_MAX_ROWS`` like every bare list."""
     try:
         return await list_public_locations_view(session)

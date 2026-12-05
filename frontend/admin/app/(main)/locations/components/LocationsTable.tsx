@@ -79,6 +79,10 @@ export function LocationsTable() {
       setEditLocation(null);
     } catch (err) {
       showToast(parseApiError(err).message, 'error');
+      // GH #708 (spec scenario 8): rethrow so LocationModal.handleSubmit
+      // never reaches onClose() — the form stays open with the entered
+      // values on ANY server refusal (owner gate C decision, variant A).
+      throw err;
     }
   };
 
@@ -112,6 +116,10 @@ export function LocationsTable() {
       showToast('Локация создана');
     } catch (err) {
       showToast(parseApiError(err).message, 'error');
+      // GH #708 (spec scenario 8): rethrow so LocationModal.handleSubmit
+      // never reaches onClose() — the form stays open with the entered
+      // values on ANY server refusal (owner gate C decision, variant A).
+      throw err;
     }
   };
 

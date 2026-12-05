@@ -26,8 +26,15 @@ export function computeDateRange(filters: ScheduleFiltersView): { date_from: str
   return { date_from: dateFrom, date_to: dateTo };
 }
 
-export function useSchedule(filters: ScheduleFiltersView = {}): UseScheduleResult {
+export function useSchedule(
+  filters: ScheduleFiltersView = {},
+  // GH #708, spec §4: '/' mounts twice (Suspense fallback, then the real
+  // page) — the fallback passes enabled: false, so only the real page
+  // requests activities (staleTime: 0, #680): one request per page open.
+  options: { enabled?: boolean } = {},
+): UseScheduleResult {
   const { date_from, date_to } = computeDateRange(filters);
+  const enabled = options.enabled ?? true;
 
   const queries = useQueries({
     queries: [
@@ -35,6 +42,7 @@ export function useSchedule(filters: ScheduleFiltersView = {}): UseScheduleResul
         // #600: anonymous public list (ADR-015) — staff route is auth-guarded.
         queryKey: ['activities', 'public', date_from, date_to],
         queryFn: () => getPublicActivities({ date_from, date_to, per_page: 100 }),
+        enabled,
         staleTime: 0,
         refetchInterval: 60_000,
         // #680: refetch as soon as the tab is visible again — the production
@@ -48,6 +56,7 @@ export function useSchedule(filters: ScheduleFiltersView = {}): UseScheduleResul
         // consumers (ServicesContext, PhotoModal), not for the web form.
         queryKey: ['services'],
         queryFn: () => getPublicServices(),
+        enabled,
         staleTime: 300_000,
         gcTime: 600_000,
       },
@@ -56,6 +65,7 @@ export function useSchedule(filters: ScheduleFiltersView = {}): UseScheduleResul
         // staff-guarded paginated /masters getter is gone from the client.
         queryKey: ['masters'],
         queryFn: () => getPublicMasters(),
+        enabled,
         staleTime: 300_000,
         gcTime: 600_000,
       },
@@ -65,6 +75,7 @@ export function useSchedule(filters: ScheduleFiltersView = {}): UseScheduleResul
         // paginated list is gone from the web.
         queryKey: ['locations'],
         queryFn: () => getPublicLocations(),
+        enabled,
         staleTime: 300_000,
         gcTime: 600_000,
       },

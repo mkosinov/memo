@@ -1732,16 +1732,18 @@ describe('PhotoPublicResponseSchema (#493: ADR-015 audience schema)', () => {
 });
 
 describe('LocationPublicResponseSchema (#601: ADR-015 audience schema)', () => {
-  it('accepts the 4-field public dictionary row', () => {
+  it('accepts the 5-field public dictionary row', () => {
     const parsed = LocationPublicResponseSchema.parse({
       id: 'l1',
       title: 'Альпика',
+      short_title: 'alpika',
       address: 'Альпика, 1 этаж',
       location_hint: '1 этаж, светлая студия с панорамными окнами',
     });
     expect(parsed).toStrictEqual({
       id: 'l1',
       title: 'Альпика',
+      short_title: 'alpika',
       address: 'Альпика, 1 этаж',
       location_hint: '1 этаж, светлая студия с панорамными окнами',
     });
@@ -1751,6 +1753,7 @@ describe('LocationPublicResponseSchema (#601: ADR-015 audience schema)', () => {
     const parsed = LocationPublicResponseSchema.parse({
       id: 'l2',
       title: 'Поляна 1389',
+      short_title: '1389',
       address: null,
       location_hint: null,
       capacity: 30,
@@ -1761,6 +1764,28 @@ describe('LocationPublicResponseSchema (#601: ADR-015 audience schema)', () => {
     expect(parsed).not.toHaveProperty('is_public');
   });
 
+  it('accepts short_title — the schedule-link key (#708)', () => {
+    const parsed = LocationPublicResponseSchema.parse({
+      id: 'l4',
+      title: 'Гранд Отель Поляна',
+      short_title: 'grand',
+      address: null,
+      location_hint: null,
+    });
+    expect(parsed.short_title).toBe('grand');
+  });
+
+  it('accepts a null short_title — studio without a link key (#708)', () => {
+    const parsed = LocationPublicResponseSchema.parse({
+      id: 'l5',
+      title: 'Альпика',
+      short_title: null,
+      address: null,
+      location_hint: null,
+    });
+    expect(parsed.short_title).toBeNull();
+  });
+
   it('rejects a row missing title', () => {
     expect(() =>
       LocationPublicResponseSchema.parse({ id: 'l3', address: null, location_hint: null }),
@@ -1769,7 +1794,7 @@ describe('LocationPublicResponseSchema (#601: ADR-015 audience schema)', () => {
 
   it('list schema parses the dictionary as a bare array (no envelope)', () => {
     const rows = LocationPublicListResponseSchema.parse([
-      { id: 'l1', title: 'А', address: null, location_hint: null },
+      { id: 'l1', title: 'А', short_title: null, address: null, location_hint: null },
     ]);
     expect(rows).toHaveLength(1);
   });
@@ -2719,6 +2744,25 @@ describe('LocationCreateSchema', () => {
 
   it('rejects capacity 100 (write bounds 0–99)', () => {
     expect(() => LocationCreateSchema.parse({ title: 'Студия', capacity: 100 })).toThrow();
+  });
+
+  // ─── GH #708: short_title is the ?locations= link key — client schema ───
+  // mirrors the server rule (strip → empty «не задано», else ^[A-Za-z0-9-]{1,50}$).
+  it('trims short_title (edges stripped, GH #708)', () => {
+    const result = LocationCreateSchema.parse({ ...validLocationCreate, short_title: '  grand ' });
+    expect(result.short_title).toBe('grand');
+  });
+
+  it('rejects a Cyrillic short_title (charset, GH #708)', () => {
+    expect(() =>
+      LocationCreateSchema.parse({ ...validLocationCreate, short_title: 'Гранд' }),
+    ).toThrow();
+  });
+
+  it('rejects a 51-char short_title (ceiling 50, GH #708)', () => {
+    expect(() =>
+      LocationCreateSchema.parse({ ...validLocationCreate, short_title: 'a'.repeat(51) }),
+    ).toThrow();
   });
 });
 

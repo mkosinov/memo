@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
-from sqlalchemy import Boolean, Integer, String, Text
+from sqlalchemy import Boolean, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.models.abstract import AbstractModelSoftDelete
@@ -16,6 +16,20 @@ if TYPE_CHECKING:
 
 class Location(AbstractModelSoftDelete):
     __tablename__ = "locations"
+    __table_args__ = (
+        # GH #708: the site link key is unique case- and edge-space-insensitively
+        # across the whole table, archived rows included; «not set» (NULL) never
+        # collides. Handwritten in the migration too (autogenerate skips
+        # expression indexes); ``lower`` is the deterministic SQLite UDF the
+        # connect listener registers (src/db/database.py) — the specialty index
+        # keys on the same one.
+        Index(
+            "ux_locations_lower_short_title",
+            text("lower(trim(short_title))"),
+            unique=True,
+            sqlite_where=text("short_title IS NOT NULL AND trim(short_title) <> ''"),
+        ),
+    )
 
     title: Mapped[str] = mapped_column(String(100))
     short_title: Mapped[str | None] = mapped_column(String(50), nullable=True)

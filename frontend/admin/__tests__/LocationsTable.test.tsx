@@ -37,6 +37,10 @@ const DEPS_AUTO: DependencyNode[] = [
 // Shared so tests can assert cross-invalidation (#207: ['locations'] + ['records']).
 const mockInvalidateQueries = vi.fn().mockResolvedValue(undefined);
 
+// GH #708: stable toast spy — vi.mock factories are hoisted, so the fn lives
+// in vi.hoisted (created before the factory runs).
+const { mockShowToast } = vi.hoisted(() => ({ mockShowToast: vi.fn() }));
+
 vi.mock('@tanstack/react-query', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-query')>();
   return {
@@ -82,7 +86,7 @@ vi.mock('@/hooks/useLocationsMutations', () => ({
 
 vi.mock('@/contexts/UIContext', () => ({
   useUI: vi.fn(() => ({
-    showToast: vi.fn(),
+    showToast: mockShowToast,
     deleteMode: false,
     toasts: [],
     sidebarCollapsed: false,
@@ -96,6 +100,7 @@ import { LocationsTable } from '@/app/(main)/locations/components/LocationsTable
 import { LocationsProvider } from '@/contexts/LocationsContext';
 import {
   useUpdateLocation,
+  useCreateLocation,
   useDeleteLocation,
   useArchiveLocation,
   useRestoreLocation,
@@ -103,6 +108,7 @@ import {
 import { getLocations, ApiError } from '@memo/api-client';
 
 const mockUseUpdateLocation = vi.mocked(useUpdateLocation);
+const mockUseCreateLocation = vi.mocked(useCreateLocation);
 const mockUseDeleteLocation = vi.mocked(useDeleteLocation);
 const mockUseArchiveLocation = vi.mocked(useArchiveLocation);
 const mockUseRestoreLocation = vi.mocked(useRestoreLocation);
@@ -187,6 +193,34 @@ function setupUpdateMock() {
 /** A 409 ApiError carrying the dependency tree — what deleteLocation rejects with on conflict. */
 function conflictError(dependencies: DependencyNode[]): ApiError {
   return new ApiError(409, 'Удаление невозможно', 'CONFLICT', dependencies);
+}
+
+/** GH #708: 409 on a taken short_title (unique among visible studios, case-insensitive). */
+function takenShortTitleError(): ApiError {
+  return new ApiError(409, 'Location short title taken', 'LOCATION_SHORT_TITLE_TAKEN');
+}
+
+/** Create hook whose request rejects with the given error (server refusal). */
+function setupCreateReject(err: unknown) {
+  const mutateAsync = vi.fn().mockRejectedValue(err);
+  mockUseCreateLocation.mockReturnValue({
+    mutateAsync,
+    mutate: vi.fn(),
+    isPending: false,
+    isSuccess: false,
+    isError: false,
+    isIdle: true,
+    data: undefined,
+    error: null,
+    status: 'idle',
+    reset: vi.fn(),
+    failureCount: 0,
+    failureReason: null,
+    variables: undefined,
+    context: undefined,
+    submittedAt: 0,
+  } as unknown as ReturnType<typeof useCreateLocation>);
+  return mutateAsync;
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────────
@@ -698,6 +732,11 @@ describe('LocationsTable', () => {
     const archivedRow = screen.getByText('Гранд Отель Поляна').closest('tr')!;
     fireEvent.click(archivedRow);
 
+    // GH #708: the studio is visible (is_public: true) — the link key is
+    // required for the submit to reach the mutation.
+    fireEvent.change(screen.getByPlaceholderText('Например: grand'), {
+      target: { value: 'grand' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
 
     // #207 inverted the schema: Update bodies carry no archive flag at all
@@ -734,6 +773,11 @@ describe('LocationsTable', () => {
     // Flip «Видно клиентам» back on (US-4) and save.
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-checked', 'true');
+    // GH #708: visibility ON — the link key is required for the submit to
+    // reach the mutation.
+    fireEvent.change(screen.getByPlaceholderText('Например: grand'), {
+      target: { value: 'grand' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
 
     await waitFor(() => expect(updateMutateAsync).toHaveBeenCalled());
@@ -748,5 +792,36 @@ describe('LocationsTable', () => {
     // extra="forbid" with NO tag_ids — sending tag_ids failed EVERY modal
     // save with 422 "Extra inputs are not permitted".
     expect(data).not.toHaveProperty('tag_ids');
+  });
+
+  // ─── GH #708: the form stays open on a server refusal (scenario 8) ──────
+
+  it('create server refusal: error toast shown and the form stays open (GH #708)', async () => {
+    const createMutateAsync = setupCreateReject(takenShortTitleError());
+    setupEnvelope();
+    await renderLoaded();
+
+    fireEvent.click(screen.getByText('+ Добавить локацию'));
+    fireEvent.change(screen.getByPlaceholderText('Студия на Тверской'), {
+      target: { value: 'Дубль' },
+    });
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '8' } });
+    fireEvent.change(screen.getByPlaceholderText('Например: grand'), {
+      target: { value: 'taken' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+
+    await waitFor(() => expect(createMutateAsync).toHaveBeenCalled());
+    // The mapped 409 copy surfaces as the toast…
+    await waitFor(() =>
+      expect(mockShowToast).toHaveBeenCalledWith(
+        'Студия с таким коротким названием уже есть',
+        'error',
+      ),
+    );
+    // …and handleCreateSubmit rethrows, so LocationModal.handleSubmit never
+    // reaches onClose() — the dialog (with the entered values) stays.
+    expect(screen.getByText('Новая локация')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Например: grand')).toHaveValue('taken');
   });
 });

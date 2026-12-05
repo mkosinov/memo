@@ -16,7 +16,7 @@ export interface UseLocationsResult {
  * same key and stale/gc policy as useSchedule, so a page mounting both
  * hooks issues a single request (GH #479).
  * GH #601: the source is the anonymous public dictionary (bare array,
- * 4-field rows) — the staff-guarded paginated list is gone from the web,
+ * 5-field rows) — the staff-guarded paginated list is gone from the web,
  * together with its page-size truncation. */
 export function useLocations(): UseLocationsResult {
   const { data, isLoading, error } = useQuery({

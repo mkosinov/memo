@@ -17,6 +17,9 @@ const CODE_DEFAULTS: Record<string, string> = {
   CLIENT_NOT_FOUND: 'Не найдено',
   CLIENT_DUPLICATE_PHONE: 'Клиент с таким телефоном уже существует',
   LOCATION_NOT_FOUND: 'Не найдено',
+  // GH #708 — 409 on a taken short_title (unique among visible studios,
+  // case-insensitive). Copy mirrors the backend errors.py map.
+  LOCATION_SHORT_TITLE_TAKEN: 'Студия с таким коротким названием уже есть',
   MASTER_NOT_FOUND: 'Не найдено',
   SERVICE_NOT_FOUND: 'Не найдено',
   TAG_NOT_FOUND: 'Не найдено',

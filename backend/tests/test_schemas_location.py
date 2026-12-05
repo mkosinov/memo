@@ -2,14 +2,25 @@
 
 The DB column ``is_active`` stays; the API Response must serialize ``archived``
 (``archived = not is_active``) and must NOT serialize ``is_active``.
+
+GH #708: also covers the link-key format of the WRITE schemas
+(``ShortTitle`` — latin letters, digits, hyphen; edge-trim; empty →
+«not set»), while the READ schema (``LocationResponse``) stays
+check-free so legacy cyrillic rows keep parsing.
 """
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from pydantic import ValidationError
 
-from src.schemas.location import LocationResponse
+from src.schemas.location import (
+    LocationCreate,
+    LocationPatch,
+    LocationResponse,
+    LocationUpdate,
+)
 
 
 def _location_orm(**overrides) -> SimpleNamespace:
@@ -87,3 +98,57 @@ class TestLocationResponseArchivedInversion:
         dump = resp.model_dump()
         assert dump["archived"] is True
         assert "is_active" not in dump
+
+
+WRITE_SCHEMAS = [LocationCreate, LocationUpdate, LocationPatch]
+
+
+class TestShortTitleWriteSchemas:
+    """GH #708: the link key is validated ONLY on the write schemas.
+
+    Contract: edge-trim (``'  grand  '`` → ``'grand'``); an empty or
+    whitespace-only value becomes «not set» (``None``); ``None`` passes;
+    anything outside ``^[A-Za-z0-9-]{1,50}$`` (cyrillic, internal space,
+    51 chars) raises ``ValidationError``. The read schema
+    (``LocationResponse``) carries NO checks — legacy rows with old
+    cyrillic short titles keep parsing on every read.
+    """
+
+    @pytest.mark.pure_unit
+    @pytest.mark.parametrize("schema", WRITE_SCHEMAS)
+    def test_edge_whitespace_trimmed(self, schema) -> None:
+        obj = schema(title="T", capacity=10, short_title="  grand  ")
+        assert obj.short_title == "grand"
+
+    @pytest.mark.pure_unit
+    @pytest.mark.parametrize("schema", WRITE_SCHEMAS)
+    @pytest.mark.parametrize("raw", ["", "   "])
+    def test_empty_or_whitespace_becomes_none(self, schema, raw) -> None:
+        obj = schema(title="T", capacity=10, short_title=raw)
+        assert obj.short_title is None
+
+    @pytest.mark.pure_unit
+    @pytest.mark.parametrize("schema", WRITE_SCHEMAS)
+    def test_none_passes(self, schema) -> None:
+        obj = schema(title="T", capacity=10, short_title=None)
+        assert obj.short_title is None
+
+    @pytest.mark.pure_unit
+    @pytest.mark.parametrize("schema", WRITE_SCHEMAS)
+    @pytest.mark.parametrize("raw", ["Гранд", "grand hotel", "a" * 51])
+    def test_invalid_format_raises(self, schema, raw) -> None:
+        with pytest.raises(ValidationError):
+            schema(title="T", capacity=10, short_title=raw)
+
+    @pytest.mark.pure_unit
+    def test_valid_key_formats_accepted(self) -> None:
+        """Latin letters, digits, hyphen — the full legal alphabet."""
+        obj = LocationCreate(title="T", capacity=10, short_title="Grand-1389")
+        assert obj.short_title == "Grand-1389"
+
+    @pytest.mark.pure_unit
+    def test_response_schema_parses_legacy_cyrillic(self) -> None:
+        """LocationResponse has NO format check — a legacy «Гранд» row
+        (pre-#708 data) keeps parsing on reads."""
+        resp = LocationResponse(**_location_kwargs(short_title="Гранд"))
+        assert resp.short_title == "Гранд"

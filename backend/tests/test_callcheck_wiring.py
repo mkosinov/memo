@@ -135,7 +135,10 @@ def test_validator_smsru_with_empty_key_fails_fast() -> None:
     assert "SMSRU_CALLCHECK_API_KEY" in str(excinfo.value)
 
 
-def test_validator_smsru_without_key_field_fails_fast() -> None:
+def test_validator_smsru_without_key_field_fails_fast(monkeypatch) -> None:
+    # Hermetic: the dev container may export SMSRU_CALLCHECK_API_KEY — the
+    # «key field absent» case must not be satisfied from the process env.
+    monkeypatch.delenv("SMSRU_CALLCHECK_API_KEY", raising=False)
     with pytest.raises(ValidationError) as excinfo:
         _settings(CALLCHECK_TRANSPORT="smsru")
     assert "SMSRU_CALLCHECK_API_KEY" in str(excinfo.value)

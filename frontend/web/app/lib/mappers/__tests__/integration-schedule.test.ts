@@ -41,6 +41,7 @@ const mockService: ServicePublicResponse = {
 const mockLocation = {
   id: 'alpika',
   title: 'Альпика',
+  short_title: 'alpika',
   address: 'ул. Альпика, 1',
   description: null,
   archived: false,

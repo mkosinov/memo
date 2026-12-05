@@ -58,12 +58,13 @@ function makeMaster(overrides?: Partial<MasterPublicResponse>): MasterPublicResp
   };
 }
 
-// #601: the location map carries PUBLIC dictionary rows — exactly the 4
+// #601/#708: the location map carries PUBLIC dictionary rows — exactly the 5
 // ADR-015 fields; the builder reads only title/address/location_hint.
 function makeLocation(overrides?: Partial<LocationPublicResponse>): LocationPublicResponse {
   return {
     id: 'loc-1',
     title: 'Альпика',
+    short_title: 'alpika',
     address: 'ул. Тестовая, 1',
     location_hint: 'Вход со двора',
     ...overrides,

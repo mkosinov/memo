@@ -340,6 +340,26 @@ describe('useSchedule', () => {
     });
   });
 
+  it('при enabled: false ни один запрос не отправляется (GH #708, раздел 4)', async () => {
+    mockDefaultResolve();
+    const { result } = renderHook(() => useSchedule({}, { enabled: false }), {
+      wrapper: createWrapper(),
+    });
+
+    // A disabled query never fetches: not loading, and no API call fired —
+    // the Suspense fallback must stay silent (no double-mount refetch).
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    expect(mockedGetPublicActivities).not.toHaveBeenCalled();
+    expect(mockedGetPublicServices).not.toHaveBeenCalled();
+    expect(mockedGetPublicMasters).not.toHaveBeenCalled();
+    expect(mockedGetPublicLocations).not.toHaveBeenCalled();
+    expect(result.current.schedules).toEqual([]);
+    expect(result.current.error).toBeNull();
+  });
+
   it('filters by date with getByDate', async () => {
     mockDefaultResolve();
     const { result } = renderHook(() => useSchedule(), {

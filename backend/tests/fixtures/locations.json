@@ -2,6 +2,7 @@
   {
     "title": "Гранд Отель Поляна",
     "address": "Гранд Отель, лобби",
-    "capacity": 20
+    "capacity": 20,
+    "short_title": "loc-seed-polyana"
   }
 ]

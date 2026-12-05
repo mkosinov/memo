@@ -56,6 +56,13 @@ describe('parseApiError', () => {
     expect(parseApiError(err).message).toBe('Клиент с таким телефоном уже существует');
   });
 
+  // GH #708 — 409 on a taken short_title. The mapped default wins even when
+  // the backend message is raw/untranslated (SPECIALTY_TITLE_TAKEN precedent).
+  it('returns the taken-short-title message for LOCATION_SHORT_TITLE_TAKEN', () => {
+    const err = new ApiError(409, 'Location short title taken', 'LOCATION_SHORT_TITLE_TAKEN');
+    expect(parseApiError(err).message).toBe('Студия с таким коротким названием уже есть');
+  });
+
   // #348 spec §6 (S5): the inline «Учётка» block error when the phone is
   // held by another account.
   it('returns the taken-phone message for PHONE_TAKEN (#348 S5)', () => {

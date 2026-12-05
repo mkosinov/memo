@@ -442,6 +442,9 @@ _LOCATION_RAW: list[tuple[str, dict[str, str | int]]] = [
         "alpika",
         {
             "title": "Альпика",
+            # GH #708: the site link key — the studio's address on the web
+            # (/?locations=alpika). Unique case/edge-space-insensitively.
+            "short_title": "alpika",
             "address": "Альпика, 1 этаж",
             "capacity": 10,
             "location_hint": "1 этаж, светлая студия с панорамными окнами",
@@ -452,6 +455,7 @@ _LOCATION_RAW: list[tuple[str, dict[str, str | int]]] = [
         "grand",
         {
             "title": "Гранд Отель Поляна",
+            "short_title": "grand",
             "address": "Гранд Отель, лобби",
             "capacity": 12,
             "location_hint": "Лобби отеля, зона у ресепшн",
@@ -462,6 +466,7 @@ _LOCATION_RAW: list[tuple[str, dict[str, str | int]]] = [
         "p1389",
         {
             "title": "Поляна 1389",
+            "short_title": "1389",
             "address": "Поляна 1389, 2 этаж",
             "capacity": 8,
             "location_hint": "2 этаж, рядом с детской зоной",

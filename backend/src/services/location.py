@@ -1,11 +1,33 @@
-"""Business logic for location CRUD operations."""
+"""Business logic for location CRUD operations.
+
+GH #708: beyond CRUD the service enforces the two link-key rules on
+every write (the mechanics mirror ``SpecialtyService``, GH #599):
+
+* ``is_public = true`` REQUIRES a non-empty ``short_title`` — checked
+  against the FINAL row state (a PATCH that flips visibility or clears
+  the key is judged on the merged result, not on the sent payload).
+* ``short_title`` is UNIQUE case- and edge-space-insensitively across
+  the whole table (archived rows included) — the partial unique index
+  ``ux_locations_lower_short_title`` on ``lower(trim(short_title))`` is
+  the authoritative defense (``IntegrityError`` catch → domain error);
+  the SELECT precheck is the UX-fast path.
+
+Archive/restore flips no fields of these rules and is inherited
+unchanged from ``ArchiveService``.
+"""
 
 from functools import lru_cache
 
-from sqlalchemy import asc, select
+from pydantic import BaseModel
+from sqlalchemy import asc, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.domain.errors import BareListLimitExceededError
+from src.domain.errors import (
+    BareListLimitExceededError,
+    LocationShortTitleRequiredError,
+    LocationShortTitleTakenError,
+)
 from src.models.location import Location
 from src.repositories.generic import get_archive_repository
 from src.repositories.search import SearchField
@@ -15,14 +37,26 @@ from src.schemas.location import (
     LocationResponse,
     LocationUpdate,
 )
+from src.services.decorators import transactional
 from src.services.generic import BARE_LIST_MAX_ROWS, ArchiveService
 
 
 class LocationService(ArchiveService[LocationCreate, LocationUpdate, LocationResponse]):
-    """Location service with NOT NULL field protection on PATCH."""
+    """Location service with NOT NULL field protection on PATCH.
+
+    GH #708: also the link-key guards — the ``create``/``update``/``patch``
+    writers are overridden; everything else (list/``/all``/reorder/
+    delete-family/archive/restore) is inherited from the generic services.
+    """
 
     # GH #601: is_public is NOT NULL — a PATCH null means 'don't change'.
     NOT_NULL_FIELDS = {"title", "capacity", "sort_order", "is_public"}
+
+    # Narrowed model contract (annotation-only; the SpecialtyService
+    # idiom): the factory below always injects ``Location`` — the typed
+    # column access in the uniqueness precheck needs it, the inherited
+    # ``type[Base]`` root has no declared columns.
+    _model: type[Location]
 
     # GH #212 search matrix (spec §5.2): substring on the 4 text fields;
     # id is exact-uuid (deep-link prerequisite #216); the 3 URL fields are
@@ -39,6 +73,120 @@ class LocationService(ArchiveService[LocationCreate, LocationUpdate, LocationRes
         SearchField(Location.review_url, kind="exact"),
         SearchField(Location.image_url, kind="exact"),
     ]
+
+    async def _ensure_short_title_present(
+        self, *, is_public: bool, short_title: str | None
+    ) -> None:
+        """``is_public = true`` requires the link key (GH #708).
+
+        Checked against the FINAL row state on every write: enabling
+        visibility on a keyless studio (PATCH with ``is_public: true``
+        alone, PUT omitting the key) raises right here. Archive/restore
+        flips no fields and never reaches this check.
+        """
+        if is_public and not short_title:
+            raise LocationShortTitleRequiredError()
+
+    async def _ensure_short_title_free(
+        self, db_session: AsyncSession, short_title: str, exclude_id: str | None = None
+    ) -> None:
+        """UX-fast SELECT precheck — NOT the only defense (the
+        ``SpecialtyService`` mechanics, spec §4.2).
+
+        The same expression as the unique index (``lower(trim(...))``);
+        NULL and '' never match, so keyless rows never collide. A rename
+        to the row's OWN key (case-variant included) passes via
+        ``exclude_id``. A racing writer past this probe is still stopped
+        by the index — the ``IntegrityError`` catch in the writers below.
+        """
+        stmt = (
+            select(func.count())
+            .select_from(Location)
+            .where(func.lower(func.trim(Location.short_title)) == short_title.lower())
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(Location.id != exclude_id)
+        if (await db_session.execute(stmt)).scalar_one():
+            raise LocationShortTitleTakenError(short_title)
+
+    @transactional
+    async def create(
+        self, db_session: AsyncSession, data: LocationCreate
+    ) -> LocationResponse:
+        """Create a location; the link-key rules run before the INSERT.
+
+        Check order: required-ness → uniqueness precheck → the
+        authoritative ``IntegrityError`` catch (index) — never a 500.
+        """
+        await self._ensure_short_title_present(
+            is_public=data.is_public, short_title=data.short_title
+        )
+        if data.short_title:
+            await self._ensure_short_title_free(db_session, data.short_title)
+        try:
+            orm = await self._repository.create(db_session, data, self._model)
+        except IntegrityError as exc:
+            await db_session.rollback()
+            raise LocationShortTitleTakenError(str(data.short_title)) from exc
+        return self._response_schema.model_validate(orm)
+
+    @transactional
+    async def update(
+        self, db_session: AsyncSession, id: str, data: LocationUpdate
+    ) -> LocationResponse | None:
+        """Full-update a location (PUT = the final state IS the payload).
+
+        An omitted key rides the schema default (``None``) — a public
+        studio PUT without the key is rejected on the final state.
+        """
+        await self._ensure_short_title_present(
+            is_public=data.is_public, short_title=data.short_title
+        )
+        if data.short_title:
+            await self._ensure_short_title_free(db_session, data.short_title, exclude_id=id)
+        try:
+            orm = await self._repository.update(db_session, self._model, id, data)
+        except IntegrityError as exc:
+            await db_session.rollback()
+            raise LocationShortTitleTakenError(str(data.short_title)) from exc
+        if orm is None:
+            return None
+        return self._response_schema.model_validate(orm)
+
+    @transactional
+    async def patch(
+        self, db_session: AsyncSession, id: str, data: BaseModel
+    ) -> LocationResponse | None:
+        """Partial-update a location — the rules are judged on the FINAL
+        state (stored values merged with the sent payload).
+
+        A sent key (``None`` included — an explicit ``null`` or ``""``
+        clears it) wins over the stored one; an absent key leaves the
+        stored value alone (``exclude_unset`` payload semantics).
+        """
+        payload = self._patch_payload(data)
+        current = await self._repository.get(db_session, self._model, id)
+        if current is None:
+            return None
+        # The rule is checked on the FINAL state: a sent key (None included —
+        # an explicit null or '' clears it) wins over the stored one.
+        final_public = payload.get("is_public", current.is_public)
+        final_short = payload.get("short_title", current.short_title)
+        await self._ensure_short_title_present(
+            is_public=final_public, short_title=final_short
+        )
+        if payload.get("short_title"):
+            await self._ensure_short_title_free(
+                db_session, payload["short_title"], exclude_id=id
+            )
+        try:
+            orm = await self._repository.patch(db_session, self._model, id, payload)
+        except IntegrityError as exc:
+            await db_session.rollback()
+            raise LocationShortTitleTakenError(str(payload.get("short_title", ""))) from exc
+        if orm is None:
+            return None
+        return self._response_schema.model_validate(orm)
 
 
 @lru_cache

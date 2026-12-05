@@ -664,6 +664,11 @@ def create_location(api_client):
 
         location = create_location()
         location = create_location(title="Альпика", capacity=30)
+
+    GH #708: every location carries a unique default link key
+    (``test-studio-N``, per-test counter — the DB is wiped between tests).
+    Tests about a location WITHOUT a key write
+    ``create_location(short_title="", is_public=False)``.
     """
     _counter = 0
 
@@ -672,6 +677,7 @@ def create_location(api_client):
         _counter += 1
         payload = {
             "title": f"Test Studio {_counter}",
+            "short_title": f"test-studio-{_counter}",
             "address": f"Test Address {_counter}",
             "capacity": 20,
             **overrides,
@@ -942,6 +948,8 @@ async def sample_record(api_client, db_session, default_specialty):
     }).json()
     location = api_client.post("/api/v1/locations", json={
         "title": "Rec Studio", "address": "Rec Address", "capacity": 20,
+        # GH #708: a public studio needs a free latin link key.
+        "short_title": "loc-rec",
     }).json()
     activity = api_client.post("/api/v1/activities", json={
         "master_id": master["id"], "service_id": service["id"],
@@ -1006,6 +1014,8 @@ async def sample_record_with_visits(api_client, db_session, default_specialty):
     }).json()
     location = api_client.post("/api/v1/locations", json={
         "title": "St Studio", "address": "St Address", "capacity": 20,
+        # GH #708: a public studio needs a free latin link key.
+        "short_title": "loc-st",
     }).json()
     activity = api_client.post("/api/v1/activities", json={
         "master_id": master["id"], "service_id": service["id"],
@@ -1051,6 +1061,8 @@ async def sample_activity_with_capacity(api_client, db_session, default_specialt
     }).json()
     location = api_client.post("/api/v1/locations", json={
         "title": "Cap Studio", "address": "Cap Address", "capacity": 20,
+        # GH #708: a public studio needs a free latin link key.
+        "short_title": "loc-cap",
     }).json()
     act_resp = api_client.post("/api/v1/activities", json={
         "master_id": master["id"], "service_id": service["id"],
@@ -1086,6 +1098,8 @@ async def sample_activity_at_capacity(api_client, db_session, default_specialty)
     }).json()
     location = api_client.post("/api/v1/locations", json={
         "title": "Full Studio", "address": "Full Address", "capacity": 20,
+        # GH #708: a public studio needs a free latin link key.
+        "short_title": "loc-full",
     }).json()
     act_resp = api_client.post("/api/v1/activities", json={
         "master_id": master["id"], "service_id": service["id"],
@@ -1135,6 +1149,8 @@ async def sample_activity_zero_capacity(api_client, db_session, default_specialt
     }).json()
     location = api_client.post("/api/v1/locations", json={
         "title": "Zero Studio", "address": "Zero Address", "capacity": 20,
+        # GH #708: a public studio needs a free latin link key.
+        "short_title": "loc-zero",
     }).json()
     act_resp = api_client.post("/api/v1/activities", json={
         "master_id": master["id"], "service_id": service["id"],
@@ -1170,6 +1186,8 @@ async def sample_visit(api_client, db_session, default_specialty):
     }).json()
     location = api_client.post("/api/v1/locations", json={
         "title": "V Studio", "address": "V Address", "capacity": 20,
+        # GH #708: a public studio needs a free latin link key.
+        "short_title": "loc-v",
     }).json()
     activity = api_client.post("/api/v1/activities", json={
         "master_id": master["id"], "service_id": service["id"],
@@ -1215,6 +1233,8 @@ async def sample_visits(api_client, db_session, default_specialty):
     }).json()
     location = api_client.post("/api/v1/locations", json={
         "title": "Vs Studio", "address": "Vs Address", "capacity": 20,
+        # GH #708: a public studio needs a free latin link key.
+        "short_title": "loc-vs",
     }).json()
     activity = api_client.post("/api/v1/activities", json={
         "master_id": master["id"], "service_id": service["id"],

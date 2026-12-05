@@ -36,6 +36,9 @@ LOCATION_PUT = {
     "title": "Test Studio",
     "address": "Test Address",
     "capacity": 20,
+    # GH #708: a public studio needs a free latin link key (also rides the
+    # PUT spread below — final state stays public + keyed).
+    "short_title": "loc-put-active",
 }
 
 MATERIAL_PUT = {

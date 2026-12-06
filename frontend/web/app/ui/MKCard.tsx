@@ -169,7 +169,8 @@ export function MKCard({
           <img
             src={imageUrl ?? ""}
             alt={title}
-            className="w-full h-full object-cover rounded-t-2xl"
+            draggable={false}
+            className="w-full h-full object-cover rounded-t-2xl select-none"
           />
         </div>
         {/* Category pill — top-right corner (#713): the location pill owns the top-left */}

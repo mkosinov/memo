@@ -1,7 +1,5 @@
 "use client";
 
-import { useState } from "react";
-import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
 import { ContactUsChannels } from "./ContactUsChannels";
@@ -9,9 +7,9 @@ import { ContactUsChannels } from "./ContactUsChannels";
 export interface HamburgerMenuProps {
   isOpen: boolean;
   onClose: () => void;
-  /** #697: fired in ADDITION to onClose when a menu item is chosen — the
-   * flow overlays close themselves (abandon the flow) before the Link's
-   * navigation. Item choice is an action; a backdrop/«×» tap is a plain
+  /** Fired in ADDITION to onClose when a menu item is chosen while the menu
+   * rides inside another flow — that flow closes itself (abandons) before the
+   * Link's navigation. Item choice is an action; a backdrop/«×» tap is a plain
    * dismissal and must NOT leave the flow. */
   onItemSelect?: () => void;
 }
@@ -85,48 +83,6 @@ export function HamburgerMenu({ isOpen, onClose, onItemSelect }: HamburgerMenuPr
         </motion.div>
       )}
     </AnimatePresence>
-  );
-}
-
-/** #697: the «Меню» trigger for the overlay panel headers. The menu itself
- * renders through a portal to document.body — the panel is an animated
- * (transformed) container, and a transform ancestor turns the menu's fixed
- * positioning relative to that ancestor instead of the viewport. Item
- * selection abandons the overlay flow via onExit («Главная» on / changes no
- * route, so the explicit close in the handler is the point). */
-export function OverlayMenuTrigger({ onExit }: { onExit: () => void }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-label="Меню"
-        aria-haspopup="true"
-        aria-expanded={open}
-        className="text-[#1a1a1a] hover:text-[#004D56] transition flex-shrink-0 p-1 -m-1"
-      >
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={2}
-          strokeLinecap="round"
-          className="w-6 h-6"
-        >
-          <path d="M4 6h16M4 12h16M4 18h16" />
-        </svg>
-      </button>
-      {createPortal(
-        <HamburgerMenu
-          isOpen={open}
-          onClose={() => setOpen(false)}
-          onItemSelect={onExit}
-        />,
-        document.body,
-      )}
-    </>
   );
 }
 

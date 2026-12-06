@@ -4,7 +4,6 @@ import { useState, useCallback, useEffect } from "react";
 import { Overlay } from "./Overlay";
 import { Button } from "./Button";
 import { ContactForm, phoneToCompact } from "./ContactForm";
-import { OverlayMenuTrigger } from "./HamburgerMenu";
 import { createPrivateBookingView } from "@/app/lib/model/view/booking";
 import type { PrivateBookingView } from "@/app/lib/model/view/booking";
 
@@ -85,7 +84,6 @@ export function BookingPrivateOverlay({ isOpen, onClose, preferredDate, preferre
         title="Вы записаны!"
         hideClose
         swipeToClose
-        rightSlot={<OverlayMenuTrigger onExit={onClose} />}
       >
         <div className="flex flex-col items-center justify-center min-h-[60vh] text-center px-4">
           {/* Palette icon */}
@@ -126,7 +124,7 @@ export function BookingPrivateOverlay({ isOpen, onClose, preferredDate, preferre
 
   return (
     // #697: the private form is the FIRST and only step — the panel arrow
-    // closes the overlay (= back onto the page); the menu exits likewise.
+    // closes the overlay (= back onto the page).
     <Overlay
       isOpen={isOpen}
       onClose={onClose}
@@ -135,7 +133,6 @@ export function BookingPrivateOverlay({ isOpen, onClose, preferredDate, preferre
       onBack={handleBack}
       hideClose
       swipeToClose
-      rightSlot={<OverlayMenuTrigger onExit={onClose} />}
     >
       {/* Activity summary */}
       <div className="flex items-center gap-4 mb-6">

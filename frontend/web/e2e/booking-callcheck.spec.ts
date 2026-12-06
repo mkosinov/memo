@@ -206,11 +206,6 @@ test.describe('#593 booking callcheck (dev transport)', () => {
       await expect(block).not.toContainText('Хочу записаться');
       await expect(block).not.toContainText(activityTitle);
       await expect(block).not.toContainText(phone);
-
-      // #697: the same menu opens from the panel header of the booking flow —
-      // the contact block is reachable there too.
-      await page.getByRole('button', { name: 'Меню' }).click();
-      await expect(page.getByTestId('menu-contact-channels')).toBeVisible();
     } finally {
       cleanupCallcheckData(phone);
       await deleteTestActivity(activity.id);

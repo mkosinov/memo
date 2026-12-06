@@ -8,7 +8,6 @@ import { Button } from "./Button";
 import { Counter } from "./Counter";
 import { ContactForm, phoneToCompact } from "./ContactForm";
 import { AuthScreen } from "./AuthScreen";
-import { OverlayMenuTrigger } from "./HamburgerMenu";
 import { buildMyRecordCreate, SEATS_KEY } from "@/app/lib/model/domain/booking";
 import { useClientSession } from "@/app/hooks/useClientSession";
 import { useOtpLogin } from "@/app/hooks/useOtpLogin";
@@ -22,9 +21,9 @@ export interface BookingActivityOverlayProps {
   /** Form/auth step back and swipe — a step back onto the still-mounted
    * activity card (#697). */
   onClose: () => void;
-  /** #697: the WHOLE flow exit — the success screen's exit and the flow menu
-   * clear the booking AND the activity card beneath. Falls back to onClose
-   * when the caller doesn't distinguish (standalone renders). */
+  /** #697: the WHOLE flow exit — the success screen's exit clears the booking
+   * AND the activity card beneath. Falls back to onClose when the caller
+   * doesn't distinguish (standalone renders). */
   onExitFlow?: () => void;
   activityId: string;
   activities: ActivityView[];
@@ -124,12 +123,8 @@ export function BookingActivityOverlay({
     }
   }, [isOpen, activityId, otp.reset, submission.reset]);
 
-  /** Whole-flow exit: the success screen and the flow menu — booking AND card. */
+  /** Whole-flow exit: used by every step and the success screen — booking AND card. */
   const exitFlow = onExitFlow ?? onClose;
-
-  /** #697: the flow menu trigger shared by every step; choosing an item
-   * abandons the whole booking flow, then the Link navigates. */
-  const menuTrigger = <OverlayMenuTrigger onExit={exitFlow} />;
 
   const authenticated = session.client !== null;
   const phoneValue = session.client !== null ? session.client.phone : formPhone;
@@ -234,7 +229,6 @@ export function BookingActivityOverlay({
         title="Вы записаны!"
         hideClose
         swipeToClose
-        rightSlot={menuTrigger}
       >
         <div
           data-testid="booking-success"
@@ -301,7 +295,6 @@ export function BookingActivityOverlay({
         onBack={handleAuthBack}
         hideClose
         swipeToClose
-        rightSlot={menuTrigger}
       >
         <AuthScreen
           phone={phoneValue}
@@ -327,7 +320,6 @@ export function BookingActivityOverlay({
       onBack={onClose}
       hideClose
       swipeToClose
-      rightSlot={menuTrigger}
     >
       {/* Activity summary */}
       <div className="flex items-center gap-4 mb-6">

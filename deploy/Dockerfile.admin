@@ -71,6 +71,14 @@ COPY packages/phone packages/phone
 COPY packages/url-state packages/url-state
 COPY frontend/admin frontend/admin
 
+# Sidebar version label ("memo <tag>"): the workflow passes the release tag.
+# Declared AFTER the sources so a tag change invalidates only the `next build`
+# layer — the deps and source layers stay cached (a rollback of the same tag
+# hits the full cache). NEXT_PUBLIC_* is inlined by `next build`; this default
+# covers bare docker builds (`next dev` has no value and the UI shows 'dev').
+ARG NEXT_PUBLIC_APP_VERSION=dev
+ENV NEXT_PUBLIC_APP_VERSION=${NEXT_PUBLIC_APP_VERSION}
+
 # Topo-ordered by pnpm: tsup builds @memo/api-client, @memo/domain,
 # @memo/phone and @memo/url-state first, then `next build` emits the
 # workspace-rooted standalone tree (.next/standalone/frontend/admin/server.js).

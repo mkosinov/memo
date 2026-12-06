@@ -656,10 +656,15 @@ export function Menubar() {
             avatar-only circular trigger (was hidden entirely before). */}
         {status === 'authenticated' && <UserMenu collapsed={sidebarCollapsed} />}
 
-        {/* Version at bottom */}
+        {/* Version at bottom: the release tag baked into the image at build
+            time (deploy.yml passes the release tag as NEXT_PUBLIC_APP_VERSION,
+            Dockerfile.admin inlines it via `next build`). Bare `next dev` has
+            no value — the UI falls back to 'dev'. */}
         {!sidebarCollapsed && (
           <div className="px-3 pb-2">
-            <span className="text-[10px] text-white/30">memo v0.0.1</span>
+            <span className="text-[10px] text-white/30">
+              memo {process.env.NEXT_PUBLIC_APP_VERSION || 'dev'}
+            </span>
           </div>
         )}
       </div>

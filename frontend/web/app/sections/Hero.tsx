@@ -43,13 +43,10 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
     : null;
 
   return (
-    // Рамка .hero-frame выше исходной на высоту адресной строки
-    // (100lvh - 100svh): нижние дополнительные пиксели занимает только
-    // фото с градиентом. Контент ниже прибит к исходной рамке
-    // (.hero-content-frame), поэтому заголовок и пилюли стоят на прежних
-    // местах — при спрятанной строке над лентой дат продолжается фото
-    // (решение владельца 06.12.2026, итерация 5).
-    <section className="hero-frame relative w-full overflow-hidden">
+    <section
+      className="relative w-full overflow-hidden"
+      style={{ height: "36svh", minHeight: "240px", maxHeight: "300px" }}
+    >
       {/* Background image */}
       <img
         src="/images/public/wallpaper/main.jpeg"
@@ -70,10 +67,8 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
       {/* Header (transparent on hero) */}
       <Header onMenuToggle={onMenuToggle} isScrolled={false} position="absolute" />
 
-      {/* Centered content — прибит к исходной рамке hero, пилюли на
-          прежних местах (рамка секции выросла вниз на высоту строки,
-          см. .hero-frame выше) */}
-      <div className="hero-content-frame absolute left-0 right-0 top-0 flex flex-col px-4 pb-4 pt-14">
+      {/* Centered content */}
+      <div className="absolute inset-0 flex flex-col px-4 pb-4 pt-14">
         {/* Spacer to push content down below Header */}
         <div className="flex-1 flex flex-col items-center justify-center">
           {/* Title */}

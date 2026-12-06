@@ -401,8 +401,10 @@ The old standalone legend component was removed as a duplicate
 
 **Bottom section:** `UserMenu` popup (`Menubar.tsx:661`; the theme slider
 moved there per GH #262 §5.1), collapse button with chevron rotating 180°
-when collapsed (`Menubar.tsx:665-679`), version label `memo v0.0.1`
-(`Menubar.tsx:723`).
+when collapsed (`Menubar.tsx:665-679`), version label `memo <release tag>`
+— the tag the image was built from, passed by the deploy workflow as
+`NEXT_PUBLIC_APP_VERSION` and inlined by `next build`; bare `next dev`
+shows `memo dev` (Menubar bottom section).
 
 Active state: `bg-brand text-white font-medium`. Inactive:
 `text-white/60 hover:bg-white/5 hover:text-white/90` (`Menubar.tsx:577-584`).

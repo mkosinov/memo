@@ -101,6 +101,7 @@ describe('Menubar', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it('renders the logo with alt text "Colour Mountains"', () => {
@@ -232,9 +233,16 @@ describe('Menubar', () => {
     expect(collapseBtn).toBeInTheDocument();
   });
 
-  it('renders version number at bottom', () => {
+  it('renders the release tag as version at bottom', () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_VERSION', 'deploy-main-20261204');
     renderWithProviders();
-    expect(screen.getByText(/v0\.0\.1/i)).toBeInTheDocument();
+    expect(screen.getByText(/memo deploy-main-20261204/)).toBeInTheDocument();
+  });
+
+  it('falls back to "dev" when no version is baked into the build', () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_VERSION', '');
+    renderWithProviders();
+    expect(screen.getByText(/memo dev/)).toBeInTheDocument();
   });
 
   it('renders mini calendar with current month name', () => {
@@ -425,7 +433,8 @@ describe('Menubar role filtering (GH #263)', () => {
     renderAsMaster();
     expect(screen.getByRole('button', { name: 'Меню пользователя' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Свернуть|Развернуть/i })).toBeInTheDocument();
-    expect(screen.getByText(/v0\.0\.1/i)).toBeInTheDocument();
+    // No tag baked in the test env — the fallback 'dev' label must render.
+    expect(screen.getByText(/memo dev/)).toBeInTheDocument();
   });
 
   it('admin keeps ALL items (no regression)', () => {
@@ -471,6 +480,7 @@ describe('MiniCalendar — URL-driven navigator (#138 T4)', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   const dayBtn = (label: string) => screen.getByRole('button', { name: label });

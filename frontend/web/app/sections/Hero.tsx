@@ -26,7 +26,7 @@ const PILLS = [
     label: "Всё включено",
     title: "Всё включено",
     content:
-      "В стоимость мастер-класса входит всё необходимое: холст или бумага, краски, кисти, фартук и другие материалы. Готовую работу вы забираете с собой. Чай и уютная атмосфера — в подарок ☕",
+      "В стоимость мастер-класса входит всё необходимое: холст или бумага, краски, кисти, фартук и другие материалы. Готовую работу вы забираете с собой. Творческая уютная атмосфера — в подарок 🎨",
   },
   {
     key: "nearby",
@@ -160,8 +160,8 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
               <span className="text-sm text-[#555555]">Фартук, чтобы не испачкаться</span>
             </div>
             <div className="flex items-start gap-3">
-              <span className="text-lg flex-shrink-0">☕</span>
-              <span className="text-sm text-[#555555]">Чай, кофе и уютная атмосфера</span>
+              <span className="text-lg flex-shrink-0">🎨</span>
+              <span className="text-sm text-[#555555]">Творческая уютная атмосфера</span>
             </div>
             <div className="flex items-start gap-3">
               <span className="text-lg flex-shrink-0">🎁</span>

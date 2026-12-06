@@ -161,9 +161,11 @@ export function MKCard({
       data-card-id={id}
       data-testid="activity-card"
     >
-      {/* Photo */}
-      <div className="relative w-full overflow-hidden flex-shrink-0" style={{ maxHeight: "35%" }}>
-        <div className="aspect-[2/1]">
+      {/* Photo — native 4:3, uncropped (#739): the card column is narrow
+          (mobile-first shell), so a full 4:3 photo always leaves room for
+          the content block below. */}
+      <div className="relative w-full overflow-hidden flex-shrink-0">
+        <div className="aspect-[4/3]">
           <img
             src={imageUrl ?? ""}
             alt={title}

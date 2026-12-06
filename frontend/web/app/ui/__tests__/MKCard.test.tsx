@@ -136,11 +136,11 @@ describe("MKCard", () => {
     expect(img).toBeInTheDocument();
   });
 
-  it("uses 2/1 aspect ratio for the image container to keep card compact", () => {
+  it("uses 4/3 aspect ratio so the photo shows uncropped (#739)", () => {
     render(<MKCard {...defaultProps} />);
     const img = screen.getByRole("img");
     const imageContainer = img.closest('[class*="aspect-"]');
-    expect(imageContainer).toHaveClass("aspect-[2/1]");
+    expect(imageContainer).toHaveClass("aspect-[4/3]");
   });
 
   it("does not render location", () => {

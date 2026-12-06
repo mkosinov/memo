@@ -41,7 +41,7 @@ export function HamburgerMenu({ isOpen, onClose, onItemSelect }: HamburgerMenuPr
           onClick={onClose}
         >
           <motion.div
-            className="absolute top-0 right-0 bottom-0 w-3/4 max-w-xs bg-white shadow-xl"
+            className="absolute top-0 bottom-0 right-[max(0px,calc(50%-240px))] w-3/4 max-w-xs bg-white shadow-xl"
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}

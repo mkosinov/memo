@@ -119,7 +119,7 @@ export function ActivityDetail({
             data-testid="activity-photo-main"
             src={mainSrc}
             alt=""
-            className="w-full aspect-video object-cover"
+            className="w-full aspect-[4/3] object-cover"
           />
         </div>
 

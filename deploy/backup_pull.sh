@@ -10,7 +10,7 @@
 # root (consistent dump + verified archive) → scp backup.zip + SHA256SUMS into
 # a staging dir → verify sha256 + zip integrity → unpack loose → atomically
 # rename the staging dir to <date>/ (a date folder exists only complete) →
-# rotation: keep the newest 30 date folders. Log: backup.log (sizes, duration,
+# rotation: keep the newest 14 date folders (2 weeks — owner decision 07.12). Log: backup.log (sizes, duration,
 # age of the last success). Failure → non-zero exit + macOS notification
 # (owner decision 06.12); yesterday's folder is never touched.
 #
@@ -26,7 +26,7 @@ umask 077
 HOST=hk-memo
 BACKUP_ROOT="$HOME/dev/memo-backup"
 REMOTE_DIR=/opt/memo/deploy
-KEEP_DAYS=30
+KEEP_DAYS=14
 LOG="$BACKUP_ROOT/backup.log"
 
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
@@ -96,7 +96,7 @@ chmod 600 "$STAGE/memo.db" "$STAGE/env/production.env" "$STAGE/MANIFEST.json" 2>
 mv "$STAGE" "$TGT" || { rc=1; exit 1; }
 touch "$BACKUP_ROOT/.last-success" 2>/dev/null; date '+%F %T' > "$BACKUP_ROOT/.last-success"
 
-# 4. Rotation: keep the newest 30 date folders.
+# 4. Rotation: keep the newest 14 date folders (2 weeks — owner decision 07.12).
 cd "$BACKUP_ROOT" || exit 1
 ls -1d 20[0-9][0-9]-[0-9][0-9]-[0-9][0-9] 2>/dev/null | sort -r | tail -n +$((KEEP_DAYS + 1)) | while IFS= read -r old; do
   rm -rf "$old"

@@ -391,12 +391,16 @@ export function HomeView({
       />
 
       {/* 2–6. Workspace — sticks to viewport when scrolled into view.
+           Высота — h-working-area: константная «большая» высота вьюпорта
+           (lvh, запасной vh) под спрятанную адресную строку, чтобы карточки
+           не прыгали, когда строка прячется/появляется при прокрутке
+           (решение владельца 06.12.2026).
            id="schedule" — якорь для скрипта прокрутки по ссылке (GH #708,
            раздел 3), data-testid — подпись для тестов. */}
       <div
         id="schedule"
         data-testid="schedule-section"
-        className="sticky top-0 h-[100dvh] flex flex-col bg-surface"
+        className="sticky top-0 h-working-area flex flex-col bg-surface"
       >
         {/* CalendarLine */}
         <CalendarLine

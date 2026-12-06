@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 export interface HeaderProps {
   onMenuToggle?: () => void;
   isScrolled?: boolean;
@@ -17,7 +19,10 @@ export function Header({ onMenuToggle, isScrolled = false, position }: HeaderPro
         .filter(Boolean)
         .join(" ")}
     >
-      <img src="/logo_horizontal_color.png" alt="Colour Mountains" className="h-8 w-auto" />
+      {/* Логотип — ссылка на главную (решение владельца 06.12.2026). */}
+      <Link href="/" aria-label="На главную — Цветные Горы" className="flex items-center">
+        <img src="/logo_horizontal_color.png" alt="Colour Mountains" className="h-8 w-auto" />
+      </Link>
       {/* A light plate in the page background color: over the hero photo the
           dark stripes are invisible without it (#648 review on the stand). */}
       <button

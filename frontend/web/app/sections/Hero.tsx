@@ -114,6 +114,7 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
         onClose={() => setActivePill(null)}
         size="half"
         title="Новичкам подходит"
+        swipeToClose
       >
         <div className="px-2">
           <p className="text-sm text-[#555555] leading-relaxed">
@@ -144,6 +145,7 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
         onClose={() => setActivePill(null)}
         size="half"
         title="Всё включено"
+        swipeToClose
       >
         <div className="px-2">
           <p className="text-sm text-[#555555] leading-relaxed">
@@ -177,6 +179,7 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
         onClose={() => setActivePill(null)}
         size="half"
         title="Выберите локацию"
+        swipeToClose
       >
         <div className="px-2">
           {/* Все локации */}

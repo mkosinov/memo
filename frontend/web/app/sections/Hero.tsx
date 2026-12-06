@@ -67,8 +67,10 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
       {/* Header (transparent on hero) */}
       <Header onMenuToggle={onMenuToggle} isScrolled={false} position="absolute" />
 
-      {/* Centered content */}
-      <div className="absolute inset-0 flex flex-col px-4 pb-4 pt-14">
+      {/* Centered content. Нижний отступ — pb-hero-safe: при спрятанной
+          адресной строке последние пиксели hero видны над рабочей областью
+          (высота строки = 100lvh - 100svh), пилюли подняты над этой зоной. */}
+      <div className="absolute inset-0 flex flex-col px-4 pb-hero-safe pt-14">
         {/* Spacer to push content down below Header */}
         <div className="flex-1 flex flex-col items-center justify-center">
           {/* Title */}

@@ -391,17 +391,18 @@ export function HomeView({
       />
 
       {/* 2–6. Workspace — sticks to viewport when scrolled into view.
-           Высота — h-working-area: константные 100lvh с внутренним
-           отступом сверху на высоту строки (100lvh - 100svh) — при
-           видимой строке лента дат точно у края экрана, при спрятанной
-           над ней ровный фон области (решение владельца 06.12.2026,
-           итерация 6 — финал, детали в globals.css).
+           Высота — h-working-area: константные 100lvh, под спрятанную
+           адресную строку (решение владельца 06.12.2026, итерация 7,
+           детали в globals.css). Класс snap-start — точка «магнита»
+           прокрутки: жест, законченный рядом с началом области, мягко
+           дотягивается до «лента дат у края экрана» (html: scroll-snap-
+           type proximity в globals.css).
            id="schedule" — якорь для скрипта прокрутки по ссылке (GH #708,
            раздел 3), data-testid — подпись для тестов. */}
       <div
         id="schedule"
         data-testid="schedule-section"
-        className="sticky top-0 h-working-area flex flex-col bg-surface"
+        className="sticky top-0 h-working-area snap-start flex flex-col bg-surface"
       >
         {/* CalendarLine */}
         <CalendarLine

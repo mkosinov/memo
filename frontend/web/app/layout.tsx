@@ -48,7 +48,7 @@ export default function RootLayout({
         />
       </head>
       <body
-        className={`${inter.variable} ${playfair.variable} ${caveat.variable} ${greatVibes.variable} antialiased`}
+        className={`${inter.variable} ${playfair.variable} ${caveat.variable} ${greatVibes.variable} antialiased mx-auto w-full max-w-[480px]`}
       >
         <Providers>{children}</Providers>
       </body>

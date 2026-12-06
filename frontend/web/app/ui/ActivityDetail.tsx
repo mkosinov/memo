@@ -23,10 +23,16 @@ function formatPrice(value: number): string {
 function HintText({
   details,
   align = "left",
+  direction = "down",
   children,
 }: {
   details?: string;
   align?: "left" | "right";
+  /** "down" (default) drops the popup below the trigger; "up" pops it above —
+      the price hint sits on the LAST content row, and a downward popup would
+      hang over the panel footer's «Участвовать» button (#739: the taller 4:3
+      photo pushed the bottom rows further down). */
+  direction?: "up" | "down";
   children: React.ReactNode;
 }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -49,7 +55,7 @@ function HintText({
         i
       </span>
       {isOpen && (
-        <span className={`absolute top-full mt-1 z-10 w-64 p-3 bg-white rounded-lg shadow-lg border border-gray-200 text-sm text-[#1a1a1a] ${align === "right" ? "right-0" : "left-0"}`}>
+        <span className={`absolute z-10 w-64 p-3 bg-white rounded-lg shadow-lg border border-gray-200 text-sm text-[#1a1a1a] ${direction === "up" ? "bottom-full mb-1" : "top-full mt-1"} ${align === "right" ? "right-0" : "left-0"}`}>
           {details}
         </span>
       )}
@@ -119,7 +125,7 @@ export function ActivityDetail({
             data-testid="activity-photo-main"
             src={mainSrc}
             alt=""
-            className="w-full aspect-video object-cover"
+            className="w-full aspect-[4/3] object-cover"
           />
         </div>
 
@@ -211,7 +217,7 @@ export function ActivityDetail({
           <div className="text-right ml-auto">
             <div className="text-[#888888] text-xs">Стоимость</div>
             <div className="relative inline-block mt-0.5">
-              <HintText details={activity.priceDetails} align="right">
+              <HintText details={activity.priceDetails} align="right" direction="up">
                 {activity.priceMin === activity.priceMax
                   ? `${formatPrice(activity.priceMin)} ₽`
                   : `${formatPrice(activity.priceMin)} – ${formatPrice(activity.priceMax)} ₽`}

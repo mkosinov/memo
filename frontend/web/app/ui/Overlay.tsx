@@ -161,7 +161,7 @@ function FixedSizePanel({
   return (
     <motion.div
       data-testid={panelTestId ?? "overlay-panel"}
-      className="absolute bottom-0 left-0 right-0 bg-white rounded-t-2xl shadow-lg flex flex-col overflow-hidden"
+      className="absolute bottom-0 left-0 right-0 mx-auto max-w-[480px] bg-white rounded-t-2xl shadow-lg flex flex-col overflow-hidden"
       style={{ height }}
       initial={{ y: "100%" }}
       animate={closing ? { y: "100%" } : { y: 0 }}
@@ -273,7 +273,7 @@ function DynamicPanel({
   return (
     <motion.div
       data-testid="overlay-panel"
-      className="absolute bottom-0 left-0 right-0 flex flex-col bg-white rounded-t-2xl shadow-lg overflow-hidden"
+      className="absolute bottom-0 left-0 right-0 mx-auto max-w-[480px] flex flex-col bg-white rounded-t-2xl shadow-lg overflow-hidden"
       style={{ maxHeight: "100dvh" }}
       initial={{ y: "100%" }}
       animate={closing ? { y: "100%" } : { y: 0 }}

@@ -24,9 +24,18 @@ const STACK = Array.from({ length: STACK_COUNT }, (_, i) => ({
   scale: +(1.0 - i * 0.1).toFixed(1),
   x: i * 30,
   top: `${1 + i * 5}%`,
-  width: i === 0 ? "80%" : i === 1 ? "88%" : "94%",
   zIndex: 30 - i * 5,
 }));
+
+/** Width per stack position, applied as a plain CSS class (#739). The width
+    used to ride the framer-motion `animate` prop and never settled reliably
+    (dev rendering kept restarting the 0.15s tween, so the card's box kept
+    breathing between its shrink-to-fit width and the target) — e2e drags
+    measured a stale bounding box and missed the card. A static class makes
+    the layout deterministic; width only changes on a position change, where
+    a snap instead of a 150ms tween is acceptable. */
+const STACK_WIDTH_CLASS = (i: number) =>
+  i === 0 ? "w-[80%]" : i === 1 ? "w-[88%]" : "w-[94%]";
 
 // ── Shared swipe constants used both in drag and exit ──
 const SWIPE_THRESHOLD = 80;
@@ -173,7 +182,7 @@ export function MKCarousel({
                 return (
                   <motion.div
                     key="empty"
-                    className="absolute left-[3%] h-[98%] bg-[#F4F4F6] rounded-2xl ring-1 ring-black/10 shadow-lg flex flex-col items-center justify-center gap-4 px-4 overflow-y-auto no-scrollbar"
+                    className={`absolute left-[3%] h-[98%] ${STACK_WIDTH_CLASS(i)} bg-[#F4F4F6] rounded-2xl ring-1 ring-black/10 shadow-lg flex flex-col items-center justify-center gap-4 px-4 overflow-y-auto no-scrollbar`}
                     initial={{
                       x: cfg.x,
                       scale: cfg.scale,
@@ -183,7 +192,6 @@ export function MKCarousel({
                       x: cfg.x,
                       scale: cfg.scale,
                       top: cfg.top,
-                      width: cfg.width,
                       opacity: 1,
                     }}
                     exit={{ opacity: 0, transition: { duration: 0.1 } }}
@@ -194,7 +202,6 @@ export function MKCarousel({
                             x: { type: "spring", stiffness: 180, damping: 20, mass: 2.4 },
                             scale: { type: "spring", stiffness: 180, damping: 20, mass: 2.4 },
                             top: { duration: 0.15, ease: "easeOut" },
-                            width: { duration: 0.15, ease: "easeOut" },
                           }
                     }
                     style={{
@@ -235,7 +242,7 @@ export function MKCarousel({
               return (
                 <motion.div
                   key={card.id}
-                  className={`absolute left-[3%] h-[98%] ${!isTop ? "ring-1 ring-black/10 shadow-lg" : ""}`}
+                  className={`absolute left-[3%] h-[98%] ${STACK_WIDTH_CLASS(i)} ${!isTop ? "ring-1 ring-black/10 shadow-lg" : ""}`}
                   exit={{ opacity: 0, transition: { duration: 0.1 } }}
                   initial={
                     i === 0 && lastSwipeDir.current === "right"
@@ -249,7 +256,7 @@ export function MKCarousel({
                           scale: cfg.scale,
                           opacity: 0,
                         }
-                      : { x: cfg.x, scale: cfg.scale, top: cfg.top, width: cfg.width }
+                      : { x: cfg.x, scale: cfg.scale, top: cfg.top }
                   }
                   style={{
                     zIndex: isFlying ? 40 : cfg.zIndex,
@@ -263,7 +270,6 @@ export function MKCarousel({
                           x: { type: "spring", stiffness: 180, damping: 20, mass: 2.4 },
                           scale: { type: "spring", stiffness: 180, damping: 20, mass: 2.4 },
                           top: { duration: 0.15, ease: "easeOut" },
-                          width: { duration: 0.15, ease: "easeOut" },
                         }
                   }
                   drag={canInteract ? "x" : false}

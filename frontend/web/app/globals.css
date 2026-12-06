@@ -30,13 +30,17 @@ html {
   font-size: 16px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  /* #739: html must clip explicitly — otherwise body's overflow-x propagates
+     to the viewport and the narrow column (max-w on body) never clips its own
+     content (the carousel stack peek would poke past the column edge). */
+  overflow-x: clip;
 }
 
 body {
   color: var(--ink);
   background: var(--bg);
   font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 /* ===== Scrollbar Utilities ===== */

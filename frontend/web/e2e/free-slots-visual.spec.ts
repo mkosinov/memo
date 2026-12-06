@@ -5,14 +5,16 @@
  * manual checklist). Snapshot directory: ./free-slots-visual.spec.ts-snapshots/.
  *
  * ── BASELINES ARE APPROVED ARTIFACTS ────────────────────────────────────
- * The four PNGs were recorded on LINUX (the e2e container; CI has no
- * web-e2e consumer yet — GH #637). A pixel mismatch is a STOP, not a
- * re-record: re-capture ONLY by an explicit decision, via
- * `pnpm exec playwright test e2e/free-slots-visual.spec.ts
- * --update-snapshots` — never silently. On any other platform the tests
- * SKIP with a reason (skipped ≠ green). On linux a missing baseline
- * FAILS the test ("A snapshot doesn't exist … writing actual") — the
- * default updateSnapshots mode, deliberately not overridden.
+ * Recorded on the CI runner image via the update-snapshots.yml workflow
+ * (`gh workflow run update-snapshots.yml -f scope=web` — it commits the
+ * regenerated PNGs back to the dispatched branch). The PR CI job
+ * web-e2e-tests runs the visual project on linux as a gate. A pixel
+ * mismatch is a STOP, not a re-record: re-capture ONLY by an explicit
+ * decision, through that workflow — never silently. On any other
+ * platform the tests SKIP with a reason (skipped ≠ green). On linux a
+ * missing baseline FAILS the test ("A snapshot doesn't exist … writing
+ * actual") — the default updateSnapshots mode, deliberately not
+ * overridden.
  *
  * The four states (each test creates its own data, asserts the state's
  * behavioural facts BEFORE the shot, then screenshots):

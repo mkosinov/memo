@@ -107,19 +107,15 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
         </div>
       </div>
 
-      {/* Overlay: Новичкам подходит */}
+      {/* Overlay: Новичкам подходит — заголовок в верхней строке панели
+          (title), не в контенте (решение владельца 06.12.2026) */}
       <Overlay
         isOpen={activePill === "newbie"}
         onClose={() => setActivePill(null)}
         size="half"
+        title="Новичкам подходит"
       >
         <div className="px-2">
-          <h3
-            className="text-lg font-bold text-[#1a1a1a] mb-3"
-            style={{ fontFamily: "var(--font-playfair)" }}
-          >
-            Новичкам подходит
-          </h3>
           <p className="text-sm text-[#555555] leading-relaxed">
             Наши мастер-классы подходят для любого уровня подготовки. Профессиональный преподаватель
             шаг за шагом проведёт вас через весь процесс создания картины. Все материалы включены —
@@ -147,14 +143,9 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
         isOpen={activePill === "included"}
         onClose={() => setActivePill(null)}
         size="half"
+        title="Всё включено"
       >
         <div className="px-2">
-          <h3
-            className="text-lg font-bold text-[#1a1a1a] mb-3"
-            style={{ fontFamily: "var(--font-playfair)" }}
-          >
-            Всё включено
-          </h3>
           <p className="text-sm text-[#555555] leading-relaxed">
             В стоимость мастер-класса входит всё необходимое. Вам не нужно ничего приносить с собой —
             только хорошее настроение!
@@ -185,15 +176,9 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
         isOpen={activePill === "nearby"}
         onClose={() => setActivePill(null)}
         size="half"
+        title="Выберите локацию"
       >
         <div className="px-2">
-          <h3
-            className="text-lg font-bold text-[#1a1a1a] mb-4"
-            style={{ fontFamily: "var(--font-playfair)" }}
-          >
-            Выберите локацию
-          </h3>
-
           {/* Все локации */}
           <button
             type="button"

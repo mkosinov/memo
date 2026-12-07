@@ -13,6 +13,7 @@ A Record is data that comes from the booking flow. It links a Client to an Activ
 | comment | string | ❌ | — | — | null | Комментарий |
 | custom_price | integer | ❌ | — | — | null | Override price (replaces sum of visit prices) |
 | notify | boolean | ❌ | — | — | false | «отправлять оповещения» (#482): fixed at creation — saved as `true` ONLY when an audit actor is in context (anonymous booking → `false`); never edited after creation; read live by the notification dispatcher. Internal state: not exposed in API responses |
+| source | enum | ✅ | — | — | staff | Откуда запись (GH #761): `staff` / `site`. Ставится ТОЛЬКО при создании — внутренним аргументом сценария (`create_record(..., source=…)`), не полем договора; `site` — оба клиентских маршрута. После создания не меняется; в договорах создания и правки поля нет (строгие схемы → 422) |
 | visits | array | ✅ | — | — | — | List of VisitItems |
 
 An **anonymous visit** is a VisitItem with neither `name` nor `visitor_id`: it is created as a Visit row with `visitor_id = NULL` (#257) and carries a real tariff/price/status like any other visit — there is no separate counter field anymore.
@@ -75,6 +76,7 @@ An **anonymous visit** is a VisitItem with neither `name` nor `visitor_id`: it i
 - Activity must exist and be active (FK enforced)
 - Client is optional (anonymous booking possible)
 - **Record.status === derived from VisitItems.status** (see below). Record status is NEVER set independently.
+- **Record.source is creation-only provenance (GH #761):** `site` for records created through the client routes (`POST /api/v1/my/client/records`, `POST /api/v1/my/client/individual-bookings`), `staff` everywhere else (staff API, imports). Never edited; not part of any create/update wire schema — it is threaded as an internal argument of the record creation scenario. Read for display by the admin activity window («Записался онлайн» icon); the cabinet and the records-table UI do not use it.
 
 ## RecordStatus derivation
 
@@ -119,6 +121,7 @@ An **anonymous visit** is a VisitItem with neither `name` nor `visitor_id`: it i
   - Phone-based (web): find-or-create Client by phone
   - Client-ID-based (admin): link directly
   - Session-based (#499, спека): клиентская ветка `POST /api/v1/my/client/records` (#584: прежний плоский `/my/records` переехал под ветку клиента) — владелец из клиентской сессии (без phone-flow), цена визита вычисляется сервером из `tariff_id` (обязателен при платной услуге; услуга без тарифов — 0), схема строгая `extra="forbid"`
+  - Individual booking (GH #761): `POST /api/v1/my/client/individual-bookings` — record created with `source=site` and ONE visit (the client themself: name from the client card via `self_reported_name`, tariff = the service's individual tariff, price snapshot), `notify=false`; the private activity is created in the same transaction (rule — `activities.md`)
 - **Visitor resolution (triple flow):**
   - Name-based: find-or-create Visitor by (client_id, name)
   - ID-based: link existing Visitor
@@ -256,6 +259,7 @@ A partial id fragment (e.g. first 8 chars) NEVER matches by id. The `q` predicat
 |------|--------|-----------------|
 | **VisitStatus** (used at BOTH visit and record level) | `waiting`, `visited`, `missed`, `cancelled` | `@memo/domain` |
 | ~~RecordStatus (old: pending/confirmed/cancelled/no_show)~~ | ❌ Deprecated — DO NOT USE | Wave 5 implementation drift, see [RecordStatus derivation](#recordstatus-derivation) |
+| **RecordSource** | `staff`, `site` | `backend/src/models/enums.py` (GH #761) — provenance of a record, set at creation only |
 
 **Single enum: `VisitStatus`.** Record status is a derived field that mirrors the same values. There is no separate `RecordStatus` enum anywhere in code, schema, or API.
 

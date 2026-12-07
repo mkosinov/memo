@@ -218,6 +218,10 @@ equivalents are close but not identical, and four icons do not justify the
 dependency. Other UI icons across the admin are being migrated to
 `lucide-react` (chore #143) — status icons deliberately stay inline.
 
+### Online-booking Icon (GH #761)
+
+«Записался онлайн» is an attribute marker, not a status: `<OnlineBookingIcon />` lives in its own file next to `StatusIcons.tsx` (`frontend/admin/app/components/shared/icons/OnlineBookingIcon.tsx`), same inline-SVG convention and default size (`w-3.5 h-3.5`, `stroke="currentColor"`), color inherited from the row — no new color token. Rendered in the activity details modal's left tab strip right after the client name, only for records with `source === "site"`. Accessibility: the wrapper carries `role="img"` + `aria-label="Записался онлайн"` + `data-testid="icon-online-booking"`; the SVG figure is `aria-hidden="true"` and holds the `title` tooltip — one accessible name, no double announcement.
+
 ### Status Display Components
 
 | Component | Location | Role |

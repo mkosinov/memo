@@ -397,7 +397,9 @@ describe("BookingActivityOverlay — auth step for anonymous submit (US-1, #593)
       phone: "+79991234567",
       comment: "Нужен стул для ребёнка",
       visits: [
-        { name: null, age: null, tariff_id: "tariff-adult" },
+        // Решение владельца 07.12.2026: имя из контактной формы едет
+        // первым местом — бэкенд ставит его именем клиента.
+        { name: "Иван", age: null, tariff_id: "tariff-adult" },
         { name: null, age: null, tariff_id: "tariff-adult" },
         { name: null, age: null, tariff_id: "tariff-kid" },
       ],
@@ -513,7 +515,7 @@ describe("BookingActivityOverlay — authenticated client", () => {
       // The session phone rides the wire, not whatever was typed before prefill.
       phone: "+79990001122",
       comment: null,
-      visits: [{ name: null, age: null, tariff_id: "tariff-kid" }],
+      visits: [{ name: "Иван", age: null, tariff_id: "tariff-kid" }],
     });
     expect(mockedRequestOtpCode).not.toHaveBeenCalled();
     expect(await screen.findByTestId("booking-success")).toBeInTheDocument();
@@ -645,7 +647,8 @@ describe("BookingActivityOverlay — вход звонком (#593)", () => {
       activity_id: "act-1",
       phone: "+79991234567",
       comment: null,
-      visits: [{ name: null, age: null, tariff_id: "tariff-adult" }],
+      // Имя из контактной формы едет первым местом (решение 07.12.2026).
+      visits: [{ name: "Иван", age: null, tariff_id: "tariff-adult" }],
     });
     expect(await screen.findByTestId("booking-success")).toBeInTheDocument();
     // The SMS branch was never touched.
@@ -814,7 +817,8 @@ describe("BookingActivityOverlay — вход звонком (#593)", () => {
       activity_id: "act-1",
       phone: "+79991234567",
       comment: null,
-      visits: [{ name: null, age: null, tariff_id: "tariff-adult" }],
+      // Имя из контактной формы едет первым местом (решение 07.12.2026).
+      visits: [{ name: "Иван", age: null, tariff_id: "tariff-adult" }],
     });
     expect(await screen.findByTestId("booking-success")).toBeInTheDocument();
   });

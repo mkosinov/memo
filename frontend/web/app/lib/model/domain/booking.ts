@@ -33,6 +33,10 @@ export interface BuildMyRecordCreateInput {
   visitors: Record<string, VisitorFormValue>;
   /** Service tariffs; empty array → tariff-free service. */
   tariffs: TariffView[];
+  /** Имя из контактной формы — идёт в первое место записи: бэкенд ставит
+   * его именем клиента (решение владельца 07.12.2026, жалоба
+   * «Максим → Гость» в админке). */
+  contactName?: string;
 }
 
 /** Strict numeric age: "9abc" or "" → null; " 7 " → 7 (no parseInt truncation). */
@@ -52,7 +56,7 @@ function toVisit(row: VisitorFormValue | undefined, tariffId: string | null): My
 
 /** Snapshot the overlay state into the strict booking wire (spec §5). */
 export function buildMyRecordCreate(input: BuildMyRecordCreateInput): MyRecordCreate {
-  const { activityId, phone, comment, counts, visitors, tariffs } = input;
+  const { activityId, phone, comment, counts, visitors, tariffs, contactName } = input;
 
   const visits: MyVisitCreate[] =
     tariffs.length > 0
@@ -64,6 +68,14 @@ export function buildMyRecordCreate(input: BuildMyRecordCreateInput): MyRecordCr
       : Array.from({ length: counts[SEATS_KEY] ?? 0 }, (_, k) =>
           toVisit(visitors[visitorRowKey(SEATS_KEY, k)], null),
         );
+
+  // Имя записывающегося — в первое место: бэкенд ставит его именем клиента
+  // (get_or_create_by_phone читает visits[0].name); явное имя посетителя
+  // не затирается.
+  const bookerName = contactName?.trim();
+  if (bookerName && visits.length > 0 && visits[0].name === null) {
+    visits[0].name = bookerName;
+  }
 
   const trimmedComment = comment.trim();
 

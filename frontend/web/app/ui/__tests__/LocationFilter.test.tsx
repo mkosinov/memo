@@ -380,7 +380,7 @@ describe("LocationFilter", () => {
     fireEvent.click(screen.getByTestId("location-filter-trigger"));
     // Подпись aria-hidden — доступное имя кнопки строки остаётся точным
     // названием студии (на нём стоят точные поиски web e2e).
-    expect(screen.getByRole("button", { name: "Альпика", exact: true })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Альпика" })).toBeInTheDocument();
     const subtitle = screen.getByText("Нижняя станция канатной дороги, 2 этаж, рядом с инфоцентром");
     // одна строка с обрезом многоточием у правого края кнопки; 11px — чтобы
     // «закрытая территория отеля» влезала целиком (доработка 07.12.2026)

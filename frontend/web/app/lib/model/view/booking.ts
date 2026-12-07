@@ -18,6 +18,15 @@ export interface PrivateBookingView {
   preferredLocation?: string;
 }
 
+/** ISO «YYYY-MM-DD» → «DD.MM.YYYY» (решение владельца 07.12.2026: в форме
+ * индивидуальной записи дата и время в российском формате, время 24-часовое).
+ * Не-ISO значение проходит как есть. */
+export function isoDateToRu(iso?: string): string {
+  if (!iso) return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : iso;
+}
+
 export function createPrivateBookingView(
   preferredDate?: string,
   preferredLocation?: string,
@@ -25,7 +34,7 @@ export function createPrivateBookingView(
   defaultMaterial?: string,
 ): PrivateBookingView {
   return {
-    date: preferredDate ?? '',
+    date: isoDateToRu(preferredDate),
     time: '12:00',
     material: defaultMaterial ?? 'Не определились',
     name: '',

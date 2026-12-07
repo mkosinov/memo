@@ -15,6 +15,22 @@ const MATERIAL_OPTIONS = [
   "Керамика",
 ] as const;
 
+/** Маски полей даты/времени: российский формат на любой локали устройства
+ * (решение владельца 07.12.2026). Текст ввода сжимается до цифр, точки
+ * и двоеточие расставляются сами. */
+function maskDateInput(raw: string): string {
+  const digits = raw.replace(/\D/g, "").slice(0, 8);
+  return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4, 8)].filter(Boolean).join(".");
+}
+
+function maskTimeInput(raw: string): string {
+  const digits = raw.replace(/\D/g, "").slice(0, 4);
+  return [digits.slice(0, 2), digits.slice(2, 4)].filter(Boolean).join(":");
+}
+
+const isDateComplete = (v: string) => /^\d{2}\.\d{2}\.\d{4}$/.test(v);
+const isTimeComplete = (v: string) => /^\d{2}:\d{2}$/.test(v);
+
 export interface BookingPrivateOverlayProps {
   isOpen: boolean;
   onClose: () => void;
@@ -41,7 +57,7 @@ export function BookingPrivateOverlay({ isOpen, onClose, preferredDate, preferre
     }
   }, [isOpen, preferredDate, preferredLocation, defaultMaterial]);
 
-  const individualFieldsValid = booking.date !== "" && booking.time !== "";
+  const individualFieldsValid = isDateComplete(booking.date) && isTimeComplete(booking.time);
   const canSubmit = isFormValid && individualFieldsValid;
 
   // The prefill (first linked material title) must appear among the options even
@@ -148,44 +164,54 @@ export function BookingPrivateOverlay({ isOpen, onClose, preferredDate, preferre
         </div>
       </div>
 
-      {/* Date, time, material */}
+      {/* Date, time, material. Дата и время — текстовые поля с маской
+          ДД.ММ.ГГГГ / ЧЧ:ММ (решение владельца 07.12.2026): нативные
+          input[type=date|time] рисуют формат по локали устройства
+          (американский MM/DD/YYYY и AM/PM), маска даёт российский формат
+          на любом устройстве. */}
       <div className="space-y-4 mb-6">
         <div className="flex gap-3">
           <div className="flex-1">
             <label className="block text-sm font-medium text-[#555555] mb-1">Дата</label>
             <input
-              type="date"
+              type="text"
+              inputMode="numeric"
+              placeholder="ДД.ММ.ГГГГ"
+              maxLength={10}
               value={booking.date}
-              onChange={(e) => updateModel({ date: e.target.value })}
+              onChange={(e) => updateModel({ date: maskDateInput(e.target.value) })}
               className={[
                 "w-full rounded-lg border px-3 py-2 text-sm transition",
                 "border-[#E0E0E1] text-[#1a1a1a]",
                 "focus:border-[#004D56] focus:outline-none",
-                submitted && !booking.date ? "border-[#C8503C]" : "",
+                submitted && !isDateComplete(booking.date) ? "border-[#C8503C]" : "",
               ]
                 .filter(Boolean)
                 .join(" ")}
             />
-            {submitted && !booking.date && (
+            {submitted && !isDateComplete(booking.date) && (
               <p className="text-xs text-[#C8503C] mt-1">Обязательное поле</p>
             )}
           </div>
           <div className="flex-1">
             <label className="block text-sm font-medium text-[#555555] mb-1">Время</label>
             <input
-              type="time"
+              type="text"
+              inputMode="numeric"
+              placeholder="ЧЧ:ММ"
+              maxLength={5}
               value={booking.time}
-              onChange={(e) => updateModel({ time: e.target.value })}
+              onChange={(e) => updateModel({ time: maskTimeInput(e.target.value) })}
               className={[
                 "w-full rounded-lg border px-3 py-2 text-sm transition",
                 "border-[#E0E0E1] text-[#1a1a1a]",
                 "focus:border-[#004D56] focus:outline-none",
-                submitted && !booking.time ? "border-[#C8503C]" : "",
+                submitted && !isTimeComplete(booking.time) ? "border-[#C8503C]" : "",
               ]
                 .filter(Boolean)
                 .join(" ")}
             />
-            {submitted && !booking.time && (
+            {submitted && !isTimeComplete(booking.time) && (
               <p className="text-xs text-[#C8503C] mt-1">Обязательное поле</p>
             )}
           </div>

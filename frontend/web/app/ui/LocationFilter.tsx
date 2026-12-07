@@ -38,7 +38,7 @@ export function LocationFilter({
         aria-expanded={isOpen}
         onClick={() => setIsOpen(true)}
         className={[
-          "rounded-full px-3 py-1.5 text-sm whitespace-nowrap transition flex items-center gap-1.5",
+          "rounded-full px-3 py-1.5 text-sm whitespace-nowrap transition flex items-center gap-1.5 max-w-full min-w-0",
           active
             ? "bg-[#004D56] text-white"
             : "border border-[#E0E0E1] text-[#555555] hover:border-[#004D56] hover:text-[#004D56]",
@@ -57,7 +57,9 @@ export function LocationFilter({
           <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
           <circle cx="12" cy="10" r="3" />
         </svg>
-        <span>{label}</span>
+        {/* Длинная подпись (имя выбранной студии, 2+ студий) — обрез с
+            многоточием: пилюля не уходит за пределы строки (07.12.2026). */}
+        <span className="min-w-0 truncate">{label}</span>
         <svg
           className="w-3 h-3 flex-shrink-0 opacity-60"
           viewBox="0 0 24 24"

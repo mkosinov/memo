@@ -183,6 +183,7 @@ ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
     # require_client_session (memo_client_session, role=client) —
     # own-card data/booking/reads, per-user, not master-scoped.
     ("GET", "/api/v1/my/client"): "client cabinet (#499 §4.3) — client session, own card",
+    ("PUT", "/api/v1/my/client"): "client self-rename (#759) — client session, own card rename",
     ("POST", "/api/v1/my/client/records"): "client booking (#499 §5) — client session, own-card booking",
     ("GET", "/api/v1/my/client/records"): "client cabinet read (#513) — client session, own records",
     ("GET", "/api/v1/my/client/photos"): "client cabinet read (#513) — client session, own photos",

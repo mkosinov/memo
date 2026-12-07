@@ -12,5 +12,6 @@ export function toLocationViewFromResponse(raw: LocationPublicResponse): Locatio
     title: raw.title,
     shortTitle: raw.short_title ?? undefined,
     address: raw.address ?? '',
+    hint: raw.location_hint ?? undefined,
   };
 }

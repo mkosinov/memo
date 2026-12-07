@@ -3,12 +3,13 @@
 import { useState } from "react";
 import { Header } from "../ui/Header";
 import { Overlay } from "../ui/Overlay";
-import { LOCATION_FILTER_LABEL_ALL } from "../lib/location-link";
+import { LocationPickerList } from "../ui/LocationPickerList";
 
 export interface HeroProps {
   onMenuToggle?: () => void;
-  /** GH #708: the item carries the link key — the layer from spec §5. */
-  locations?: { id: string; title: string; shortTitle?: string }[];
+  /** GH #708: the item carries the link key — the layer from spec §5;
+   * hint — подпись под названием в overlay (07.12.2026). */
+  locations?: { id: string; title: string; shortTitle?: string; hint?: string }[];
   selectedLocation?: string | null;
   onSelectLocation?: (locationId: string | null) => void;
 }
@@ -173,7 +174,9 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
         </div>
       </Overlay>
 
-      {/* Overlay: Рядом с вами (выбор локации) */}
+      {/* Overlay: Рядом с вами (выбор локации) — разметка списка общая
+          с селектором у ленты дат (LocationPickerList): ссылки «О студии»
+          теперь и здесь (#731, решение владельца 07.12.2026) */}
       <Overlay
         isOpen={activePill === "nearby"}
         onClose={() => setActivePill(null)}
@@ -181,64 +184,16 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
         title="Выберите локацию"
         swipeToClose
       >
-        <div className="px-2">
-          {/* Все локации */}
-          <button
-            type="button"
-            onClick={() => {
-              onSelectLocation?.(null);
-              setActivePill(null);
-            }}
-            className={[
-              "w-full text-left px-4 py-3 rounded-xl transition flex items-center gap-3",
-              !selectedLocation
-                ? "bg-[#004D56]/10 text-[#004D56] font-medium"
-                : "text-[#555555] hover:bg-gray-50",
-            ].join(" ")}
-          >
-            <svg className="w-5 h-5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-              <polyline points="9 22 9 12 15 12 15 22" />
-            </svg>
-            <span>{LOCATION_FILTER_LABEL_ALL}</span>
-            {!selectedLocation && (
-              <svg className="w-5 h-5 ml-auto text-[#004D56]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="20 6 9 17 4 12" />
-              </svg>
-            )}
-          </button>
-
-          <div className="h-px bg-[#E0E0E1] my-1" />
-
-          {/* Список локаций */}
-          {locations?.map((loc) => (
-            <button
-              key={loc.id}
-              type="button"
-              onClick={() => {
-                onSelectLocation?.(loc.id);
-                setActivePill(null);
-              }}
-              className={[
-                "w-full text-left px-4 py-3 rounded-xl transition flex items-center gap-3",
-                selectedLocation === loc.id
-                  ? "bg-[#004D56]/10 text-[#004D56] font-medium"
-                  : "text-[#555555] hover:bg-gray-50",
-              ].join(" ")}
-            >
-              <svg className="w-5 h-5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                <circle cx="12" cy="10" r="3" />
-              </svg>
-              <span>{loc.title}</span>
-              {selectedLocation === loc.id && (
-                <svg className="w-5 h-5 ml-auto text-[#004D56]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-              )}
-            </button>
-          ))}
-        </div>
+        <LocationPickerList
+          locations={locations ?? []}
+          allSelected={!selectedLocation}
+          selectedLocation={selectedLocation ?? null}
+          onPick={(locationId) => {
+            onSelectLocation?.(locationId);
+            setActivePill(null);
+          }}
+          onNavigate={() => setActivePill(null)}
+        />
       </Overlay>
     </section>
   );

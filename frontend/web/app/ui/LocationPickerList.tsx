@@ -1,0 +1,150 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { LOCATION_FILTER_LABEL_ALL } from "../lib/location-link";
+import { studioPageHrefByKey } from "../content/studios";
+
+export interface LocationPickerListProps {
+  /** GH #708: the selector item carries the link key — the layer from spec §5;
+   * hint — подпись под названием, одна строка с обрезом (07.12.2026). */
+  locations: { id: string; title: string; shortTitle?: string; hint?: string }[];
+  /** «Все локации» highlighted — no single studio is chosen (2+ keys in the
+   * address or the dictionary is not loaded yet). */
+  allSelected: boolean;
+  /** Exactly one known studio — its id, otherwise null. */
+  selectedLocation: string | null;
+  /** Row pick handler; closing the host overlay stays with the caller. */
+  onPick: (locationId: string | null) => void;
+  /** Called when an «О студии» link is tapped — the host closes its overlay. */
+  onNavigate?: () => void;
+}
+
+/** Общий список селектора локаций: строка «Все локации» + строки студий со
+ * ссылками «О студии» (#731). Один источник разметки для обеих пилюль —
+ * пилюли hero «Рядом с вами» и селектора у ленты дат: до 07.12.2026 список
+ * дублировался в Hero.tsx и отставал (ссылки «О студии» были только в
+ * LocationFilter). */
+export function LocationPickerList({
+  locations,
+  allSelected,
+  selectedLocation,
+  onPick,
+  onNavigate,
+}: LocationPickerListProps) {
+  return (
+    <div className="px-2">
+      {/* All locations option */}
+      <button
+        type="button"
+        onClick={() => onPick(null)}
+        className={[
+          "w-full text-left px-4 py-3 rounded-xl transition flex items-center gap-3",
+          allSelected
+            ? "bg-[#004D56]/10 text-[#004D56] font-medium"
+            : "text-[#555555] hover:bg-gray-50",
+        ].join(" ")}
+      >
+        <svg
+          className="w-5 h-5 flex-shrink-0"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+          <polyline points="9 22 9 12 15 12 15 22" />
+        </svg>
+        <span>{LOCATION_FILTER_LABEL_ALL}</span>
+        {allSelected && (
+          <svg
+            className="w-5 h-5 ml-auto text-[#004D56]"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <polyline points="20 6 9 17 4 12" />
+          </svg>
+        )}
+      </button>
+
+      <div className="h-px bg-[#E0E0E1] my-1" />
+
+      {/* Location options */}
+      {locations.map((loc) => {
+        // #731: ссылка на страницу студии — только у той студии из базы,
+        // для ключа которой есть статичная страница; сама строка выбора
+        // остаётся отдельной кнопкой со своим именем.
+        const pageHref = studioPageHrefByKey(loc.shortTitle);
+        return (
+          <div key={loc.id} className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onPick(loc.id)}
+              className={[
+                "flex-1 min-w-0 text-left px-4 py-3 rounded-xl transition flex items-center gap-3",
+                selectedLocation === loc.id
+                  ? "bg-[#004D56]/10 text-[#004D56] font-medium"
+                  : "text-[#555555] hover:bg-gray-50",
+              ].join(" ")}
+            >
+              {/* Pin icon */}
+              <svg
+                className="w-5 h-5 flex-shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                <circle cx="12" cy="10" r="3" />
+              </svg>
+              {/* Название + подпись-подсказка: одна строка, обрез с
+                  многоточием у правого края кнопки (решение владельца
+                  07.12.2026: текст подсказки из поля «Подсказка»). */}
+              <span className="flex-1 min-w-0">
+                <span className="block">{loc.title}</span>
+                {loc.hint && (
+                  <span className="block text-xs text-[#888888] truncate">{loc.hint}</span>
+                )}
+              </span>
+              {selectedLocation === loc.id && (
+                <svg
+                  className="w-5 h-5 ml-auto text-[#004D56]"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              )}
+            </button>
+            {pageHref && (
+              <Link
+                href={pageHref}
+                aria-label={`О студии ${loc.title}`}
+                data-testid="location-page-link"
+                onClick={onNavigate}
+                className="flex-shrink-0 rounded-full border border-[#004D56]/30 px-3 py-1.5 text-sm text-[#004D56] hover:bg-[#004D56]/10 transition"
+              >
+                О студии
+              </Link>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export default LocationPickerList;

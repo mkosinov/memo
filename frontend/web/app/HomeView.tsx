@@ -67,13 +67,15 @@ function toActivityView(s: ScheduleView): ActivityView {
 }
 
 /** Map LocationView → LocationFilter location (#708: the item carries the
- * link key — the layer from spec §5). */
+ * link key — the layer from spec §5; hint — подпись под названием,
+ * решение владельца 07.12.2026). */
 function toLocationOption(vm: LocationView): {
   id: string;
   title: string;
   shortTitle?: string;
+  hint?: string;
 } {
-  return { id: vm.id, title: vm.title, shortTitle: vm.shortTitle };
+  return { id: vm.id, title: vm.title, shortTitle: vm.shortTitle, hint: vm.hint };
 }
 
 /** Map GalleryPhotoView → GuestGallery photo */

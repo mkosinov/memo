@@ -16,11 +16,14 @@ describe('toLocationViewFromResponse', () => {
 
     const vm = toLocationViewFromResponse(raw);
 
+    // hint — поле «Подсказка»: подпись под названием в селекторе локаций
+    // (решение владельца 07.12.2026).
     expect(vm).toStrictEqual({
       id: 'u1',
       title: 'Альпика',
       shortTitle: 'alpika',
       address: 'Альпика, 1 этаж',
+      hint: '1 этаж, светлая студия с панорамными окнами',
     });
   });
 
@@ -40,6 +43,7 @@ describe('toLocationViewFromResponse', () => {
       title: 'Поляна 1389',
       shortTitle: undefined,
       address: '',
+      hint: undefined,
     });
   });
 

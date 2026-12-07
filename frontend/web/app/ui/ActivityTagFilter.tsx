@@ -69,8 +69,10 @@ export function ActivityTagFilter({
         </svg>
       </button>
 
-      {/* Overlay with category options */}
-      <Overlay isOpen={isOpen} onClose={() => setIsOpen(false)} size="half" title="Для кого мастер-класс">
+      {/* Overlay with category options — swipeToClose: тот же стиль, что у
+          селектора локаций (ярлычок для вытягивания вниз, решение владельца
+          07.12.2026) */}
+      <Overlay isOpen={isOpen} onClose={() => setIsOpen(false)} size="half" title="Для кого мастер-класс" swipeToClose>
         <div className="px-2">
           {/* All option */}
           <button

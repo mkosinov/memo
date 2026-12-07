@@ -13,6 +13,9 @@ export interface WebScheduleDTO extends ScheduleDTO {
   size: string;
   /** Service tariffs for the booking overlay (#499); empty for tariff-free services. */
   tariffs: TariffView[];
+  /** Link key of the location (short_title) — resolves the «О студии» page
+   * link in the activity detail hint (owner decision 07.12.2026). */
+  locationShortTitle?: string;
 }
 
 // ─── Helper functions ──────────────────────────────────────────────────────
@@ -98,6 +101,7 @@ export function buildWebSchedule(
       locationName: location.title,
       locationAddress: location.address ?? undefined,
       locationHint: location.location_hint ?? undefined,
+      locationShortTitle: location.short_title ?? undefined,
       materialDetails,
       priceMin,
       priceMax,

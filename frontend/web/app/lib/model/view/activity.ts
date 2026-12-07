@@ -17,7 +17,7 @@ export interface ActivityView {
   imageUrl: string;
   time: string;
   duration: string;
-  location: { id: string; title: string; address?: string };
+  location: { id: string; title: string; address?: string; shortTitle?: string };
   guestsCount: number;
   /** Raw activity capacity (#634); undefined → capacity unknown (card degrades to «Уже N гостя/гостей»). */
   capacity?: number;

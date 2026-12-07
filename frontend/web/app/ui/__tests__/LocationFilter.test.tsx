@@ -354,4 +354,28 @@ describe("LocationFilter", () => {
     // Exact accessible name — the link beside the row is a separate control.
     expect(screen.getByRole("button", { name: "Гранд Отель Поляна" })).toBeInTheDocument();
   });
+
+  // ── Подпись-подсказка под названием студии (решение владельца 07.12.2026) ──
+
+  it("shows the hint subtitle under the studio title, one truncated line", () => {
+    render(
+      <LocationFilter
+        locations={[
+          { id: "1", title: "Альпика", shortTitle: "alpika", hint: "Нижняя станция канатной дороги, 2 этаж, рядом с инфоцентром" },
+          { id: "2", title: "Студия без подсказки" },
+        ]}
+        label="Все локации"
+        active={false}
+        selectedLocation={null}
+        onSelectLocation={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByTestId("location-filter-trigger"));
+    const subtitle = screen.getByText("Нижняя станция канатной дороги, 2 этаж, рядом с инфоцентром");
+    // одна строка с обрезом многоточием у правого края кнопки
+    expect(subtitle).toHaveClass("truncate");
+    expect(subtitle.className).toContain("text-xs");
+    // студия без подсказки — подписи нет (текст встречается один раз — название)
+    expect(screen.getAllByText("Студия без подсказки").length).toBe(1);
+  });
 });

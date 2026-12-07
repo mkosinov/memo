@@ -1,0 +1,13 @@
+import { PageHeader } from "@/app/ui/PageHeader";
+
+export default function OfferPage() {
+  return (
+    <main className="min-h-screen bg-surface">
+      <PageHeader />
+      <div className="px-4 py-8">
+        <h1 className="text-2xl font-bold text-ink">Оферта</h1>
+        <p className="mt-4 text-ink-mid">Договор оферты в разработке. Здесь будет опубликован текст оферты на оказание услуг мастер-классов.</p>
+      </div>
+    </main>
+  );
+}

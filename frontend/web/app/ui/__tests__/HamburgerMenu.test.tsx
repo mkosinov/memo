@@ -60,6 +60,12 @@ describe("HamburgerMenu", () => {
     expect(link).toHaveAttribute("href", "/cabinet");
   });
 
+  it("shows «Оферта» and «Политика конфиденциальности» at the bottom (07.12.2026)", () => {
+    render(<HamburgerMenu isOpen onClose={vi.fn()} />);
+    expect(screen.getByText("Оферта")).toBeInTheDocument();
+    expect(screen.getByText("Политика конфиденциальности")).toBeInTheDocument();
+  });
+
   it("renders backdrop", () => {
     render(<HamburgerMenu isOpen onClose={vi.fn()} />);
     expect(screen.getByTestId("menu-overlay")).toBeInTheDocument();

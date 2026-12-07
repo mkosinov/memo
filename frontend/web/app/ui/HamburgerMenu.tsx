@@ -78,6 +78,32 @@ export function HamburgerMenu({ isOpen, onClose, onItemSelect }: HamburgerMenuPr
               <div className="border-t border-[#E0E0E1] pt-4">
                 <ContactUsChannels />
               </div>
+              {/* Юридические ссылки — самый низ меню, ПОСЛЕ иконок каналов
+                  (решение владельца 07.12.2026): e2e идёт по Tab от
+                  «Личного кабинета» прямо в иконки — ссылки между ними
+                  сломали бы обход фокуса. Страницы-заглушки /offer и /privacy. */}
+              <div className="mt-4 flex gap-4">
+                <Link
+                  href="/offer"
+                  className="text-xs text-[#888888] hover:text-[#004D56] transition"
+                  onClick={() => {
+                    onClose();
+                    onItemSelect?.();
+                  }}
+                >
+                  Оферта
+                </Link>
+                <Link
+                  href="/privacy"
+                  className="text-xs text-[#888888] hover:text-[#004D56] transition"
+                  onClick={() => {
+                    onClose();
+                    onItemSelect?.();
+                  }}
+                >
+                  Политика конфиденциальности
+                </Link>
+              </div>
             </div>
           </motion.div>
         </motion.div>

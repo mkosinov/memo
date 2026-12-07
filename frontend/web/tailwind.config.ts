@@ -12,6 +12,8 @@ const config: Config = {
       colors: {
         brand: { DEFAULT: "#004D56", light: "#006670" },
         gold: "#C49A2E",
+        // Подтверждение (#759): зелёная галочка подтверждённого телефона.
+        success: "#059669",
         ink: { DEFAULT: "#1a1a1a", mid: "#555555", light: "#888888", faint: "#cccccc" },
         surface: { DEFAULT: "#f4f4f5" },
         line: { DEFAULT: "#E0E0E1" },

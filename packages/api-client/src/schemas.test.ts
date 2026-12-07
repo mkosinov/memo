@@ -86,6 +86,7 @@ import {
   OtpRequestResponseSchema,
   OtpVerifySchema,
   MyClientSchema,
+  MyClientNameUpdateSchema,
   MyRecordCreateSchema,
   MyRecordResponseSchema,
   MyVisitItemSchema,
@@ -3271,6 +3272,30 @@ describe('MyClientSchema (GH #499 §4.3 — GET /my/client & verify 200)', () =>
 
   it('rejects a missing phone', () => {
     expect(() => MyClientSchema.parse({ name: 'Иван Петров' })).toThrow();
+  });
+});
+
+describe('MyClientNameUpdateSchema (GH #759 — PUT /my/client body)', () => {
+  it('parses a 1-char name (the server floor; the form keeps its own 2)', () => {
+    const parsed = MyClientNameUpdateSchema.parse({ name: 'Я' });
+    expect(parsed.name).toBe('Я');
+  });
+
+  it('parses a 200-char name (the column limit)', () => {
+    const parsed = MyClientNameUpdateSchema.parse({ name: 'М'.repeat(200) });
+    expect(parsed.name).toHaveLength(200);
+  });
+
+  it('rejects an empty name', () => {
+    expect(() => MyClientNameUpdateSchema.parse({ name: '' })).toThrow();
+  });
+
+  it('rejects a 201-char name', () => {
+    expect(() => MyClientNameUpdateSchema.parse({ name: 'М'.repeat(201) })).toThrow();
+  });
+
+  it('rejects an extra key (backend extra=forbid — the name only)', () => {
+    expect(() => MyClientNameUpdateSchema.parse({ name: 'Максим', client_id: 'abc' })).toThrow();
   });
 });
 

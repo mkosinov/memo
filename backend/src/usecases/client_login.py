@@ -59,6 +59,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from src.auth.permissions import CLIENT_SESSION_COOKIE
 from src.auth.session import ABSOLUTE_CAP, SessionAudience, new_session
 from src.core.config import settings
+from src.domain.client_names import CLIENT_STUB_NAME
 from src.events.emitter import mark_changed
 from src.models.client import Client
 from src.models.user import User
@@ -138,7 +139,7 @@ async def _link_card_without_stealing(
     reject the steal anyway).
     """
     if card.user_id is not None and card.user_id != user.id:
-        card = Client(phone=phone, name="Гость", channel="whatsapp")
+        card = Client(phone=phone, name=CLIENT_STUB_NAME, channel="whatsapp")
         db_session.add(card)
         await db_session.flush()
         mark_changed("clients")

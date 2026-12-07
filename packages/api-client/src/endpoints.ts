@@ -138,6 +138,7 @@ import {
   type OtpRequestResponse,
   MyClientSchema,
   type MyClient,
+  type MyClientNameUpdate,
   AuthMethodListSchema,
   type AuthMethodList,
   AuthCallInitiateResponseSchema,
@@ -1551,6 +1552,18 @@ export async function callAuthStatus(handle: string): Promise<AuthCallStatusResp
 // response.
 export async function getMyClient(): Promise<MyClient> {
   return api('/api/v1/my/client', MyClientSchema);
+}
+
+// PUT /my/client (#759) — save the self-reported name into the OWN client
+// card (the owner comes from the client session, the body carries the name
+// only): 200 MyClient (the response name passes the server's stub→null
+// read rule), 422 validation, 429 rate limit (10 successes / 15 min),
+// 401 without a client session. The overwrite is unconditional.
+export async function updateMyClient(data: MyClientNameUpdate): Promise<MyClient> {
+  return api('/api/v1/my/client', MyClientSchema, {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  });
 }
 
 // Client booking (spec §5; #584 §4.2 moved the branch under /my/client):

@@ -29,13 +29,17 @@ from src.auth.permissions import (
     verify_fetch_metadata,
     verify_origin,
 )
+from src.auth.service import client_name_gate, register_client_name
 from src.db import SessionDep
+from src.domain.client_names import self_reported_name
 from src.domain.errors import PhoneInvalidError
 from src.domain.phones import validate_phone
 from src.errors import ErrorCode, ErrorDetail
 from src.models.client import Client
+from src.schemas.client import ClientPatch
 from src.schemas.common import PaginatedResponse
 from src.schemas.my import (
+    MyClientNameUpdate,
     MyClientResponse,
     MyPaymentItem,
     MyPhotoItem,
@@ -44,6 +48,7 @@ from src.schemas.my import (
     MyRecordResponse,
 )
 from src.schemas.pagination import PaginationParams
+from src.services.client import get_client_service
 from src.services.my_reads import (
     list_my_payments,
     list_my_photos,
@@ -70,8 +75,9 @@ async def get_my_client(
     (#611 — the principal no longer carries the card id), read REGARDLESS
     of the card's archive flag — the spec §3 invariant: archiving a card
     is not an account event (the link survives, the owner is the
-    ACCOUNT), so the cabinet keeps its answer. No card (or a nameless
-    card) → ``name: null``.
+    ACCOUNT), so the cabinet keeps its answer. No card, a nameless card
+    or the «Гость» stub → ``name: null`` (#759 §2 — the read rule lives
+    in ``self_reported_name``).
     """
     name: str | None = None
     client_id = await session_client_id(db_session, authed.id)
@@ -81,7 +87,56 @@ async def get_my_client(
                 select(Client.name).where(Client.id == client_id)
             )
         ).scalar_one_or_none()
-    return MyClientResponse(phone=authed.phone, name=name)
+    # The stub word («Гость») reads as null on the client surface — the
+    # client sees «not named yet», never the system word (#759 §2).
+    return MyClientResponse(phone=authed.phone, name=self_reported_name(name))
+
+
+@router.put(
+    "/client",
+    response_model=MyClientResponse,
+    # CSRF posture = the booking wire (spec §1): an AUTHENTICATED
+    # mutation — the Sec-Fetch-Site line + the Origin check against the
+    # CORS list when the header is present.
+    dependencies=[Depends(verify_fetch_metadata), Depends(verify_origin)],
+)
+async def update_my_client(
+    payload: MyClientNameUpdate,
+    authed: _ClientUser,
+    db_session: SessionDep,
+) -> MyClientResponse:
+    """Rename the session's own client card (#759 §1).
+
+    The owner is the SESSION's client card (never the wire — the strict
+    ``MyClientNameUpdate`` carries the name only). The write goes through
+    the inherited ``ClientService.patch`` — the same transactional path
+    the admin uses — so the audit row, the ``clients`` update signal and
+    ``updated_at`` come automatically. Overwrite is UNCONDITIONAL; a
+    same-name request is a 200 with no journal row and no DB write (an
+    unchanged value emits no UPDATE, so ``updated_at`` stays). Soft rate
+    limit: 10 successful renames per account per 15 min → 429 (same
+    answer as the booking anti-spam, a separate counter). Archived cards
+    rename too — no archive check, like the cabinet read. The response
+    name passes through ``self_reported_name``.
+    """
+    gate = client_name_gate(authed.id)
+    if gate is not None:
+        raise gate
+    client_id = await session_client_id(db_session, authed.id)
+    updated = None
+    if client_id is not None:
+        updated = await get_client_service().patch(
+            db_session, client_id, ClientPatch(name=payload.name)
+        )
+    if updated is None:
+        # Unreachable behind require_client_session (the guard has
+        # verified the card exists before any route runs) — the explicit
+        # 404 is the defense-in-depth branch, not a real surface.
+        raise HTTPException(status_code=404)
+    register_client_name(authed.id)
+    return MyClientResponse(
+        phone=authed.phone, name=self_reported_name(updated.name)
+    )
 
 
 @router.get("/client/records", response_model=PaginatedResponse[MyRecordItem])

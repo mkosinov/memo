@@ -10,6 +10,7 @@ from sqlalchemy import ColumnElement, ScalarSelect, delete, func, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.scope import mask_phone
+from src.domain.client_names import CLIENT_STUB_NAME
 from src.domain.sorting import SortKeyMap, SortKeySpec, apply_sort
 from src.domain.visit_status import VisitStatus
 from src.events.emitter import mark_changed
@@ -218,9 +219,10 @@ class ClientService(ArchiveService[ClientCreate, ClientUpdate, ClientResponse]):
         BEHAVIOR-FOR-BEHAVIOR from ``RecordService._resolve_client_by_phone``
         (the future create_record scenario re-links it in Task 6):
         exact-phone lookup; on a miss a client is created with the
-        caller-supplied display name (``None`` → "Гость" — the legacy
-        empty-visit-name default) and the default channel "whatsapp",
-        then flushed so ``id`` is populated. ``mark_changed("clients")``
+        caller-supplied display name (``None`` → ``CLIENT_STUB_NAME`` —
+        the legacy empty-visit-name default) and the default channel
+        "whatsapp", then flushed so ``id`` is populated.
+        ``mark_changed("clients")``
         fires ONLY on the creation branch (GH #239 §3.3); outside an
         active transaction the mark is a no-op. Value-typed parameters
         (``phone``, ``name``) — no foreign ORM/schema objects.
@@ -232,7 +234,7 @@ class ClientService(ArchiveService[ClientCreate, ClientUpdate, ClientResponse]):
         if not client:
             client = Client(
                 phone=phone,
-                name=name or "Гость",
+                name=name or CLIENT_STUB_NAME,
                 channel="whatsapp",
             )
             db_session.add(client)
@@ -258,9 +260,10 @@ class ClientService(ArchiveService[ClientCreate, ClientUpdate, ClientResponse]):
         the FIRST active unlinked card under a stable sort (creation
         order, id tiebreak — deterministic across calls). On a miss a
         card is created with the same defaults as the record-flow helper
-        («Гость» / whatsapp). Non-transactional scenario building block:
-        the caller owns the commit; ``mark_changed("clients")`` fires
-        only on the creation branch (no-op outside ``@transactional``).
+        (``CLIENT_STUB_NAME`` / whatsapp). Non-transactional scenario
+        building block: the caller owns the commit;
+        ``mark_changed("clients")`` fires only on the creation branch
+        (no-op outside ``@transactional``).
         """
         client = (
             await db_session.execute(
@@ -278,7 +281,7 @@ class ClientService(ArchiveService[ClientCreate, ClientUpdate, ClientResponse]):
             return client
         client = Client(
             phone=phone,
-            name="Гость",
+            name=CLIENT_STUB_NAME,
             channel="whatsapp",
         )
         db_session.add(client)

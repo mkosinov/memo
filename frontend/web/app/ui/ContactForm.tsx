@@ -24,6 +24,11 @@ export interface ContactFormProps {
   onCommentChange?: (comment: string) => void;
   /** Locks the phone input (#499): a logged-in client books with the session phone. */
   phoneReadOnly?: boolean;
+  /** The session phone is confirmed (#759): a green check replaces the
+   *  clear × — the readonly session phone cannot be edited here anyway,
+   *  and the check says WHY (verified at login). Only meaningful together
+   *  with `phoneReadOnly`. */
+  phoneConfirmed?: boolean;
 }
 
 const CONFIRMATION_OPTIONS = [
@@ -44,7 +49,7 @@ export function phoneToCompact(value: string): string {
   return phoneCompact({ ...parseStoredPhone(value), pristine: false });
 }
 
-export function ContactForm({ onValidityChange, submitted, name: controlledName, onNameChange, phone: controlledPhone, onPhoneChange, confirmation: controlledConfirmation, onConfirmationChange, comment: controlledComment, onCommentChange, phoneReadOnly = false }: ContactFormProps) {
+export function ContactForm({ onValidityChange, submitted, name: controlledName, onNameChange, phone: controlledPhone, onPhoneChange, confirmation: controlledConfirmation, onConfirmationChange, comment: controlledComment, onCommentChange, phoneReadOnly = false, phoneConfirmed = false }: ContactFormProps) {
   const [internalName, setInternalName] = useState("");
   const [internalPhone, setInternalPhone] = useState("");
   const [internalComment, setInternalComment] = useState("");
@@ -170,6 +175,34 @@ export function ContactForm({ onValidityChange, submitted, name: controlledName,
           submitted={submitted}
           inputTestId="contact-phone-input"
           onValidityChange={setPhoneComplete}
+          slot={
+            phoneConfirmed ? (
+              /* Подтверждённый телефон (#759): зелёная галочка вместо крестика
+                 очистки — контур галочки выбранной строки селектора локаций,
+                 16 px, токен `success` (#059669 — цвет значка «Посетил» в
+                 админке). Обёртка role="img" объявляет факт словами; сама
+                 фигура скрыта от программы чтения экрана. */
+              <span
+                role="img"
+                aria-label="Номер подтверждён"
+                data-testid="phone-confirmed"
+                className="flex items-center px-2 text-[#059669]"
+              >
+                <svg
+                  className="w-4 h-4"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              </span>
+            ) : undefined
+          }
         />
       </div>
 

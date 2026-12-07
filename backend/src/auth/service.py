@@ -332,8 +332,12 @@ MY_BOOKING_RECORDS_LIMIT = 20
 MY_BOOKING_VISITS_LIMIT = 40
 
 
-def _my_booking_exception(started: datetime, now: datetime) -> HTTPException:
-    """429 (with Retry-After) for a tripped booking wire — the lockout shape."""
+def _rate_window_exception(started: datetime, now: datetime) -> HTTPException:
+    """429 (with Retry-After) for a tripped success-rate wire — the lockout shape.
+
+    Shared by the booking anti-spam (#499 §5) and the client self-rename
+    limit (#759): same in-memory window, same answer.
+    """
     remaining = max(1, int((FAILURE_WINDOW - (now - started)).total_seconds()))
     return AuthService._locked_out(retry_after=remaining)
 
@@ -354,7 +358,7 @@ def booking_spam_gate(account_id: str, visits: int) -> HTTPException | None:
     if records is not None:
         count, started = records
         if count >= MY_BOOKING_RECORDS_LIMIT and now - started < FAILURE_WINDOW:
-            return _my_booking_exception(started, now)
+            return _rate_window_exception(started, now)
     visited = _FAILURE_COUNTERS.get(f"mybook:visits:{account_id}")
     if visited is not None:
         count, started = visited
@@ -362,7 +366,7 @@ def booking_spam_gate(account_id: str, visits: int) -> HTTPException | None:
             count + visits > MY_BOOKING_VISITS_LIMIT
             and now - started < FAILURE_WINDOW
         ):
-            return _my_booking_exception(started, now)
+            return _rate_window_exception(started, now)
     return None
 
 
@@ -372,6 +376,44 @@ def register_booking(account_id: str, visits: int) -> None:
     _bump_counter(f"mybook:records:{account_id}", now)
     for _ in range(visits):
         _bump_counter(f"mybook:visits:{account_id}", now)
+
+
+# ─── #759 extension — client self-rename limit ─────────────────────────────────
+
+# The client self-rename wire (``PUT /api/v1/my/client``) rides the same
+# in-memory fixed-window device as the booking anti-spam above, with a
+# SEPARATE counter (spec §1: same device, its own counter — never shared
+# with the booking wires). Without a ceiling a logged-in client
+# could inflate the audit journal and keep every open admin tab refetching
+# forever. Key added to ``_FAILURE_COUNTERS``:
+#   myname:<user_id> — successful renames, ceiling 10.
+# Like the booking wires: only a SUCCESSFUL request registers (4xx/429
+# never consumes the budget) and a same-name 200 counts — it is a
+# successful request.
+MY_NAME_LIMIT = 10
+
+
+def client_name_gate(account_id: str) -> HTTPException | None:
+    """Pre-work gate for ``PUT /api/v1/my/client`` (#759 §1).
+
+    Returns the 429 to raise when this account already banked 10
+    successful renames inside the current window, else None. Pure
+    projection: expired windows never block (the next registration
+    restarts them).
+    """
+    now = utc_now()
+    _prune_counters(now)
+    entry = _FAILURE_COUNTERS.get(f"myname:{account_id}")
+    if entry is not None:
+        count, started = entry
+        if count >= MY_NAME_LIMIT and now - started < FAILURE_WINDOW:
+            return _rate_window_exception(started, now)
+    return None
+
+
+def register_client_name(account_id: str) -> None:
+    """Count one SUCCESSFUL rename on the #759 window (after commit)."""
+    _bump_counter(f"myname:{account_id}", utc_now())
 
 
 class AuthService:

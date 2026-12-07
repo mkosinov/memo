@@ -1183,6 +1183,17 @@ export const MyClientSchema = z.object({
 });
 export type MyClient = z.infer<typeof MyClientSchema>;
 
+// PUT /my/client body (#759) — the self-reported name as a STANDALONE
+// request after phone confirmation; the booking wire carries no name.
+// Strict (extra="forbid"): one field, 1..200 (the server normalizes edge
+// trim + inner whitespace collapse BEFORE the length check, so the client
+// sends the raw typed string; the empty string is rejected server-side —
+// the web helper skips empty input and never sends it).
+export const MyClientNameUpdateSchema = z.strictObject({
+  name: z.string().min(1).max(200),
+});
+export type MyClientNameUpdate = z.infer<typeof MyClientNameUpdateSchema>;
+
 // ─── Client auth method registry & callcheck (GH #593 spec §Эндпоинты) ──────
 
 // One GET /auth/methods entry: `available` = the method's transport RESOLVER

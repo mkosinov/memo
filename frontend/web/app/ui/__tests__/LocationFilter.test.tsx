@@ -372,9 +372,10 @@ describe("LocationFilter", () => {
     );
     fireEvent.click(screen.getByTestId("location-filter-trigger"));
     const subtitle = screen.getByText("Нижняя станция канатной дороги, 2 этаж, рядом с инфоцентром");
-    // одна строка с обрезом многоточием у правого края кнопки
+    // одна строка с обрезом многоточием у правого края кнопки; 11px — чтобы
+    // «закрытая территория отеля» влезала целиком (доработка 07.12.2026)
     expect(subtitle).toHaveClass("truncate");
-    expect(subtitle.className).toContain("text-xs");
+    expect(subtitle.className).toContain("text-[11px]");
     // студия без подсказки — подписи нет (текст встречается один раз — название)
     expect(screen.getAllByText("Студия без подсказки").length).toBe(1);
   });

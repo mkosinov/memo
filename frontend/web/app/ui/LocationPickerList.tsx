@@ -39,7 +39,7 @@ export function LocationPickerList({
         type="button"
         onClick={() => onPick(null)}
         className={[
-          "w-full text-left px-4 py-3 rounded-xl transition flex items-center gap-3",
+          "w-full text-left px-3 py-3 rounded-xl transition flex items-center gap-3",
           allSelected
             ? "bg-[#004D56]/10 text-[#004D56] font-medium"
             : "text-[#555555] hover:bg-gray-50",
@@ -82,12 +82,12 @@ export function LocationPickerList({
         // остаётся отдельной кнопкой со своим именем.
         const pageHref = studioPageHrefByKey(loc.shortTitle);
         return (
-          <div key={loc.id} className="flex items-center gap-2">
+          <div key={loc.id} className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => onPick(loc.id)}
               className={[
-                "flex-1 min-w-0 text-left px-4 py-3 rounded-xl transition flex items-center gap-3",
+                "flex-1 min-w-0 text-left px-3 py-3 rounded-xl transition flex items-center gap-3",
                 selectedLocation === loc.id
                   ? "bg-[#004D56]/10 text-[#004D56] font-medium"
                   : "text-[#555555] hover:bg-gray-50",
@@ -108,11 +108,13 @@ export function LocationPickerList({
               </svg>
               {/* Название + подпись-подсказка: одна строка, обрез с
                   многоточием у правого края кнопки (решение владельца
-                  07.12.2026: текст подсказки из поля «Подсказка»). */}
+                  07.12.2026: текст подсказки из поля «Подсказка»; 11px и
+                  ужатые отступы — чтобы «закрытая территория отеля»
+                  влезала целиком, доработка того же дня). */}
               <span className="flex-1 min-w-0">
                 <span className="block">{loc.title}</span>
                 {loc.hint && (
-                  <span className="block text-xs text-[#888888] truncate">{loc.hint}</span>
+                  <span className="block text-[11px] text-[#888888] truncate">{loc.hint}</span>
                 )}
               </span>
               {selectedLocation === loc.id && (
@@ -135,7 +137,7 @@ export function LocationPickerList({
                 aria-label={`О студии ${loc.title}`}
                 data-testid="location-page-link"
                 onClick={onNavigate}
-                className="flex-shrink-0 rounded-full border border-[#004D56]/30 px-3 py-1.5 text-sm text-[#004D56] hover:bg-[#004D56]/10 transition"
+                className="flex-shrink-0 rounded-full border border-[#004D56]/30 px-2.5 py-1.5 text-sm text-[#004D56] hover:bg-[#004D56]/10 transition"
               >
                 О студии
               </Link>

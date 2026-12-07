@@ -45,22 +45,12 @@ export function LocationPickerList({
             : "text-[#555555] hover:bg-gray-50",
         ].join(" ")}
       >
-        <svg
-          className="w-5 h-5 flex-shrink-0"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-          <polyline points="9 22 9 12 15 12 15 22" />
-        </svg>
-        <span>{LOCATION_FILTER_LABEL_ALL}</span>
-        {allSelected && (
+        {/* Галочка — на месте домика у выбранной строки (решение владельца
+            07.12.2026): у всех строк списка ведущая иконка слева — либо
+            значок, либо галочка выбора. */}
+        {allSelected ? (
           <svg
-            className="w-5 h-5 ml-auto text-[#004D56]"
+            className="w-5 h-5 flex-shrink-0"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
@@ -70,7 +60,21 @@ export function LocationPickerList({
           >
             <polyline points="20 6 9 17 4 12" />
           </svg>
+        ) : (
+          <svg
+            className="w-5 h-5 flex-shrink-0"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            <polyline points="9 22 9 12 15 12 15 22" />
+          </svg>
         )}
+        <span>{LOCATION_FILTER_LABEL_ALL}</span>
       </button>
 
       <div className="h-px bg-[#E0E0E1] my-1" />
@@ -130,11 +134,13 @@ export function LocationPickerList({
                   многоточием у правого края (решение владельца 07.12.2026:
                   подсказка из поля «Подсказка»; 11px — чтобы «закрытая
                   территория отеля» влезала целиком; название без переноса —
-                  доработка той же приёмки). */}
+                  доработка той же приёмки). Подпись aria-hidden: она
+                  декоративный дублирующий текст, доступное имя кнопки —
+                  точное название студии (на нём стоят точные поиски e2e). */}
               <span className="flex-1 min-w-0">
                 <span className="block truncate">{loc.title}</span>
                 {loc.hint && (
-                  <span className="block text-[11px] text-[#888888] truncate">{loc.hint}</span>
+                  <span aria-hidden="true" className="block text-[11px] text-[#888888] truncate">{loc.hint}</span>
                 )}
               </span>
             </button>

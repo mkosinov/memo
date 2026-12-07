@@ -77,7 +77,7 @@ const mockActivity: ActivityView = {
   categoryColor: "#5B8C7A",
   location: { id: "loc-1", title: "Парк Горького", address: "ул. Тестовая, 1" },
   tariffs: [
-    { id: "tariff-adult", title: "Взрослый", price: 1500 },
+    { id: "tariff-adult", title: "Взрослый", description: "Разовое посещение группы", price: 1500 },
     { id: "tariff-kid", title: "Детский (5–11 лет)", price: 1050 },
   ],
 };
@@ -174,6 +174,45 @@ describe("BookingActivityOverlay — real tariffs (US-1)", () => {
     const kid = screen.getByTestId("tariff-counter-tariff-kid");
     expect(kid).toHaveTextContent("Детский (5–11 лет)");
     expect(kid).toHaveTextContent("1 050 ₽");
+  });
+
+  it("tariff row: stepper on the left, description in the middle, line sum on the right (07.12.2026)", () => {
+    renderOverlay();
+
+    const adult = screen.getByTestId("tariff-counter-tariff-adult");
+    // Степпер «− значение +» — первый блок строки.
+    const stepper = adult.firstElementChild as HTMLElement;
+    expect(within(stepper).getByRole("button", { name: /decrease/i })).toBeInTheDocument();
+    expect(within(stepper).getByRole("button", { name: /increase/i })).toBeInTheDocument();
+    // Название и описание — в центре; крайний правый блок — сумма по этой
+    // строке (0 мест → «0 ₽») и мелко цена за место (toLocaleString даёт
+    // неразрывные пробелы — сравнение через \s).
+    expect(adult).toHaveTextContent("Разовое посещение группы");
+    const right = adult.lastElementChild as HTMLElement;
+    expect(right.textContent).toMatch(/0\s₽/);
+    expect(right.textContent).toMatch(/1\s500\s₽\s\/\sместо/);
+    // У тарифа без описания строки описания нет.
+    const kid = screen.getByTestId("tariff-counter-tariff-kid");
+    expect(kid).toHaveTextContent("1 050 ₽ / место");
+  });
+
+  it("line sum follows the counter: 2 adults → 3 000 ₽ on the row (07.12.2026)", () => {
+    renderOverlay();
+    increaseTariffSeats("tariff-counter-tariff-adult", 2);
+    const adult = screen.getByTestId("tariff-counter-tariff-adult");
+    const right = adult.lastElementChild as HTMLElement;
+    expect(right.textContent).toMatch(/3\s000\s₽/);
+  });
+
+  it("shows the «Укажите количество мест:» heading above the tariff counters", () => {
+    renderOverlay();
+    expect(screen.getByText("Укажите количество мест:")).toBeInTheDocument();
+  });
+
+  it("shows no seats heading for the tariff-free single counter", () => {
+    renderOverlay({ activityId: "act-2" });
+    expect(screen.queryByText("Укажите количество мест:")).not.toBeInTheDocument();
+    expect(screen.getByText("Места")).toBeInTheDocument();
   });
 
   it("computes the total from real tariff prices", () => {

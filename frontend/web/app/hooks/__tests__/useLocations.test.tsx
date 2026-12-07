@@ -78,10 +78,12 @@ describe('useLocations', () => {
     expect(mockedGetPublicLocations).toHaveBeenCalledTimes(1);
     // #601: the staff-guarded paginated list must never be called by the web.
     expect(mockedGetLocations).not.toHaveBeenCalled();
+    // hint — поле «Подсказка» (#754, 07.12.2026): подпись под названием
+    // в селекторе локаций; null в словаре → undefined во вью.
     expect(result.current.locations).toStrictEqual([
-      { id: 'u1', title: 'Альпика', shortTitle: 'alpika', address: 'Альпика, 1 этаж' },
-      { id: 'u2', title: 'Гранд Отель Поляна', shortTitle: 'grand', address: 'Гранд Отель, лобби' },
-      { id: 'u3', title: 'Поляна 1389', shortTitle: undefined, address: '' },
+      { id: 'u1', title: 'Альпика', shortTitle: 'alpika', address: 'Альпика, 1 этаж', hint: '1 этаж' },
+      { id: 'u2', title: 'Гранд Отель Поляна', shortTitle: 'grand', address: 'Гранд Отель, лобби', hint: undefined },
+      { id: 'u3', title: 'Поляна 1389', shortTitle: undefined, address: '', hint: undefined },
     ]);
     expect(result.current.error).toBeNull();
   });

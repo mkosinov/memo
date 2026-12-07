@@ -106,7 +106,7 @@ export function buildWebSchedule(
       priceMin,
       priceMax,
       priceHint: computePriceHint(tariffs),
-      tariffs: groupTariffs.map(t => ({ id: t.id, title: t.title, price: t.price })),
+      tariffs: groupTariffs.map(t => ({ id: t.id, title: t.title, price: t.price, description: t.description ?? undefined })),
       image_url: service.image_url || '',
       tags: buildTagSet(service.tags ?? []),
       masterAvatar: master.avatar_url ?? undefined,

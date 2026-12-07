@@ -305,15 +305,17 @@ class ServicePublicTariff(BaseModel):
     it positively). ``tariff_type`` is REQUIRED with no default (the #284
     canon for ``audience`` in api-client: required, so a degraded response
     fails loudly) — an old backend against new web is a loud parse error,
-    never a silent wrong price range. Staff-only
-    ``description``/``audience``/``service_id`` never leave through the
-    anonymous dictionary.
+    never a silent wrong price range. ``description`` travels since
+    07.12.2026 (owner decision): the booking form shows it under the
+    tariff title. Staff-only ``audience``/``service_id`` still never
+    leave through the anonymous dictionary.
     """
 
     model_config = ConfigDict(from_attributes=True)
 
     id: str
     title: str
+    description: str | None = None
     price: int
     tariff_type: TariffType
 

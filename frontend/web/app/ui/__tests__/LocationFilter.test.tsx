@@ -280,8 +280,10 @@ describe("LocationFilter", () => {
       .map((el) => el.closest("button")!)
       .find((b) => b.getAttribute("data-testid") !== "location-filter-trigger")!;
     expect(allRow).toHaveClass("bg-[#004D56]/10");
-    // The checkmark svg rides along with the house icon.
-    expect(allRow.querySelectorAll("svg").length).toBe(2);
+    // Галочка стоит на месте домика (решение владельца 07.12.2026) —
+    // ведущая иконка одна, завершающей галочки больше нет.
+    expect(allRow.querySelectorAll("svg").length).toBe(1);
+    expect(allRow.querySelector("svg polyline[points='20 6 9 17 4 12']")).not.toBeNull();
   });
 
   it("highlights the selected studio row by selectedLocation", () => {
@@ -376,6 +378,9 @@ describe("LocationFilter", () => {
       />
     );
     fireEvent.click(screen.getByTestId("location-filter-trigger"));
+    // Подпись aria-hidden — доступное имя кнопки строки остаётся точным
+    // названием студии (на нём стоят точные поиски web e2e).
+    expect(screen.getByRole("button", { name: "Альпика" })).toBeInTheDocument();
     const subtitle = screen.getByText("Нижняя станция канатной дороги, 2 этаж, рядом с инфоцентром");
     // одна строка с обрезом многоточием у правого края кнопки; 11px — чтобы
     // «закрытая территория отеля» влезала целиком (доработка 07.12.2026)

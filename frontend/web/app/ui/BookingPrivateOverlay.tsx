@@ -148,7 +148,9 @@ export function BookingPrivateOverlay({ isOpen, onClose, preferredDate, preferre
         </div>
       </div>
 
-      {/* Date, time, material */}
+      {/* Date, time, material — нативные поля ввода: формат показывается
+          по локали устройства (решение владельца 07.12.2026 — маска РФ
+          отменена, «пусть останется по локали»). */}
       <div className="space-y-4 mb-6">
         <div className="flex gap-3">
           <div className="flex-1">

@@ -90,19 +90,23 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
           </h1>
         </div>
 
-        {/* Pills row — кликабельные, открывают overlay */}
+        {/* Pills row — кликабельные, открывают overlay. Длинное имя
+            выбранной локации обрезается многоточием: пилюля не уходит за
+            пределы экрана (решение владельца 07.12.2026). */}
         <div className="flex items-center justify-center gap-2">
           {PILLS.map((pill) => (
             <button
               key={pill.key}
               type="button"
               onClick={() => setActivePill(pill.key)}
-              className="rounded-full px-2.5 py-1 text-[11px] whitespace-nowrap transition hover:opacity-90 active:scale-95"
+              className="flex max-w-full min-w-0 rounded-full px-2.5 py-1 text-[11px] whitespace-nowrap transition hover:opacity-90 active:scale-95"
               style={{ backgroundColor: "rgba(255,255,255,0.85)", color: "#1a1a1a" }}
             >
-              {pill.key === "nearby" && currentLocationName
-                ? `📍 ${currentLocationName}`
-                : pill.label}
+              <span className="min-w-0 truncate">
+                {pill.key === "nearby" && currentLocationName
+                  ? `📍 ${currentLocationName}`
+                  : pill.label}
+              </span>
             </button>
           ))}
         </div>

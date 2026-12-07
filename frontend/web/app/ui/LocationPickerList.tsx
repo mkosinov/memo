@@ -81,45 +81,28 @@ export function LocationPickerList({
         // для ключа которой есть статичная страница; сама строка выбора
         // остаётся отдельной кнопкой со своим именем.
         const pageHref = studioPageHrefByKey(loc.shortTitle);
+        // Заливка выбора — на ВСЮ строку, вместе с кнопкой «О студии»
+        // (решение владельца 07.12.2026). Галочка встаёт на место значка
+        // локации: ширина текстовой зоны не зависит от выбора — название
+        // не переносится на вторую строку (жалоба той же приёмки).
+        const selected = selectedLocation === loc.id;
         return (
-          <div key={loc.id} className="flex items-center gap-1.5">
+          <div
+            key={loc.id}
+            className={[
+              "flex items-center rounded-xl transition",
+              selected ? "bg-[#004D56]/10 text-[#004D56] font-medium" : "text-[#555555] hover:bg-gray-50",
+            ].join(" ")}
+          >
             <button
               type="button"
               onClick={() => onPick(loc.id)}
-              className={[
-                "flex-1 min-w-0 text-left px-3 py-3 rounded-xl transition flex items-center gap-3",
-                selectedLocation === loc.id
-                  ? "bg-[#004D56]/10 text-[#004D56] font-medium"
-                  : "text-[#555555] hover:bg-gray-50",
-              ].join(" ")}
+              className="flex-1 min-w-0 text-left px-3 py-3 flex items-center gap-3"
             >
-              {/* Pin icon */}
-              <svg
-                className="w-5 h-5 flex-shrink-0"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                <circle cx="12" cy="10" r="3" />
-              </svg>
-              {/* Название + подпись-подсказка: одна строка, обрез с
-                  многоточием у правого края кнопки (решение владельца
-                  07.12.2026: текст подсказки из поля «Подсказка»; 11px и
-                  ужатые отступы — чтобы «закрытая территория отеля»
-                  влезала целиком, доработка того же дня). */}
-              <span className="flex-1 min-w-0">
-                <span className="block">{loc.title}</span>
-                {loc.hint && (
-                  <span className="block text-[11px] text-[#888888] truncate">{loc.hint}</span>
-                )}
-              </span>
-              {selectedLocation === loc.id && (
+              {/* Значок локации; у выбранной строки — галочка вместо него */}
+              {selected ? (
                 <svg
-                  className="w-5 h-5 ml-auto text-[#004D56]"
+                  className="w-5 h-5 flex-shrink-0"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -129,7 +112,31 @@ export function LocationPickerList({
                 >
                   <polyline points="20 6 9 17 4 12" />
                 </svg>
+              ) : (
+                <svg
+                  className="w-5 h-5 flex-shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                  <circle cx="12" cy="10" r="3" />
+                </svg>
               )}
+              {/* Название + подпись-подсказка: обе в одну строку, обрез с
+                  многоточием у правого края (решение владельца 07.12.2026:
+                  подсказка из поля «Подсказка»; 11px — чтобы «закрытая
+                  территория отеля» влезала целиком; название без переноса —
+                  доработка той же приёмки). */}
+              <span className="flex-1 min-w-0">
+                <span className="block truncate">{loc.title}</span>
+                {loc.hint && (
+                  <span className="block text-[11px] text-[#888888] truncate">{loc.hint}</span>
+                )}
+              </span>
             </button>
             {pageHref && (
               <Link
@@ -137,7 +144,7 @@ export function LocationPickerList({
                 aria-label={`О студии ${loc.title}`}
                 data-testid="location-page-link"
                 onClick={onNavigate}
-                className="flex-shrink-0 rounded-full border border-[#004D56]/30 px-2.5 py-1.5 text-sm text-[#004D56] hover:bg-[#004D56]/10 transition"
+                className="flex-shrink-0 mr-1.5 rounded-full border border-[#004D56]/30 px-2.5 py-1.5 text-sm text-[#004D56] hover:bg-[#004D56]/10 transition"
               >
                 О студии
               </Link>

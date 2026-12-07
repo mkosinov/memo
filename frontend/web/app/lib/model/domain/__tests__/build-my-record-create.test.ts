@@ -87,51 +87,6 @@ describe("buildMyRecordCreate — tariff service (US-1)", () => {
   });
 });
 
-describe("buildMyRecordCreate — contactName (решение владельца 07.12.2026)", () => {
-  it("carries the contact name in the FIRST visit when no explicit visitor name", () => {
-    const payload = buildMyRecordCreate({
-      activityId: "act-1",
-      phone: "+79991234567",
-      comment: "",
-      counts: { "t-adult": 2 },
-      visitors: {},
-      tariffs,
-      contactName: "  Максим  ",
-    });
-
-    expect(payload.visits[0].name).toBe("Максим");
-    expect(payload.visits[1].name).toBeNull();
-  });
-
-  it("does not overwrite an explicitly typed visitor name", () => {
-    const payload = buildMyRecordCreate({
-      activityId: "act-1",
-      phone: "+79991234567",
-      comment: "",
-      counts: { "t-adult": 2 },
-      visitors: { [visitorRowKey("t-adult", 0)]: { name: "Анна", age: "" } },
-      tariffs,
-      contactName: "Максим",
-    });
-
-    expect(payload.visits[0].name).toBe("Анна");
-  });
-
-  it("blank contactName leaves visits anonymous", () => {
-    const payload = buildMyRecordCreate({
-      activityId: "act-1",
-      phone: "+79991234567",
-      comment: "",
-      counts: { "t-adult": 1 },
-      visitors: {},
-      tariffs,
-      contactName: "   ",
-    });
-
-    expect(payload.visits[0].name).toBeNull();
-  });
-});
-
 describe("buildMyRecordCreate — tariff-free service (US-2)", () => {
   it("builds visits from the single seats counter with null tariff_id", () => {
     const payload = buildMyRecordCreate({

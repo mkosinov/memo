@@ -174,11 +174,9 @@ export function BookingActivityOverlay({
       comment,
       counts,
       // #698: the visitors-names UI is hidden until v1.2 — every seat goes
-      // anonymous (buildMyRecordCreate fills name/age with null).
+      // anonymous (buildMyRecordCreate fills name/age with null). Имя клиента
+      // из контактной формы — отдельная задача на v1 (client_name в договоре).
       visitors: {},
-      // Решение владельца 07.12.2026: имя из контактной формы едет первым
-      // местом — бэкенд ставит его именем клиента (иначе в админке «Гость»).
-      contactName,
       tariffs,
     });
     setPendingPayload(payload);

@@ -77,7 +77,7 @@ const mockActivity: ActivityView = {
   categoryColor: "#5B8C7A",
   location: { id: "loc-1", title: "Парк Горького", address: "ул. Тестовая, 1" },
   tariffs: [
-    { id: "tariff-adult", title: "Взрослый", price: 1500 },
+    { id: "tariff-adult", title: "Взрослый", description: "Разовое посещение группы", price: 1500 },
     { id: "tariff-kid", title: "Детский (5–11 лет)", price: 1050 },
   ],
 };
@@ -174,6 +174,35 @@ describe("BookingActivityOverlay — real tariffs (US-1)", () => {
     const kid = screen.getByTestId("tariff-counter-tariff-kid");
     expect(kid).toHaveTextContent("Детский (5–11 лет)");
     expect(kid).toHaveTextContent("1 050 ₽");
+  });
+
+  it("tariff row: stepper on the left, description under the title, price on the right (07.12.2026)", () => {
+    renderOverlay();
+
+    const adult = screen.getByTestId("tariff-counter-tariff-adult");
+    // Степпер «− значение +» — первый блок строки.
+    const stepper = adult.firstElementChild as HTMLElement;
+    expect(within(stepper).getByRole("button", { name: /decrease/i })).toBeInTheDocument();
+    expect(within(stepper).getByRole("button", { name: /increase/i })).toBeInTheDocument();
+    // Название и описание — в центре; цена — крайний правый блок
+    // (toLocaleString даёт неразрывные пробелы — сравнение через \s).
+    expect(adult).toHaveTextContent("Разовое посещение группы");
+    const price = adult.lastElementChild as HTMLElement;
+    expect(price.textContent).toMatch(/1\s500\s₽/);
+    // У тарифа без описания строки описания нет.
+    const kid = screen.getByTestId("tariff-counter-tariff-kid");
+    expect(kid).toHaveTextContent("1 050 ₽");
+  });
+
+  it("shows the «Количество мест» heading above the tariff counters", () => {
+    renderOverlay();
+    expect(screen.getByText("Количество мест")).toBeInTheDocument();
+  });
+
+  it("shows no «Количество мест» heading for the tariff-free single counter", () => {
+    renderOverlay({ activityId: "act-2" });
+    expect(screen.queryByText("Количество мест")).not.toBeInTheDocument();
+    expect(screen.getByText("Места")).toBeInTheDocument();
   });
 
   it("computes the total from real tariff prices", () => {

@@ -453,11 +453,16 @@ export type ServiceResponse = z.infer<typeof ServiceResponseSchema>;
 /** #606: nested tariff of ServicePublicResponse — the showcase quartet (the
  * price range / the tariff choice at booking). `tariff_type` is showcase
  * -needed (#676: web splits group tariffs into the price range and the group
- * booking counters); staff-only fields (description, audience, service_id)
- * never leave through the anonymous dictionary. */
+ * booking counters). `description` travels since 07.12.2026 (owner decision):
+ * the booking form shows it under the tariff title. `audience`/`service_id`
+ * remain staff-only — they never leave through the anonymous dictionary. */
 export const ServicePublicTariffSchema = z.object({
   id: z.string(),
   title: z.string(),
+  // Optional, not loud-required: description is display-only (booking form
+  // line under the title) — an absent one degrades to no line, never to a
+  // wrong price; tariff_type below stays the loud contract.
+  description: z.string().nullable().optional(),
   price: z.number(),
   // Backend always serializes tariff_type (#676) — required, so a degraded
   // response fails loudly instead of silently mixing individual tariffs into

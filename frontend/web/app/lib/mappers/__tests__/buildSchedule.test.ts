@@ -79,7 +79,7 @@ describe('buildWebSchedule', () => {
         'service-1',
         makeService({
           tariffs: [
-            { id: 'tariff-1', title: 'Взрослый', price: 3500, tariff_type: 'group' },
+            { id: 'tariff-1', title: 'Взрослый', price: 3500, tariff_type: 'group', description: 'Занятие для взрослых' },
             { id: 'tariff-2', title: 'Детский (5–11 лет)', price: 2450, tariff_type: 'group' },
           ],
         }),
@@ -92,7 +92,7 @@ describe('buildWebSchedule', () => {
     const dto = result.byId.get('act-1') as WebScheduleDTO;
 
     expect(dto.tariffs).toEqual([
-      { id: 'tariff-1', title: 'Взрослый', price: 3500 },
+      { id: 'tariff-1', title: 'Взрослый', price: 3500, description: 'Занятие для взрослых' },
       { id: 'tariff-2', title: 'Детский (5–11 лет)', price: 2450 },
     ]);
   });

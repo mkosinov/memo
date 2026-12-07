@@ -5,7 +5,7 @@ import type { MyRecordCreate } from "@memo/api-client";
 import { useState, useCallback, useEffect } from "react";
 import { Overlay } from "./Overlay";
 import { Button } from "./Button";
-import { Counter } from "./Counter";
+import { Counter, CounterStepper } from "./Counter";
 import { ContactForm, phoneToCompact } from "./ContactForm";
 import { AuthScreen } from "./AuthScreen";
 import { buildMyRecordCreate, SEATS_KEY } from "@/app/lib/model/domain/booking";
@@ -33,6 +33,8 @@ export interface BookingActivityOverlayProps {
 interface SeatCounter {
   id: string;
   label: string;
+  /** Описание тарифа — строка под названием (решение владельца 07.12.2026). */
+  description?: string;
   price: number;
   testId?: string;
 }
@@ -80,6 +82,7 @@ export function BookingActivityOverlay({
     ? tariffs.map((t) => ({
         id: t.id,
         label: t.title,
+        description: t.description,
         price: t.price,
         testId: `tariff-counter-${t.id}`,
       }))
@@ -348,19 +351,49 @@ export function BookingActivityOverlay({
         </div>
       ) : (
         <>
+          {/* Выбор мест по тарифам (решение владельца 07.12.2026): подзаголовок
+              группы; строка тарифа = степпер слева, название с описанием в
+              центре, цена справа. Для услуги без тарифов — прежний счётчик
+              «Места». */}
+          {hasTariffs && (
+            <p className="text-sm font-medium text-[#1a1a1a] mb-3">Количество мест</p>
+          )}
           <div className="space-y-4 mb-6">
-            {counters.map((counter) => (
-              <Counter
-                key={counter.id}
-                label={counter.label}
-                subLabel={hasTariffs ? formatPrice(counter.price) : undefined}
-                testId={counter.testId}
-                value={counts[counter.id] ?? 0}
-                onChange={(value) => handleCountChange(counter.id, value)}
-                max={counterMax(activity.free, totalCount, counts[counter.id] ?? 0)}
-                min={0}
-              />
-            ))}
+            {counters.map((counter) =>
+              hasTariffs ? (
+                <div
+                  key={counter.id}
+                  className="flex items-center gap-3"
+                  data-testid={counter.testId}
+                >
+                  <CounterStepper
+                    value={counts[counter.id] ?? 0}
+                    onChange={(value) => handleCountChange(counter.id, value)}
+                    max={counterMax(activity.free, totalCount, counts[counter.id] ?? 0)}
+                    min={0}
+                  />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-base text-[#1a1a1a]">{counter.label}</div>
+                    {counter.description && (
+                      <div className="text-xs text-[#888888]">{counter.description}</div>
+                    )}
+                  </div>
+                  <div className="text-base font-semibold text-[#1a1a1a] whitespace-nowrap">
+                    {formatPrice(counter.price)}
+                  </div>
+                </div>
+              ) : (
+                <Counter
+                  key={counter.id}
+                  label={counter.label}
+                  testId={counter.testId}
+                  value={counts[counter.id] ?? 0}
+                  onChange={(value) => handleCountChange(counter.id, value)}
+                  max={counterMax(activity.free, totalCount, counts[counter.id] ?? 0)}
+                  min={0}
+                />
+              ),
+            )}
           </div>
 
           {/* Total / price hint */}

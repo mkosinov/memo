@@ -1467,6 +1467,7 @@ describe('ServicePublicTariffSchema', () => {
   const validPublicTariff = {
     id: 'tariff-1',
     title: 'Взрослый',
+    description: 'Индивидуальное занятие с мастером',
     price: 2500,
     tariff_type: 'group' as const,
   };
@@ -1476,6 +1477,14 @@ describe('ServicePublicTariffSchema', () => {
     expect(result).toEqual(validPublicTariff);
     const individual = ServicePublicTariffSchema.parse({ ...validPublicTariff, tariff_type: 'individual' });
     expect(individual.tariff_type).toBe('individual');
+  });
+
+  it('carries the tariff description since 07.12.2026 (owner decision — booking form)', () => {
+    const result = ServicePublicTariffSchema.parse(validPublicTariff);
+    expect(result.description).toBe('Индивидуальное занятие с мастером');
+    // Nullable: пустое описание в базе едет как null.
+    const noDescription = ServicePublicTariffSchema.parse({ ...validPublicTariff, description: null });
+    expect(noDescription.description).toBeNull();
   });
 
   it('rejects a public tariff without tariff_type (backend always sends it — loud failure, #676)', () => {
@@ -1488,10 +1497,9 @@ describe('ServicePublicTariffSchema', () => {
   });
 
   it('staff-only fields stay outside the public tariff shape', () => {
-    // description/audience/service_id never leave the anonymous dictionary
-    // (#606); the parsed row must not carry them.
+    // audience/service_id never leave the anonymous dictionary (#606);
+    // the parsed row must not carry them. description ЕДЕТ с 07.12.2026.
     const result = ServicePublicTariffSchema.parse(validPublicTariff);
-    expect('description' in result).toBe(false);
     expect('audience' in result).toBe(false);
     expect('service_id' in result).toBe(false);
   });

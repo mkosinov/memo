@@ -44,9 +44,10 @@ PUBLIC_FIELDS = {
 }
 
 #: GH #676/#678: the showcase trio grew a quartet member — ``tariff_type``
-#: (web filters the group contexts by it); staff-only
-#: ``description``/``audience``/``service_id`` stay hidden.
-TARIFF_FIELDS = {"id", "title", "price", "tariff_type"}
+#: (web filters the group contexts by it). С 07.12.2026 (решение владельца)
+#: ``description`` едет в анонимный словарь — форма записи показывает его
+#: под названием тарифа; ``audience``/``service_id`` остаются скрытыми.
+TARIFF_FIELDS = {"id", "title", "description", "price", "tariff_type"}
 MATERIAL_FIELDS = {"title", "description", "note"}
 
 
@@ -155,9 +156,10 @@ class TestPublicServicesList:
     def test_nested_key_sets_and_materials_order(
         self, anon_client, dictionary_fixture
     ) -> None:
-        """Вложенные ключи: тариф ``{id, title, price, tariff_type}``
-        (штатный ``description``/``audience``/``service_id`` не
-        протекают), материал ``{title, description, note}``; материалы
+        """Вложенные ключи: тариф ``{id, title, description, price,
+        tariff_type}`` (``audience``/``service_id`` не протекают;
+        ``description`` едет с 07.12.2026 — решение владельца), материал
+        ``{title, description, note}``; материалы
         отсортированы ``title ASC`` маппером (посеяны ``B`` раньше
         ``A``)."""
         fx = dictionary_fixture

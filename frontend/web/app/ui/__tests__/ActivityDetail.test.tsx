@@ -242,7 +242,75 @@ describe("ActivityDetail", () => {
     const hintContainer = locationSpan.closest('[role="button"]') ?? locationSpan.parentElement?.parentElement;
     expect(hintContainer).toBeTruthy();
     fireEvent.click(hintContainer!);
+    // Решение владельца 07.12.2026: в подсказке локации — поле «Подсказка»
+    // (locationDetails), а не «Адрес».
+    expect(screen.getByText(/Метро Таганская/)).toBeInTheDocument();
+    expect(screen.queryByText(/ул\. Таганская/)).not.toBeInTheDocument();
+  });
+
+  it("location hint falls back to the address when the hint field is empty", () => {
+    render(
+      <ActivityDetail
+        isOpen
+        onClose={vi.fn()}
+        activityId="act-1"
+        activities={[{ ...mockActivity, locationDetails: undefined }]}
+      />
+    );
+    const locationSpan = screen.getByText("Студия на Таганке");
+    fireEvent.click(locationSpan.closest('[role="button"]')!);
     expect(screen.getByText(/ул\. Таганская/)).toBeInTheDocument();
+  });
+
+  it("location hint carries the «О студии» link when the studio has a static page", () => {
+    render(
+      <ActivityDetail
+        isOpen
+        onClose={vi.fn()}
+        activityId="act-1"
+        activities={[
+          { ...mockActivity, location: { ...mockActivity.location, shortTitle: "alpika" } },
+        ]}
+      />
+    );
+    const locationSpan = screen.getByText("Студия на Таганке");
+    fireEvent.click(locationSpan.closest('[role="button"]')!);
+    const link = screen.getByTestId("location-hint-studio-link");
+    expect(link.getAttribute("href")).toBe("/locations/alpika");
+  });
+
+  it("location hint has no «О студии» link when the studio has no static page", () => {
+    renderDetail();
+    const locationSpan = screen.getByText("Студия на Таганке");
+    fireEvent.click(locationSpan.closest('[role="button"]')!);
+    expect(screen.getByText(/Метро Таганская/)).toBeInTheDocument();
+    expect(screen.queryByTestId("location-hint-studio-link")).not.toBeInTheDocument();
+  });
+
+  it("hint popup closes on a pointer press outside it and stays open on a press inside", () => {
+    renderDetail();
+    const materialSpan = screen.getByText("Акрил");
+    fireEvent.click(materialSpan.closest('[role="button"]')!);
+    expect(screen.getByText(/Все материалы включены/)).toBeInTheDocument();
+
+    // Press outside the hint (on the document body) — standard close.
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByText(/Все материалы включены/)).not.toBeInTheDocument();
+
+    // Press inside the open popup must not close it.
+    fireEvent.click(materialSpan.closest('[role="button"]')!);
+    const popup = screen.getByText(/Все материалы включены/);
+    fireEvent.pointerDown(popup);
+    expect(screen.getByText(/Все материалы включены/)).toBeInTheDocument();
+  });
+
+  it("hint popup closes on Escape", () => {
+    renderDetail();
+    const priceSpan = screen.getByText(/2 500/);
+    fireEvent.click(priceSpan.closest('[role="button"]')!);
+    expect(screen.getByText(/Включает материалы и холст/)).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByText(/Включает материалы и холст/)).not.toBeInTheDocument();
   });
 
   // --- "В другой раз" with clickable activity pills ---

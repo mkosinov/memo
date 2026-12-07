@@ -1,10 +1,12 @@
 "use client";
 
 import type { ActivityView } from "@/app/lib/model/view/activity";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useServicePhotos } from "../hooks/useServicePhotos";
 import { Overlay } from "./Overlay";
 import { Button } from "./Button";
+import { studioPageHrefByKey } from "../content/studios";
 
 export interface ActivityDetailProps {
   isOpen: boolean;
@@ -24,6 +26,7 @@ function HintText({
   details,
   align = "left",
   direction = "down",
+  popupFooter,
   children,
 }: {
   details?: string;
@@ -33,14 +36,44 @@ function HintText({
       hang over the panel footer's «Участвовать» button (#739: the taller 4:3
       photo pushed the bottom rows further down). */
   direction?: "up" | "down";
+  /** Extra content inside the popup under the text — «О студии» link of the
+   * location hint (owner decision 07.12.2026). */
+  popupFooter?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const rootRef = useRef<HTMLSpanElement>(null);
+
+  // Стандартное поведение всплывающей подсказки: клик/тап вне поля и Escape
+  // закрывают его (решение владельца 07.12.2026). Слушатель ставится только
+  // у открытой подсказки; клики внутри поля (включая «О студии») не закрывают.
+  useEffect(() => {
+    if (!isOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        rootRef.current &&
+        e.target instanceof Node &&
+        !rootRef.current.contains(e.target)
+      ) {
+        setIsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isOpen]);
 
   if (!details) return <>{children}</>;
 
   return (
     <span
+      ref={rootRef}
       className="inline-flex items-center gap-1 cursor-pointer group relative"
       role="button"
       tabIndex={0}
@@ -57,6 +90,7 @@ function HintText({
       {isOpen && (
         <span className={`absolute z-10 w-64 p-3 bg-white rounded-lg shadow-lg border border-gray-200 text-sm text-[#1a1a1a] ${direction === "up" ? "bottom-full mb-1" : "top-full mt-1"} ${align === "right" ? "right-0" : "left-0"}`}>
           {details}
+          {popupFooter}
         </span>
       )}
     </span>
@@ -82,6 +116,13 @@ export function ActivityDetail({
   // GH #634: a sold-out activity (free === 0) must not reach the booking form —
   // the button renders natively disabled and a visible «Мест нет» label explains why.
   const isSoldOut = activity.free === 0;
+
+  // Подсказка локации: поле «Подсказка» — основное содержимое (решение
+  // владельца 07.12.2026: связка по названию поля), «Адрес» — запас, чтобы
+  // (i) не пропадал у локации с пустой подсказкой. «О студии» — переход на
+  // статичную страницу студии по ключу (та же связка, что в селекторе, #731).
+  const locationHintDetails = activity.locationDetails ?? activity.location.address;
+  const studioHref = studioPageHrefByKey(activity.location.shortTitle);
 
   // Strip composition (spec §6.5): cover first (when present), then service
   // photos in API order; the strip renders only when the photo set is
@@ -183,7 +224,21 @@ export function ActivityDetail({
           <div>
             <div className="text-[#888888] text-xs">Локация</div>
             <div className="relative inline-block mt-0.5">
-              <HintText details={activity.location.address ?? activity.locationDetails}>
+              <HintText
+                details={locationHintDetails}
+                popupFooter={
+                  studioHref && (
+                    <Link
+                      href={studioHref}
+                      aria-label={`О студии ${activity.location.title}`}
+                      data-testid="location-hint-studio-link"
+                      className="mt-2 inline-flex rounded-full border border-[#004D56]/30 px-3 py-1.5 text-sm text-[#004D56] hover:bg-[#004D56]/10 transition"
+                    >
+                      О студии
+                    </Link>
+                  )
+                }
+              >
                 {activity.location.title}
               </HintText>
             </div>

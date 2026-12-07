@@ -37,6 +37,7 @@ export function toScheduleView(raw: WebScheduleDTO): ScheduleView {
       id: raw.locationId,
       title: raw.locationName,
       address: raw.locationAddress,
+      shortTitle: raw.locationShortTitle,
     },
     guestsCount: raw.occupied,
     capacity: raw.capacity,

@@ -314,6 +314,9 @@ export function BookingActivityOverlay({
   return (
     // Form step (#697): the arrow is a REAL step back onto the activity card —
     // the page keeps selectedActivity mounted beneath this overlay.
+    // Липкий низ (решение владельца 07.12.2026): «Итого» и кнопка живут
+    // вне прокручиваемой области — экран без внутреннего скролла,
+    // свайп вниз от ярлычка не конфликтует с прокруткой.
     <Overlay
       isOpen={isOpen}
       onClose={onClose}
@@ -323,9 +326,37 @@ export function BookingActivityOverlay({
       onBack={onClose}
       hideClose
       swipeToClose
+      footer={
+        <div className="flex items-center gap-3">
+          {/* Пока тарифы грузятся/ошибка — ценовой строки нет: «Итого: 0 ₽»
+              читается как настоящая цена и вводит в заблуждение. */}
+          {hasTariffs && tariffsReady && (
+            <div className="text-lg font-semibold text-[#1a1a1a] whitespace-nowrap">
+              Итого: {formatPrice(total)}
+            </div>
+          )}
+          {!hasTariffs && (
+            <div
+              data-testid="booking-price-hint"
+              className="text-sm text-[#555555] whitespace-nowrap"
+            >
+              Стоимость уточняется
+            </div>
+          )}
+          <Button
+            variant="primary"
+            size="lg"
+            onClick={handleSubmit}
+            disabled={!canSubmit}
+            className="flex-1"
+          >
+            {submission.status === "submitting" ? "Отправляем…" : "Записаться"}
+          </Button>
+        </div>
+      }
     >
       {/* Activity summary */}
-      <div className="flex items-center gap-4 mb-6">
+      <div className="flex items-center gap-4 mb-4">
         <img
           src={activity.imageUrl}
           alt={activity.title}
@@ -340,7 +371,7 @@ export function BookingActivityOverlay({
 
       {/* Counters / tariffs status */}
       {!tariffsReady ? (
-        <div className="mb-6" data-testid={tariffsStatus === "loading" ? "booking-tariffs-loading" : "booking-tariffs-error"}>
+        <div className="mb-4" data-testid={tariffsStatus === "loading" ? "booking-tariffs-loading" : "booking-tariffs-error"}>
           {tariffsStatus === "loading" ? (
             <p className="text-sm text-[#555555]">Загрузка тарифов…</p>
           ) : (
@@ -353,17 +384,20 @@ export function BookingActivityOverlay({
         <>
           {/* Выбор мест по тарифам (решение владельца 07.12.2026): подзаголовок
               группы; строка тарифа = степпер слева, название с описанием в
-              центре, цена справа. Для услуги без тарифов — прежний счётчик
-              «Места». */}
+              центре, цена справа; выбранная строка (счётчик > 0) мягко
+              подсвечена. Для услуги без тарифов — прежний счётчик «Места». */}
           {hasTariffs && (
             <p className="text-sm font-medium text-[#1a1a1a] mb-3">Количество мест</p>
           )}
-          <div className="space-y-4 mb-6">
+          <div className="space-y-3 mb-4">
             {counters.map((counter) =>
               hasTariffs ? (
                 <div
                   key={counter.id}
-                  className="flex items-center gap-3"
+                  className={[
+                    "flex items-center gap-3 rounded-xl px-2 -mx-2 py-2 transition-colors",
+                    (counts[counter.id] ?? 0) > 0 ? "bg-[#004D56]/5" : "",
+                  ].join(" ")}
                   data-testid={counter.testId}
                 >
                   <CounterStepper
@@ -395,25 +429,11 @@ export function BookingActivityOverlay({
               ),
             )}
           </div>
-
-          {/* Total / price hint */}
-          {hasTariffs ? (
-            <div className="text-lg font-semibold text-[#1a1a1a] mb-6">
-              Итого: {formatPrice(total)}
-            </div>
-          ) : (
-            <div
-              data-testid="booking-price-hint"
-              className="text-sm text-[#555555] mb-6"
-            >
-              Стоимость уточняется
-            </div>
-          )}
         </>
       )}
 
       {/* Contact form */}
-      <div className="mb-6">
+      <div className="mb-4">
         <ContactForm
           onValidityChange={handleValidityChange}
           submitted={submitted}
@@ -431,7 +451,7 @@ export function BookingActivityOverlay({
       {submission.status === "error" && submission.error && (
         <div
           data-testid="booking-error"
-          className="mb-6 rounded-lg border border-[#C8503C]/40 bg-[#C8503C]/5 px-4 py-3"
+          className="mb-4 rounded-lg border border-[#C8503C]/40 bg-[#C8503C]/5 px-4 py-3"
         >
           <p className="text-sm text-[#C8503C] mb-3">{submission.error}</p>
           <Button variant="outline" size="sm" onClick={handleRetry}>
@@ -439,17 +459,6 @@ export function BookingActivityOverlay({
           </Button>
         </div>
       )}
-
-      {/* Submit button */}
-      <Button
-        variant="primary"
-        size="lg"
-        onClick={handleSubmit}
-        disabled={!canSubmit}
-        className="w-full"
-      >
-        {submission.status === "submitting" ? "Отправляем…" : "Записаться"}
-      </Button>
     </Overlay>
   );
 }

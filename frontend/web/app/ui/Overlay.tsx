@@ -8,7 +8,9 @@ export interface OverlayProps {
   children: ReactNode;
   size?: "half" | "three-quarters" | "full" | "dynamic";
   title?: string;
-  /** Rendered outside the scrollable content area (sticky bottom). Only used with size="dynamic". */
+  /** Rendered outside the scrollable content area (sticky bottom). Works with
+   * every panel size — форма записи держит в нём «Итого» с кнопкой «Записаться»
+   * (решение владельца 07.12.2026: экран без внутреннего скролла). */
   footer?: ReactNode;
   /** #697: the «Назад» circle arrow in the header (left). Absent → no arrow. */
   onBack?: () => void;
@@ -92,6 +94,7 @@ export function Overlay({
               heightMap={heightMap as Record<"half" | "three-quarters" | "full", string>}
               onClose={onClose}
               title={title}
+              footer={footer}
               onBack={onBack}
               hideClose={hideClose}
               rightSlot={rightSlot}
@@ -115,6 +118,7 @@ function FixedSizePanel({
   heightMap,
   onClose,
   title,
+  footer,
   onBack,
   hideClose,
   rightSlot,
@@ -126,6 +130,7 @@ function FixedSizePanel({
   heightMap: Record<"half" | "three-quarters" | "full", string>;
   onClose: () => void;
   title?: string;
+  footer?: ReactNode;
   onBack?: () => void;
   hideClose?: boolean;
   rightSlot?: ReactNode;
@@ -236,6 +241,14 @@ function FixedSizePanel({
       {/* Scrollable content — flex child, so its height follows the real
           header (grabber included) instead of the old hard-coded −4.5rem */}
       <div className="flex-1 min-h-0 px-4 pb-4 overflow-y-auto">{children}</div>
+
+      {/* Sticky footer (кнопка и «Итого» формы записи) — вне прокручиваемой
+          области, виден всегда */}
+      {footer && (
+        <div className="flex-shrink-0 px-4 pb-4 pt-3 border-t border-[#E8E8E8]">
+          {footer}
+        </div>
+      )}
     </motion.div>
   );
 }

@@ -109,7 +109,7 @@ describe("buildMyRecordCreate — contactName (решение владельца
       phone: "+79991234567",
       comment: "",
       counts: { "t-adult": 2 },
-      visitors: { [visitorRowKey("t-adult", 0)]: { name: "Анна" } },
+      visitors: { [visitorRowKey("t-adult", 0)]: { name: "Анна", age: "" } },
       tariffs,
       contactName: "Максим",
     });

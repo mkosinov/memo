@@ -25,14 +25,11 @@
  */
 import { test, expect } from 'playwright/test';
 import type { Page, Request } from 'playwright/test';
+import { randomBytes, randomUUID } from 'crypto';
 import { createTomorrowActivity, deleteTestActivity } from './fixtures/admin-activity';
 import { uniqueTestPhone, cleanupCallcheckData, escSql } from './fixtures/callcheck';
 import { readOtpCode } from './fixtures/otp-code';
-import { queryDBRow } from './fixtures/db-query';
-import { resolveBackendUrl } from './lib/backend-url';
-import { resolveWebPort } from './lib/stack-port';
-
-const BACKEND = resolveBackendUrl();
+import { queryDB, queryDBRow } from './fixtures/db-query';
 
 /** Anonymous start: the project-level c1 storageState is opted out. */
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -51,29 +48,64 @@ function isRecordPost(r: Request): boolean {
 
 /** The LINKED client card row under the confirmed phone (a unique test
  * phone has exactly one card, linked to its auth user at first login). */
-function linkedCardRow(phone: string): Record<string, any> | null {
+function linkedCardRow(phone: string): ReturnType<typeof queryDBRow> {
   return queryDBRow(
     `SELECT c.id, c.name FROM clients c ` +
       `JOIN users u ON c.user_id = u.id WHERE u.phone = '${escSql(phone)}'`,
   );
 }
 
-/** API login for the page's own context (the cookie lands in the shared
- * jar — booking-unified-phone pattern): request the code, read it from
- * the test DB, verify. */
-async function apiLogin(page: Page, phone: string): Promise<void> {
-  const origin = `http://127.0.0.1:${resolveWebPort()}`;
-  const requestResp = await page.request.post(`${BACKEND}/api/v1/auth/otp/request`, {
-    data: { phone },
-    headers: { Origin: origin },
-  });
-  expect(requestResp.status(), 'OTP request').toBe(202);
-  const code = readOtpCode(phone);
-  const verifyResp = await page.request.post(`${BACKEND}/api/v1/auth/otp/verify`, {
-    data: { phone, code },
-    headers: { Origin: origin },
-  });
-  expect(verifyResp.ok(), 'OTP verify established the session').toBeTruthy();
+/** Mint a live CLIENT-audience login DIRECTLY in the test DB (the
+ * backend suite's `_client_session` pattern): passwordless user + linked
+ * card + session row, cookie set on the page's context. ZERO OTP sends —
+ * the suite shares one 20-sends-per-15-min-per-IP wire (auth/service.py
+ * §4.1) and a fresh OTP dance per test trips it near the suite's tail
+ * (the US-4 429 lesson). The minted login is indistinguishable from an
+ * OTP login for every route the #759 flow touches (the resolver checks
+ * audience + active user + the card link). */
+function mintClientLogin(
+  page: Page,
+  phone: string,
+  cardName: string,
+): string {
+  const userId = randomUUID();
+  const cardId = randomBytes(16).toString('hex');
+  const token = randomBytes(32).toString('base64url');
+  queryDB(
+    `INSERT INTO users (id, phone, password_hash, role, ` +
+      `email_is_confirmed, phone_is_confirmed, is_active, created_at, updated_at) ` +
+      `VALUES ('${userId}', '${phone}', NULL, NULL, 0, 1, 1, ` +
+      `datetime('now'), datetime('now'))`,
+  );
+  queryDB(
+    `INSERT INTO clients (id, name, phone, user_id, is_active, created_at, updated_at) ` +
+      `VALUES ('${cardId}', '${cardName}', '${phone}', '${userId}', 1, ` +
+      `datetime('now'), datetime('now'))`,
+  );
+  queryDB(
+    `INSERT INTO sessions (token, user_id, audience, created_at, ` +
+      `last_extended_at, idle_deadline, absolute_deadline) VALUES ` +
+      `('${token}', '${userId}', 'client', datetime('now'), datetime('now'), ` +
+      `datetime('now', '+6 days'), datetime('now', '+29 days'))`,
+  );
+  page.context().addCookies([
+    {
+      name: 'memo_client_session',
+      value: token,
+      domain: '127.0.0.1',
+      path: '/',
+      httpOnly: true,
+      secure: false,
+      sameSite: 'Lax',
+    },
+  ]);
+  return token;
+}
+
+/** Remove the minted login rows (the session token first). */
+function cleanupMintedLogin(phone: string, token: string): void {
+  queryDB(`DELETE FROM sessions WHERE token = '${token}'`);
+  cleanupCallcheckData(phone);
 }
 
 /** Open a factory activity's booking form from the «Завтра» tab
@@ -181,10 +213,12 @@ test.describe('#759 — имя клиента из формы записи', () 
   }) => {
     const phone = uniqueTestPhone();
     const activity = await createTomorrowActivity();
+    let token: string | null = null;
     try {
-      // Login via API BEFORE the page opens: a fresh account whose card
-      // is the «Гость» stub — the client surface reads it as no name.
-      await apiLogin(page, phone);
+      // Logged-in BEFORE the page opens (minted session — no OTP send):
+      // a fresh account whose card is the «Гость» stub — the client
+      // surface reads it as no name.
+      token = mintClientLogin(page, phone, 'Гость');
 
       await page.goto('/');
       const panel = await openBookingForm(page, activity.id);
@@ -198,7 +232,7 @@ test.describe('#759 — имя клиента из формы записи', () 
       await expect(page.locator('[data-testid="booking-success"]')).toBeVisible();
       expect(linkedCardRow(phone)?.name).toBe('Пётр');
     } finally {
-      cleanupCallcheckData(phone);
+      if (token) cleanupMintedLogin(phone, token);
       await deleteTestActivity(activity.id);
     }
   });
@@ -208,6 +242,7 @@ test.describe('#759 — имя клиента из формы записи', () 
   }) => {
     const phone = uniqueTestPhone();
     const activity = await createTomorrowActivity();
+    let token: string | null = null;
     // Abort the NAME request only — method-filtered, or the session GET
     // would break too and the failure would not localize to the name save.
     await page.route('**/api/v1/my/client', async (route) => {
@@ -220,7 +255,7 @@ test.describe('#759 — имя клиента из формы записи', () 
     });
 
     try {
-      await apiLogin(page, phone);
+      token = mintClientLogin(page, phone, 'Гость');
 
       await page.goto('/');
       const panel = await openBookingForm(page, activity.id);
@@ -238,7 +273,7 @@ test.describe('#759 — имя клиента из формы записи', () 
       // The name did not reach the card (the request was aborted).
       expect(linkedCardRow(phone)?.name).not.toBe('Сергей');
     } finally {
-      cleanupCallcheckData(phone);
+      if (token) cleanupMintedLogin(phone, token);
       await deleteTestActivity(activity.id);
     }
   });

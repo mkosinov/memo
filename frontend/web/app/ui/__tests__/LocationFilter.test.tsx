@@ -300,7 +300,12 @@ describe("LocationFilter", () => {
       .getAllByText("Альпика")
       .map((el) => el.closest("button")!)
       .find((b) => b.getAttribute("data-testid") !== "location-filter-trigger")!;
-    expect(row).toHaveClass("bg-[#004D56]/10");
+    // Заливка выбора — на всю строку (обёртку), вместе с кнопкой «О студии»
+    // (решение владельца 07.12.2026).
+    expect(row.closest("div")).toHaveClass("bg-[#004D56]/10");
+    // Галочка стоит на месте булавки (ширина текста не зависит от выбора).
+    expect(row.querySelectorAll("svg").length).toBe(1);
+    expect(row.querySelector("svg polyline[points='20 6 9 17 4 12']")).not.toBeNull();
   });
 
   // ── GH #731: links to the static studio pages ──────────────────────────────

@@ -39,14 +39,14 @@ export function HamburgerMenu({ isOpen, onClose, onItemSelect }: HamburgerMenuPr
           onClick={onClose}
         >
           <motion.div
-            className="absolute top-0 bottom-0 right-[max(0px,calc(50%-240px))] w-3/4 max-w-xs bg-white shadow-xl"
+            className="absolute top-0 bottom-0 right-[max(0px,calc(50%-240px))] w-3/4 max-w-xs bg-white shadow-xl flex flex-col"
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
             transition={{ type: "spring", damping: 25, stiffness: 200 }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex justify-end p-4">
+            <div className="flex justify-end p-4 flex-shrink-0">
               <button
                 type="button"
                 onClick={onClose}
@@ -56,7 +56,10 @@ export function HamburgerMenu({ isOpen, onClose, onItemSelect }: HamburgerMenuPr
                 &times;
               </button>
             </div>
-            <nav className="px-6 py-4">
+            {/* flex-1: список пунктов растягивается, каналы и юридические
+                ссылки прижаты к НИЖНЕМУ краю панели (решение владельца
+                07.12.2026); на низких экранах список прокручивается. */}
+            <nav className="px-6 py-4 flex-1 min-h-0 overflow-y-auto">
               <ul className="space-y-4">
                 {menuItems.map((item) => (
                   <li key={item.label}>

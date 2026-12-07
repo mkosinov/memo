@@ -176,7 +176,7 @@ describe("BookingActivityOverlay — real tariffs (US-1)", () => {
     expect(kid).toHaveTextContent("1 050 ₽");
   });
 
-  it("tariff row: stepper on the left, description under the title, price on the right (07.12.2026)", () => {
+  it("tariff row: stepper on the left, description in the middle, line sum on the right (07.12.2026)", () => {
     renderOverlay();
 
     const adult = screen.getByTestId("tariff-counter-tariff-adult");
@@ -184,24 +184,34 @@ describe("BookingActivityOverlay — real tariffs (US-1)", () => {
     const stepper = adult.firstElementChild as HTMLElement;
     expect(within(stepper).getByRole("button", { name: /decrease/i })).toBeInTheDocument();
     expect(within(stepper).getByRole("button", { name: /increase/i })).toBeInTheDocument();
-    // Название и описание — в центре; цена — крайний правый блок
-    // (toLocaleString даёт неразрывные пробелы — сравнение через \s).
+    // Название и описание — в центре; крайний правый блок — сумма по этой
+    // строке (0 мест → «0 ₽») и мелко цена за место (toLocaleString даёт
+    // неразрывные пробелы — сравнение через \s).
     expect(adult).toHaveTextContent("Разовое посещение группы");
-    const price = adult.lastElementChild as HTMLElement;
-    expect(price.textContent).toMatch(/1\s500\s₽/);
+    const right = adult.lastElementChild as HTMLElement;
+    expect(right.textContent).toMatch(/0\s₽/);
+    expect(right.textContent).toMatch(/1\s500\s₽\s\/\sместо/);
     // У тарифа без описания строки описания нет.
     const kid = screen.getByTestId("tariff-counter-tariff-kid");
-    expect(kid).toHaveTextContent("1 050 ₽");
+    expect(kid).toHaveTextContent("1 050 ₽ / место");
   });
 
-  it("shows the «Количество мест» heading above the tariff counters", () => {
+  it("line sum follows the counter: 2 adults → 3 000 ₽ on the row (07.12.2026)", () => {
     renderOverlay();
-    expect(screen.getByText("Количество мест")).toBeInTheDocument();
+    increaseTariffSeats("tariff-counter-tariff-adult", 2);
+    const adult = screen.getByTestId("tariff-counter-tariff-adult");
+    const right = adult.lastElementChild as HTMLElement;
+    expect(right.textContent).toMatch(/3\s000\s₽/);
   });
 
-  it("shows no «Количество мест» heading for the tariff-free single counter", () => {
+  it("shows the «Укажите количество мест:» heading above the tariff counters", () => {
+    renderOverlay();
+    expect(screen.getByText("Укажите количество мест:")).toBeInTheDocument();
+  });
+
+  it("shows no seats heading for the tariff-free single counter", () => {
     renderOverlay({ activityId: "act-2" });
-    expect(screen.queryByText("Количество мест")).not.toBeInTheDocument();
+    expect(screen.queryByText("Укажите количество мест:")).not.toBeInTheDocument();
     expect(screen.getByText("Места")).toBeInTheDocument();
   });
 

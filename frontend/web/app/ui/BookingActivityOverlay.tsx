@@ -382,20 +382,23 @@ export function BookingActivityOverlay({
         </div>
       ) : (
         <>
-          {/* Выбор мест по тарифам (решение владельца 07.12.2026): подзаголовок
+          {/* Выбор мест по тарифам (решения владельца 07.12.2026): подзаголовок
               группы; строка тарифа = степпер слева, название с описанием в
-              центре, цена справа; выбранная строка (счётчик > 0) мягко
-              подсвечена. Для услуги без тарифов — прежний счётчик «Места». */}
+              центре, справа — сумма ПО ЭТОЙ строке (место × цена) и мелко
+              цена за место; выбранная строка (счётчик > 0) мягко подсвечена,
+              подсветки соседних строк сливаются в единую область (обёртка
+              без зазоров скругляет края группы). Для услуги без тарифов —
+              прежний счётчик «Места». */}
           {hasTariffs && (
-            <p className="text-sm font-medium text-[#1a1a1a] mb-3">Количество мест</p>
+            <p className="text-sm font-medium text-[#1a1a1a] mb-3">Укажите количество мест:</p>
           )}
-          <div className="space-y-3 mb-4">
+          <div className="rounded-xl overflow-hidden mb-4">
             {counters.map((counter) =>
               hasTariffs ? (
                 <div
                   key={counter.id}
                   className={[
-                    "flex items-center gap-3 rounded-xl px-2 -mx-2 py-2 transition-colors",
+                    "flex items-center gap-3 px-2 py-2 transition-colors",
                     (counts[counter.id] ?? 0) > 0 ? "bg-[#004D56]/5" : "",
                   ].join(" ")}
                   data-testid={counter.testId}
@@ -412,8 +415,13 @@ export function BookingActivityOverlay({
                       <div className="text-xs text-[#888888]">{counter.description}</div>
                     )}
                   </div>
-                  <div className="text-base font-semibold text-[#1a1a1a] whitespace-nowrap">
-                    {formatPrice(counter.price)}
+                  <div className="text-right flex-shrink-0">
+                    <div className="text-base font-semibold text-[#1a1a1a] whitespace-nowrap">
+                      {formatPrice((counts[counter.id] ?? 0) * counter.price)}
+                    </div>
+                    <div className="text-xs text-[#888888] whitespace-nowrap">
+                      {formatPrice(counter.price)} / место
+                    </div>
                   </div>
                 </div>
               ) : (

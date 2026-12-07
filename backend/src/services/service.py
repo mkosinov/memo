@@ -662,9 +662,9 @@ async def list_public_services_view(
             tariffs=[
                 ServicePublicTariff(
                     id=t.id, title=t.title, price=t.price,
-                    # Описание тарифа едет в публичный словарь с 07.12.2026
-                    # (решение владельца: форма записи показывает его под
-                    # названием тарифа).
+                    # Описание тарифа публично (решение владельца от
+                    # 07.12.2026): форма записи показывает текст
+                    # описания строкой ниже названия тарифа.
                     description=t.description,
                     # The column is String (the audience recipe) — coerce
                     # to the enum explicitly; garbage fails loudly here.

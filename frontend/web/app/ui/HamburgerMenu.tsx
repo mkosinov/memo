@@ -74,10 +74,36 @@ export function HamburgerMenu({ isOpen, onClose, onItemSelect }: HamburgerMenuPr
                 ))}
               </ul>
             </nav>
-            <div data-testid="menu-contact-channels" className="px-6 pb-6">
+            <div data-testid="menu-contact-channels" className="px-6 pb-2">
               <div className="border-t border-[#E0E0E1] pt-4">
                 <ContactUsChannels />
               </div>
+            </div>
+            {/* Юридические ссылки — самый низ меню, ПОСЛЕ блока каналов и ВНЕ
+                его контейнера (e2e считает ссылки блока каналов — ровно 4).
+                Решение владельца 07.12.2026; страницы-заглушки /offer и
+                /privacy. */}
+            <div className="px-6 pb-6 mt-2 flex gap-4">
+              <Link
+                href="/offer"
+                className="text-xs text-[#888888] hover:text-[#004D56] transition"
+                onClick={() => {
+                  onClose();
+                  onItemSelect?.();
+                }}
+              >
+                Оферта
+              </Link>
+              <Link
+                href="/privacy"
+                className="text-xs text-[#888888] hover:text-[#004D56] transition"
+                onClick={() => {
+                  onClose();
+                  onItemSelect?.();
+                }}
+              >
+                Политика конфиденциальности
+              </Link>
             </div>
           </motion.div>
         </motion.div>

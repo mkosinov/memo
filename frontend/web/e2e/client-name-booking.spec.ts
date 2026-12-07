@@ -174,6 +174,11 @@ test.describe('#759 — имя клиента из формы записи', () 
       expect(linkedCardRow(phone)?.name).toBe('Максим');
 
       // ── US-2: the same client reopens the form ─────────────────────────
+      // Exit the success screen via «Готово» — it clears the booking AND
+      // the activity card beneath (#697), so the home page keeps exactly
+      // ONE tomorrow card for the second form: two factory cards land in
+      // the MKCarousel deck and the side card intercepts the click.
+      await page.getByRole('button', { name: 'Готово' }).click();
       secondActivity = await createTomorrowActivity();
       await page.goto('/');
       const panel2 = await openBookingForm(page, secondActivity.id);

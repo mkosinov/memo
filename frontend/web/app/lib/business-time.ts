@@ -44,6 +44,25 @@ const dateFormatter = new Intl.DateTimeFormat("en-US", {
   day: "2-digit",
 });
 
+const timeFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: BUSINESS_TIMEZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/** Studio wall clock of an instant, "YYYY-MM-DDTHH:MM" (GH #761): the "now"
+ * the individual booking form counts the lead time from — the same scale
+ * as the API's naive `start` strings. */
+export function businessTimeKey(instant: Date = new Date()): string {
+  const field = (type: Intl.DateTimeFormatPartTypes) =>
+    timeFormatter.formatToParts(instant).find((part) => part.type === type)?.value ?? "";
+  return `${field("year")}-${field("month")}-${field("day")}T${field("hour")}:${field("minute")}`;
+}
+
 /** Calendar date of the studio zone for an instant, as a "YYYY-MM-DD" key. */
 export function businessDateKey(instant: Date = new Date()): string {
   const field = (type: Intl.DateTimeFormatPartTypes) =>

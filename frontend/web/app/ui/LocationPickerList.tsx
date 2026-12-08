@@ -18,6 +18,9 @@ export interface LocationPickerListProps {
   onPick: (locationId: string | null) => void;
   /** Called when an «О студии» link is tapped — the host closes its overlay. */
   onNavigate?: () => void;
+  /** GH #761: hide the «Все локации» row — the individual booking form needs
+   * exactly one studio. Default false: the home page picker keeps the row. */
+  hideAllRow?: boolean;
 }
 
 /** Общий список селектора локаций: строка «Все локации» + строки студий со
@@ -31,10 +34,12 @@ export function LocationPickerList({
   selectedLocation,
   onPick,
   onNavigate,
+  hideAllRow = false,
 }: LocationPickerListProps) {
   return (
     <div className="px-2">
       {/* All locations option */}
+      {!hideAllRow && (
       <button
         type="button"
         onClick={() => onPick(null)}
@@ -76,6 +81,7 @@ export function LocationPickerList({
         )}
         <span>{LOCATION_FILTER_LABEL_ALL}</span>
       </button>
+      )}
 
       <div className="h-px bg-[#E0E0E1] my-1" />
 

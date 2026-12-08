@@ -3365,6 +3365,11 @@ describe("LocationPickerList — the «all» row (GH #761)", () => {
 - [ ] 7.10. Прогоны: `cd frontend/web && pnpm exec vitest run app/lib/__tests__/business-time-clock.test.ts app/lib/__tests__/individual-booking.test.ts app/hooks/__tests__/useCreateMyIndividualBooking.test.ts app/ui/__tests__/LocationPickerList.test.tsx app/lib/mappers/__tests__/to-schedule-vm.test.ts app/hooks/__tests__/useSchedule.test.tsx` — зелёные; `cd frontend/web && pnpm run lint` — зелёный.
 - [ ] 7.11. Коммит: `feat(761): сайт — варианты времени, подписи, хуки индивидуальной записи`.
 
+**Поправки по ходу реализации (08.12.2026, решение архитектора — план и код сведены):**
+
+- Шаг 7.4, тест занятости: дословное ожидание включало вариант `«10:30»` для 60-минутного события при занятом интервале `[11:00, 13:00)` — событие 10:30–11:30 строго пересекает занятость (спека, раздел 5: «строгое пересечение»; правила домена), вариант обязан быть исключён; ожидание начинается с `«13:00»` (примыкающий концом к занятости вариант остаётся доступным). Поведение функций не менялось.
+- Шаг 7.9: компилятор назвал из кандидатов только `frontend/web/app/__tests__/page.toCardProps.test.tsx` (помимо ожидаемых объектов `to-schedule-vm.test.ts`); остальные пять файлов правки не требуют — заготовки в них выводятся типом, объявлены `Partial` или строятся настоящим маппером.
+
 ### Dispatch:
 
 1. Чистые функции (`business-time.ts`, `individual-booking.ts`) и их тесты — @frontend-coder — верификация: 2 новых тестовых файла зелёные.

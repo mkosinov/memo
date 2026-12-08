@@ -28,8 +28,8 @@ import type { Page, Request } from 'playwright/test';
 import { randomBytes, randomUUID } from 'crypto';
 import { createTomorrowActivity, deleteTestActivity } from './fixtures/admin-activity';
 import { uniqueTestPhone, cleanupCallcheckData, escSql } from './fixtures/callcheck';
-import { readOtpCode } from './fixtures/otp-code';
 import { queryDB, queryDBRow } from './fixtures/db-query';
+import { verifySmsInForm } from './fixtures/otp-in-form';
 
 /** Anonymous start: the project-level c1 storageState is opted out. */
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -156,15 +156,6 @@ async function fillAndSubmit(panel: ReturnType<Page['locator']>, name: string) {
   await panel.locator('#contact-name').fill(name);
   await panel.getByLabel('Increase').first().click();
   await panel.getByRole('button', { name: 'Записаться' }).click();
-}
-
-/** The SMS leg of the in-form login: method picker → code → verify. */
-async function verifySmsInForm(page: Page, phone: string) {
-  await page.locator('[data-testid="auth-method-sms"]').click();
-  await page.getByRole('button', { name: /Отправить код/i }).click();
-  const code = readOtpCode(phone);
-  await page.getByTestId('otp-code-input').fill(code);
-  await page.getByRole('button', { name: /Подтвердить/i }).click();
 }
 
 test.describe('#759 — имя клиента из формы записи', () => {

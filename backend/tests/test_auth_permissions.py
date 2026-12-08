@@ -266,6 +266,11 @@ class TestPublicRoutes:
             # allowlist with the #606 Task 3 cleanup (services:read
             # guard).
             ("GET", "/api/v1/public/services"),
+            # GH #761: the anonymous individual-booking options
+            # dictionary — eligible services + the schedule rules the
+            # web form needs; the public services dictionary above is
+            # NOT widened (ADR-015 allowlist).
+            ("GET", "/api/v1/public/individual-booking-options"),
             # GH #479 (Изменение 5): ("POST", "/api/v1/records") removed
             # from the allowlist — the route carries records:write now;
             # guest booking is #499.

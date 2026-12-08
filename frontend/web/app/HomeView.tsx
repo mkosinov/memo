@@ -123,8 +123,6 @@ export function HomeView({
   const [selectedActivity, setSelectedActivity] = useState<ScheduleView | null>(null);
   const [bookingActivity, setBookingActivity] = useState<ScheduleView | null>(null);
   const [bookingFromLastCard, setBookingFromLastCard] = useState(false);
-  /** Material of the last-viewed service — prefill source for the private booking form (GH #223 §9). */
-  const [lastViewedMaterial, setLastViewedMaterial] = useState<string | undefined>(undefined);
 
   // ── Build 14-day window for background fetch ──
   // GH #727: dates are the studio's calendar dates (business-time.ts), keyed
@@ -155,6 +153,12 @@ export function HomeView({
   // Студия без ключа не выбирается и не показывается в селекторе.
   const locationOptions = useMemo(
     () => locations.filter((location) => location.shortTitle?.trim()).map(toLocationOption),
+    [locations],
+  );
+  // #761: для формы индивидуального МК — все публичные студии без фильтра
+  // по ключу ссылки: запись от ключа не зависит.
+  const bookingLocationOptions = useMemo(
+    () => locations.map(toLocationOption),
     [locations],
   );
 
@@ -299,8 +303,6 @@ export function HomeView({
       const activity = schedules.find((a) => a.id === card.id);
       if (activity) {
         setSelectedActivity(activity);
-        // Remember the first material title for the private-booking prefill
-        setLastViewedMaterial(activity.material || undefined);
       }
     },
     [schedules],
@@ -494,7 +496,8 @@ export function HomeView({
             selectedDate ? calendarDateKey(selectedDate) : undefined
           }
           preferredLocation={selectedLocation ?? undefined}
-          defaultMaterial={lastViewedMaterial}
+          locations={bookingLocationOptions}
+          schedules={schedules}
         />
       )}
     </main>

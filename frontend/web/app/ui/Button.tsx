@@ -9,6 +9,8 @@ export interface ButtonProps {
   className?: string;
   /** Native button type — "submit" lets the button drive a form (#499 cabinet). */
   type?: "button" | "submit";
+  /** Test hook — lands on the native button as data-testid (GH #761). */
+  testId?: string;
 }
 
 const variantClasses: Record<ButtonProps["variant"], string> = {
@@ -32,10 +34,12 @@ export function Button({
   disabled = false,
   className = "",
   type = "button",
+  testId,
 }: ButtonProps) {
   return (
     <button
       type={type}
+      data-testid={testId}
       onClick={onClick}
       disabled={disabled}
       className={[

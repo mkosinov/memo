@@ -114,6 +114,15 @@ async function openBookingForm(page: Page, activityId: string) {
   await page.getByRole('button', { name: 'Завтра' }).click();
   const card = page.locator(`[data-card-id="${activityId}"]`);
   await expect(card).toBeVisible();
+  // Урок #706: под нагрузкой CI колода гидрируется/дозагружается и бокс
+  // карточки плывёт — сырой клик падает на «element is not stable» (флейк
+  // 08.12 на US-1+US-2). Ждём успокоения бокса до клика.
+  await expect(async () => {
+    const before = await card.boundingBox();
+    await page.waitForTimeout(150);
+    const after = await card.boundingBox();
+    expect(after).toEqual(before);
+  }).toPass({ timeout: 15_000 });
   await card.click();
   const detail = page.locator('[data-testid="overlay-panel"]');
   await expect(detail).toBeVisible();

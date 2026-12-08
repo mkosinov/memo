@@ -33,6 +33,7 @@ A Service represents a type of master class (painting, sculpture, etc.). It defi
 
 ## Invariants
 - `is_public = false` скрывает услугу только с сайта: её нет в публичном справочнике `/public/services`, её занятия исключены из публичной витрины серверно, её фото не отдаются галереей (включая `?service_id=`-зонд), бронь занятия по прямому id → 404 (GH #606, поверх #600/#601). В админе услуга полностью рабочая: сетка, формы, создание занятий за неё. Скрытие с сайта ≠ архив.
+- **Eligibility for the site individual booking (GH #761):** a public, active service holding an active tariff with `tariff_type = individual`; when several, the tariff with the lowest price wins (tie — smaller id). Served — with `duration` and the schedule rules — by the anonymous `GET /api/v1/public/individual-booking-options`; the public dictionary `/public/services` is NOT widened (ADR-015 allowlist). The criterion is the tariff TYPE, never its title (the type is set explicitly in the admin form and defaults to `group`).
 - Services can be hard-deleted via `DELETE /{id}` with the dependency-resolution mechanism; archived state via `POST /{id}/archive` (sets `archived: true`) and restored via `POST /{id}/restore`. See `_overview.md` → "Hard-delete FK dependency matrix".
 - Tariffs are updated in place by id on Service update (GH #357): matched rows keep their id (UPDATE), id-less rows are INSERTed, rows missing from the payload are DELETEd, unknown/foreign id → 422; deleting a tariff referenced by visits nulls `visits.tariff_id` (the visit row and its price snapshot survive)
 
@@ -65,6 +66,7 @@ A Service represents a type of master class (painting, sculpture, etc.). It defi
 | DELETE | /api/v1/services/{id} | Hard delete with resolutions (no body + 0 deps → 204; no body + deps → 409 dry-run; body `{"resolutions": {...}}` → 204 on success / 422 on invalid) — spec GH #207 |
 | POST | /api/v1/services/{id}/archive | Archive (sets `archived: true`, HTTP 200 with body) — GH #207 |
 | POST | /api/v1/services/{id}/restore | Restore (sets `archived: false`, HTTP 200 with body) — GH #207 |
+| GET | /api/v1/public/individual-booking-options | Anonymous (GH #761): services eligible for the site individual booking (`service_id`, `title`, `duration_minutes`, cheapest individual `tariff`) + `schedule` rules (`work_start`, `work_end`, `slot_minutes`, `lead_minutes`) |
 
 ## List contract (GH #205)
 

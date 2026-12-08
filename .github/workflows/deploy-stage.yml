@@ -1,0 +1,352 @@
+# Stage stand deploy (GH #769, spec §4.5): candidate → stage.colourmountains.ru.
+#
+# Triggers: push of a `stage-*` tag (owner decision #774: the stage tag IS the
+# deploy signal) or a manual workflow_dispatch with `ref` — an UNMERGED branch
+# (the acceptance use-case) or an existing stage tag. The dispatch tag is
+# COMPUTED: `stage-YYYYMMDD[a-z]`, first free letter of the day (spec §2 D8,
+# form fixed by #774); serial dispatches can't race because the deploy job
+# queues on the `stage-deploy` concurrency group.
+#
+#   build  — checkout the resolved ref (branch or tag), build & push the 2
+#            stage images (backend, admin) with buildx + GHA cache, build the
+#            edge image LOCALLY (--load, never pushed: the prod edge comes
+#            only from release tags) — the local build (a) gates `nginx -t`
+#            on the conf WITH the stage block (same dummy-certs mechanism as
+#            deploy/verify-edge.sh) and (b) donates the web statics export
+#            (/usr/share/nginx/html) to the statics.tar.gz artifact via
+#            docker cp.
+#   deploy — queue on `stage-deploy` (serial stage rollouts: the data
+#            refresh and migrations are not parallel-safe), scp
+#            deploy-stage.sh + refresh_stage_data.py +
+#            docker-compose.stage.yml + render-env.sh FROM THE REF CHECKOUT
+#            plus the statics.tar.gz artifact (FIXED name — deploy-stage.sh
+#            unpack contract), render /opt/memo-stage/env/stage.env
+#            (render-env.sh --output, payload over ssh stdin — never argv)
+#            and run deploy-stage.sh on the VPS.
+#
+# Runbook order (spec §5): the FIRST stage deploy creates memo-stage-net and
+# the /opt/memo-stage tree — it MUST precede the prod release that adds the
+# external-network attachment to prod edge (compose refuses a missing
+# external network).
+#
+# Connection budget / SSH_OPTS / registry prefix: same contracts as
+# deploy.yml (ufw limit 22/tcp → ≤2 new connections via ControlMaster;
+# prefix default ghcr.io/<owner>/<repo> lowercased, byte-equal to the
+# compose-side default).
+#
+# Secrets (environment `stage` — credentials only, deploy.yml contract):
+# DEPLOY_SSH_HOST / DEPLOY_SSH_USER / DEPLOY_SSH_KEY (same VPS as prod),
+# REGISTRY_TOKEN (optional, private images), SECRET_KEY + OTP_PEPPER
+# (stage's OWN values — session/OTP isolation from prod, spec §4.5),
+# SMSRU_CALLCHECK_API_KEY (the shared prod key — real transports on stage,
+# spec D2). Deliberately NOT forwarded (spec D4/D5): HAWK_DSN, REDIS_URL,
+# TELEGRAM_* (no notifications on stage; candidate errors must not reach
+# prod monitoring), OTP_TRANSPORT (SMS-code login is off on stage exactly
+# like on prod until #586). Fixed literals instead of vars: ENV=production,
+# CALLCHECK_TRANSPORT=smsru, NOTIFICATION_ENABLED=false, CORS_ORIGINS=stage
+# origin — stage config is designed, not inherited.
+
+name: Deploy stage
+
+on:
+  push:
+    tags:
+      - 'stage-*'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or tag to build & deploy (the acceptance use-case: an unmerged branch)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build stage images & statics
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      # Injection guard identical to deploy.yml: the tag is embedded
+      # (single-quoted) in the remote deploy command below.
+      - name: Resolve stage tag and ref
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref_name }}
+          INPUT_REF: ${{ inputs.ref }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            ref="$EVENT_REF"
+            tag="$EVENT_REF"
+            case "$tag" in
+              stage-*) ;;
+              *) echo "::error::Only stage-* tag pushes deploy to stage (got '$tag')."; exit 1 ;;
+            esac
+          else
+            ref="$INPUT_REF"
+            if [ -z "$ref" ]; then
+              echo "::error::workflow_dispatch requires the ref input (branch or tag)."
+              exit 1
+            fi
+            # stage-YYYYMMDD[a-z]: today (UTC) + first free letter among the
+            # existing tags of the day — a tag must always exist for the
+            # images/statics it produced (rollback = previous stage tag).
+            d=$(date -u +%Y%m%d)
+            used=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/stage-$d" \
+                     --jq '.[].ref' \
+                   | sed 's|^refs/tags/||; s|\^\{\}$||' | sort -u)
+            letter=""
+            for c in a b c d e f g h i j k l m n o p q r s t u v w x y z; do
+              if ! printf '%s\n' "$used" | grep -qx "stage-${d}${c}"; then letter=$c; break; fi
+            done
+            if [ -z "$letter" ]; then
+              echo "::error::No free stage letter on $d (26 stage deploys in one day — wait for tomorrow)."
+              exit 1
+            fi
+            tag="stage-${d}${letter}"
+            echo "Dispatch ref '$ref' → computed stage tag '$tag'."
+          fi
+          if [[ ! "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            echo "::error::Invalid stage tag '$tag': allowed charset is [A-Za-z0-9][A-Za-z0-9._-]* (the tag is embedded in the remote deploy command)."
+            exit 1
+          fi
+          {
+            echo "tag=$tag"
+            echo "ref=$ref"
+          } >> "$GITHUB_OUTPUT"
+
+      # Checkout the RESOLVED REF (dispatch → the candidate branch; push →
+      # the stage tag). Deploy files and statics always match what deploys.
+      - name: Checkout ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.ref }}
+
+      - name: Resolve registry prefix
+        id: registry
+        env:
+          REGISTRY_PREFIX: ${{ vars.REGISTRY_PREFIX }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          prefix="${REGISTRY_PREFIX:-ghcr.io/${GITHUB_REPOSITORY}}"
+          prefix="$(printf '%s' "$prefix" | tr '[:upper:]' '[:lower:]')"
+          prefix="${prefix%/}"
+          if [ -z "$prefix" ] || [ "$prefix" = "${prefix#*/}" ]; then
+            echo "::error::Registry prefix must be <host>/<namespace>, got '$prefix'."
+            exit 1
+          fi
+          if [[ ! "$prefix" =~ ^[a-z0-9./_-]+$ ]]; then
+            echo "::error::Invalid registry prefix '$prefix'."
+            exit 1
+          fi
+          {
+            echo "prefix=$prefix"
+            echo "host=${prefix%%/*}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Registry host: ${prefix%%/*}, namespace prefix: $prefix"
+
+      - name: Registry login (GITHUB_TOKEN)
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ steps.registry.outputs.host }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # backend/admin: pushed under the stage tag (prod parity of recipes and
+      # cache scopes). backend carries NO public build args (deploy.yml).
+      - name: Build & push backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: deploy/Dockerfile.backend
+          push: true
+          tags: ${{ steps.registry.outputs.prefix }}/backend:${{ steps.tag.outputs.tag }}
+          cache-from: type=gha,scope=memo-backend
+          cache-to: type=gha,mode=max,scope=memo-backend
+
+      - name: Build & push admin image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.admin
+          push: true
+          tags: ${{ steps.registry.outputs.prefix }}/admin:${{ steps.tag.outputs.tag }}
+          build-args: |
+            NEXT_PUBLIC_APP_VERSION=${{ steps.tag.outputs.tag }}
+          cache-from: type=gha,scope=memo-admin
+          cache-to: type=gha,mode=max,scope=memo-admin
+
+      # Edge image built LOCALLY (--load, never pushed): stage statics donor
+      # + the conf gate below. NEXT_PUBLIC_APP_VERSION=<stage tag> — the
+      # menu-version mechanism (#783) passing the stage tag "the same way",
+      # as Dockerfile.edge's comment anticipated.
+      - name: Build edge image (local — statics donor + conf gate)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.edge
+          push: false
+          load: true
+          tags: ${{ steps.registry.outputs.prefix }}/edge:${{ steps.tag.outputs.tag }}
+          build-args: |
+            NEXT_PUBLIC_APP_VERSION=${{ steps.tag.outputs.tag }}
+          cache-from: type=gha,scope=memo-edge
+          cache-to: type=gha,mode=max,scope=memo-edge
+
+      # The stage 443 block rides in the SAME conf as prod (deploy/nginx.conf)
+      # — catch a broken conf HERE too, per stage deploy, not only in the
+      # release workflow. Throwaway certs at the contract paths (the 443
+      # servers refuse to parse without them; verify-edge.sh mechanism).
+      - name: nginx -t inside the edge image (conf gate)
+        env:
+          EDGE_IMAGE: ${{ steps.registry.outputs.prefix }}/edge:${{ steps.tag.outputs.tag }}
+        run: |
+          CERTDIR="$(mktemp -d)"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+            -keyout "$CERTDIR/privkey.pem" -out "$CERTDIR/fullchain.pem" \
+            -subj "/CN=edge-stage-gate.local" >/dev/null 2>&1
+          CID=memo-edge-stage-gate
+          docker create --name "$CID" "$EDGE_IMAGE" nginx -t >/dev/null
+          docker cp "$CERTDIR" "$CID:/etc/nginx/certs"
+          docker start -a "$CID"
+          docker rm "$CID" >/dev/null
+
+      # Statics export: docker cp streams the served tree (/usr/share/
+      # nginx/html — exactly what the stage block's root expects) as a tar on
+      # stdout; the archive root is the single `html/` entry, unpacked with
+      # --strip-components=1 by deploy-stage.sh's contract side (unpack into
+      # statics.incoming/). FIXED archive name (spec §4.5).
+      - name: Export web statics artifact
+        env:
+          EDGE_IMAGE: ${{ steps.registry.outputs.prefix }}/edge:${{ steps.tag.outputs.tag }}
+        run: |
+          CID=memo-edge-statics
+          docker create --name "$CID" "$EDGE_IMAGE" >/dev/null
+          docker cp "$CID:/usr/share/nginx/html" - | gzip -9 > statics.tar.gz
+          docker rm "$CID" >/dev/null
+          tar -tzf statics.tar.gz | head -3
+          test -s statics.tar.gz
+
+      - name: Upload statics artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage-statics
+          path: statics.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      ref: ${{ steps.tag.outputs.ref }}
+      registry-prefix: ${{ steps.registry.outputs.prefix }}
+
+  deploy:
+    name: Deploy stage stand
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: stage-deploy
+      cancel-in-progress: false
+    # Environment `stage`: same VPS access trio as `production` (the stand
+    # lives on the same host), stage's OWN SECRET_KEY/OTP_PEPPER, the shared
+    # SMSRU key. Referencing a not-yet-created environment creates it on
+    # first use; secrets are populated in the runbook (spec §5 / plan Task 8).
+    environment: stage
+
+    env:
+      SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+      DEPLOY_TAG: ${{ needs.build.outputs.tag }}
+      MEMO_REGISTRY_PREFIX: ${{ needs.build.outputs.registry-prefix }}
+      SECRET_KEY: ${{ secrets.SECRET_KEY }}
+      OTP_PEPPER: ${{ secrets.OTP_PEPPER }}
+      SMSRU_CALLCHECK_API_KEY: ${{ secrets.SMSRU_CALLCHECK_API_KEY }}
+      SSH_OPTS: >-
+        -i ~/.ssh/id_ed25519
+        -o IdentitiesOnly=yes
+        -o BatchMode=yes
+        -o ControlMaster=auto
+        -o ControlPath=~/.ssh/ctl/%C
+        -o ControlPersist=900
+        -o ServerAliveInterval=30
+        -o ServerAliveCountMax=6
+
+    steps:
+      - name: Checkout ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.ref }}
+
+      - name: Setup SSH key and known_hosts
+        run: |
+          mkdir -p "$HOME/.ssh" "$HOME/.ssh/ctl"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          ssh-keyscan -T 10 -t ed25519 -H "$SSH_HOST" >> "$HOME/.ssh/known_hosts"
+          [ -s "$HOME/.ssh/known_hosts" ] || { echo "::error::ssh-keyscan: no ed25519 host key from the VPS"; exit 1; }
+
+      - name: Download statics artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: stage-statics
+
+      - name: Copy deploy files to the VPS
+        run: |
+          ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" "mkdir -p /opt/memo-stage/deploy"
+          scp $SSH_OPTS \
+            deploy/deploy-stage.sh deploy/refresh_stage_data.py \
+            deploy/render-env.sh deploy/docker-compose.stage.yml \
+            statics.tar.gz \
+            "$SSH_USER@$SSH_HOST:/opt/memo-stage/deploy/"
+
+      # Same payload discipline as deploy.yml: secrets travel over ssh stdin,
+      # never argv, never disk on the runner. Fixed literals (spec §4.5):
+      # ENV=production, stage paths, stage CORS origin, REAL callcheck
+      # transport, notifications OFF, no HAWK/REDIS/TELEGRAM/OTP_TRANSPORT.
+      # FORWARDED_ALLOW_IPS is NOT here — the stage compose pins it via
+      # `environment:` (compose environment beats env_file; the value feeds
+      # the uvicorn CMD flag through shell expansion).
+      - name: render stage env
+        run: |
+          emit() {
+            if [ -n "$2" ]; then printf '%s=%s\n' "$1" "$2"; fi
+          }
+          ENV_PAYLOAD="$(
+            printf '%s=%s\n' 'ENV' 'production'
+            printf '%s=%s\n' 'DATABASE_URL' 'sqlite+aiosqlite:////opt/memo-stage/data/memo.db'
+            printf '%s=%s\n' 'FILES_DIR' '/opt/memo-stage/media'
+            printf '%s=%s\n' 'CORS_ORIGINS' 'https://stage.colourmountains.ru'
+            printf '%s=%s\n' 'CALLCHECK_TRANSPORT' 'smsru'
+            printf '%s=%s\n' 'NOTIFICATION_ENABLED' 'false'
+            emit SECRET_KEY "${SECRET_KEY}"
+            emit OTP_PEPPER "${OTP_PEPPER}"
+            emit SMSRU_CALLCHECK_API_KEY "${SMSRU_CALLCHECK_API_KEY}"
+          )"
+          printf '%s' "$ENV_PAYLOAD" | ssh $SSH_OPTS \
+            "$SSH_USER@$SSH_HOST" \
+            "cd /opt/memo-stage/deploy && chmod +x render-env.sh && ./render-env.sh --output /opt/memo-stage/env/stage.env"
+
+      - name: Run deploy-stage.sh on the VPS
+        run: |
+          remote_cmd="cd /opt/memo-stage/deploy && chmod +x deploy-stage.sh refresh_stage_data.py && REGISTRY_TOKEN=\"\$(cat)\""
+          remote_cmd+=" MEMO_IMAGE_TAG='$DEPLOY_TAG' MEMO_REGISTRY_PREFIX='$MEMO_REGISTRY_PREFIX' ./deploy-stage.sh '$DEPLOY_TAG'"
+          printf '%s' "$REGISTRY_TOKEN" | ssh $SSH_OPTS \
+            "$SSH_USER@$SSH_HOST" "$remote_cmd"
+
+      - name: Close SSH master connection
+        if: always()
+        run: ssh $SSH_OPTS -O exit "$SSH_USER@$SSH_HOST" || true

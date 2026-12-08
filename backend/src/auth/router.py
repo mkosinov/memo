@@ -73,6 +73,7 @@ from src.auth.service import (
 from src.auth.session import ABSOLUTE_CAP
 from src.core.config import settings
 from src.db import SessionDep
+from src.domain.client_names import self_reported_name
 from src.domain.errors import PhoneInvalidError
 from src.domain.phones import pretty_phone, validate_canonical_phone, validate_phone
 from src.error_tracking import capture_callcheck_unavailable
@@ -503,13 +504,16 @@ async def otp_verify(
     # card is data). #611: the link lives on the card
     # (``clients.user_id``) for BOTH flow branches — a reused account
     # keeps its own card, a fresh account got one bound — and an
-    # account without a card answers ``name=None``.
+    # account without a card answers ``name=None``. #759 §2: the «Гость»
+    # stub reads as null here too — the fresh-card verify no longer
+    # calls its owner a system word (the rule lives in
+    # ``self_reported_name``, applied by every MyClientResponse producer).
     name: str | None = (
         await db_session.execute(
             select(Client.name).where(Client.user_id == user.id)
         )
     ).scalar_one_or_none()
-    return MyClientResponse(phone=user.phone, name=name)
+    return MyClientResponse(phone=user.phone, name=self_reported_name(name))
 
 
 @router.post(

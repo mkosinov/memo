@@ -20,6 +20,7 @@ vi.mock("@memo/api-client", () => {
   return {
     ApiError,
     getMyClient: vi.fn(),
+    updateMyClient: vi.fn(),
     requestOtpCode: vi.fn(),
     verifyOtpCode: vi.fn(),
     createMyRecord: vi.fn(),
@@ -31,6 +32,7 @@ vi.mock("@memo/api-client", () => {
 
 import {
   getMyClient,
+  updateMyClient,
   requestOtpCode,
   verifyOtpCode,
   createMyRecord,
@@ -42,6 +44,7 @@ import {
 import { createQueryWrapper } from "../../__tests__/fixtures/cabinet";
 
 const mockedGetMyClient = getMyClient as unknown as Mock;
+const mockedUpdateMyClient = updateMyClient as unknown as Mock;
 const mockedRequestOtpCode = requestOtpCode as unknown as Mock;
 const mockedVerifyOtpCode = verifyOtpCode as unknown as Mock;
 const mockedCreateMyRecord = createMyRecord as unknown as Mock;
@@ -112,6 +115,7 @@ function increaseTariffSeats(testId: string, times = 1) {
 
 beforeEach(() => {
   mockedGetMyClient.mockReset();
+  mockedUpdateMyClient.mockReset();
   mockedRequestOtpCode.mockReset();
   mockedVerifyOtpCode.mockReset();
   mockedCreateMyRecord.mockReset();
@@ -120,6 +124,8 @@ beforeEach(() => {
   mockedCallAuthStatus.mockReset();
   // Default: no client session — the auth step path.
   mockedGetMyClient.mockRejectedValue(new ApiError(401, "unauthorized"));
+  // Default: the name save succeeds (#759) — it echoes the PUT's answer.
+  mockedUpdateMyClient.mockResolvedValue({ phone: "+79991234567", name: "Иван" });
   mockedRequestOtpCode.mockResolvedValue({});
   mockedVerifyOtpCode.mockResolvedValue({ phone: "+79991234567", name: null });
   mockedCreateMyRecord.mockResolvedValue(createdResponse);
@@ -516,6 +522,155 @@ describe("BookingActivityOverlay — authenticated client", () => {
       visits: [{ name: null, age: null, tariff_id: "tariff-kid" }],
     });
     expect(mockedRequestOtpCode).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("booking-success")).toBeInTheDocument();
+  });
+});
+
+describe("BookingActivityOverlay — имя клиента отдельным запросом (#759)", () => {
+  /** Shared call-order log: mocked name/record handlers append here. */
+  function trackCallOrder() {
+    const order: string[] = [];
+    mockedUpdateMyClient.mockImplementation(async () => {
+      order.push("name");
+      return { phone: "+79990001122", name: "Иван" };
+    });
+    mockedCreateMyRecord.mockImplementation(async () => {
+      order.push("record");
+      return createdResponse;
+    });
+    return order;
+  }
+
+  it("authenticated client: PUT name goes BEFORE the record request, with the field's value", async () => {
+    mockedGetMyClient.mockResolvedValue({ phone: "+79990001122", name: null });
+    const order = trackCallOrder();
+    renderOverlay();
+
+    await screen.findByDisplayValue("999 000-11-22");
+    fillContactForm("Иван", null);
+    increaseTariffSeats("tariff-counter-tariff-kid", 1);
+    await clickSubmit();
+
+    await waitFor(() => expect(mockedCreateMyRecord).toHaveBeenCalledTimes(1));
+    expect(mockedUpdateMyClient).toHaveBeenCalledTimes(1);
+    expect(mockedUpdateMyClient).toHaveBeenCalledWith({ name: "Иван" });
+    expect(order).toEqual(["name", "record"]);
+    expect(await screen.findByTestId("booking-success")).toBeInTheDocument();
+  });
+
+  it("code verified inside the form: PUT name goes BEFORE the record request", async () => {
+    const order = trackCallOrder();
+    renderOverlay();
+
+    fillContactForm("Иван", "+79991234567");
+    increaseTariffSeats("tariff-counter-tariff-adult", 1);
+    await clickSubmit();
+    await chooseSmsMethod();
+    fireEvent.click(screen.getByRole("button", { name: /Отправить код/i }));
+    fireEvent.change(await screen.findByTestId("otp-code-input"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Подтвердить/i }));
+
+    await waitFor(() => expect(mockedCreateMyRecord).toHaveBeenCalledTimes(1));
+    expect(mockedUpdateMyClient).toHaveBeenCalledWith({ name: "Иван" });
+    expect(order).toEqual(["name", "record"]);
+  });
+
+  it("rejected name save does not block the record", async () => {
+    mockedGetMyClient.mockResolvedValue({ phone: "+79990001122", name: null });
+    mockedUpdateMyClient.mockRejectedValue(new ApiError(429, "too many", "AUTH_LOCKED_OUT"));
+    renderOverlay();
+
+    await screen.findByDisplayValue("999 000-11-22");
+    fillContactForm("Иван", null);
+    increaseTariffSeats("tariff-counter-tariff-kid", 1);
+    await clickSubmit();
+
+    await waitFor(() => expect(mockedCreateMyRecord).toHaveBeenCalledTimes(1));
+    expect(await screen.findByTestId("booking-success")).toBeInTheDocument();
+  });
+
+  it("prefills the saved name for a logged-in client", async () => {
+    mockedGetMyClient.mockResolvedValue({
+      phone: "+79990001122",
+      name: "Анна Иванова",
+    });
+    renderOverlay();
+
+    expect(await screen.findByLabelText("Имя")).toHaveValue("Анна Иванова");
+  });
+
+  it("leaves the name field empty for a client who never named themselves", async () => {
+    mockedGetMyClient.mockResolvedValue({ phone: "+79990001122", name: null });
+    renderOverlay();
+
+    await screen.findByDisplayValue("999 000-11-22");
+    expect(screen.getByLabelText("Имя")).toHaveValue("");
+  });
+
+  it("a typed name survives the in-form login (not overwritten by the prefill)", async () => {
+    // The account carries a DIFFERENT saved name — the typed value must win.
+    mockedVerifyOtpCode.mockResolvedValue({ phone: "+79991234567", name: null });
+    mockedGetMyClient
+      .mockRejectedValueOnce(new ApiError(401, "unauthorized")) // mount check
+      .mockResolvedValue({ phone: "+79991234567", name: "Сессионное имя" }); // post-login refresh
+    renderOverlay();
+
+    fillContactForm("Максим", "+79991234567");
+    increaseTariffSeats("tariff-counter-tariff-adult", 1);
+    await clickSubmit();
+    await chooseSmsMethod();
+    fireEvent.click(screen.getByRole("button", { name: /Отправить код/i }));
+    fireEvent.change(await screen.findByTestId("otp-code-input"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Подтвердить/i }));
+
+    await waitFor(() => expect(mockedCreateMyRecord).toHaveBeenCalledTimes(1));
+    // The typed «Максим» went to the wire — NOT the refreshed session's
+    // saved name (the prefill lost to the touched flag).
+    expect(mockedUpdateMyClient).toHaveBeenCalledWith({ name: "Максим" });
+    expect(mockedUpdateMyClient).not.toHaveBeenCalledWith({
+      name: "Сессионное имя",
+    });
+  });
+
+  it("typed then erased: the field stays empty (the prefill does not return)", async () => {
+    mockedGetMyClient.mockResolvedValue({
+      phone: "+79990001122",
+      name: "Анна Иванова",
+    });
+    renderOverlay();
+
+    const nameInput = await screen.findByLabelText("Имя");
+    expect(nameInput).toHaveValue("Анна Иванова");
+    // Any input arms the touched flag; erasing leaves the field empty —
+    // the saved name never comes back mid-session.
+    fireEvent.change(nameInput, { target: { value: "Х" } });
+    fireEvent.change(nameInput, { target: { value: "" } });
+    expect(screen.getByLabelText("Имя")).toHaveValue("");
+  });
+
+  it("retry after a booking refusal sends ONLY the record — the name is not re-sent", async () => {
+    mockedGetMyClient.mockResolvedValue({ phone: "+79990001122", name: null });
+    mockedCreateMyRecord
+      .mockRejectedValueOnce(new ApiError(409, "no seats", "ACTIVITY_FULL"))
+      .mockResolvedValue(createdResponse);
+    renderOverlay();
+
+    await screen.findByDisplayValue("999 000-11-22");
+    fillContactForm("Иван", null);
+    increaseTariffSeats("tariff-counter-tariff-kid", 1);
+    await clickSubmit();
+
+    await waitFor(() => expect(mockedCreateMyRecord).toHaveBeenCalledTimes(1));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Отправить еще раз/i }),
+    );
+
+    await waitFor(() => expect(mockedCreateMyRecord).toHaveBeenCalledTimes(2));
+    expect(mockedUpdateMyClient).toHaveBeenCalledTimes(1);
     expect(await screen.findByTestId("booking-success")).toBeInTheDocument();
   });
 });

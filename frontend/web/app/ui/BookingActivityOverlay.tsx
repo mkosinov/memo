@@ -9,7 +9,7 @@ import { Counter, CounterStepper } from "./Counter";
 import { ContactForm, phoneToCompact } from "./ContactForm";
 import { AuthScreen } from "./AuthScreen";
 import { buildMyRecordCreate, SEATS_KEY } from "@/app/lib/model/domain/booking";
-import { useClientSession } from "@/app/hooks/useClientSession";
+import { saveClientName, useClientSession } from "@/app/hooks/useClientSession";
 import { useOtpLogin } from "@/app/hooks/useOtpLogin";
 import { useCreateMyRecord } from "@/app/hooks/useCreateMyRecord";
 
@@ -98,6 +98,12 @@ export function BookingActivityOverlay({
   const [formPhone, setFormPhone] = useState("");
   const [comment, setComment] = useState("");
 
+  // Подстановка имени (#759 §4): единственное разрешение — «клиент ещё не
+  // печатал в этом поле». Ставится любым вводом и держится, пока шторка
+  // открыта: введённое вручную не перетирается подстановкой (в том числе
+  // после входа по коду внутри формы); напечатал и стёр — поле пустое.
+  const [nameTouched, setNameTouched] = useState(false);
+
   const session = useClientSession(isOpen && !!activity);
   const otp = useOtpLogin();
   const submission = useCreateMyRecord();
@@ -116,6 +122,7 @@ export function BookingActivityOverlay({
       setStep("form");
       setCounts({});
       setContactName("");
+      setNameTouched(false);
       setFormPhone("");
       setComment("");
       setIsFormValid(false);
@@ -131,6 +138,13 @@ export function BookingActivityOverlay({
 
   const authenticated = session.client !== null;
   const phoneValue = session.client !== null ? session.client.phone : formPhone;
+
+  // Подстановка имени (#759 §4): для вошедшего клиента с сохранённым именем
+  // (не «не назвал себя» → null) поле заполнено, пока клиент не начал печатать.
+  const contactNameValue =
+    session.client !== null && !nameTouched && session.client.name !== null
+      ? session.client.name
+      : contactName;
 
   const total = counters.reduce(
     (sum, counter) => sum + (counts[counter.id] ?? 0) * counter.price,
@@ -163,6 +177,14 @@ export function BookingActivityOverlay({
     if (ok) setStep("success");
   };
 
+  /** Имя уходит отдельным запросом (#759) непосредственно перед записью —
+   * запись ждёт ответа запроса имени, чтобы снимок события «новая запись»
+   * нёс новое имя. Отказ имени запись не блокирует (помощник не пробрасывает). */
+  const sendNameThenRecord = async (payload: MyRecordCreate) => {
+    await saveClientName(contactNameValue, session);
+    await sendRecord(payload);
+  };
+
   const handleSubmit = () => {
     setSubmitted(true);
     if (!canSubmit || !activity) return;
@@ -175,13 +197,14 @@ export function BookingActivityOverlay({
       counts,
       // #698: the visitors-names UI is hidden until v1.2 — every seat goes
       // anonymous (buildMyRecordCreate fills name/age with null). Имя клиента
-      // из контактной формы — отдельная задача на v1 (client_name в договоре).
+      // уходит отдельным запросом ПЕРЕД записью (#759, sendNameThenRecord) —
+      // договор записи имени не несёт.
       visitors: {},
       tariffs,
     });
     setPendingPayload(payload);
     if (authenticated) {
-      void sendRecord(payload);
+      void sendNameThenRecord(payload);
     } else {
       setStep("auth");
     }
@@ -192,8 +215,8 @@ export function BookingActivityOverlay({
     const client = await otp.verify(phoneValue, code);
     if (!client) return; // the step shows its own error
     setStep("form");
-    void session.refresh(); // the phone field becomes readonly-from-session
-    if (pendingPayload) await sendRecord(pendingPayload);
+    await session.refresh(); // the phone field becomes readonly-from-session
+    if (pendingPayload) await sendNameThenRecord(pendingPayload);
   };
 
   /** The call check confirmed (rev.9, #593): the poll's response set the
@@ -202,8 +225,10 @@ export function BookingActivityOverlay({
    * authorized path. */
   const handleCallConfirmed = () => {
     setStep("form");
-    void session.refresh();
-    if (pendingPayload) void sendRecord(pendingPayload);
+    void (async () => {
+      await session.refresh();
+      if (pendingPayload) await sendNameThenRecord(pendingPayload);
+    })();
   };
 
   /** #697: the auth step's back arrow — a real step back to the form. */
@@ -446,11 +471,15 @@ export function BookingActivityOverlay({
         <ContactForm
           onValidityChange={handleValidityChange}
           submitted={submitted}
-          name={contactName}
-          onNameChange={setContactName}
+          name={contactNameValue}
+          onNameChange={(value) => {
+            setNameTouched(true);
+            setContactName(value);
+          }}
           phone={phoneValue}
           onPhoneChange={setFormPhone}
           phoneReadOnly={authenticated}
+          phoneConfirmed={authenticated}
           comment={comment}
           onCommentChange={setComment}
         />

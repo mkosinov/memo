@@ -23,7 +23,7 @@ from __future__ import annotations
 from datetime import date, datetime, time  # noqa: TC003 — runtime pydantic model fields
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.domain.visit_status import VisitStatus  # noqa: TC001 — runtime pydantic model field
 from src.models.enums import PaymentMethod  # noqa: TC001 — runtime pydantic model field
@@ -132,6 +132,43 @@ class MyClientResponse(BaseModel):
 
     phone: str
     name: str | None = None
+
+
+class MyClientNameUpdate(BaseModel):
+    """``PUT /api/v1/my/client`` body (#759) — the client's self-reported name.
+
+    Strict minimal wire (ADR-015 #2, ``extra="forbid"``): ONE field. The
+    administrative ``ClientPatch`` is deliberately not on the wire — the
+    handler assembles ``ClientPatch(name=…)`` from this strict schema
+    (the audit/invalidation mechanics stay in the service layer).
+    Normalization runs BEFORE the length check (spec §1): edge
+    whitespace trimmed, inner whitespace runs (newlines, tabs) collapsed
+    to one space; then 1..200 (the ``clients.name`` column limit) —
+    empty or whitespace-only → 422. Overwrite is unconditional: the
+    server never compares against the previous value or the «Гость»
+    stub. The 1-char floor is the SERVER rule — the web form keeps its
+    own stricter 2-char minimum.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _collapse_whitespace(cls, value: object) -> object:
+        """Trim the edges + collapse inner whitespace runs to one space.
+
+        ``str.split()`` with no arguments splits on ANY whitespace run
+        (spaces, newlines, tabs) and drops the edges, so a single join
+        turns a padded two-line input into one single-spaced line (the
+        concrete name sample is pinned by the API test). Non-string
+        input passes through — pydantic's own str validation rejects it
+        with 422.
+        """
+        if not isinstance(value, str):
+            return value
+        return " ".join(value.split())
 
 
 # ─── #499 §5 — client booking: POST /api/v1/my/client/records ──────────────

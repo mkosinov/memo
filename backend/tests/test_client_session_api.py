@@ -132,6 +132,17 @@ class TestMyClient:
         assert resp.status_code == 200, resp.text
         assert resp.json() == {"phone": user["phone"], "name": None}
 
+    def test_stub_card_name_reads_null(self, api_client) -> None:
+        """The «Гость» stub reads as ``null`` on the client surface
+        (#759 §2, ``self_reported_name``): the client sees «not named
+        yet», never the system word."""
+        card_id = _insert_client_card("Гость", "+79995550104")
+        user = _client_account("+79995550104", card_id)
+        _jar_with_client_cookie(api_client, _client_session(user["id"]))
+        resp = api_client.get(MY_CLIENT_URL)
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == {"phone": user["phone"], "name": None}
+
     def test_no_client_card_401(self, api_client) -> None:
         """A card-less account has NO client session: the card is part
         of the client token's validity (#611 Task 2) — the same 401

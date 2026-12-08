@@ -214,11 +214,14 @@ def test_staff_phone_opens_client_persona(api_client, login_as, dev_transport) -
     # 2) OTP request for the staff phone → a REAL code (RED today: skip).
     code = _dev_code(api_client, phone)
 
-    # 3) verify → 200, the bound card's name, client cookie + session row.
+    # 3) verify → 200, client cookie + session row. The freshly created
+    # card IS named «Гость», but #759 §2: the verify ANSWER reads the
+    # stub as ``name: null`` (``self_reported_name``) — the response
+    # never calls its owner a system word.
     resp = _verify(api_client, phone, code)
     assert resp.status_code == 200, resp.text
     assert resp.json()["phone"] == phone
-    assert resp.json()["name"] == "Гость", "the freshly created client card"
+    assert resp.json()["name"] is None, "the stub reads null (#759)"
     assert resp.headers.get(SET_COOKIE, "").startswith("memo_client_session=")
     client_sessions = query_db(
         f"SELECT audience FROM sessions WHERE user_id = '{user['id']}' "

@@ -273,10 +273,18 @@ test.describe('#634 — визуальные эталоны состояний �
       // guard: assert the target visible before trusting the mask).
       const dateLineMask = panel.getByText(activityDateLineLabel(activity), { exact: true });
       await assertMaskTargets(dateLineMask);
+      // ИМЯ (#759): the form's client is the authenticated seed client and
+      // the saved name is now prefilled — and the booking scenarios RENAME
+      // that client. Without the mask the snapshot would depend on the
+      // projects' run order; masked white like the date line (same
+      // zero-match guard). The prefill itself is held by the #759 e2e +
+      // unit tests, not by this visual.
+      const nameMask = panel.locator('#contact-name');
+      await assertMaskTargets(nameMask);
       await waitForVisualSettled(page);
       await expect(panel).toHaveScreenshot('form-sum-cap.png', {
         maxDiffPixels: MAX_DIFF_PIXELS,
-        mask: [dateLineMask],
+        mask: [dateLineMask, nameMask],
         maskColor: '#ffffff',
       });
     } catch (error) {

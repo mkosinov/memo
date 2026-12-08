@@ -109,6 +109,11 @@ export interface PhoneFieldProps {
   /** Reports strict completeness outward on mount and on every transition
    *  (the booking forms gate the submit button with it, как сегодня). */
   onValidityChange?: (valid: boolean) => void;
+  /** Right-side slot rendered INSTEAD of the clear «×» button (GH #759):
+   *  the web booking form passes the green «confirmed» check for a
+   *  logged-in client. Additive — no other consumer passes it, the admin
+   *  keeps the ×. */
+  slot?: React.ReactNode;
 }
 
 export function PhoneField({
@@ -129,6 +134,7 @@ export function PhoneField({
   submitted = false,
   errorTestId,
   onValidityChange,
+  slot,
 }: PhoneFieldProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -297,27 +303,29 @@ export function PhoneField({
           data-testid={inputTestId}
         />
 
-        <button
-          type="button"
-          onClick={handleClear}
-          disabled={disabled || readOnly}
-          aria-label="clear"
-          data-testid="phone-clear"
-          className="flex items-center px-2 text-ink-mid hover:text-ink transition-colors disabled:opacity-50"
-        >
-          <svg
-            className="w-3 h-3"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            aria-hidden="true"
+        {slot ?? (
+          <button
+            type="button"
+            onClick={handleClear}
+            disabled={disabled || readOnly}
+            aria-label="clear"
+            data-testid="phone-clear"
+            className="flex items-center px-2 text-ink-mid hover:text-ink transition-colors disabled:opacity-50"
           >
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
-        </button>
+            <svg
+              className="w-3 h-3"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        )}
       </div>
 
       {/* Persistent alert node — present in the DOM always, text toggles

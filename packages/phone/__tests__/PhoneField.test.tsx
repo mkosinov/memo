@@ -548,3 +548,23 @@ describe('PhoneField — ветка старых записей: pristine ↔ с
     expect(h.onValidityChange).toHaveBeenLastCalledWith(false);
   });
 });
+
+describe('PhoneField — slot вместо крестика (#759)', () => {
+  it('renders the passed slot INSTEAD of the clear × button', () => {
+    render(
+      <PhoneField
+        value={FRESH}
+        onChange={vi.fn()}
+        slot={<span data-testid="phone-slot">✓</span>}
+      />,
+    );
+    expect(screen.getByTestId('phone-slot')).toBeInTheDocument();
+    expect(screen.queryByTestId('phone-clear')).not.toBeInTheDocument();
+  });
+
+  it('keeps the clear × when no slot is passed (the admin path unchanged)', () => {
+    render(<PhoneField value={FRESH} onChange={vi.fn()} />);
+    expect(screen.getByTestId('phone-clear')).toBeInTheDocument();
+    expect(screen.queryByTestId('phone-slot')).not.toBeInTheDocument();
+  });
+});

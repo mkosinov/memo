@@ -91,11 +91,14 @@ test.describe('#584 scenario 5 — two accounts, both cookies in one context', (
 
     // ── Claim 2: кабинет — по клиентской. The cabinet bootstrap wire
     //    answers the CLIENT identity with both cookies present.
+    //    #759: the booking scenarios type a name under c1 and now RENAME
+    //    the card — the seed's card name is no longer stable. The
+    //    identity claim here is the session phone; the name rides along
+    //    whatever c1 carries at read time (the schema keeps `name`).
     const myClient = await page.request.get(`${BACKEND}/api/v1/my/client`);
     expect(myClient.status()).toBe(200);
     expect(await myClient.json()).toMatchObject({
       phone: '+79001234567',
-      name: 'Анна Иванова',
     });
     // And the SHELL renders the client, not the master (the staff cookie
     // must not hijack the cabinet).

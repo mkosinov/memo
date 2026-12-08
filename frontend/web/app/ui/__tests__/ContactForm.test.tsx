@@ -215,3 +215,20 @@ describe("ContactForm — readonly телефон сессии", () => {
     expect(getAlert()).toHaveTextContent("");
   });
 });
+
+describe("ContactForm — галочка подтверждённого телефона (#759)", () => {
+  it("phoneConfirmed: the green check replaces the clear ×, announced as «Номер подтверждён»", () => {
+    render(<ContactForm phone="+79990001122" phoneReadOnly phoneConfirmed />);
+    const check = screen.getByTestId("phone-confirmed");
+    expect(check).toBeInTheDocument();
+    expect(check).toHaveAttribute("role", "img");
+    expect(check).toHaveAttribute("aria-label", "Номер подтверждён");
+    expect(screen.queryByTestId("phone-clear")).not.toBeInTheDocument();
+  });
+
+  it("without phoneConfirmed the clear × stays (the admin path is untouched)", () => {
+    render(<ContactForm phone="+79990001122" />);
+    expect(screen.getByTestId("phone-clear")).toBeInTheDocument();
+    expect(screen.queryByTestId("phone-confirmed")).not.toBeInTheDocument();
+  });
+});

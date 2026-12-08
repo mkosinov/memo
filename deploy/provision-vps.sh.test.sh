@@ -16,27 +16,27 @@
 #       (useradd → sshd drop-in → sshd -t → reload; mkswap → swapon;
 #       http.server start → certbot certonly → server stop; docker-ce;
 #       snap install --classic certbot); certbot = webroot +
-#       --cert-name colourmountains.ru + SINGLE -d memo.colourmountains.ru,
+#       --cert-name colourmountains.ru + SINGLE -d stage.colourmountains.ru,
 #       NO --expand
 #   T2  second run on the same state: exit 0, NO mutating command re-executed
 #       (and NO DNS gate re-run behind the lineage guard)
 #   T3  ≥ 8 "NEXT MANUAL STEP" lines on the first run
 #   T4  lock-out guard: no key source → non-zero exit, sshd untouched
-#   G1  DNS gate: memo.colourmountains.ru unresolved via BOTH public
+#   G1  DNS gate: stage.colourmountains.ru unresolved via BOTH public
 #       resolvers → exit EXACTLY 10, no certbot certonly, the output names
 #       the gate domain and a public resolver
-#   G2  gate: memo. resolves to ANOTHER server's IP → exit 10, the output
+#   G2  gate: stage. resolves to ANOTHER server's IP → exit 10, the output
 #       shows the observed and the expected IP, no certbot
 #   G3  gate: --server-ip missing AND PROVISION_SERVER_IP unset → exit 10
 #       with the --server-ip hint (G3b: env fallback alone → proceeds)
 #   G4  gate: first public resolver DOWN → the second decides (both queries
 #       journaled); BOTH down → exit 10
 #   G5  gate ignores the three MAIN names: fake dig answers the OLD server
-#       for them and this server for memo. → gate passes; the journal has
+#       for them and this server for stage. → gate passes; the journal has
 #       NO query for a main name
 #   T6  port 80 occupied in rehearsal → exit EXACTLY 11, no certbot
 #   GOLIVE-1 port 80 busy (running edge serves the ACME webroot) + a
-#       pre-existing memo-only lineage + an old pair in /opt/memo/certs:
+#       pre-existing single-name lineage + an old pair in /opt/memo/certs:
 #       NO temp server; certbot --expand with the exact 4-name -d list; the
 #       pair is REPLACED; edge looked up by its compose label and reloaded
 #       BY ID (docker exec <id> nginx -t + reload; never a bare name)
@@ -72,7 +72,7 @@ UNDER_TEST=$SRC_DIR/provision-vps.sh
 WORK=$(mktemp -d /tmp/memo-provision-dryrun.XXXXXX)
 
 # Documentation IPs (RFC 5737): GATE_IP = THIS VM's public IPv4 (the A-record
-# target of memo.colourmountains.ru); OLD_IP = the old server the three main
+# target of stage.colourmountains.ru); OLD_IP = the old server the three main
 # names still point at until the go-live flip.
 GATE_IP='203.0.113.10'
 OLD_IP='132.243.191.28'
@@ -418,7 +418,7 @@ mode_is()   { [ "$(stat -c %a "$1")" = "$2" ]; }
 file_has()  { grep -qF -- "$2" "$1"; }
 steps_ge()  { local n; n=$(grep -c 'NEXT MANUAL STEP' "$OUT" || true); [ "${n:-0}" -ge "$1" ]; }
 
-# seed_lineage <scen-dir>: a pre-existing memo-only (rehearsal) lineage —
+# seed_lineage <scen-dir>: a pre-existing single-name (rehearsal) lineage —
 # archive + live/ symlinks exactly like the fake certbot creates, but with
 # REHEARSAL-* content so GOLIVE-1 can prove the pair got REPLACED (the fake
 # certbot stamps ARCHIVE-* over the same files when golive re-runs it).
@@ -477,16 +477,16 @@ check 'T1: usermod -aG docker deploy'            jhas '^usermod -aG docker deplo
 check 'T1: sudo group membership added'          jhas '^usermod -aG sudo deploy'
 check 'T1: snap install --classic certbot'       jhas '^snap install --classic certbot'
 check 'T1: http.server start before certbot'     jbefore 'python3 -m http.server 80' '^certbot certonly'
-check 'T1: certonly = webroot + --cert-name + SINGLE -d memo (rehearsal)' \
-  jhas '^certbot certonly .*--webroot -w .* --cert-name colourmountains\.ru -d memo\.colourmountains\.ru( |$)'
+check 'T1: certonly = webroot + --cert-name + SINGLE -d stage (rehearsal)' \
+  jhas '^certbot certonly .*--webroot -w .* --cert-name colourmountains\.ru -d stage\.colourmountains\.ru( |$)'
 CB_LINE=$(grep -E '^certbot certonly' "$JOURNAL" | head -1 || true)
 check 'T1: certonly carries EXACTLY ONE -d'      test "$(printf '%s\n' "$CB_LINE" | grep -o -- ' -d ' | wc -l)" -eq 1
 check 'T1: certonly carries NO --expand'         test "$(printf '%s\n' "$CB_LINE" | grep -c -- '--expand' || true)" -eq 0
 check 'T1: temp server stopped after certbot'    jbefore '^certbot certonly' 'python3 http.server stopped'
-check 'T1: gate queried memo. via 8.8.8.8'       jhas '@8\.8\.8\.8 memo\.colourmountains\.ru A$'
+check 'T1: gate queried stage. via 8.8.8.8'       jhas '@8\.8\.8\.8 stage\.colourmountains\.ru A$'
 
 check 'T3: at least 8 NEXT MANUAL STEP lines on run 1' steps_ge 8
-check 'T3b: output names the rehearsal HTTPS entry'    grep -Fq 'https://memo.colourmountains.ru' "$OUT"
+check 'T3b: output names the rehearsal HTTPS entry'    grep -Fq 'https://stage.colourmountains.ru' "$OUT"
 check 'T3b: output names the owner GO-LIVE re-run'     grep -q -- '--cert-mode golive' "$OUT"
 check 'T3b: GO-LIVE step ends with the release-tag deploy' grep -Fq 'deploy the release tag' "$OUT"
 
@@ -588,7 +588,7 @@ check 'T4: NO sshd -t'                          jhasnt '^sshd -t'
 check 'T4: NO ssh reload'                       jhasnt '^systemctl reload ssh'
 
 # =============================================================================
-# Scenario G1 — DNS gate: memo.colourmountains.ru unresolved via BOTH public
+# Scenario G1 — DNS gate: stage.colourmountains.ru unresolved via BOTH public
 # resolvers → exit EXACTLY 10, no certbot, the output names the gate domain
 # and a public resolver. (Uses the ~/.ssh/authorized_keys fallback.)
 # =============================================================================
@@ -600,13 +600,13 @@ run_provision --user deploy --server-ip "$GATE_IP"
 
 check 'G1: exit code is exactly 10'             test "$RC" -eq 10
 check 'G1: NO certbot certonly'                 jhasnt '^certbot certonly'
-check 'G1: output names the gate domain'        grep -Fq 'memo.colourmountains.ru' "$OUT"
+check 'G1: output names the gate domain'        grep -Fq 'stage.colourmountains.ru' "$OUT"
 check 'G1: output names a public resolver'      grep -Fq '8.8.8.8' "$OUT"
 check 'G1: output tells to set the A record'    grep -Fq "$GATE_IP" "$OUT"
 check '(extra) fallback keys honored: user created' jhas '^useradd -m -s /bin/bash deploy'
 
 # =============================================================================
-# Scenario G2 — gate: memo. resolves to ANOTHER server (the old one) →
+# Scenario G2 — gate: stage. resolves to ANOTHER server (the old one) →
 # exit 10, the output shows the observed and the expected IP, no certbot.
 # =============================================================================
 new_scenario G2
@@ -660,8 +660,8 @@ run_provision --user deploy --server-ip "$GATE_IP"
 
 check 'G4: exit 0'                              test "$RC" -eq 0
 check 'G4: certbot certonly ran'                jhas '^certbot certonly'
-check 'G4: first resolver was queried (and failed)' jhas '@8\.8\.8\.8 memo\.colourmountains\.ru A$'
-check 'G4: second resolver decided'             jhas '@1\.1\.1\.1 memo\.colourmountains\.ru A$'
+check 'G4: first resolver was queried (and failed)' jhas '@8\.8\.8\.8 stage\.colourmountains\.ru A$'
+check 'G4: second resolver decided'             jhas '@1\.1\.1\.1 stage\.colourmountains\.ru A$'
 
 new_scenario G4b
 mkdir -p "$SCEN_DIR/home/.ssh"
@@ -676,8 +676,8 @@ check 'G4b: output names both public resolvers' grep -Fq '1.1.1.1' "$OUT"
 
 # =============================================================================
 # Scenario G5 — the gate IGNORES the three main names: fake dig answers the
-# OLD server for them and THIS server for memo. → gate passes; the journal
-# has NO query for a main name (space-anchored: memo.colourmountains.ru
+# OLD server for them and THIS server for stage. → gate passes; the journal
+# has NO query for a main name (space-anchored: stage.colourmountains.ru
 # contains colourmountains.ru).
 # =============================================================================
 new_scenario G5
@@ -691,7 +691,7 @@ run_provision --user deploy --server-ip "$GATE_IP"
 
 check 'G5: gate passes → exit 0'                test "$RC" -eq 0
 check 'G5: certbot certonly ran'                jhas '^certbot certonly'
-check 'G5: memo. was queried'                   jhas ' memo\.colourmountains\.ru A$'
+check 'G5: stage. was queried'                   jhas ' stage\.colourmountains\.ru A$'
 check 'G5: canonical was NEVER queried'         jhasnt ' colourmountains\.ru A$'
 check 'G5: www was NEVER queried'               jhasnt ' www\.colourmountains\.ru A$'
 check 'G5: punycode name was NEVER queried'     jhasnt ' xn--b1acfa3biol7a6ce\.xn--p1ai A$'
@@ -713,7 +713,7 @@ check 'T6: temp server never started'           jhasnt 'python3 -m http.server'
 
 # =============================================================================
 # Scenario GOLIVE1 — go-live with port 80 BUSY (the running edge serves the
-# ACME webroot): a pre-existing memo-only lineage + an OLD pair in
+# ACME webroot): a pre-existing single-name lineage + an OLD pair in
 # /opt/memo/certs + exactly ONE edge container on the compose label (docker
 # shim). NO temp server; certbot --expand with the exact 4-name -d list; the
 # pair is REPLACED; edge looked up by the label and reloaded BY ID (never
@@ -736,7 +736,7 @@ run_provision --user deploy --server-ip "$GATE_IP" --cert-mode golive
 check 'GOLIVE-1: exit 0'                        test "$RC" -eq 0
 check 'GOLIVE-1: NO temporary http.server'      jhasnt 'python3 -m http.server'
 check 'GOLIVE-1: certbot --expand 4-name list in order' \
-  jhas '^certbot certonly .*--cert-name colourmountains\.ru --expand -d colourmountains\.ru -d www\.colourmountains\.ru -d xn--b1acfa3biol7a6ce\.xn--p1ai -d memo\.colourmountains\.ru'
+  jhas '^certbot certonly .*--cert-name colourmountains\.ru --expand -d colourmountains\.ru -d www\.colourmountains\.ru -d xn--b1acfa3biol7a6ce\.xn--p1ai -d stage\.colourmountains\.ru'
 check 'GOLIVE-1: fullchain REPLACED with the new lineage' file_has "$SCEN_DIR/opt/memo/certs/fullchain.pem" 'ARCHIVE-FULLCHAIN-1'
 check_not 'GOLIVE-1: old pair content GONE'     file_has "$SCEN_DIR/opt/memo/certs/fullchain.pem" 'OLD-PAIR-FULLCHAIN'
 check 'GOLIVE-1: privkey REPLACED'              file_has "$SCEN_DIR/opt/memo/certs/privkey.pem" 'ARCHIVE-PRIVKEY-1'
@@ -763,7 +763,7 @@ check 'GOLIVE-2: exit 0'                        test "$RC" -eq 0
 check 'GOLIVE-2: temp server before certbot'    jbefore 'python3 -m http.server 80' '^certbot certonly'
 check 'GOLIVE-2: temp server stopped after'     jbefore '^certbot certonly' 'python3 http.server stopped'
 check 'GOLIVE-2: certbot --expand 4-name list in order' \
-  jhas '^certbot certonly .*--cert-name colourmountains\.ru --expand -d colourmountains\.ru -d www\.colourmountains\.ru -d xn--b1acfa3biol7a6ce\.xn--p1ai -d memo\.colourmountains\.ru'
+  jhas '^certbot certonly .*--cert-name colourmountains\.ru --expand -d colourmountains\.ru -d www\.colourmountains\.ru -d xn--b1acfa3biol7a6ce\.xn--p1ai -d stage\.colourmountains\.ru'
 check 'GOLIVE-2: pair copied'                   file_has "$SCEN_DIR/opt/memo/certs/fullchain.pem" 'ARCHIVE-FULLCHAIN-1'
 
 # =============================================================================
@@ -781,7 +781,7 @@ check 'GOLIVE-3: NO docker exec at all'         jhasnt '^docker exec'
 check 'GOLIVE-3: "not running" note printed'    grep -Fq 'edge is not running' "$OUT"
 
 # =============================================================================
-# Scenario GOLIVE-4 — the gate applies in golive mode too: memo. → wrong IP
+# Scenario GOLIVE-4 — the gate applies in golive mode too: stage. → wrong IP
 # → exit 10, no certbot.
 # =============================================================================
 new_scenario GOLIVE4

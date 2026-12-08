@@ -687,6 +687,16 @@ class TestRecordsSourceMigration:
 - [ ] 2.10. Прогон: `cd backend && uv run pytest tests/test_migration_records_source.py tests/test_api_records.py tests/test_my_records_api.py tests/usecases -q` — все пройдены (тесты сетки событий `tests/usecases/test_records_update_patch.py` — без правок).
 - [ ] 2.11. Коммит: `feat(761): сервер — признак «откуда запись», тело сценария записи без границы транзакции`.
 
+**Поправки по ходу реализации (08.12.2026, решение архитектора — план и код сведены):**
+
+- Шаг 2.8: в тест миграции добавлен помощник `_seed_activity()` (цепочка staff → masters → specialties → services → locations → занятие `a1`) — дословный `_INSERT_RECORD` с висящим `activity_id='a1'` падал по `FOREIGN KEY` (в тестовом процессе включён `PRAGMA foreign_keys=ON`), а не по отсутствующей колонке. Утверждения и ревизии без изменений.
+- Шаги 2.3–2.4: в `map_record` — `source=RecordSource(record.source)` (дословное `source=record.source` — ошибка типов mypy: модель `str`, схема `RecordSource`); поведение то же.
+- Шаг 2.6: `RecordSource.SITE` (не `RecordSource.site` — члены перечисления `STAFF`/`SITE`, строчная форма падала бы `AttributeError`).
+- Шаг 2.5: импорт `RecordSource` в шапке `usecases/records.py` нужен в рантайме (значение по умолчанию при определении функции), поэтому охранный тест импортов (`tests/usecases/test_records_create.py`) получил единственное исключение — `src.models.enums`; импорты ORM-моделей по-прежнему запрещены.
+- Шаг 2.6: тест признака `site` у клиентской групповой записи план не называл — добавлен `test_record_source_is_site` в `tests/test_my_records_api.py` (красный до правки: `assert 'staff' == 'site'`).
+- Шаг 2.7: перечень полей снимка записи живёт в `_RECORD_DIFF_FIELDS` (`usecases/records.py`), а не в `events/audit.py`; вывод тот же — `source` в снимок не добавлен.
+- Порядок импортов по ruff I001 в новых и тронутых файлах.
+
 ### Dispatch:
 
 1. Миграция, перечисление, модель, схема, сервис — @backend-coder — верификация: `tests/test_migration_records_source.py` зелёный; `cd backend && uv run alembic heads` — одна голова `a7b3c9d1e5f2`.

@@ -1504,6 +1504,7 @@ from datetime import datetime, time, timedelta
 from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 
 from src.auth import service as service_module
 from src.core.config import settings
@@ -1579,12 +1580,13 @@ def _count(table: str) -> int:
 
 
 def _refusal(api_client, bookable: dict, **overrides) -> tuple[int, str]:
-    """One refused request → (status, code); nothing was written."""
+    """One refused request → (status, code); nothing NEW was written."""
+    before = (_count("activities"), _count("records"))
     resp = api_client.post(URL, json=_payload(bookable, **overrides))
     detail = resp.json()["detail"]
     assert set(detail) == {"code", "message"}, resp.text
     assert detail["message"], "the refusal carries a Russian text"
-    assert _count("activities") == 0 and _count("records") == 0
+    assert (_count("activities"), _count("records")) == before
     return resp.status_code, detail["code"]
 
 
@@ -1615,9 +1617,15 @@ def _pinned_world(monkeypatch):
 
 
 @pytest.fixture
-def bookable(create_service, create_location) -> dict:
+def bookable(create_service, create_location, create_master) -> dict:
     """A public service with an active individual tariff + a public studio."""
     service = create_service(title="Керамика на колесе", duration=120)
+    master = create_master()
+    # The fixture master is SETUP for check 6, not a competitor: tests that
+    # stage their own masters keep winning directory order (sort_order ASC).
+    query_db_params(
+        "UPDATE staff SET sort_order = 100 WHERE id = :id", {"id": master["id"]}
+    )
     return {
         "service_id": service["id"],
         "location_id": create_location()["id"],
@@ -1637,8 +1645,10 @@ def owner(api_client) -> dict:
 
 class TestHappyPath:
     def test_activity_record_visit_journal_and_response(
-        self, api_client, bookable, create_master, owner
+        self, api_client, bookable, create_master
     ) -> None:
+        # Staff rows are built BEFORE the client session replaces the admin
+        # cookie (the factories ride the staff jar, test_my_records_api).
         first = create_master(first_name="А_first")
         second = create_master(first_name="Б_second")
         # sort_order wins over the name: the second master goes first.
@@ -1648,6 +1658,7 @@ class TestHappyPath:
         query_db_params(
             "UPDATE staff SET sort_order = 1 WHERE id = :id", {"id": second["id"]}
         )
+        owner = _owner(api_client)
 
         resp = api_client.post(URL, json=_payload(bookable))
 
@@ -1831,11 +1842,14 @@ class TestRepeatAndBusy:
         assert resp.json()["detail"]["code"] == ErrorCode.BOOKING_DUPLICATE.value
         assert _count("activities") == 1
 
-    def test_repeat_is_checked_before_the_busy_rule(self, api_client, bookable, create_location, owner) -> None:
+    def test_repeat_is_checked_before_the_busy_rule(self, api_client, bookable, create_location) -> None:
         """The repeat overlaps its own first activity — the answer names the
         repeat, not the busy studio; and the repeat counts in any studio."""
-        assert api_client.post(URL, json=_payload(bookable)).status_code == 201
+        # The second studio is staff data: built BEFORE _owner wipes the jar.
         other = create_location()
+        _owner(api_client)
+
+        assert api_client.post(URL, json=_payload(bookable)).status_code == 201
 
         same_studio = api_client.post(URL, json=_payload(bookable))
         other_studio = api_client.post(URL, json=_payload(bookable, location_id=other["id"]))
@@ -1846,8 +1860,9 @@ class TestRepeatAndBusy:
         assert other_studio.json()["detail"]["code"] == ErrorCode.BOOKING_DUPLICATE.value
 
     def test_another_client_gets_the_busy_studio(
-        self, api_client, bookable, create_location, owner
+        self, api_client, bookable
     ) -> None:
+        owner = _owner(api_client)
         assert api_client.post(URL, json=_payload(bookable)).status_code == 201
         second = _owner(api_client, phone="+79995557703")
 
@@ -1858,15 +1873,18 @@ class TestRepeatAndBusy:
         assert resp.json()["detail"]["code"] == ErrorCode.BOOKING_LOCATION_BUSY.value
 
     def test_cancelled_first_record_frees_the_repeat_rule(
-        self, api_client, bookable, create_location, owner
+        self, api_client, bookable, create_location
     ) -> None:
+        # The second studio is staff data: built BEFORE _owner wipes the jar.
+        other = create_location()
+        _owner(api_client)
+
         first = api_client.post(URL, json=_payload(bookable))
         assert first.status_code == 201
         query_db_params(
             "UPDATE records SET status = 'cancelled' WHERE id = :id",
             {"id": first.json()["record_id"]},
         )
-        other = create_location()
 
         # The first private activity still occupies its studio…
         same = api_client.post(URL, json=_payload(bookable))
@@ -1878,34 +1896,37 @@ class TestRepeatAndBusy:
         ).status_code == 201
 
     def test_group_activity_without_records_makes_the_studio_busy(
-        self, api_client, bookable, create_activity, owner
+        self, api_client, bookable, create_activity
     ) -> None:
         create_activity(
             location_id=bookable["location_id"], start=START, duration=90, capacity=8
         )
+        _owner(api_client)
         assert _refusal(api_client, bookable) == (409, ErrorCode.BOOKING_LOCATION_BUSY.value)
 
     def test_private_activity_makes_the_studio_busy(
-        self, api_client, bookable, create_activity, owner
+        self, api_client, bookable, create_activity
     ) -> None:
         create_activity(
             location_id=bookable["location_id"], start=START.replace(minute=30),
             duration=60, capacity=1, is_private=True,
         )
+        _owner(api_client)
         assert _refusal(api_client, bookable) == (409, ErrorCode.BOOKING_LOCATION_BUSY.value)
 
     def test_activity_from_the_previous_day_makes_the_studio_busy(
-        self, api_client, bookable, create_activity, owner
+        self, api_client, bookable, create_activity
     ) -> None:
         """Overnight: 23:00 + 16 h ends at 15:00 of the booking day."""
         late = START.replace(day=10, hour=23)
         create_activity(
             location_id=bookable["location_id"], start=late, duration=16 * 60, capacity=8
         )
+        _owner(api_client)
         assert _refusal(api_client, bookable) == (409, ErrorCode.BOOKING_LOCATION_BUSY.value)
 
     def test_touching_activities_do_not_block(
-        self, api_client, bookable, create_activity, owner
+        self, api_client, bookable, create_activity
     ) -> None:
         create_activity(
             location_id=bookable["location_id"],
@@ -1915,6 +1936,7 @@ class TestRepeatAndBusy:
             location_id=bookable["location_id"],
             start=START + timedelta(minutes=120), duration=90, capacity=8,
         )
+        _owner(api_client)
 
         resp = api_client.post(URL, json=_payload(bookable))
 
@@ -1926,7 +1948,7 @@ class TestRepeatAndBusy:
 
 class TestAtomicity:
     def test_failure_after_the_activity_leaves_no_rows(
-        self, api_client, bookable, owner, monkeypatch
+        self, app, api_client, bookable, owner, monkeypatch
     ) -> None:
         import src.usecases.my_booking as my_booking
 
@@ -1935,17 +1957,23 @@ class TestAtomicity:
 
         monkeypatch.setattr(my_booking, "add_record", _boom)
 
-        resp = api_client.post(URL, json=_payload(bookable))
+        # The catch-all handler's 500 JSON is visible only to a client that
+        # does not re-raise server exceptions (test_error_handlers idiom).
+        raw = TestClient(app, raise_server_exceptions=False)
+        raw.cookies.update(api_client.cookies)
+
+        audit_before = _count("audit_logs")
+        resp = raw.post(URL, json=_payload(bookable))
 
         assert resp.status_code == 500
         assert resp.json()["detail"]["code"] == ErrorCode.INTERNAL_ERROR.value
         assert _count("activities") == 0 and _count("records") == 0
-        assert _count("audit_logs") == 0
+        assert _count("audit_logs") == audit_before
         key = f"mybook:individual:{owner['id']}"
         assert key not in service_module._FAILURE_COUNTERS
 
     def test_activity_goes_through_the_staff_schema(
-        self, api_client, bookable, owner, monkeypatch
+        self, app, api_client, bookable, owner, monkeypatch
     ) -> None:
         """The same required fields and checks as the staff route: the wire
         schema stands on the path — its failure leaves no rows."""
@@ -1958,7 +1986,11 @@ class TestAtomicity:
 
         monkeypatch.setattr(my_booking, "ActivityCreate", _Rejecting)
 
-        resp = api_client.post(URL, json=_payload(bookable))
+        # Same idiom: the 500 response, not the re-raised exception.
+        raw = TestClient(app, raise_server_exceptions=False)
+        raw.cookies.update(api_client.cookies)
+
+        resp = raw.post(URL, json=_payload(bookable))
 
         assert resp.status_code == 500
         assert _count("activities") == 0 and _count("records") == 0
@@ -2024,6 +2056,15 @@ class TestWire:
 - [ ] 4.7. Целевой прогон: `cd backend && uv run pytest tests/test_my_individual_booking_api.py tests/test_my_records_api.py -q` — все пройдены.
 - [ ] 4.8. Полный прогон серверных тестов (ожидание ~2–4 минуты): `scripts/with-test-lock.sh bash -c 'cd backend && uv run pytest'` — зелёный.
 - [ ] 4.9. Коммит: `feat(761): сервер — индивидуальная запись с сайта: занятие и запись одной транзакцией`.
+
+**Поправки по ходу реализации (08.12.2026, решение архитектора — план и код сведены):**
+
+- Шаг 4.6, тест-файл — правки только подготовки и базальных подсчётов; названия, сценарии и содержательные проверки всех 35 тестов без изменений (блок выше приведён к файлу в репозитории):
+  - фикстура `bookable` создаёт одного активного мастера с `sort_order = 100` — без мастера каждый тест с ожидаемым 201 получал отказ проверки 6 (`MASTER_UNAVAILABLE`), а `test_no_active_master` требовал тот же отказ от того же пустого состояния;
+  - строки сотрудников (`create_master`, `create_activity`, `create_location`) создаются до входа клиентом: вызов `_owner(api_client)` перенесён внутрь тела теста (образец — `tests/test_my_records_api.py`), иначе фабрики получали 401 после подмены cookie;
+  - помощник `_refusal` и тест отката сравнивают число строк с состоянием до запроса («ничего нового не записано») вместо абсолютного нуля — подготовка теста правомерно создаёт занятия и строки журнала;
+  - тесты с ожидаемым 500 шлют запрос через `TestClient(app, raise_server_exceptions=False)` с cookie клиента (идиома `tests/test_error_handlers.py`): обычный клиент перевыбрасывает исключение сервера.
+- Шаги 4.1–4.5: `# noqa: TC003` у рантайм-импорта `UUID` в `schemas/my.py` (бюджет линта; комментарий, как у соседнего `datetime`); порядок импортов по ruff I001; в докстрингах `my_booking.py` знак минуса и тире заменены на ASCII (RUF002). Поведения не меняют.
 
 ### Dispatch:
 

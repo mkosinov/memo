@@ -106,7 +106,7 @@ async def _fetch_event(db_session, event_id: str) -> DomainEvent:
 
 # Relative time bounds (repo precedent — conftest.py activity factory).
 # The 1-day margin dwarfs the Europe/Moscow shift of business_now()
-# (§3.2), so past/future predicates hold on any run date — no expiry.
+# (src/util/business_time.py), so past/future predicates hold on any run date — no expiry.
 _PAST = datetime.now(UTC) - timedelta(days=1)
 _FUTURE = datetime.now(UTC) + timedelta(days=1)
 

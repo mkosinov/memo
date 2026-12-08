@@ -19,6 +19,8 @@ import { addDays, businessDate, calendarDateKey, isSameCalendarDate } from "./li
 import { useSchedule } from "./hooks/useSchedule";
 import { useLocations } from "./hooks/useLocations";
 import { useGallery } from "./hooks/useGallery";
+import { useIndividualBookingOptions } from "./hooks/useIndividualBookingOptions";
+import { individualPriceLabel } from "./lib/individual-booking";
 import {
   locationFilterLabel,
   resolveLocationsByKeys,
@@ -123,8 +125,6 @@ export function HomeView({
   const [selectedActivity, setSelectedActivity] = useState<ScheduleView | null>(null);
   const [bookingActivity, setBookingActivity] = useState<ScheduleView | null>(null);
   const [bookingFromLastCard, setBookingFromLastCard] = useState(false);
-  /** Material of the last-viewed service — prefill source for the private booking form (GH #223 §9). */
-  const [lastViewedMaterial, setLastViewedMaterial] = useState<string | undefined>(undefined);
 
   // ── Build 14-day window for background fetch ──
   // GH #727: dates are the studio's calendar dates (business-time.ts), keyed
@@ -157,6 +157,12 @@ export function HomeView({
     () => locations.filter((location) => location.shortTitle?.trim()).map(toLocationOption),
     [locations],
   );
+  // #761: для формы индивидуального МК — все публичные студии без фильтра
+  // по ключу ссылки: запись от ключа не зависит.
+  const bookingLocationOptions = useMemo(
+    () => locations.map(toLocationOption),
+    [locations],
+  );
 
   // ── Data hooks ──
   const { schedules, getByDate, isLoading, error } = useSchedule(
@@ -172,6 +178,10 @@ export function HomeView({
   // Tariffs data state for the booking overlay (#499): services feed the tariffs,
   // so the schedule query states stand in for the tariffs states.
   const tariffsStatus = isLoading ? "loading" : error ? "error" : ("ready" as const);
+
+  // GH #761: the individual options for the home card's price line — the same
+  // cached request the private booking form uses; off in the fallback mode.
+  const { data: individualOptions } = useIndividualBookingOptions(!fallback);
 
   // Client-side filtering by date and tag
   const selectedDateStr = selectedDate ? calendarDateKey(selectedDate) : null;
@@ -264,9 +274,11 @@ export function HomeView({
         variant: "custom" as const,
         title: "Индивидуальный мастер-класс",
         description: "В удобное для вас время. Материал — на ваш выбор.",
-        price: 8200,
+        // GH #761: the lowest individual tariff price; undefined until the
+        // public options arrive (or on their failure) — then no price line.
+        priceLabel: individualPriceLabel(individualOptions),
       }) as MKCardProps & { id: string },
-    [],
+    [individualOptions],
   );
 
   // ── Handlers ──
@@ -299,8 +311,6 @@ export function HomeView({
       const activity = schedules.find((a) => a.id === card.id);
       if (activity) {
         setSelectedActivity(activity);
-        // Remember the first material title for the private-booking prefill
-        setLastViewedMaterial(activity.material || undefined);
       }
     },
     [schedules],
@@ -494,7 +504,8 @@ export function HomeView({
             selectedDate ? calendarDateKey(selectedDate) : undefined
           }
           preferredLocation={selectedLocation ?? undefined}
-          defaultMaterial={lastViewedMaterial}
+          locations={bookingLocationOptions}
+          schedules={schedules}
         />
       )}
     </main>

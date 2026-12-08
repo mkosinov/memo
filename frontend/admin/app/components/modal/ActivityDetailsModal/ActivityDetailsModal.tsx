@@ -9,6 +9,7 @@ import { formatDateRu, parseLocalISO } from '@/lib/datetime';
 import { TabNav, type Tab } from './TabNav';
 import { SettingsTab } from './SettingsTab';
 import { ClientTab } from './ClientTab';
+import { OnlineBookingIcon } from '@/app/components/shared/icons/OnlineBookingIcon';
 import { ClientLabelById } from './ClientLabelById';
 import { NewRecordTab, type NewRecordSubmitData } from './NewRecordTab';
 import { CreateActivityTab, type CreateDefaults } from './CreateActivityTab';
@@ -202,7 +203,12 @@ function ExistingActivityContent({
         id: `client-${record.id}`,
         label: (
           <div className="flex items-start justify-between w-full min-w-0">
-            <ClientLabelById clientId={record.client_id ?? undefined} />
+            <ClientLabelById
+              clientId={record.client_id ?? undefined}
+              // GH #761: the «Записался онлайн» marker right after the name —
+              // only records created through the site carry `source === "site"`.
+              trailing={record.source === "site" ? <OnlineBookingIcon /> : undefined}
+            />
             <div className="flex flex-col items-end shrink-0 ml-1">
               <span className="text-[10px] opacity-70">x{totalSeats}</span>
               {record.client_id && (

@@ -37,6 +37,7 @@ from src.domain.sorting import SortExpr, SortKeyMap, SortKeySpec, apply_sort
 from src.events.emitter import mark_changed
 from src.models.activity import Activity
 from src.models.client import Client
+from src.models.enums import RecordSource
 from src.models.location import Location
 from src.models.master import Master
 from src.models.payment import Payment
@@ -119,6 +120,9 @@ def map_record(record: Record) -> RecordResponse:
         seats=record.seats,
         comment=record.comment,
         custom_price=record.custom_price,
+        # The column is typed Mapped[str] (plan verbatim); the stored value is
+        # always a valid RecordSource — coerce for the required schema field.
+        source=RecordSource(record.source),
         created_at=_dt_to_str(record.created_at),
         updated_at=_dt_to_str(record.updated_at),
         visits=visits,
@@ -491,6 +495,7 @@ class RecordService(GenericService[RecordCreate, RecordUpdate, RecordResponse]):
         comment: str | None = None,
         custom_price: int | None = None,
         notify: bool = False,
+        source: RecordSource = RecordSource.STAFF,
     ) -> Record:
         """Insert ONE record row — WITHOUT committing, no recalculation.
 
@@ -517,6 +522,7 @@ class RecordService(GenericService[RecordCreate, RecordUpdate, RecordResponse]):
             comment=comment,
             custom_price=custom_price,
             notify=notify,
+            source=source,
         )
         db_session.add(record)
         await db_session.flush()

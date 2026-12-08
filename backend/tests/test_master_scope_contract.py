@@ -141,6 +141,7 @@ ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/public/locations"): "public dictionary (ADR-015/#601): active + is_public rows only, minimal schema, unscoped by design",
     ("GET", "/api/v1/public/masters"): "public dictionary (ADR-015/#606): acting masters only (masters.is_active), minimal schema, unscoped by design",
     ("GET", "/api/v1/public/services"): "public dictionary (ADR-015/#606): active + is_public services only, minimal schema, unscoped by design",
+    ("GET", "/api/v1/public/individual-booking-options"): "public dictionary (ADR-015/#761): services eligible for the site individual booking + schedule rules, minimal schema, unscoped by design",
     # ── System / transport ──
     ("GET", "/api/v1/health"): "system probe, anonymous",
     ("GET", "/api/v1/events"): "SSE transport, require_session — not entity data",
@@ -185,6 +186,7 @@ ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/my/client"): "client cabinet (#499 §4.3) — client session, own card",
     ("PUT", "/api/v1/my/client"): "client self-rename (#759) — client session, own card rename",
     ("POST", "/api/v1/my/client/records"): "client booking (#499 §5) — client session, own-card booking",
+    ("POST", "/api/v1/my/client/individual-bookings"): "client individual booking (#761 §3) — client session, own-card booking",
     ("GET", "/api/v1/my/client/records"): "client cabinet read (#513) — client session, own records",
     ("GET", "/api/v1/my/client/photos"): "client cabinet read (#513) — client session, own photos",
     ("GET", "/api/v1/my/client/payments"): "client cabinet read (#513) — client session, payments of own records",

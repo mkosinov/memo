@@ -101,6 +101,9 @@ PUBLIC_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # left this list with the #606 Task 3 cleanup (services:read
         # guard).
         ("GET", "/api/v1/public/services"),
+        # GH #761: options of the site individual booking form — public data
+        # only (eligible services + schedule rules).
+        ("GET", "/api/v1/public/individual-booking-options"),
         # GH #493: bare ("GET", "/api/v1/photos") and ("GET",
         # "/api/v1/photos/{id}") were removed from here — both routes carry
         # the photos:read guard now; the anonymous showcase is the

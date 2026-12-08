@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { useClient } from '@/hooks/useClient';
 import { formatPhoneDisplay } from '@memo/phone';
 
@@ -15,7 +16,15 @@ import { formatPhoneDisplay } from '@memo/phone';
  * States: «…» while pending → name (+phone secondary line) once resolved;
  * «Без контакта» ONLY on error OR an anonymous record (no client_id).
  */
-export function ClientLabelById({ clientId }: { clientId: string | undefined }) {
+export function ClientLabelById({
+  clientId,
+  trailing,
+}: {
+  clientId: string | undefined;
+  /** GH #761: a marker right after the client name (the «Записался онлайн»
+   * icon) — rendered only on the resolved label. */
+  trailing?: ReactNode;
+}) {
   const { data, isPending, isError } = useClient(clientId);
 
   if (!clientId || isError) {
@@ -42,7 +51,10 @@ export function ClientLabelById({ clientId }: { clientId: string | undefined }) 
   const phone = rawPhone ? formatPhoneDisplay(rawPhone) : '';
   return (
     <div className="flex flex-col min-w-0">
-      <span className="truncate">{name || phone || 'Дорогой гость'}</span>
+      <span className="flex items-center gap-1 min-w-0">
+        <span className="truncate">{name || phone || 'Дорогой гость'}</span>
+        {trailing}
+      </span>
       {phone && <span className="text-xs text-ink-light truncate">{phone}</span>}
     </div>
   );

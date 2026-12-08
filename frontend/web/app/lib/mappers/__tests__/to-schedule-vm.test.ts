@@ -55,6 +55,11 @@ describe('toScheduleView', () => {
     expect(vm.serviceId).toBe('service-42');
   });
 
+  it('passes durationMinutes through to the view model (GH #761)', () => {
+    const vm = toScheduleView(makeRawSchedule({ durationMinutes: 90 }));
+    expect(vm.durationMinutes).toBe(90);
+  });
+
   it('passes tariffs through to the view model', () => {
     const vm = toScheduleView(makeRawSchedule());
 
@@ -208,6 +213,7 @@ describe('toCardProps', () => {
       imageUrl: 'https://example.com/image.jpg',
       time: '14:00',
       duration: '2 ч 30 мин',
+      durationMinutes: 150,
       location: { id: 'alpika', title: 'Альпика' },
       guestsCount: 3,
       material: 'Масло',

@@ -41,6 +41,8 @@ from src.schemas.common import PaginatedResponse
 from src.schemas.my import (
     MyClientNameUpdate,
     MyClientResponse,
+    MyIndividualBookingCreate,
+    MyIndividualBookingResponse,
     MyPaymentItem,
     MyPhotoItem,
     MyRecordCreate,
@@ -54,6 +56,9 @@ from src.services.my_reads import (
     list_my_photos,
     list_my_records,
     session_client_id,
+)
+from src.usecases.my_booking import (
+    create_my_individual_booking as create_individual_booking_scenario,
 )
 from src.usecases.my_booking import create_my_record as create_my_record_scenario
 
@@ -196,6 +201,28 @@ async def create_my_record(
             ).model_dump(),
         ) from exc
     return await create_my_record_scenario(
+        db_session=db_session, data=payload, owner=authed,
+    )
+
+
+@router.post(
+    "/client/individual-bookings",
+    response_model=MyIndividualBookingResponse,
+    status_code=201,
+    # CSRF posture — the pair of POST /client/records (GH #761 §3): an
+    # AUTHENTICATED mutation under the client session.
+    dependencies=[Depends(verify_fetch_metadata), Depends(verify_origin)],
+)
+async def create_my_individual_booking(
+    payload: MyIndividualBookingCreate,
+    authed: _ClientUser,
+    db_session: SessionDep,
+) -> MyIndividualBookingResponse:
+    """Individual booking from the web form (GH #761 §3): a private
+    activity and the client's record in one transaction. The owner comes
+    only from the session; every check and the creation live in the
+    scenario."""
+    return await create_individual_booking_scenario(
         db_session=db_session, data=payload, owner=authed,
     )
 

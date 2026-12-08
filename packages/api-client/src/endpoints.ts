@@ -154,6 +154,11 @@ import {
   MyRecordListResponseSchema,
   MyPhotoListResponseSchema,
   MyPaymentListResponseSchema,
+  IndividualBookingOptionsResponseSchema,
+  type IndividualBookingOptionsResponse,
+  type MyIndividualBookingCreate,
+  MyIndividualBookingResponseSchema,
+  type MyIndividualBookingResponse,
 } from './schemas';
 import { ApiError } from './client';
 
@@ -580,6 +585,15 @@ export async function getServices(params?: ListParams): Promise<PaginatedRespons
  * are excluded server-side. */
 export async function getPublicServices(): Promise<ServicePublicListResponse> {
   return api('/api/v1/public/services', ServicePublicListResponseSchema);
+}
+
+/** `GET /api/v1/public/individual-booking-options` — anonymous (ADR-015):
+ * services eligible for the site individual booking + the schedule rules (GH #761). */
+export async function getIndividualBookingOptions(): Promise<IndividualBookingOptionsResponse> {
+  return api(
+    '/api/v1/public/individual-booking-options',
+    IndividualBookingOptionsResponseSchema,
+  );
 }
 
 // ─── Activities ────────────────────────────────────────────────────────────
@@ -1573,6 +1587,18 @@ export async function updateMyClient(data: MyClientNameUpdate): Promise<MyClient
 // POST /auth/logout — it revokes whichever session cookie is presented.
 export async function createMyRecord(data: MyRecordCreate): Promise<MyRecordResponse> {
   return api('/api/v1/my/client/records', MyRecordResponseSchema, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+/** `POST /api/v1/my/client/individual-bookings` — a private activity + the
+ * client's record in one transaction (GH #761). 201; 401 without a client
+ * session; 403 CSRF; 422/409 by rule; 429 above 10 successes per 15 min. */
+export async function createMyIndividualBooking(
+  data: MyIndividualBookingCreate,
+): Promise<MyIndividualBookingResponse> {
+  return api('/api/v1/my/client/individual-bookings', MyIndividualBookingResponseSchema, {
     method: 'POST',
     body: JSON.stringify(data),
   });

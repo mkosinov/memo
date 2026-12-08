@@ -119,6 +119,76 @@ export async function createTomorrowActivity(
   }
 }
 
+/** Options of `plantActivity` (GH #761). */
+export interface PlantActivityOptions {
+  /** ISO date "YYYY-MM-DD" of the stand's zone. */
+  date: string;
+  /** Wall-clock start "HH:MM". */
+  start: string;
+  /** Minutes. */
+  duration: number;
+  isPrivate: boolean;
+  locationId: string;
+  capacity?: number;
+  /** The #634 override: the activity lands on THAT service. */
+  serviceId?: string;
+}
+
+/** Plant an activity at an explicit date, time and studio (GH #761: the
+ * busy-time fixtures of the individual booking) — the seed's first master
+ * and, unless overridden, the first seed service. Returns the created row. */
+export async function plantActivity(options: PlantActivityOptions): Promise<TestActivity> {
+  const ctx = await adminContext();
+  try {
+    const [masters, service] = await Promise.all([
+      firstItems(ctx, '/api/v1/masters'),
+      resolveService(ctx, options.serviceId),
+    ]);
+    if (masters.length === 0) {
+      throw new Error('[admin-activity] seed masters are empty');
+    }
+    const resp = await ctx.post('/api/v1/activities', {
+      data: {
+        master_id: masters[0].id,
+        service_id: service.id,
+        location_id: options.locationId,
+        start: `${options.date}T${options.start}:00`,
+        duration: options.duration,
+        capacity: options.capacity ?? 8,
+        is_private: options.isPrivate,
+      },
+    });
+    if (!resp.ok()) {
+      throw new Error(
+        `[admin-activity] activity create failed: HTTP ${resp.status()} ` +
+          (await resp.text()).slice(0, 200),
+      );
+    }
+    return (await resp.json()) as TestActivity;
+  } finally {
+    await ctx.dispose();
+  }
+}
+
+/** The first studio of the ANONYMOUS dictionary (GH #761) — a studio the
+ * site form can offer for sure. */
+export async function firstPublicStudio(): Promise<{ id: string; title: string }> {
+  const ctx = await playwrightRequest.newContext();
+  try {
+    const resp = await ctx.get(`${resolveBackendUrl()}/api/v1/public/locations`);
+    if (!resp.ok()) {
+      throw new Error(`[admin-activity] public studios failed: HTTP ${resp.status()}`);
+    }
+    const locations = (await resp.json()) as Array<{ id: string; title: string }>;
+    if (locations.length === 0) {
+      throw new Error('[admin-activity] public studios are empty');
+    }
+    return locations[0];
+  } finally {
+    await ctx.dispose();
+  }
+}
+
 /** The service an activity is planted on: the explicit #634 override
  * (fetched by id — the paginated list may not contain a fresh service)
  * or, by default, the admin donor's first seed service. */

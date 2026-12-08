@@ -15,6 +15,7 @@ function makeScheduleVm(overrides: Partial<ScheduleView> = {}): ScheduleView {
     imageUrl: "/test-activity.jpg",
     time: "14:00",
     duration: "2 часа",
+    durationMinutes: 120,
     location: { id: "loc-1", title: "Студия на Арбате" },
     guestsCount: 5,
     capacity: 12,

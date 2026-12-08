@@ -63,6 +63,7 @@ from src.domain.record_visits import (
     recompute_record_status,
 )
 from src.events.emitter import mark_changed
+from src.models.enums import RecordSource
 from src.schemas.record import VisitItem
 from src.services.client import get_client_service
 from src.services.decorators import transactional
@@ -132,6 +133,8 @@ def _record_diff(
 async def create_record(
     db_session: AsyncSession,
     data: RecordCreate,
+    *,
+    source: RecordSource = RecordSource.STAFF,
 ) -> Record:
     """Create a record with nested visits — the whole booking chain.
 
@@ -154,6 +157,26 @@ async def create_record(
 
     NOTE: call as ``create_record(db_session=..., data=...)`` — see
     the module docstring for the calling convention.
+    """
+    return await add_record(db_session, data, source=source)
+
+
+async def add_record(
+    db_session: AsyncSession,
+    data: RecordCreate,
+    *,
+    source: RecordSource = RecordSource.STAFF,
+) -> Record:
+    """The creation chain WITHOUT the transaction boundary (GH #761).
+
+    ``create_record`` is a thin ``@transactional`` wrapper over this
+    function. A scenario that owns a WIDER transaction — the site
+    individual booking, which adds the private activity to the same
+    commit (``usecases/my_booking.py``) — calls ``add_record`` directly:
+    a nested ``@transactional`` call would commit in the middle and leave
+    the journal rows for a second commit. ``source`` is the record's
+    provenance (domain rule, GH #761): an internal argument of the
+    scenario, never a wire field.
     """
     # Own-entity mark — the selfless @transactional path seeds an EMPTY
     # accumulator (no auto-mark), so publish parity with the former
@@ -210,6 +233,7 @@ async def create_record(
         comment=data.comment,
         custom_price=data.custom_price,
         notify=notify_flag,
+        source=source,
     )
 
     # ── Create Visits — ONE bulk insert (marks "visits") ────────────

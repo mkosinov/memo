@@ -22,6 +22,12 @@ class RecordStatus(str, enum.Enum):
     NO_SHOW = "no_show"
 
 
+class RecordSource(enum.StrEnum):
+    """Provenance of a record — set at creation only (GH #761)."""
+    STAFF = "staff"
+    SITE = "site"
+
+
 class PaymentMethod(str, enum.Enum):
     CASH = "cash"
     CARD = "card"

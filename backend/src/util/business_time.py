@@ -1,12 +1,14 @@
-"""Business wall clock for the notification subsystem (#482, spec §3.2).
+"""Business wall clock — the studio's "now" (GH #761: moved here from
+the notification module, its #482 birthplace, so that every consumer
+shares one home and no second public name is left behind).
 
-``activity.start`` is stored as naive local business time, so the
-"event is in the future" predicate and the ``fmt_dt`` render filter both
-need a now() in the SAME interpretation: the wall clock of the explicit
-``BUSINESS_TIMEZONE`` — never the server TZ. The repo's test contour
-pins TZ=UTC and containers default to UTC; a bare naive ``datetime.now()``
-would silently shift the past/future boundary by the zone difference
-(panel finding, spec §8 family risk fixed in §3.2).
+``activity.start`` is stored as naive local business time, so every
+"the event is in the future" predicate — notifications, the site booking
+lead time — needs a now() in the SAME interpretation: the wall clock of
+the explicit ``BUSINESS_TIMEZONE`` — never the server TZ. The repo's
+test contour pins TZ=UTC and containers default to UTC; a bare naive
+``datetime.now()`` would silently shift the past/future boundary by the
+zone difference.
 """
 
 from datetime import datetime

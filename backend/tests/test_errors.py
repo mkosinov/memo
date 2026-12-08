@@ -19,11 +19,11 @@ from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
 
 @pytest.mark.pure_unit
 class TestErrorCodeEnum:
-    """Verify ErrorCode has all 47 codes (18 base + 5 GH #247 auth + 6 GH #266 staff + 2 GH #262 files + 3 GH #242 copy-week + 2 GH #286 deferred-delete + 2 GH #348 user accounts + 3 GH #499 client booking + 2 GH #599 specialty dictionary + 1 GH #708 location link key)."""
+    """Verify ErrorCode has all 53 codes (18 base + 5 GH #247 auth + 6 GH #266 staff + 2 GH #262 files + 3 GH #242 copy-week + 2 GH #286 deferred-delete + 2 GH #348 user accounts + 3 GH #499 client booking + 2 GH #599 specialty dictionary + 1 GH #708 location link key + 6 GH #761 site booking)."""
 
     def test_total_code_count(self):
-        """All 47 error codes are present (base + auth + staff #266 + files #262 + copy-week #242 + deferred-delete #286 + user-accounts #348 + client-booking #499 + specialty dictionary #599 + location link key #708)."""
-        assert len(ErrorCode) == 47
+        """All 53 error codes are present (base + auth + staff #266 + files #262 + copy-week #242 + deferred-delete #286 + user-accounts #348 + client-booking #499 + specialty dictionary #599 + location link key #708 + site booking #761)."""
+        assert len(ErrorCode) == 53
 
     def test_expected_codes_exist(self):
         """Every code from spec §5 (plus auth/staff additions) exists."""
@@ -91,6 +91,13 @@ class TestErrorCodeEnum:
             "SPECIALTY_TITLE_TAKEN",         # 409 — case-insensitive title collision
             # GH #708 — location link key (short_title)
             "LOCATION_SHORT_TITLE_TAKEN",    # 409 — case/space-insensitive key collision
+            # GH #761 — site individual booking (§3)
+            "SERVICE_NOT_BOOKABLE",          # 422 — service not eligible for the site booking
+            "LOCATION_NOT_BOOKABLE",         # 422 — studio not eligible for the site booking
+            "BOOKING_TIME_INVALID",          # 422 — off-grid / outside working hours / inside the lead
+            "MASTER_UNAVAILABLE",            # 422 — no active master to assign
+            "BOOKING_DUPLICATE",             # 409 — same client, service and start
+            "BOOKING_LOCATION_BUSY",         # 409 — the studio carries an overlapping activity
         }
         actual = {code.value for code in ErrorCode}
         assert actual == expected
@@ -155,8 +162,8 @@ class TestErrorMessages:
             assert code in ERROR_MESSAGES, f"Missing ERROR_MESSAGES entry for {code.value}"
 
     def test_total_count_matches(self):
-        """ERROR_MESSAGES has exactly 47 entries (one per ErrorCode)."""
-        assert len(ERROR_MESSAGES) == 47
+        """ERROR_MESSAGES has exactly 53 entries (one per ErrorCode)."""
+        assert len(ERROR_MESSAGES) == 53
 
     def test_all_values_are_strings(self):
         """Every message is a non-empty string."""

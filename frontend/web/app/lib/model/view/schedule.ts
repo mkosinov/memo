@@ -15,6 +15,9 @@ export interface ScheduleView {
   imageUrl: string;
   time: string;
   duration: string;
+  /** GH #761: the same duration in minutes — the individual booking form's
+   * busy check reads the clock, not the label. */
+  durationMinutes: number;
   location: { id: string; title: string; address?: string; shortTitle?: string };
   guestsCount: number;
   /** Raw activity capacity (#634); undefined → capacity unknown (card degrades to «Уже N гостя/гостей»). */

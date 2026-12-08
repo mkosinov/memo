@@ -13,7 +13,7 @@ A Record is data that comes from the booking flow. It links a Client to an Activ
 | comment | string | ❌ | — | — | null | Комментарий |
 | custom_price | integer | ❌ | — | — | null | Override price (replaces sum of visit prices) |
 | notify | boolean | ❌ | — | — | false | «отправлять оповещения» (#482): fixed at creation — saved as `true` ONLY when an audit actor is in context (anonymous booking → `false`); never edited after creation; read live by the notification dispatcher. Internal state: not exposed in API responses |
-| source | enum | ✅ | — | — | staff | Откуда запись (GH #761): `staff` / `site`. Ставится ТОЛЬКО при создании — внутренним аргументом сценария (`create_record(..., source=…)`), не полем договора; `site` — оба клиентских маршрута. После создания не меняется; в договорах создания и правки поля нет (строгие схемы → 422) |
+| source | enum | ✅ | — | — | staff | Откуда запись (GH #761): `staff` / `site`. Ставится ТОЛЬКО при создании — внутренним аргументом сценария (`create_record(..., source=…)` или в `add_record` — тело сценария, когда транзакцией владеет более широкий сценарий (GH #761)), не полем договора; `site` — оба клиентских маршрута. После создания не меняется; в договорах создания и правки поля нет (строгие схемы → 422) |
 | visits | array | ✅ | — | — | — | List of VisitItems |
 
 An **anonymous visit** is a VisitItem with neither `name` nor `visitor_id`: it is created as a Visit row with `visitor_id = NULL` (#257) and carries a real tariff/price/status like any other visit — there is no separate counter field anymore.
@@ -76,7 +76,7 @@ An **anonymous visit** is a VisitItem with neither `name` nor `visitor_id`: it i
 - Activity must exist and be active (FK enforced)
 - Client is optional (anonymous booking possible)
 - **Record.status === derived from VisitItems.status** (see below). Record status is NEVER set independently.
-- **Record.source is creation-only provenance (GH #761):** `site` for records created through the client routes (`POST /api/v1/my/client/records`, `POST /api/v1/my/client/individual-bookings`), `staff` everywhere else (staff API, imports). Never edited; not part of any create/update wire schema — it is threaded as an internal argument of the record creation scenario. Read for display by the admin activity window («Записался онлайн» icon); the cabinet and the records-table UI do not use it.
+- **Record.source is creation-only provenance (GH #761):** `site` for records created through the client routes (`POST /api/v1/my/client/records`, `POST /api/v1/my/client/individual-bookings`), `staff` everywhere else (staff API, imports). Never edited; not part of any create/update wire schema — it is threaded as an internal argument of the record creation scenario (`create_record(..., source=…)` или в `add_record` — тело сценария, когда транзакцией владеет более широкий сценарий (GH #761)). Read for display by the admin activity window («Записался онлайн» icon); the cabinet and the records-table UI do not use it.
 
 ## RecordStatus derivation
 

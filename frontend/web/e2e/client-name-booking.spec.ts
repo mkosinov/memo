@@ -28,8 +28,8 @@ import type { Page, Request } from 'playwright/test';
 import { randomBytes, randomUUID } from 'crypto';
 import { createTomorrowActivity, deleteTestActivity } from './fixtures/admin-activity';
 import { uniqueTestPhone, cleanupCallcheckData, escSql } from './fixtures/callcheck';
-import { readOtpCode } from './fixtures/otp-code';
 import { queryDB, queryDBRow } from './fixtures/db-query';
+import { verifySmsInForm } from './fixtures/otp-in-form';
 
 /** Anonymous start: the project-level c1 storageState is opted out. */
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -114,6 +114,33 @@ async function openBookingForm(page: Page, activityId: string) {
   await page.getByRole('button', { name: 'Завтра' }).click();
   const card = page.locator(`[data-card-id="${activityId}"]`);
   await expect(card).toBeVisible();
+  // The other site specs open a carousel card with a plain whole-card
+  // click, which lands only while the card is the deck's TOP card: a
+  // buried card is covered at its centre (and at every inner element —
+  // the covering slide spans the full stack height) by the card above,
+  // and no UI gesture surfaces it (the stack's drag handling degrades a
+  // synthetic mouse swipe into a tap on the covering card, proven in
+  // the #759 US-2 deflake probes). This spec's US-2 legitimately holds
+  // a SECOND factory card in the deck — the US-1 activity leaves the DB
+  // only in the test's finally, and page.goto refetches it back on top.
+  // So surface the target the way the other specs do: make it the deck's
+  // only real card. The sibling factory activity (its id is read off the
+  // deck DOM, never guessed) goes through the admin-API fixture drill,
+  // then a reload rebuilds a clean deck and the plain click lands.
+  const realCards = page.locator(
+    '[data-testid="activity-card"]:not([data-card-id="custom-booking"])',
+  );
+  if ((await realCards.first().getAttribute('data-card-id')) !== activityId) {
+    const deckIds = await realCards.evaluateAll((els) =>
+      els.map((el) => el.getAttribute('data-card-id')),
+    );
+    for (const id of deckIds) {
+      if (id && id !== activityId) await deleteTestActivity(id);
+    }
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Завтра' }).click();
+    await expect(card).toBeVisible();
+  }
   // Урок #706: под нагрузкой CI колода гидрируется/дозагружается и бокс
   // карточки плывёт — сырой клик падает на «element is not stable» (флейк
   // 08.12 на US-1+US-2). Ждём успокоения бокса до клика.
@@ -140,20 +167,9 @@ async function fillAndSubmit(panel: ReturnType<Page['locator']>, name: string) {
   await panel.getByRole('button', { name: 'Записаться' }).click();
 }
 
-/** The SMS leg of the in-form login: method picker → code → verify. */
-async function verifySmsInForm(page: Page, phone: string) {
-  await page.locator('[data-testid="auth-method-sms"]').click();
-  await page.getByRole('button', { name: /Отправить код/i }).click();
-  const code = readOtpCode(phone);
-  await page.getByTestId('otp-code-input').fill(code);
-  await page.getByRole('button', { name: /Подтвердить/i }).click();
-}
-
 test.describe('#759 — имя клиента из формы записи', () => {
-  // flake #782: the deck's neighbour card intercepts the card click
-  // (order/state-dependent stacking) — parked until the deck is made
-  // deterministic for the test.
-  test.fixme('US-1+US-2: новое имя доходит до карточки; повторное открытие подставляет имя и телефон с галочкой', async ({
+  // Дефлейк #761: помощник держит в колоде одну карточку — цель клика не накрыта соседней (#782).
+  test('US-1+US-2: новое имя доходит до карточки; повторное открытие подставляет имя и телефон с галочкой', async ({
     page,
   }) => {
     const phone = uniqueTestPhone();

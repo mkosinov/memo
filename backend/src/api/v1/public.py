@@ -21,12 +21,18 @@ from src.schemas.common import PaginatedResponse
 from src.schemas.location import LocationPublicResponse
 from src.schemas.master import MasterPublicResponse
 from src.schemas.photo import PhotoPublicResponse, PublicPhotoListParams
-from src.schemas.service import ServicePublicResponse
+from src.schemas.service import (
+    IndividualBookingOptionsResponse,
+    ServicePublicResponse,
+)
 from src.services.activity import list_public_activities_view
 from src.services.location import list_public_locations_view
 from src.services.master import list_public_masters_view
 from src.services.photo import list_public_photos_view
-from src.services.service import list_public_services_view
+from src.services.service import (
+    list_individual_booking_options_view,
+    list_public_services_view,
+)
 
 router = APIRouter(tags=["public"])
 
@@ -124,5 +130,24 @@ async def list_public_services(
     list."""
     try:
         return await list_public_services_view(session)
+    except BareListLimitExceededError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get(
+    "/individual-booking-options",
+    response_model=IndividualBookingOptionsResponse,
+)
+async def list_individual_booking_options(
+    session: SessionDep,
+) -> IndividualBookingOptionsResponse:
+    """Options of the site individual booking form (GH #761 §2): the
+    services a client may book individually — public, active, holding an
+    active ``individual`` tariff, with a duration that fits the working
+    day — each with its cheapest individual tariff, plus the schedule
+    rules. Anonymous (ADR-015 allowlist), no parameters, public data
+    only. The ``/public/services`` dictionary is NOT widened."""
+    try:
+        return await list_individual_booking_options_view(session)
     except BareListLimitExceededError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

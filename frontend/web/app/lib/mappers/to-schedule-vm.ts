@@ -33,6 +33,7 @@ export function toScheduleView(raw: WebScheduleDTO): ScheduleView {
     imageUrl: raw.image_url ?? '',
     time: raw.time,
     duration: formatDuration(raw.durationMinutes),
+    durationMinutes: raw.durationMinutes,
     location: {
       id: raw.locationId,
       title: raw.locationName,

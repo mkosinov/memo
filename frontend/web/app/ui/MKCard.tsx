@@ -23,6 +23,10 @@ export interface MKCardProps {
   description?: string;
   /** Single price for custom variant */
   price?: number;
+  /** GH #761: a ready-made price line for the custom variant («8 200 ₽» /
+   * «от 3 000 ₽») — the home card shows the lowest individual tariff price
+   * of the public options; when set it replaces `price`. */
+  priceLabel?: string;
   /** Studio location title shown as a pill on the photo (#691); omitted when a specific location is selected */
   locationTitle?: string;
 }
@@ -80,6 +84,7 @@ export function MKCard({
   variant = "default",
   description,
   price,
+  priceLabel,
   locationTitle,
 }: MKCardProps) {
   if (variant === "custom") {
@@ -127,10 +132,16 @@ export function MKCard({
           )}
 
           {/* Price */}
-          {price !== undefined && (
-            <p className="text-base font-bold text-[#1a1a1a] mt-3">
-              {price.toLocaleString("ru-RU")} ₽
+          {priceLabel !== undefined ? (
+            <p className="text-base font-bold text-[#1a1a1a] mt-3" data-testid="custom-price">
+              {priceLabel}
             </p>
+          ) : (
+            price !== undefined && (
+              <p className="text-base font-bold text-[#1a1a1a] mt-3">
+                {price.toLocaleString("ru-RU")} ₽
+              </p>
+            )
           )}
 
           {/* Book button */}

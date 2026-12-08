@@ -52,7 +52,7 @@ from src.notification.channels.registry import parse_channel_priority
 from src.notification.models import NotificationTask
 from src.notification.queue import build_task_payload
 from src.notification.render import RenderError, find_template
-from src.notification.time import business_now
+from src.util.business_time import business_now
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession

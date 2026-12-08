@@ -81,6 +81,7 @@ function makeRecord(
     seats: 1,
     comment: null,
     custom_price: null,
+    source: 'staff',
     created_at: '2026-05-10T10:00:00',
     updated_at: '2026-05-10T10:00:00',
     visits: [makeVisit(visitId)],

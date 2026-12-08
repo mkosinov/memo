@@ -1,12 +1,15 @@
 """Application settings loaded from environment variables."""
 
 import os
+from datetime import time
 from typing import Annotated, Literal
 from urllib.parse import urlparse
 
 from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic_settings.sources import NoDecode
+
+from src.domain.site_booking import SITE_BOOKING_SLOT_MINUTES
 
 
 class Settings(BaseSettings):
@@ -106,6 +109,13 @@ class Settings(BaseSettings):
     # for the future/past predicate and message text (spec §3.2).
     # Explicit zone, never the server TZ (panel finding).
     BUSINESS_TIMEZONE: str = "Europe/Moscow"
+    # GH #761 — the site individual booking: the studio working hours and
+    # the lead time. The env carries the hours as "HH:MM" of the studio wall
+    # clock (pydantic parses them into time values); ONE value for every
+    # studio until #764 moves them onto the location.
+    SITE_BOOKING_WORK_START: time = time(10, 30)
+    SITE_BOOKING_WORK_END: time = time(21, 0)
+    SITE_BOOKING_LEAD_MINUTES: int = 120
     # GH #616 §3.4 — sqladmin mounts ONLY behind this explicit opt-in
     # flag (deny-by-default). Retires the ``ENV != "testing"`` inversion
     # where an unset variable silently ENABLED the admin console. The
@@ -235,6 +245,24 @@ class Settings(BaseSettings):
             raise ValueError(
                 "CORS_ORIGINS must list exact origins — '*' is forbidden "
                 "with credentials (the app always enables allow_credentials)"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_site_booking(self) -> "Settings":
+        """GH #761: the site booking window must be usable. Start before
+        end (the spec's rule); a non-negative lead; and the day starts on
+        the slot grid — ``is_on_grid`` counts minutes from the hour, so a
+        start like 10:15 would make every offered start invalid."""
+        if self.SITE_BOOKING_WORK_START >= self.SITE_BOOKING_WORK_END:
+            raise ValueError(
+                "SITE_BOOKING_WORK_START must be earlier than SITE_BOOKING_WORK_END"
+            )
+        if self.SITE_BOOKING_LEAD_MINUTES < 0:
+            raise ValueError("SITE_BOOKING_LEAD_MINUTES must not be negative")
+        if self.SITE_BOOKING_WORK_START.minute % SITE_BOOKING_SLOT_MINUTES != 0:
+            raise ValueError(
+                "SITE_BOOKING_WORK_START minutes must be a multiple of the slot step"
             )
         return self
 

@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from src.core.config import Settings, settings
-from src.notification.time import business_now
+from src.util.business_time import business_now
 
 pytestmark = pytest.mark.pure_unit
 

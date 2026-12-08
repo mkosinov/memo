@@ -25,6 +25,7 @@ function makeRecord(overrides: Partial<RecordView> = {}): RecordView {
     seats: 1,
     comment: null,
     custom_price: null,
+    source: 'staff',
     created_at: '2026-06-15T10:00:00',
     updated_at: '2026-06-15T10:00:00',
     visits: [

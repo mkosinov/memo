@@ -53,6 +53,7 @@ const mocks = vi.hoisted(() => ({
   useGallery: vi.fn(),
   useSchedule: vi.fn(),
   useLocations: vi.fn(),
+  useIndividualBookingOptions: vi.fn(),
 }));
 
 const mockSchedules = [
@@ -214,6 +215,10 @@ vi.mock("../hooks/useLocations", () => ({
   useLocations: () => mocks.useLocations(),
 }));
 
+vi.mock("../hooks/useIndividualBookingOptions", () => ({
+  useIndividualBookingOptions: mocks.useIndividualBookingOptions,
+}));
+
 vi.mock("../hooks/useGallery", () => ({
   useGallery: () => mocks.useGallery(),
 }));
@@ -261,6 +266,12 @@ describe("Home (HomeView)", () => {
       isLoading: false,
       error: null,
       isLoaded: true,
+    });
+    mocks.useIndividualBookingOptions.mockReturnValue({
+      data: undefined,
+      isError: false,
+      isLoading: false,
+      refetch: vi.fn(),
     });
   });
 
@@ -758,6 +769,43 @@ describe("Home (HomeView)", () => {
       expect(
         screen.queryByRole("button", { name: "Без ключа" })
       ).not.toBeInTheDocument();
+    });
+  });
+
+  // ── GH #761: the individual card price ─────────────────────
+
+  describe("the individual card price (GH #761)", () => {
+    const schedule = { work_start: "10:30", work_end: "21:00", slot_minutes: 30, lead_minutes: 120 };
+    const service = (price: number) => ({
+      service_id: `s-${price}`,
+      title: "Услуга",
+      duration_minutes: 120,
+      tariff: { id: `t-${price}`, price },
+    });
+    const withOptions = (services: ReturnType<typeof service>[]) =>
+      mocks.useIndividualBookingOptions.mockReturnValue({
+        data: { services, schedule },
+        isError: false,
+        isLoading: false,
+        refetch: vi.fn(),
+      });
+
+    it("no price line until the options arrive, or when they fail", () => {
+      renderHome();
+      expect(screen.getByText("Индивидуальный мастер-класс")).toBeInTheDocument();
+      expect(screen.queryByTestId("custom-price")).not.toBeInTheDocument();
+    });
+
+    it("equal individual tariffs — one price without «от»", () => {
+      withOptions([service(8200), service(8200)]);
+      renderHome();
+      expect(screen.getByTestId("custom-price")).toHaveTextContent("8 200 ₽");
+    });
+
+    it("different individual tariffs — «от» and the lowest", () => {
+      withOptions([service(5500), service(3000)]);
+      renderHome();
+      expect(screen.getByTestId("custom-price")).toHaveTextContent("от 3 000 ₽");
     });
   });
 });

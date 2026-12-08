@@ -378,6 +378,34 @@ def register_booking(account_id: str, visits: int) -> None:
         _bump_counter(f"mybook:visits:{account_id}", now)
 
 
+MY_BOOKING_INDIVIDUAL_LIMIT = 10
+
+
+def individual_booking_gate(account_id: str) -> HTTPException | None:
+    """Pre-work gate for ``POST /api/v1/my/client/individual-bookings``
+    (GH #761 §3).
+
+    Returns the 429 to raise when this account already banked 10
+    successful individual bookings inside the current window, else None.
+    The ceiling is below the 20 of ``booking_spam_gate`` — every success
+    creates an activity in the schedule. Own counter: not shared with the
+    record or the name wire. Pure projection: expired windows never block.
+    """
+    now = utc_now()
+    _prune_counters(now)
+    entry = _FAILURE_COUNTERS.get(f"mybook:individual:{account_id}")
+    if entry is not None:
+        count, started = entry
+        if count >= MY_BOOKING_INDIVIDUAL_LIMIT and now - started < FAILURE_WINDOW:
+            return _rate_window_exception(started, now)
+    return None
+
+
+def register_individual_booking(account_id: str) -> None:
+    """Count one SUCCESSFUL individual booking (GH #761)."""
+    _bump_counter(f"mybook:individual:{account_id}", utc_now())
+
+
 # ─── #759 extension — client self-rename limit ─────────────────────────────────
 
 # The client self-rename wire (``PUT /api/v1/my/client``) rides the same

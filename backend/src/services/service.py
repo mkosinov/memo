@@ -6,11 +6,13 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
-from sqlalchemy import asc, delete, not_, select
+from sqlalchemy import Select, asc, delete, exists, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager, joinedload, selectinload
 
+from src.core.config import settings
 from src.domain.errors import BareListLimitExceededError
+from src.domain.site_booking import SITE_BOOKING_SLOT_MINUTES, slot_times
 from src.domain.sorting import services_specialty_join
 from src.errors import ErrorCode, ErrorDetail
 from src.models.enums import ArchiveStatus, TariffType
@@ -24,6 +26,10 @@ from src.repositories.generic import ArchiveRepository, get_archive_repository
 from src.repositories.search import SearchField, ids_in_predicate, search_predicate
 from src.schemas.common import PaginatedResponse
 from src.schemas.service import (
+    IndividualBookingOptionsResponse,
+    IndividualBookingSchedule,
+    IndividualBookingService,
+    IndividualBookingTariff,
     ServiceCreate,
     ServiceMaterialLinkIn,
     ServicePatch,
@@ -704,3 +710,103 @@ async def list_public_services_view(
     if len(rows) > BARE_LIST_MAX_ROWS:
         raise BareListLimitExceededError(Service.__tablename__, BARE_LIST_MAX_ROWS)
     return [_public_item(service) for service in rows]
+
+
+def _individual_booking_services_stmt() -> Select[tuple[Service]]:
+    """Eligible services of the site individual booking (GH #761 — the rule
+    lives in ``services.md``): public AND active, holding at least one ACTIVE
+    tariff of type ``individual``. ONE statement for the options list and for
+    the booking check, so the two never disagree."""
+    return (
+        select(Service)
+        .where(
+            Service.is_active.is_(True),
+            Service.is_public.is_(True),
+            exists().where(
+                Tariff.service_id == Service.id,
+                Tariff.is_active.is_(True),
+                Tariff.tariff_type == TariffType.INDIVIDUAL,
+            ),
+        )
+        .options(selectinload(Service.tariffs))
+    )
+
+
+def cheapest_individual_tariff(tariffs: Sequence[Tariff]) -> Tariff | None:
+    """The service's active ``individual`` tariff with the lowest price; a tie
+    goes to the smaller id (GH #761 §2)."""
+    individual = [
+        t
+        for t in tariffs
+        if t.is_active and TariffType(t.tariff_type) is TariffType.INDIVIDUAL
+    ]
+    return min(individual, key=lambda t: (t.price, t.id)) if individual else None
+
+
+async def list_individual_booking_options_view(
+    db_session: AsyncSession,
+) -> IndividualBookingOptionsResponse:
+    """``GET /api/v1/public/individual-booking-options`` (GH #761 §2) — the
+    anonymous dictionary of the site individual booking form.
+
+    Explicit mapper, never ``model_validate`` over the ORM object (the
+    public dictionaries precedent). Order ``title ASC, id ASC``; a service
+    whose duration does not fit the working day is left out — the site
+    could not offer a single start for it. The ``BARE_LIST_MAX_ROWS``
+    ceiling rides the same LIMIT+1 probe as every bare list.
+    """
+    stmt = (
+        _individual_booking_services_stmt()
+        .order_by(asc(Service.title), asc(Service.id))
+        .limit(BARE_LIST_MAX_ROWS + 1)
+    )
+    rows = list((await db_session.execute(stmt)).scalars().all())
+    if len(rows) > BARE_LIST_MAX_ROWS:
+        raise BareListLimitExceededError(Service.__tablename__, BARE_LIST_MAX_ROWS)
+
+    services: list[IndividualBookingService] = []
+    for service in rows:
+        tariff = cheapest_individual_tariff(service.tariffs)
+        if tariff is None:
+            continue  # unreachable: the statement filter guarantees one
+        if not slot_times(
+            settings.SITE_BOOKING_WORK_START,
+            settings.SITE_BOOKING_WORK_END,
+            service.duration,
+            SITE_BOOKING_SLOT_MINUTES,
+        ):
+            continue  # the service does not fit inside the working day
+        services.append(
+            IndividualBookingService(
+                service_id=service.id,
+                title=service.title,
+                duration_minutes=service.duration,
+                tariff=IndividualBookingTariff(id=tariff.id, price=tariff.price),
+            )
+        )
+    return IndividualBookingOptionsResponse(
+        services=services,
+        schedule=IndividualBookingSchedule(
+            # The settings are time values; the wire carries "HH:MM".
+            work_start=settings.SITE_BOOKING_WORK_START.strftime("%H:%M"),
+            work_end=settings.SITE_BOOKING_WORK_END.strftime("%H:%M"),
+            slot_minutes=SITE_BOOKING_SLOT_MINUTES,
+            lead_minutes=settings.SITE_BOOKING_LEAD_MINUTES,
+        ),
+    )
+
+
+async def get_individual_bookable_service(
+    db_session: AsyncSession, service_id: str
+) -> tuple[Service, Tariff] | None:
+    """The service behind a site individual booking and its individual
+    tariff (GH #761 §3, check 3) — None when the service is not bookable."""
+    service = (
+        await db_session.execute(
+            _individual_booking_services_stmt().where(Service.id == service_id)
+        )
+    ).scalar_one_or_none()
+    if service is None:
+        return None
+    tariff = cheapest_individual_tariff(service.tariffs)
+    return None if tariff is None else (service, tariff)

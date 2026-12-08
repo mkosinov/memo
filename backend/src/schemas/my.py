@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time  # noqa: TC003 — runtime pydantic model fields
 from typing import Self
+from uuid import UUID  # noqa: TC003 — runtime pydantic model field
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -242,6 +243,48 @@ class MyRecordResponse(BaseModel):
     start: datetime
     comment: str | None = None
     visits: list[MyVisitResponse]
+
+
+class MyIndividualBookingCreate(BaseModel):
+    """``POST /api/v1/my/client/individual-bookings`` body (GH #761 §3) —
+    the strict wire.
+
+    From the wire there is deliberately NO ``master_id`` / ``capacity`` /
+    ``is_private`` / ``duration`` / ``price`` / ``name`` / ``phone`` /
+    ``notify`` / ``source``: the master is picked by the server (the first
+    active one in roster order), the activity is always private with one
+    seat, duration and price come from the service and its individual
+    tariff, the client is fixed by the session.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    service_id: UUID
+    location_id: UUID
+    start: datetime
+    comment: str | None = None
+
+    @field_validator("start")
+    @classmethod
+    def _naive_studio_time(cls, value: datetime) -> datetime:
+        """The studio wall clock carries no zone (the ``activities.start``
+        canon) — a value with a zone is a plain 422."""
+        if value.tzinfo is not None:
+            raise ValueError("start must be a naive studio wall-clock time")
+        return value
+
+
+class MyIndividualBookingResponse(BaseModel):
+    """201 of ``POST /api/v1/my/client/individual-bookings`` (GH #761 §3)."""
+
+    record_id: str
+    activity_id: str
+    service_id: str
+    location_id: str
+    start: datetime
+    duration_minutes: int
+    price: int
+    comment: str | None
 
 
 # ─── #513 — client cabinet read: GET /api/v1/my/client/records ─────────────

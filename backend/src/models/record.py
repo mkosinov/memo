@@ -9,6 +9,7 @@ from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.models.abstract import AbstractModel
+from src.models.enums import RecordSource
 
 if TYPE_CHECKING:
     from src.models.tag import Tag
@@ -31,6 +32,15 @@ class Record(AbstractModel):
     # dispatcher. No UI edits it after creation.
     notify: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=sa.false(),
+    )
+    # GH #761: where the record came from — "staff" (staff API, imports) or
+    # "site" (the client routes). Creation-only provenance: never edited and
+    # not part of any create/update wire schema.
+    source: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=RecordSource.STAFF,
+        server_default=RecordSource.STAFF.value,
     )
 
     visits: Mapped[list[Visit]] = relationship(

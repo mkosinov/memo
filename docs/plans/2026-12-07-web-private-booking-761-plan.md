@@ -6,6 +6,8 @@
 
 Поправка 08.12.2026 (после ревью плана): занятие проходит схему сотрудника и проверку мастера явно, с тестом на схему; рабочие часы — настройки типа `time` (модуль правил остался ровно из 5 функций спеки); правила домена получили владельца и сверку с кодом (Task 11); решения сверх буквы спеки перечислены в Architecture.
 
+Поправка 08.12.2026 (перед реализацией, решение владельца): базовая линия `main` (`85dc9e07`) принята с одним известным красным тестом — `web-e2e-tests`, `frontend/web/e2e/client-name-booking.spec.ts`, «US-1+US-2» (остальные 13 заданий зелёные, остальные 83 сквозных теста сайта проходят). Причина — флейк цели клика в помощнике `openBookingForm` того файла. Дефлейк помощника разрешён внутри этого PR отдельным коммитом в Task 6 (шаг 6.1a): меняется только цель клика; тела трёх тестов (US-1+US-2, US-3, US-4), их сценарии и проверки не меняются.
+
 **Предусловие.** Реализация начинается только после мержа #759 (PR #763). План опирается на то, что попадает на `main` вместе с ним: помощник `saveClientName` и свойство `phoneConfirmed` (`frontend/web/app/hooks/useClientSession.ts`, `ContactForm.tsx`), правило имени `self_reported_name` (`backend/src/domain/client_names.py`), общий помощник лимитов `_rate_window_exception` (`backend/src/auth/service.py`), сквозной помощник входа кодом `verifySmsInForm`. Их точный состав — Приложение А в конце плана. В задаче стоит `depends-on: #759` — пока она открыта, конвейер не возьмёт карточку.
 
 ## Goal
@@ -58,7 +60,7 @@ Python/FastAPI + Pydantic + SQLAlchemy (async) + Alembic (SQLite), pytest; TypeS
 
 ```python
 """Business wall clock — the studio's "now" (GH #761: moved here from
-``notification/time.py``, its #482 birthplace, so that every consumer
+the notification module, its #482 birthplace, so that every consumer
 shares one home and no second public name is left behind).
 
 ``activity.start`` is stored as naive local business time, so every
@@ -94,9 +96,10 @@ def business_now() -> datetime:
   - удалить `backend/src/notification/time.py`;
   - докстринг `backend/src/util/utc.py:9` — `src/util/business_time.py::business_now()`;
   - докстринг `backend/tests/test_util_utc.py:6` — то же;
-  - комментарий `backend/tests/test_notification_scenarios.py:108` — новый путь.
+  - комментарий `backend/tests/test_notification_scenarios.py:108` — новый путь;
+  - `docs/domain-rules/activities.md` — упоминание старого дома `business_now`: тот же оборот без пути («the notification module»).
 
-  Проверка: `rg -n "notification\.time|notification/time" backend/src backend/tests docs/domain-rules docs/ARCHITECTURE.md` — 0 совпадений.
+  Проверка: `rg -n "notification\.time|notification/time" backend/src backend/tests docs/domain-rules docs/ARCHITECTURE.md` — 0 совпадений. (Поправка 08.12.2026, в реализации: дословный докстринг шага 1.1 ранее называл старый путь — это противоречило бы самой проверке и DoD задачи; происхождение названо без пути.)
 
 - [ ] 1.3. Настройки и проверка при старте — `backend/src/core/config.py`. Импорты в шапке файла: `from datetime import time` и `from src.domain.site_booking import SITE_BOOKING_SLOT_MINUTES`. В класс `Settings`, после `BUSINESS_TIMEZONE`:
 
@@ -322,13 +325,13 @@ def _settings(**overrides) -> Settings:
 class TestSiteBookingSettings:
     def test_defaults(self) -> None:
         s = _settings()
-        assert s.SITE_BOOKING_WORK_START == time(10, 30)
-        assert s.SITE_BOOKING_WORK_END == time(21, 0)
+        assert time(10, 30) == s.SITE_BOOKING_WORK_START
+        assert time(21, 0) == s.SITE_BOOKING_WORK_END
         assert s.SITE_BOOKING_LEAD_MINUTES == 120
 
     def test_env_hhmm_is_parsed_into_a_time_value(self) -> None:
         s = _settings(SITE_BOOKING_WORK_END="20:30")
-        assert s.SITE_BOOKING_WORK_END == time(20, 30)
+        assert time(20, 30) == s.SITE_BOOKING_WORK_END
 
     def test_empty_window_is_rejected(self) -> None:
         with pytest.raises(ValidationError, match="SITE_BOOKING_WORK_START"):
@@ -346,6 +349,8 @@ class TestSiteBookingSettings:
         with pytest.raises(ValidationError):
             _settings(SITE_BOOKING_WORK_END="evening")
 ```
+
+  (Поправка 08.12.2026, по ревью качества: в трёх `assert` с `time(...)` значение времени стоит слева от `==` — имя настройки заглавными буквами слева триггерит ruff SIM300 и краснит бюджет линта CI.)
 
 - [ ] 1.7. Прогон: `cd backend && uv run pytest tests/test_site_booking_domain.py tests/test_site_booking_settings.py tests/test_notification_settings_time.py tests/test_util_utc.py tests/test_notification_scenarios.py -q` — все пройдены.
 - [ ] 1.8. Коммит: `feat(761): сервер — общее время студии, настройки и правила записи с сайта`.
@@ -681,6 +686,16 @@ class TestRecordsSourceMigration:
 
 - [ ] 2.10. Прогон: `cd backend && uv run pytest tests/test_migration_records_source.py tests/test_api_records.py tests/test_my_records_api.py tests/usecases -q` — все пройдены (тесты сетки событий `tests/usecases/test_records_update_patch.py` — без правок).
 - [ ] 2.11. Коммит: `feat(761): сервер — признак «откуда запись», тело сценария записи без границы транзакции`.
+
+**Поправки по ходу реализации (08.12.2026, решение архитектора — план и код сведены):**
+
+- Шаг 2.8: в тест миграции добавлен помощник `_seed_activity()` (цепочка staff → masters → specialties → services → locations → занятие `a1`) — дословный `_INSERT_RECORD` с висящим `activity_id='a1'` падал по `FOREIGN KEY` (в тестовом процессе включён `PRAGMA foreign_keys=ON`), а не по отсутствующей колонке. Утверждения и ревизии без изменений.
+- Шаги 2.3–2.4: в `map_record` — `source=RecordSource(record.source)` (дословное `source=record.source` — ошибка типов mypy: модель `str`, схема `RecordSource`); поведение то же.
+- Шаг 2.6: `RecordSource.SITE` (не `RecordSource.site` — члены перечисления `STAFF`/`SITE`, строчная форма падала бы `AttributeError`).
+- Шаг 2.5: импорт `RecordSource` в шапке `usecases/records.py` нужен в рантайме (значение по умолчанию при определении функции), поэтому охранный тест импортов (`tests/usecases/test_records_create.py`) получил единственное исключение — `src.models.enums`; импорты ORM-моделей по-прежнему запрещены.
+- Шаг 2.6: тест признака `site` у клиентской групповой записи план не называл — добавлен `test_record_source_is_site` в `tests/test_my_records_api.py` (красный до правки: `assert 'staff' == 'site'`).
+- Шаг 2.7: перечень полей снимка записи живёт в `_RECORD_DIFF_FIELDS` (`usecases/records.py`), а не в `events/audit.py`; вывод тот же — `source` в снимок не добавлен.
+- Порядок импортов по ruff I001 в новых и тронутых файлах.
 
 ### Dispatch:
 
@@ -1037,6 +1052,11 @@ class TestShape:
 
 - [ ] 3.6. Прогон: `cd backend && uv run pytest tests/test_individual_booking_options_api.py tests/test_public_services_api.py tests/test_auth_contract.py tests/test_auth_guards.py tests/test_dictionaries_guard.py -q` — все пройдены (общая проверка «каждый маршрут охраняется или в списке» — `tests/test_auth_contract.py` — зелёная без правок).
 - [ ] 3.7. Коммит: `feat(761): сервер — публичный список услуг и правил времени для индивидуальной записи`.
+
+**Поправки по ходу реализации (08.12.2026, решение архитектора — план и код сведены):**
+
+- Шаг 3.2: `from collections.abc import Sequence` остался в блоке `TYPE_CHECKING` (план просил в шапку) — ruff TC003; при `from __future__ import annotations` поведение в рантайме то же.
+- Шаг 3.2: `_individual_booking_services_stmt` получила аннотацию возврата `-> Select[tuple[Service]]` (в плане её не было) — бюджет mypy (`no-untyped-def`); по конвенции соседних сервисов.
 
 ### Dispatch:
 
@@ -1484,6 +1504,7 @@ from datetime import datetime, time, timedelta
 from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 
 from src.auth import service as service_module
 from src.core.config import settings
@@ -1559,12 +1580,13 @@ def _count(table: str) -> int:
 
 
 def _refusal(api_client, bookable: dict, **overrides) -> tuple[int, str]:
-    """One refused request → (status, code); nothing was written."""
+    """One refused request → (status, code); nothing NEW was written."""
+    before = (_count("activities"), _count("records"))
     resp = api_client.post(URL, json=_payload(bookable, **overrides))
     detail = resp.json()["detail"]
     assert set(detail) == {"code", "message"}, resp.text
     assert detail["message"], "the refusal carries a Russian text"
-    assert _count("activities") == 0 and _count("records") == 0
+    assert (_count("activities"), _count("records")) == before
     return resp.status_code, detail["code"]
 
 
@@ -1595,9 +1617,15 @@ def _pinned_world(monkeypatch):
 
 
 @pytest.fixture
-def bookable(create_service, create_location) -> dict:
+def bookable(create_service, create_location, create_master) -> dict:
     """A public service with an active individual tariff + a public studio."""
     service = create_service(title="Керамика на колесе", duration=120)
+    master = create_master()
+    # The fixture master is SETUP for check 6, not a competitor: tests that
+    # stage their own masters keep winning directory order (sort_order ASC).
+    query_db_params(
+        "UPDATE staff SET sort_order = 100 WHERE id = :id", {"id": master["id"]}
+    )
     return {
         "service_id": service["id"],
         "location_id": create_location()["id"],
@@ -1617,8 +1645,10 @@ def owner(api_client) -> dict:
 
 class TestHappyPath:
     def test_activity_record_visit_journal_and_response(
-        self, api_client, bookable, create_master, owner
+        self, api_client, bookable, create_master
     ) -> None:
+        # Staff rows are built BEFORE the client session replaces the admin
+        # cookie (the factories ride the staff jar, test_my_records_api).
         first = create_master(first_name="А_first")
         second = create_master(first_name="Б_second")
         # sort_order wins over the name: the second master goes first.
@@ -1628,6 +1658,7 @@ class TestHappyPath:
         query_db_params(
             "UPDATE staff SET sort_order = 1 WHERE id = :id", {"id": second["id"]}
         )
+        owner = _owner(api_client)
 
         resp = api_client.post(URL, json=_payload(bookable))
 
@@ -1811,11 +1842,14 @@ class TestRepeatAndBusy:
         assert resp.json()["detail"]["code"] == ErrorCode.BOOKING_DUPLICATE.value
         assert _count("activities") == 1
 
-    def test_repeat_is_checked_before_the_busy_rule(self, api_client, bookable, create_location, owner) -> None:
+    def test_repeat_is_checked_before_the_busy_rule(self, api_client, bookable, create_location) -> None:
         """The repeat overlaps its own first activity — the answer names the
         repeat, not the busy studio; and the repeat counts in any studio."""
-        assert api_client.post(URL, json=_payload(bookable)).status_code == 201
+        # The second studio is staff data: built BEFORE _owner wipes the jar.
         other = create_location()
+        _owner(api_client)
+
+        assert api_client.post(URL, json=_payload(bookable)).status_code == 201
 
         same_studio = api_client.post(URL, json=_payload(bookable))
         other_studio = api_client.post(URL, json=_payload(bookable, location_id=other["id"]))
@@ -1826,8 +1860,9 @@ class TestRepeatAndBusy:
         assert other_studio.json()["detail"]["code"] == ErrorCode.BOOKING_DUPLICATE.value
 
     def test_another_client_gets_the_busy_studio(
-        self, api_client, bookable, create_location, owner
+        self, api_client, bookable
     ) -> None:
+        owner = _owner(api_client)
         assert api_client.post(URL, json=_payload(bookable)).status_code == 201
         second = _owner(api_client, phone="+79995557703")
 
@@ -1838,15 +1873,18 @@ class TestRepeatAndBusy:
         assert resp.json()["detail"]["code"] == ErrorCode.BOOKING_LOCATION_BUSY.value
 
     def test_cancelled_first_record_frees_the_repeat_rule(
-        self, api_client, bookable, create_location, owner
+        self, api_client, bookable, create_location
     ) -> None:
+        # The second studio is staff data: built BEFORE _owner wipes the jar.
+        other = create_location()
+        _owner(api_client)
+
         first = api_client.post(URL, json=_payload(bookable))
         assert first.status_code == 201
         query_db_params(
             "UPDATE records SET status = 'cancelled' WHERE id = :id",
             {"id": first.json()["record_id"]},
         )
-        other = create_location()
 
         # The first private activity still occupies its studio…
         same = api_client.post(URL, json=_payload(bookable))
@@ -1858,34 +1896,37 @@ class TestRepeatAndBusy:
         ).status_code == 201
 
     def test_group_activity_without_records_makes_the_studio_busy(
-        self, api_client, bookable, create_activity, owner
+        self, api_client, bookable, create_activity
     ) -> None:
         create_activity(
             location_id=bookable["location_id"], start=START, duration=90, capacity=8
         )
+        _owner(api_client)
         assert _refusal(api_client, bookable) == (409, ErrorCode.BOOKING_LOCATION_BUSY.value)
 
     def test_private_activity_makes_the_studio_busy(
-        self, api_client, bookable, create_activity, owner
+        self, api_client, bookable, create_activity
     ) -> None:
         create_activity(
             location_id=bookable["location_id"], start=START.replace(minute=30),
             duration=60, capacity=1, is_private=True,
         )
+        _owner(api_client)
         assert _refusal(api_client, bookable) == (409, ErrorCode.BOOKING_LOCATION_BUSY.value)
 
     def test_activity_from_the_previous_day_makes_the_studio_busy(
-        self, api_client, bookable, create_activity, owner
+        self, api_client, bookable, create_activity
     ) -> None:
         """Overnight: 23:00 + 16 h ends at 15:00 of the booking day."""
         late = START.replace(day=10, hour=23)
         create_activity(
             location_id=bookable["location_id"], start=late, duration=16 * 60, capacity=8
         )
+        _owner(api_client)
         assert _refusal(api_client, bookable) == (409, ErrorCode.BOOKING_LOCATION_BUSY.value)
 
     def test_touching_activities_do_not_block(
-        self, api_client, bookable, create_activity, owner
+        self, api_client, bookable, create_activity
     ) -> None:
         create_activity(
             location_id=bookable["location_id"],
@@ -1895,6 +1936,7 @@ class TestRepeatAndBusy:
             location_id=bookable["location_id"],
             start=START + timedelta(minutes=120), duration=90, capacity=8,
         )
+        _owner(api_client)
 
         resp = api_client.post(URL, json=_payload(bookable))
 
@@ -1906,7 +1948,7 @@ class TestRepeatAndBusy:
 
 class TestAtomicity:
     def test_failure_after_the_activity_leaves_no_rows(
-        self, api_client, bookable, owner, monkeypatch
+        self, app, api_client, bookable, owner, monkeypatch
     ) -> None:
         import src.usecases.my_booking as my_booking
 
@@ -1915,17 +1957,23 @@ class TestAtomicity:
 
         monkeypatch.setattr(my_booking, "add_record", _boom)
 
-        resp = api_client.post(URL, json=_payload(bookable))
+        # The catch-all handler's 500 JSON is visible only to a client that
+        # does not re-raise server exceptions (test_error_handlers idiom).
+        raw = TestClient(app, raise_server_exceptions=False)
+        raw.cookies.update(api_client.cookies)
+
+        audit_before = _count("audit_logs")
+        resp = raw.post(URL, json=_payload(bookable))
 
         assert resp.status_code == 500
         assert resp.json()["detail"]["code"] == ErrorCode.INTERNAL_ERROR.value
         assert _count("activities") == 0 and _count("records") == 0
-        assert _count("audit_logs") == 0
+        assert _count("audit_logs") == audit_before
         key = f"mybook:individual:{owner['id']}"
         assert key not in service_module._FAILURE_COUNTERS
 
     def test_activity_goes_through_the_staff_schema(
-        self, api_client, bookable, owner, monkeypatch
+        self, app, api_client, bookable, owner, monkeypatch
     ) -> None:
         """The same required fields and checks as the staff route: the wire
         schema stands on the path — its failure leaves no rows."""
@@ -1938,7 +1986,11 @@ class TestAtomicity:
 
         monkeypatch.setattr(my_booking, "ActivityCreate", _Rejecting)
 
-        resp = api_client.post(URL, json=_payload(bookable))
+        # Same idiom: the 500 response, not the re-raised exception.
+        raw = TestClient(app, raise_server_exceptions=False)
+        raw.cookies.update(api_client.cookies)
+
+        resp = raw.post(URL, json=_payload(bookable))
 
         assert resp.status_code == 500
         assert _count("activities") == 0 and _count("records") == 0
@@ -2004,6 +2056,21 @@ class TestWire:
 - [ ] 4.7. Целевой прогон: `cd backend && uv run pytest tests/test_my_individual_booking_api.py tests/test_my_records_api.py -q` — все пройдены.
 - [ ] 4.8. Полный прогон серверных тестов (ожидание ~2–4 минуты): `scripts/with-test-lock.sh bash -c 'cd backend && uv run pytest'` — зелёный.
 - [ ] 4.9. Коммит: `feat(761): сервер — индивидуальная запись с сайта: занятие и запись одной транзакцией`.
+
+**Поправки по ходу реализации (08.12.2026, решение архитектора — план и код сведены):**
+
+- Шаг 4.6, тест-файл — правки только подготовки и базальных подсчётов; названия, сценарии и содержательные проверки всех 35 тестов без изменений (блок выше приведён к файлу в репозитории):
+  - фикстура `bookable` создаёт одного активного мастера с `sort_order = 100` — без мастера каждый тест с ожидаемым 201 получал отказ проверки 6 (`MASTER_UNAVAILABLE`), а `test_no_active_master` требовал тот же отказ от того же пустого состояния;
+  - строки сотрудников (`create_master`, `create_activity`, `create_location`) создаются до входа клиентом: вызов `_owner(api_client)` перенесён внутрь тела теста (образец — `tests/test_my_records_api.py`), иначе фабрики получали 401 после подмены cookie;
+  - помощник `_refusal` и тест отката сравнивают число строк с состоянием до запроса («ничего нового не записано») вместо абсолютного нуля — подготовка теста правомерно создаёт занятия и строки журнала;
+  - тесты с ожидаемым 500 шлют запрос через `TestClient(app, raise_server_exceptions=False)` с cookie клиента (идиома `tests/test_error_handlers.py`): обычный клиент перевыбрасывает исключение сервера.
+- Шаги 4.1–4.5: `# noqa: TC003` у рантайм-импорта `UUID` в `schemas/my.py` (бюджет линта; комментарий, как у соседнего `datetime`); порядок импортов по ruff I001; в докстрингах `my_booking.py` знак минуса и тире заменены на ASCII (RUF002). Поведения не меняют.
+- Шаги 4.8–4.9, контрактные пины репозитория — в плане перечислены не были; идут отдельным коммитом `test(761): контрактные пины — 6 кодов ошибок, публичный маршрут индивидуальной записи, решения по мастер-скоупу` (коммит шага 4.9 содержит ровно шесть файлов задачи). Полный прогон серверных тестов (шаг 4.8; 4890 пройдено / 5 падений / 93 пропущено за 36:31 на загруженном боксе — вместо ожидаемых «2–4 минут») упал ровно на пяти тестах, фиксирующих точные составы и числа договора; при законном росте договора они обязаны двигаться, код продукта не менялся:
+  - `tests/test_errors.py` — `TestErrorCodeEnum::test_total_code_count` и `TestErrorMessages::test_total_count_matches`: 47 → 53; `TestErrorCodeEnum::test_expected_codes_exist`: шесть новых кодов (шаг 4.1);
+  - `tests/test_auth_permissions.py::TestPublicRoutes::test_equals_spec_allowlist_exactly` — `('GET', '/api/v1/public/individual-booking-options')` (маршрут Task 3);
+  - `tests/test_master_scope_contract.py::TestMasterScopeCoverageContract::test_every_api_v1_route_is_scope_wired_or_allowlisted` — запись `ALLOWED_UNSCOPED` с обоснованием для обоих новых маршрутов (договор мастер-скоупа #263; Tasks 3 + 4).
+
+  Верификация пинов и задачи: `cd backend && uv run pytest tests/test_errors.py tests/test_auth_permissions.py tests/test_master_scope_contract.py tests/test_my_individual_booking_api.py tests/test_my_records_api.py tests/test_auth_contract.py tests/test_auth_guards.py -q` — 216 пройдено; бюджет линта зелёный. Доказательство полным прогоном всей ветки — шаг 11.3.
 
 ### Dispatch:
 
@@ -2223,6 +2290,12 @@ describe('GH #761 — individual booking endpoints', () => {
 - [ ] 5.5. Прогоны: `pnpm --filter @memo/api-client type-check` — зелёный (компилятор перечисляет каждую заготовку записи без `source`; в этом пакете их две — шаг 5.3); `pnpm --filter @memo/api-client test` — зелёный.
 - [ ] 5.6. Коммит: `feat(761): общий пакет — схемы и функции индивидуальной записи`.
 
+**Поправки по ходу реализации (08.12.2026, решение архитектора — план и код сведены):**
+
+- Шаг 5.3: помощник `expectZodError` в `schemas.test.ts` локален для блока «§3.3», и из новых блоков он недоступен — план этого не учёл; добавлена одна модульная копия помощника (тело без изменений, существующие тесты не тронуты). Заготовок записи, которым нужно `source: 'staff'`, три, а не две: кроме `validRecord` и `recordRow` — самостоятельная `validRecordView` (тип `RecordView` наследует поле). Шаг 5.2: «оба типа» в импорте — по факту три типа (`IndividualBookingOptionsResponse`, `MyIndividualBookingCreate`, `MyIndividualBookingResponse`) плюс две схемы, которые тела функций передают в `api`.
+- Шаг 5.4: «4 имени» — это две функции из `./endpoints` и две схемы из `./schemas` (шаг 5.2 создаёт две функции, а не четыре).
+- Замечание без действия: наследование поля `source` схемой `RecordViewResponseSchema` не закреплено отдельным runtime-тестом (держится на `.extend` и на типизированной заготовке); заготовки админки с типом `RecordResponse` / `RecordView` обновляет шаг 10.4.
+
 ### DoD
 
 - `RecordResponseSchema` требует и принимает `source`; `RecordViewResponseSchema` наследует поле.
@@ -2267,6 +2340,8 @@ export async function verifySmsInForm(page: Page, phone: string) {
 ```
 
   В `frontend/web/e2e/client-name-booking.spec.ts`: закрытую функцию `verifySmsInForm` удалить, добавить `import { verifySmsInForm } from './fixtures/otp-in-form';`; ставший лишним импорт `readOtpCode` убрать, если он больше не используется.
+
+- [ ] 6.1a. (Поправка 08.12.2026, решение владельца — дефлейк, отдельный коммит.) В `frontend/web/e2e/client-name-booking.spec.ts` помощник `openBookingForm` кликает по всей карточке `[data-card-id="…"]`. Точка клика (центр карточки — область фото) перехватывается слайдом карусели главной — `<img alt="Акварель" …>` внутри `<div tabindex="0" draggable="false" class="absolute left-[3%] h-[98%] w-[80%] ">`, не потомка карточки; Playwright ждёт 15 с и падает с `TimeoutError: locator.click`. На `main` тест красный: прогон 47984148483 — падение и проход на повторе, прогон 47986018948 — падение в обеих попытках. Сделать цель клика устойчивой тем способом, каким карточки карусели открывают остальные спеки сайта (сначала найти готовый помощник или шаблон в `frontend/web/e2e/`; если его нет — стабильный внутренний элемент карточки: заголовок или кнопка). Тела трёх тестов (US-1+US-2, US-3, US-4), их сценарии и проверки не меняются. Доказательство: `cd frontend/web && bash scripts/test-e2e.sh e2e/client-name-booking.spec.ts` без повторов (`--retries=0`, если сценарий стенда пропускает аргументы Playwright) — 3 теста зелёные, строки `flaky` в итогах нет; в идеале 3 прогона подряд (либо `--repeat-each=3`). Коммит: `test(761): устойчивая цель клика в openBookingForm — дефлейк US-1+US-2 (#759)`.
 
 - [ ] 6.2. Фабрики занятости — `frontend/web/e2e/fixtures/admin-activity.ts`, после `createTomorrowActivity`:
 
@@ -2627,7 +2702,7 @@ test.describe('#761 — под сохранённым состоянием кл�
       const card = page.locator('[data-testid="my-record-card"]').first();
       await expect(card).toBeVisible();
       await expect(card).toContainText(serviceTitle);
-      await expect(card.locator('[data-testid="my-record-time"]')).toHaveText(TIME);
+      await expect(card.locator('[data-testid="my-record-time"]')).toContainText(TIME);
     } finally {
       if (booked) {
         cleanupActivityBookings(booked.activity_id);
@@ -2642,15 +2717,24 @@ test.describe('#761 — под сохранённым состоянием кл�
 - [ ] 6.4. Красный прогон на стенде (запуск стека, посев и Playwright — примерно 5–8 минут; предупредить в отчёте о задаче): `cd frontend/web && bash scripts/test-e2e.sh e2e/individual-booking.spec.ts e2e/client-name-booking.spec.ts`. Ожидаемый результат: 5 тестов `individual-booking.spec.ts` красные — каждый падает на первом действии с полем формы (`[data-testid="individual-service"]` не найден: старой форме он не знаком); 3 теста `client-name-booking.spec.ts` зелёные (перенос помощника входа ничего не сломал).
 - [ ] 6.5. Коммит: `test(761): сайт — сквозные сценарии индивидуальной записи (красные до формы)`.
 
+**Поправки по ходу реализации (08.12.2026, решение архитектора — план и код сведены):**
+
+- Шаг 6.1a — цель клика: «стабильный внутренний элемент карточки» (заголовок, кнопка) не работает. Колода карусели (`MKCarousel.tsx`) кладёт карточки в стопку (сдвиг 30 px, масштаб 1 − 0,1i, `z-index` 30 − 5i); накрытая карточка перекрыта передней целиком — вместе с заголовком, ценой и кнопкой, — и обработчика клика у неё нет (`canInteract = isTop`); стрелок и точек у колоды нет, кликает только верхняя. Поверх цели оказывается другая карточка фабрики: `createTomorrowActivity` создаёт занятия на «завтра 12:00 UTC», публичный список сортирует по `start, id`, идентификаторы случайные — какая карточка сверху, решает жребий (в US-2 в колоде две карточки фабрики). Поэтому дефлейк сделан тем способом, каким держат одну карточку в колоде остальные спеки сайта (одно занятие на тест), — внутри помощника: если первая карточка колоды не цель, прочие карточки колоды (`[data-testid="activity-card"]` без `custom-booking`) удаляются через административный API уже импортированным `deleteTestActivity`, страница перезагружается, «Завтра» нажимается заново, затем прежний клик по всей карточке. Тела трёх тестов, импорты и заготовки не менялись. Это шире буквы решения владельца («меняется только цель клика») — подтверждение владельца запрашивается до мержа. Доказательства: RED воспроизведён на стенде — 2 падения / 7 проходов (`--retries=0 --repeat-each=3`, то же перехватывание слайдом); GREEN — 9/9 без строк `flaky`; спека зелёная без повторов и в прогоне шага 6.4.
+- Шаг 6.1: дословный блок импортирует `expect`, не используя его, — импорт убран.
+- Шаг 6.2: в дословном коде фабрики `firstPublicStudio` вызов `playwrightRequest.get(...)` не типизируется (`request` из `playwright/test` — это `APIRequest` только с `newContext()`); заменено на `newContext()` с `dispose()` в `finally` (приём соседнего `adminContext()`), тот же анонимный GET по полному адресу.
+- Шаг 6.4: ожидание «каждый падает на `individual-service`» не точно для US-2 — он падает на одно утверждение раньше (`#contact-name` пуст: старая декоративная форма берёт имя из локальной модели, подстановки из сессии нет — её приносит новый помощник Tasks 7–9); причина та же — формы ещё нет. Итог прогона: 5 красных / 3 зелёных, повторы 0.
+- Шаг 6.3, US-5: дословная проверка `toHaveText(TIME)` на `[data-testid="my-record-time"]` не могла сойтись — карточка записи (`MyRecordCard`) показывает диапазон «начало–конец» (`12:00–13:30` для 90-минутной услуги), а `toHaveText` требует точного совпадения; заменено на `toContainText(TIME)` (блок шага 6.3 выше поправлен). Найдено ревью качества (G6). Замечание без действия: дефлейк шага 6.1a делает один проход и видит только смонтированные карточки колоды (верхние две); при трёх и более карточках одного дня цель после перезагрузки могла бы снова оказаться накрытой — сегодня недостижимо (стенд размещает свои карточки на днях 6–11, каждая спека удаляет свои карточки в `finally`).
+
 ### Dispatch:
 
-1. Общий помощник входа кодом и 2 фабрики занятости — @tester — верификация: `cd frontend/web && pnpm run type-check` зелёный.
-2. Сквозной файл сценариев 1–5 — @tester — верификация: шаг 6.4 — ровно 5 красных и 3 зелёных; падение не на `individual-service` — повод разобраться в заготовках, а не в форме.
+1. Дефлейк `openBookingForm` (шаг 6.1a) — @tester — верификация: шаг 6.1a — спека #759 зелёная без повторов; отдельный коммит. Идёт первым: правка и перенос помощника (подзадача 2) лежат в одном файле, поэтому коммит дефлейка делается до переноса и содержит только цель клика.
+2. Общий помощник входа кодом и 2 фабрики занятости — @tester — верификация: `cd frontend/web && pnpm run type-check` зелёный.
+3. Сквозной файл сценариев 1–5 — @tester — верификация: шаг 6.4 — ровно 5 красных и 3 зелёных; падение не на `individual-service` — повод разобраться в заготовках, а не в форме.
 
 ### DoD
 
 - E2E-тесты сценариев 1–5 написаны (RED — по спеке, `## User Scenarios`); зелёными их делает Task 9.
-- Спека #759 после переноса помощника входа зелёная.
+- Спека #759 после переноса помощника входа зелёная без повторов — цель клика `openBookingForm` устойчива (шаг 6.1a, отдельный коммит).
 
 ---
 
@@ -3280,6 +3364,12 @@ describe("LocationPickerList — the «all» row (GH #761)", () => {
 - [ ] 7.9. Заготовки представлений (урок #708: новое обязательное поле бьёт по заготовкам). `cd frontend/web && pnpm run type-check` — компилятор перечисляет заготовки типа `ScheduleView` без поля; каждой добавить `durationMinutes` (в `frontend/web/app/lib/mappers/__tests__/to-schedule-vm.test.ts` — в каждый ожидаемый объект, тем же числом, что у источника). Ожидаемые кандидаты по grep `priceFormatted`: `frontend/web/app/__tests__/page.test.tsx`, `frontend/web/app/__tests__/fixtures/cabinet.tsx`, `frontend/web/app/hooks/__tests__/useSchedule.test.tsx`, `frontend/web/app/ui/__tests__/BookingOverlay.test.tsx`, `frontend/web/app/ui/__tests__/ActivityDetail.test.tsx`, `frontend/web/app/__tests__/page.toCardProps.test.tsx`. Итог: type-check зелёный.
 - [ ] 7.10. Прогоны: `cd frontend/web && pnpm exec vitest run app/lib/__tests__/business-time-clock.test.ts app/lib/__tests__/individual-booking.test.ts app/hooks/__tests__/useCreateMyIndividualBooking.test.ts app/ui/__tests__/LocationPickerList.test.tsx app/lib/mappers/__tests__/to-schedule-vm.test.ts app/hooks/__tests__/useSchedule.test.tsx` — зелёные; `cd frontend/web && pnpm run lint` — зелёный.
 - [ ] 7.11. Коммит: `feat(761): сайт — варианты времени, подписи, хуки индивидуальной записи`.
+
+**Поправки по ходу реализации (08.12.2026, решение архитектора — план и код сведены):**
+
+- Шаг 7.4, тест занятости: дословное ожидание включало вариант `«10:30»` для 60-минутного события при занятом интервале `[11:00, 13:00)` — событие 10:30–11:30 строго пересекает занятость (спека, раздел 5: «строгое пересечение»; правила домена), вариант обязан быть исключён; ожидание начинается с `«13:00»` (примыкающий концом к занятости вариант остаётся доступным). Поведение функций не менялось.
+- Шаг 7.9: компилятор назвал из кандидатов только `frontend/web/app/__tests__/page.toCardProps.test.tsx` (помимо ожидаемых объектов `to-schedule-vm.test.ts`); остальные пять файлов правки не требуют — заготовки в них выводятся типом, объявлены `Partial` или строятся настоящим маппером.
+- Шаг 7.8: в `to-schedule-vm.test.ts` добавлен случай `passes durationMinutes through to the view model (GH #761)` — единственная прямая проверка проброса минут (DoD, п. 3).
 
 ### Dispatch:
 
@@ -4361,6 +4451,18 @@ describe("BookingPrivateOverlay — refusals and states (GH #761)", () => {
 - [ ] 8.7. Типы и стиль: `cd frontend/web && pnpm run type-check` и `pnpm run lint` — зелёные.
 - [ ] 8.8. Коммит: `feat(761): сайт — форма индивидуальной записи в 3 шага: форма, вход, успех`.
 
+**Поправки по ходу реализации (08.12.2026, решение архитектора — план и код сведены):**
+
+- Порядок подзадач: тестовый файл (пункт 2 раскладки) писался ПЕРВЫМ, до переписанного компонента (пункт 1), — иначе у шага 8.2 нет красной фазы («красный до шага 8.2» — заметка самого шага 8.5). RED зафиксирован: 26 падений / 0 проходов на старом компоненте, 6 ошибок типов (`locations`, `schedules`).
+- Шаг 8.2: дословная цепочка `session.client…` не сужает тип через псевдоним `authenticated` (TS18047 ×3) — поднята локальная `const client = session.client;` (та же семантика).
+- Шаг 8.5, тест-файл — пять дефектов дословного блока; правки только в подготовке и ожиданиях, сценарии без изменений (блок выше оставлен как в плане):
+  - в `beforeEach` не был выставлен `requestOtpCode` — добавлен `requestOtpCode.mockResolvedValue({})` (идиома соседнего `BookingOverlay.test.tsx`);
+  - код из СМС «1234» → «123456» (`OtpStep` ждёт 6 цифр и держит «Подтвердить» выключенным);
+  - ожидание вариантов при занятости `[12:00, 14:00)` и 120-минутной услуге: `["14:00", "14:30"]` вместо `["10:30", "13:00"]` (строгое пересечение; примыкающее начало остаётся) и срез `slice(1, 3)` — первый вариант списка всегда пустой заголовок;
+  - тест «студия обязательна»: дословно требовал одновременно выключенную кнопку и подсказку после клика — в jsdom клик по выключенной кнопке подавляется. Спека (раздел 5: «отправка без выбора студии показывает под полем „Обязательное поле“ — как у остальных обязательных полей») и комментарий шага 8.2 решают: незаполненное обязательное поле кнопку НЕ выключает — строка `toBeDisabled()` удалена, клик и подсказка остались.
+- Шаг 8.6: сверх трёх файлов один раз прогнан весь юнит-сьют сайта — 854/854 (226 с), ничего вне трёх файлов не пострадало.
+- 08.12.2026, перед мержем PR #786 (решение владельца): кнопка экрана успеха — «Закрыть», не «Готово» — единое имя с групповой формой (#780); спека — рев. 4. В блоках кода выше (шаги 8.1 и 8.5) остался текст «Готово» как писался; в коде правка коммитом `03319bb2` — компонент (`Закрыть`) и тест-файл (`getByRole("button", { name: "Закрыть" })`). E2E-спеки кнопку по тексту не знают — экран успеха держат по `data-testid="individual-success"`.
+
 ### Dispatch:
 
 1. Свойство `testId` у кнопки и переписанный компонент формы — @frontend-coder — верификация: `cd frontend/web && pnpm run type-check` зелёный.
@@ -4488,6 +4590,12 @@ describe("BookingPrivateOverlay — refusals and states (GH #761)", () => {
 - [ ] 9.4. Зелёный прогон сценариев на стенде (≈ 8–12 минут с запуском стека): `cd frontend/web && bash scripts/test-e2e.sh e2e/individual-booking.spec.ts e2e/client-name-booking.spec.ts e2e/individual-tariff-group.spec.ts` — всё зелёное: 5 сценариев записи, 3 сценария #759, шаги S1–S5 групповой формы (S5 открывает приватную форму: панель `overlay-panel` и поле имени на месте).
 - [ ] 9.5. Юнит-тесты сайта целиком: `cd frontend/web && pnpm exec vitest run app/__tests__/page.test.tsx app/ui/__tests__/MKCard.test.tsx app/ui/__tests__/MKCarousel.test.tsx` — зелёные (`MKCard.test.tsx` без правок: карточка получает готовые значения); затем полный прогон `scripts/with-test-lock.sh bash -c 'cd frontend/web && pnpm run test'` — зелёный.
 - [ ] 9.6. Коммит: `feat(761): сайт — цена карточки из индивидуальных тарифов`.
+
+**Поправки по ходу реализации (08.12.2026, решение архитектора — план и код сведены):**
+
+- Шаг 9.3: защитная подмена `mocks.useSchedule.mockReturnValue(...slice(0, 2)...)` из дословного блока не нужна и опущена — карточка заказа монтируется и с тремя `mockSchedules` (`MKCarousel`: `regularSlots = lastCard ? 2 : 3`); спецификаторы импортов `@/app/...` заменены на относительные — как в самом файле.
+- Шаг 9.4, дословный `individual-booking.spec.ts` — три дефекта, найденных первым зелёным прогоном (отдельный коммит `test(761): сквозные сценарии — заголовок успеха в панели оверлея, контроль 14:00 у 150-минутной услуги, формат даты SQLite`): заголовок «Вы записаны!» рендерится в шапке панели оверлея (`Overlay`), а не внутри блока успеха — проверка перенесена на `[data-testid="overlay-panel"]`; положительный контроль US-3 `«10:30»` невозможен для услуги № 1 («Акварель», 150 минут: 10:30 + 150 минут пересекает подсованную группу 12:00–14:00) — заменён на `«14:00»`; запрос счётчика к SQLite: время хранится как `2026-05-19 17:00:00` (с пробелом), шаблон `start LIKE '<день>T%'` заменён на `'<день> %'`. Сценарии и остальные проверки без изменений.
+- Шаг 9.4, стенд: прогоны 2–3 дали два флейка среды без продуктовой причины (`socket hang up` на входе сотрудника в подготовке; таймаут 15 с `waitForResponse` посреди СМС-цепочки) — прогон 4 на тихом боксе: 13/13 без повторов. Дефект харнесса (вне задачи, кандидат в последующие работы): очистка мёртвых аренд падает на `scripts/lib/shard-helpers.sh:1195: ROOT: unbound variable` при запуске из `frontend/web/scripts/test-e2e.sh` (там определён `ROOT_DIR`, не `ROOT`); обход — `export ROOT=<корень репозитория>`.
 
 ### Dispatch:
 
@@ -4685,6 +4793,14 @@ export function ClientLabelById({
 - [ ] 10.8. Зелёный сквозной прогон (стенд админки: сервер на 8000 и админка на 3005; ≈ 3–5 минут с компиляцией): `cd frontend/admin && SHARD_PORT=3005 BACKEND_URL=http://127.0.0.1:8000 NEXT_PUBLIC_API_URL=http://127.0.0.1:8000 pnpm exec playwright test e2e/activity-details-modal.spec.ts -g "20\\. US-6"` — зелёный. Затем снимки окна занятия (занятия тестовых данных без онлайновых записей — значка на них нет): `cd frontend/admin && pnpm run test:e2e:visual` — без отличий.
 - [ ] 10.9. Коммит: `feat(761): админка — значок «Записался онлайн» в окне занятия`.
 
+**Поправки по ходу реализации (08.12.2026, решение архитектора — план и код сведены):**
+
+- Подзадачи 1 и 2 раскладки выполнялись одной сессией: добивка `source` в заготовки (шаг 10.4) механическая, а без неё типы админки не зелёные.
+- Шаг 10.3: дословный тип `React.ReactNode` заменён на `import type { ReactNode }` — в файле нет импорта `React` (тип и линт чисты, семантика та же). Новая разметка строки имени (`trailing`) сдвинула индексы `querySelectorAll('span')` в пяти существующих проверках GH #414 файла `ClientLabelById.test.tsx` — они переведены на текстовые запросы RTL с теми же закрепляемыми значениями.
+- Шаг 10.4: компилятор назвал 13 файлов заготовок (2 помощника + 11 тестовых), все — `source: 'staff'`; среди них `app/components/shared/records/__tests__/RecordHeader.test.tsx`, которого в списке grep плана нет.
+- Шаг 10.8, снимки: локальный прогон `test:e2e:visual` даёт 22 отличия — природа контейнера (дрейф шрифтов, #278; в конфиге: «локальные визуальные прогоны — чистый шум среды»); тот же набор из 22 падений получен контрольным прогоном на `HEAD` без правок задачи, три снимка окна занятия с правкой прошли; базлайны не трогались.
+- Стенд админки: сервер поднимался с `ENV_FILE=.env.test` (свежая `test_memo.db` + `gen_seed_canon.py` — этого требует globalSetup), админка — `next dev` на `3005` под управлением Playwright.
+
 ### Dispatch:
 
 1. Значок, свойство `trailing`, окно занятия и юнит-тест — @frontend-coder — верификация: шаги 10.2–10.3 и 10.5 зелёные.
@@ -4763,6 +4879,12 @@ export function ClientLabelById({
   Ожидаемый результат: всё зелёное. Падение вне файлов задачи — стоп и отчёт менеджеру (не править чужие тесты).
 - [ ] 11.4. Коммит: `docs(761): журнал изменений — индивидуальная запись, значок, цена карточки`. PR открывает контейнер по своему потоку; в описании PR — `Closes #761` и `Closes #665` (ключевые слова закрытия — только там, не в коммитах).
 
+**Поправки по ходу реализации (08.12.2026, решение архитектора — план и код сведены):**
+
+- Подзадачи 1 и 2 раскладки выполнены одной сессией @docser (коммит `872ad51d`): записи журнала — дословно; сверка построчно: `activities.md`, `services.md`, `auth.md`, `design-system.md` подтверждены без правок, `records.md` — два заранее известных уточнения про `add_record`; конфликтов «код неверен, текст верен» нет.
+- Шаг 11.3, сайт-сквозные: в полном прогоне US-2 падал на подстановке имени — получил «Тест Лимит» вместо «Анна Иванова». Причина не в продукте: US-2 наследует сохранённую сессию сеяного клиента c1 и ждёт сеяное имя, а `free-slots-capacity.spec.ts` (идёт раньше по алфавиту) отправляет групповую форму с именем «Тест Лимит» — `PUT /my/client` перезаписывает имя карточки c1 (перезапись безусловна, #759), и его `finally` имя не возвращает. Исправление в файле задачи (коммит `084487df`): перед US-2 — и только перед ним: восстановления «на каждый тест» исчерпывают общий лимит 10 переименований за 15 минут (US-5 получил 429) — имя c1 восстанавливается через `PUT /api/v1/my/client`. Сценарии и проверки без изменений. Повторный прогон: 89/89 без повторов.
+- Шаг 11.3, админка: команда «из корня репозитория `pnpm test:all`» на этом дереве не выполнима (дефект харнесса, вне задачи, существовал до ветки): turbo включает `@memo/web#test:all`, чей «голый» `playwright test` падает на защитной проверке `BACKEND_URL` (#387) при загрузке конфига и отменяет параллельно запущенную задачу админки. Набор админки выполнен в штатном автономном режиме визуальных проверок (`E2E_VISUAL=1`): 602 пройдено / 22 падения — все из эталонного набора шума снимков (#278) / 6 пропущено (спеки стека воркера уведомлений, среда); невизуальных падений 0, снимки окна занятия прошли. Единый судья перед мержем — CI.
+
 ### Dispatch:
 
 1. Записи журнала изменений — @docser — верификация: `git diff CHANGELOG.md` — 3 записи в верхнем блоке Unreleased.
@@ -4814,7 +4936,7 @@ export function ClientLabelById({
 
 ## Приложение А — что появляется на `main` вместе с #759 (PR #763)
 
-Ветка `feat/client-name-self-rename-759` (30 файлов, +1411/−57) ещё не смержена; на `main` перечисленного ниже нет. Польза плана в том, чтобы исполнитель и ревьюер видели состав заранее; сверять по мержу.
+Ветка `feat/client-name-self-rename-759` смержена 08.12.2026 (PR #763 → `main` `85dc9e07`; 30 файлов, +1416/−57 — при написании плана было посчитано +1411/−57, состав по символам совпал). Перечисленное ниже — на `main`; исполнитель и ревьюер сверяют состав по мержу.
 
 **Сервер.**
 
@@ -4866,4 +4988,4 @@ async function verifySmsInForm(page: Page, phone: string) {
 }
 ```
 
-  — Task 6 переносит его в общий модуль; сами проверки спеки (3 теста) не меняются.
+  — Task 6 переносит его в общий модуль; проверки спеки (3 теста: US-1+US-2, US-3, US-4) не меняются — правится только цель клика в помощнике `openBookingForm` (поправка 08.12.2026, шаг 6.1a).

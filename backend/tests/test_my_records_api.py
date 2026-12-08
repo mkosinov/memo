@@ -208,6 +208,16 @@ class TestHappyPath:
         assert visitors[0]["age"] == 30
         assert any(v["visitor_id"] is None for v in visits)
 
+    def test_record_source_is_site(self, api_client, tariff_activity) -> None:
+        """GH #761: a client-branch record carries ``source = "site"``."""
+        _owner(api_client)
+
+        resp = api_client.post(MY_RECORDS_URL, json=_booking_payload(tariff_activity))
+        assert resp.status_code == 201, resp.text
+
+        rows = _record_rows(resp.json()["id"])
+        assert rows[0]["source"] == "site"
+
     def test_comment_optional_defaults_null(self, api_client, tariff_activity) -> None:
         _owner(api_client)
         payload = _booking_payload(tariff_activity)

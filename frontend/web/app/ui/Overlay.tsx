@@ -58,16 +58,23 @@ export function Overlay({
 
   const isDynamic = size === "dynamic";
 
-  // Prevent background scroll when overlay is open (composable, see above)
+  // Prevent background scroll when overlay is open (composable, see above).
+  // #772: the lock must cover BOTH document scrollers — since #739 the html
+  // element carries overflow-x: clip, which computes its visible overflow-y
+  // into auto and makes html the real page scroller; a body-only lock left
+  // the page scrolling under an open overlay. The counter restores both
+  // properties exactly when the LAST overlay releases them.
   useEffect(() => {
     if (isOpen) {
       openOverlayCount += 1;
       document.body.style.overflow = "hidden";
+      document.documentElement.style.overflow = "hidden";
       return () => {
         openOverlayCount -= 1;
         if (openOverlayCount <= 0) {
           openOverlayCount = 0;
           document.body.style.overflow = "";
+          document.documentElement.style.overflow = "";
         }
       };
     }
@@ -239,8 +246,11 @@ function FixedSizePanel({
       </div>
 
       {/* Scrollable content — flex child, so its height follows the real
-          header (grabber included) instead of the old hard-coded −4.5rem */}
-      <div className="flex-1 min-h-0 px-4 pb-4 overflow-y-auto">{children}</div>
+          header (grabber included) instead of the old hard-coded −4.5rem.
+          overscroll-contain (#772): the redundant lock layer — a gesture on
+          the panel never chains into the page scroller, even if the html
+          lock above ever regresses. */}
+      <div className="flex-1 min-h-0 px-4 pb-4 overflow-y-auto overscroll-contain">{children}</div>
 
       {/* Sticky footer (кнопка и «Итого» формы записи) — вне прокручиваемой
           области, виден всегда */}

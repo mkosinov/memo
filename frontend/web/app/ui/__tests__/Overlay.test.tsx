@@ -91,4 +91,50 @@ describe("Overlay", () => {
     );
     expect(screen.getByRole("button", { name: "Submit" })).toBeInTheDocument();
   });
+
+  // ── Scroll lock (#772): since #739 html is the real page scroller, the
+  //    lock must cover both document scrollers ──
+  it("locks body and html while open and restores both on close", () => {
+    const { unmount } = render(
+      <Overlay isOpen onClose={vi.fn()}>
+        Content
+      </Overlay>
+    );
+    expect(document.body.style.overflow).toBe("hidden");
+    expect(document.documentElement.style.overflow).toBe("hidden");
+    unmount();
+    expect(document.body.style.overflow).toBe("");
+    expect(document.documentElement.style.overflow).toBe("");
+  });
+
+  it("composes: one overlay closing keeps the lock, the last close restores it", () => {
+    const first = render(
+      <Overlay isOpen onClose={vi.fn()}>
+        One
+      </Overlay>
+    );
+    const second = render(
+      <Overlay isOpen onClose={vi.fn()}>
+        Two
+      </Overlay>
+    );
+    first.unmount();
+    expect(document.body.style.overflow).toBe("hidden");
+    expect(document.documentElement.style.overflow).toBe("hidden");
+    second.unmount();
+    expect(document.body.style.overflow).toBe("");
+    expect(document.documentElement.style.overflow).toBe("");
+  });
+
+  it("scrollable content area carries overscroll-contain (redundant lock layer)", () => {
+    render(
+      <Overlay isOpen onClose={vi.fn()} size="half">
+        Content
+      </Overlay>
+    );
+    const panel = screen.getByTestId("overlay-panel");
+    const content = panel.querySelector(".overflow-y-auto");
+    expect(content).not.toBeNull();
+    expect(content).toHaveClass("overscroll-contain");
+  });
 });

@@ -744,6 +744,17 @@ jobs:
           mkdir -p "$SMOKE_DIR/data" "$SMOKE_DIR/media/public"
           chmod -R 0777 "$SMOKE_DIR/data" "$SMOKE_DIR/media"
 
+          # Stage network stand-in (GH #769): the base compose declares
+          # memo-stage-net as EXTERNAL — on the VPS it is created by the
+          # stage project BEFORE the first prod release that attaches to it
+          # (spec §5 runbook order); the runner never runs a stage deploy,
+          # so the smoke stack creates the stand-in itself. Empty is fine:
+          # the edge !override below drops the stage mounts wholesale, and
+          # the smoke checks go through the default server only (the stage
+          # block's variable upstreams resolve per-request, never at
+          # startup).
+          docker network create memo-stage-net >/dev/null 2>&1 || true
+
           # Unquoted heredoc: SMOKE_DIR / GITHUB_WORKSPACE / the port
           # default expand into literal paths (runner temp has no
           # spaces). Image names mirror the tags built above.

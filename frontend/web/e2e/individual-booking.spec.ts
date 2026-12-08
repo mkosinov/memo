@@ -137,7 +137,11 @@ test.describe('#761 — анонимный старт', () => {
 
       const success = page.locator('[data-testid="individual-success"]');
       await expect(success).toBeVisible();
-      await expect(success).toContainText('Вы записаны!');
+      // The heading renders in the overlay panel header (the Overlay title
+      // prop), not inside the success block — assert it on the panel scope.
+      await expect(page.locator('[data-testid="overlay-panel"]')).toContainText(
+        'Вы записаны!',
+      );
       await expect(success).toContainText(studio.title);
       await expect(success).toContainText('Итого:');
 
@@ -213,8 +217,10 @@ test.describe('#761 — под сохранённым состоянием кл�
       const options = await panel
         .locator('[data-testid="individual-time"] option')
         .evaluateAll((els) => els.map((el) => (el as HTMLOptionElement).value));
-      // Positive control first: the day is bookable at all.
-      expect(options).toContain('10:30');
+      // Positive control first: the day is bookable at all. The service is
+      // 150 min, so every start before 14:00 ends inside the group
+      // 12:00–14:00 — 14:00 (boundary touch, allowed) is the first slot.
+      expect(options).toContain('14:00');
       // The group activity (12:00–14:00) is known to the site — its time is gone.
       expect(options).not.toContain('12:00');
       expect(options).not.toContain('12:30');
@@ -228,10 +234,12 @@ test.describe('#761 — под сохранённым состоянием кл�
       await expect(error).toContainText(
         'Студия занята в это время. Выберите другое время или другую студию.',
       );
-      // Nothing was created: the two planted rows are the only ones of that studio and day.
+      // Nothing was created: the two planted rows are the only ones of that
+      // studio and day. SQLite stores DATETIME with a SPACE before the time
+      // ("2026-12-11 15:00:00.000000") — a 'T' pattern never matches.
       const count = queryDBRow(
         `SELECT COUNT(*) AS n FROM activities` +
-          ` WHERE location_id = '${studio.id}' AND start LIKE '${day}T%'`,
+          ` WHERE location_id = '${studio.id}' AND start LIKE '${day} %'`,
       );
       expect(Number(count?.n)).toBe(2);
     } finally {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { motion, AnimatePresence, useDragControls } from "framer-motion";
 
@@ -34,6 +34,27 @@ export interface OverlayProps {
  * instance would resurrect "hidden" when both close in the same commit. The
  * counter restores overflow exactly when the LAST overlay releases it. */
 let openOverlayCount = 0;
+
+/** #776: the scrollable content area may START the panel drag only when it
+ *  has nothing to scroll natively (its content fits — measured at gesture
+ *  time, always fresh) and the gesture did not land on an interactive
+ *  control (typing, text selection, steppers and links keep their own
+ *  gestures). When the content overflows, the area stays a native scroller
+ *  and the grabber/header remain the drag surfaces (#697 behavior). */
+export function canDragFromContent(
+  target: EventTarget | null,
+  el: HTMLElement | null,
+): boolean {
+  if (!el) return false;
+  if (el.scrollHeight > el.clientHeight + 1) return false;
+  if (
+    target instanceof HTMLElement &&
+    target.closest("input, textarea, select, button, a, label")
+  ) {
+    return false;
+  }
+  return true;
+}
 
 export function Overlay({
   isOpen,
@@ -148,6 +169,15 @@ function FixedSizePanel({
   const height = heightMap[size];
   const dragControls = useDragControls();
   const [closing, setClosing] = useState(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  /** #776: the content area joins the grabber/header as a drag surface —
+   *  only under the canDragFromContent rules above. */
+  const startContentDrag = (e: ReactPointerEvent) => {
+    if (!swipeToClose || closing) return;
+    if (!canDragFromContent(e.target, contentRef.current)) return;
+    dragControls.start(e);
+  };
 
   const handleDragEnd = (
     _e: unknown,
@@ -249,8 +279,16 @@ function FixedSizePanel({
           header (grabber included) instead of the old hard-coded −4.5rem.
           overscroll-contain (#772): the redundant lock layer — a gesture on
           the panel never chains into the page scroller, even if the html
-          lock above ever regresses. */}
-      <div className="flex-1 min-h-0 px-4 pb-4 overflow-y-auto overscroll-contain">{children}</div>
+          lock above ever regresses. #776: while the content fits, a drag
+          from anywhere in the area moves the panel (like the dynamic
+          panels); when it overflows, the area stays a native scroller. */}
+      <div
+        ref={contentRef}
+        className="flex-1 min-h-0 px-4 pb-4 overflow-y-auto overscroll-contain"
+        onPointerDown={swipeToClose ? startContentDrag : undefined}
+      >
+        {children}
+      </div>
 
       {/* Sticky footer (кнопка и «Итого» формы записи) — вне прокручиваемой
           области, виден всегда */}

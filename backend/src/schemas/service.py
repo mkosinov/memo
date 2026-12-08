@@ -367,3 +367,31 @@ class ServicePublicResponse(BaseModel):
     tariffs: list[ServicePublicTariff] = []
     materials: list[ServicePublicMaterial] = []
     tags: list[str] = []
+
+
+class IndividualBookingTariff(BaseModel):
+    id: str
+    price: int
+
+
+class IndividualBookingService(BaseModel):
+    service_id: str
+    title: str
+    duration_minutes: int
+    tariff: IndividualBookingTariff
+
+
+class IndividualBookingSchedule(BaseModel):
+    """The schedule rules of the site individual booking (GH #761 §1) — the
+    ``SITE_BOOKING_*`` settings as the site consumes them."""
+    work_start: str
+    work_end: str
+    slot_minutes: int
+    lead_minutes: int
+
+
+class IndividualBookingOptionsResponse(BaseModel):
+    """``GET /api/v1/public/individual-booking-options`` (GH #761 §2)."""
+
+    services: list[IndividualBookingService]
+    schedule: IndividualBookingSchedule

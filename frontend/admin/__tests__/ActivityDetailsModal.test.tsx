@@ -491,7 +491,7 @@ describe('ActivityDetailsModal', () => {
 
 describe('ActivityDetailsModal — API integration', () => {
   beforeEach(() => {
-    vi.mocked(createRecord).mockResolvedValue({ id: 'r_new', activity_id: 'ev_1', client_id: 'c1', status: 'waiting', seats: 1, comment: null, custom_price: null, created_at: '', updated_at: '', visits: [] });
+    vi.mocked(createRecord).mockResolvedValue({ id: 'r_new', activity_id: 'ev_1', client_id: 'c1', status: 'waiting', seats: 1, comment: null, custom_price: null, source: 'staff', created_at: '', updated_at: '', visits: [] });
     vi.mocked(createClient).mockResolvedValue({ id: 'c_new', name: 'New', phone: '+7', email: null, channel: 'telegram', created_at: '', updated_at: '', archived: false });
     vi.mocked(createVisitor).mockResolvedValue({ id: 'vis_new', client_id: 'c1', name: 'V', age: null, created_at: '', updated_at: '' });
     vi.mocked(dryRunDeleteRecord).mockResolvedValue(undefined);
@@ -649,6 +649,34 @@ describe('ActivityDetailsModal — per-tab client resolution (#140 US-2)', () =>
     expect(src).not.toMatch(/useClients\s*\(/);
     expect(src).not.toMatch(/useClientsTable/);
     expect(src).not.toMatch(/ClientsContext/);
+  });
+});
+
+// ─── GH #761 US-6: the «Записался онлайн» marker on site records ────────────
+
+describe('ActivityDetailsModal — online-booking icon (GH #761 US-6)', () => {
+  it('shows the icon on a site record tab and not on a staff record tab', () => {
+    stubClientsById({
+      c1: { data: mockClient },
+      c2: { data: { ...mockClient, id: 'c2', name: 'Борис Петров' } },
+    });
+    stubActivityRecords([
+      { ...mockRecord, id: 'r1', source: 'site' },
+      { ...mockRecord, id: 'r2', client_id: 'c2', source: 'staff' },
+    ]);
+
+    render(
+      <ActivityDetailsModal isOpen={true} onClose={vi.fn()} activity={mockActivity} mode="edit" />,
+    );
+
+    const siteTab = screen.getByTestId('tab-client-r1');
+    const icon = within(siteTab).getByTestId('icon-online-booking');
+    expect(icon).toHaveAttribute('aria-label', 'Записался онлайн');
+    expect(siteTab.textContent).toContain('Анна Иванова');
+    expect(
+      within(screen.getByTestId('tab-client-r2')).queryByTestId('icon-online-booking'),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('tab-client-r2').textContent).toContain('Борис Петров');
   });
 });
 

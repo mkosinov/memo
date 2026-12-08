@@ -77,6 +77,7 @@ function makeRecord(
     seats: 1,
     comment: null,
     custom_price: null,
+    source: 'staff',
     created_at: '2026-01-15T10:00:00',
     updated_at: '2026-01-15T10:00:00',
     visits: [makeVisit('v1', { record_id: id })],

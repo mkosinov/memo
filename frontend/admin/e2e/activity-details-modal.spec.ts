@@ -2,7 +2,7 @@ import { resolveBackendUrl } from './lib/backend-url';
 import { SEED_WEEK_MONDAY } from './fixtures/seed-week';
 import { test, expect } from './fixtures/test';
 import type { APIRequestContext } from '@playwright/test';
-import { queryDBRow, queryDBRows } from './fixtures/db-query';
+import { queryDB, queryDBRow, queryDBRows } from './fixtures/db-query';
 import { createTestClient, createTestActivity, createTestRecord, createTestPayment, cleanup, cleanupRecord } from './fixtures/factories';
 import { waitForScheduleReady, openModal, openAddTab, getFirstActivity, confirmDeleteDialog, clickActivityCard, closeModal } from './fixtures/helpers';
 import { searchAndSelect } from './helpers/combobox';
@@ -1107,6 +1107,48 @@ test.describe('ActivityDetailsModal — Real User Scenarios', () => {
     } finally {
       // CLEANUP — always runs, even if test fails
       await cleanup(request, `/api/v1/activities/${activity.id}`);
+    }
+  });
+
+  test('20. US-6 (GH #761): the «Записался онлайн» icon — on a site record, absent on a staff record', async ({
+    page,
+    request,
+  }) => {
+    const seeded: Awaited<ReturnType<typeof createTestClient>>[] = [];
+    let activity: any = null;
+    const records: any[] = [];
+    try {
+      const online = await createTestClient(request, { name: 'us6-online' });
+      const staff = await createTestClient(request, { name: 'us6-staff' });
+      seeded.push(online, staff);
+      activity = await createTestActivity(request);
+      const siteRecord = await createTestRecord(request, activity.id, online.id);
+      const staffRecord = await createTestRecord(request, activity.id, staff.id);
+      records.push(siteRecord, staffRecord);
+      // Provenance is not a wire field (records.md): the staff API has no way
+      // to set it — the site marker is planted by a direct update.
+      queryDB(`UPDATE records SET source = 'site' WHERE id = '${siteRecord.id}'`);
+
+      await page.goto(`/schedule?date=${SEED_WEEK_MONDAY}`);
+      await page.waitForSelector('[data-testid^="activity-"]', { timeout: 15_000 });
+      await openModal(page, { recordId: siteRecord.id });
+
+      const siteTab = page.locator(`[data-testid="tab-client-${siteRecord.id}"]`);
+      await expect(siteTab).toBeVisible({ timeout: 15_000 });
+      await expect(siteTab).toContainText('us6-online');
+      const icon = siteTab.locator('[data-testid="icon-online-booking"]');
+      await expect(icon).toHaveCount(1);
+      await expect(icon).toHaveAttribute('aria-label', 'Записался онлайн');
+
+      const staffTab = page.locator(`[data-testid="tab-client-${staffRecord.id}"]`);
+      await expect(staffTab).toContainText('us6-staff');
+      await expect(staffTab.locator('[data-testid="icon-online-booking"]')).toHaveCount(0);
+    } finally {
+      for (const record of records) await cleanupRecord(request, record.id);
+      if (activity) await cleanup(request, `/api/v1/activities/${activity.id}`);
+      for (const c of seeded) {
+        await cleanup(request, `/api/v1/clients/${c.id}`);
+      }
     }
   });
 });

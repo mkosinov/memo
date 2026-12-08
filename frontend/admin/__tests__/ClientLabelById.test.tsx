@@ -90,25 +90,27 @@ describe('ClientLabelById — phone display (GH #414 Task 9)', () => {
     'secondary line renders stored %s as %s (formatPhoneDisplay)',
     (stored, expected) => {
       mockClientQuery(makeClient({ phone: stored }));
-      const { container } = render(<ClientLabelById clientId="c1" />);
-      const lines = container.querySelectorAll('span');
-      expect(lines[0].textContent).toBe('Анна Иванова');
-      expect(lines[1].textContent).toBe(expected);
+      render(<ClientLabelById clientId="c1" />);
+      // GH #761: the name line gained a name-row wrapper span (the `trailing`
+      // marker sits next to the name) — pin by text, not by span index.
+      expect(screen.getByText('Анна Иванова')).toBeInTheDocument();
+      expect(screen.getByText(expected)).toBeInTheDocument();
       expect(expected).toBe(formatPhoneDisplay(stored));
     },
   );
 
   it('falls back to the formatted phone in the primary line when the name is empty', () => {
     mockClientQuery(makeClient({ name: '', phone: '+79991234567' }));
-    const { container } = render(<ClientLabelById clientId="c1" />);
-    const lines = container.querySelectorAll('span');
-    expect(lines[0].textContent).toBe('+7 999 123 45 67');
+    render(<ClientLabelById clientId="c1" />);
+    // Name empty → the formatted phone renders in BOTH lines (primary + secondary).
+    expect(screen.getAllByText('+7 999 123 45 67')).toHaveLength(2);
   });
 
   it('renders only the name line when the stored phone is null', () => {
     mockClientQuery(makeClient({ phone: null }));
     const { container } = render(<ClientLabelById clientId="c1" />);
-    expect(container.querySelectorAll('span')).toHaveLength(1);
-    expect(container.querySelector('span')!.textContent).toBe('Анна Иванова');
+    expect(screen.getByText('Анна Иванова')).toBeInTheDocument();
+    // GH #761: name row wrapper + name line — a phone line would add a third.
+    expect(container.querySelectorAll('span')).toHaveLength(2);
   });
 });

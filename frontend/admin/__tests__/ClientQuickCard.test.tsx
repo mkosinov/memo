@@ -118,6 +118,7 @@ const record1: RecordResponse = {
   seats: 2,
   comment: null,
   custom_price: null,
+  source: 'staff',
   created_at: '2026-05-10T10:00:00',
   updated_at: '2026-05-10T10:00:00',
   visits: [makeVisit('v1', 'r1', 3500), makeVisit('v2', 'r1', 2500)],

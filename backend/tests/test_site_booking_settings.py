@@ -17,13 +17,13 @@ def _settings(**overrides) -> Settings:
 class TestSiteBookingSettings:
     def test_defaults(self) -> None:
         s = _settings()
-        assert s.SITE_BOOKING_WORK_START == time(10, 30)
-        assert s.SITE_BOOKING_WORK_END == time(21, 0)
+        assert time(10, 30) == s.SITE_BOOKING_WORK_START
+        assert time(21, 0) == s.SITE_BOOKING_WORK_END
         assert s.SITE_BOOKING_LEAD_MINUTES == 120
 
     def test_env_hhmm_is_parsed_into_a_time_value(self) -> None:
         s = _settings(SITE_BOOKING_WORK_END="20:30")
-        assert s.SITE_BOOKING_WORK_END == time(20, 30)
+        assert time(20, 30) == s.SITE_BOOKING_WORK_END
 
     def test_empty_window_is_rejected(self) -> None:
         with pytest.raises(ValidationError, match="SITE_BOOKING_WORK_START"):

@@ -2290,6 +2290,12 @@ describe('GH #761 — individual booking endpoints', () => {
 - [ ] 5.5. Прогоны: `pnpm --filter @memo/api-client type-check` — зелёный (компилятор перечисляет каждую заготовку записи без `source`; в этом пакете их две — шаг 5.3); `pnpm --filter @memo/api-client test` — зелёный.
 - [ ] 5.6. Коммит: `feat(761): общий пакет — схемы и функции индивидуальной записи`.
 
+**Поправки по ходу реализации (08.12.2026, решение архитектора — план и код сведены):**
+
+- Шаг 5.3: помощник `expectZodError` в `schemas.test.ts` локален для блока «§3.3», и из новых блоков он недоступен — план этого не учёл; добавлена одна модульная копия помощника (тело без изменений, существующие тесты не тронуты). Заготовок записи, которым нужно `source: 'staff'`, три, а не две: кроме `validRecord` и `recordRow` — самостоятельная `validRecordView` (тип `RecordView` наследует поле). Шаг 5.2: «оба типа» в импорте — по факту три типа (`IndividualBookingOptionsResponse`, `MyIndividualBookingCreate`, `MyIndividualBookingResponse`) плюс две схемы, которые тела функций передают в `api`.
+- Шаг 5.4: «4 имени» — это две функции из `./endpoints` и две схемы из `./schemas` (шаг 5.2 создаёт две функции, а не четыре).
+- Замечание без действия: наследование поля `source` схемой `RecordViewResponseSchema` не закреплено отдельным runtime-тестом (держится на `.extend` и на типизированной заготовке); заготовки админки с типом `RecordResponse` / `RecordView` обновляет шаг 10.4.
+
 ### DoD
 
 - `RecordResponseSchema` требует и принимает `source`; `RecordViewResponseSchema` наследует поле.

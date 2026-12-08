@@ -19,6 +19,8 @@ import { addDays, businessDate, calendarDateKey, isSameCalendarDate } from "./li
 import { useSchedule } from "./hooks/useSchedule";
 import { useLocations } from "./hooks/useLocations";
 import { useGallery } from "./hooks/useGallery";
+import { useIndividualBookingOptions } from "./hooks/useIndividualBookingOptions";
+import { individualPriceLabel } from "./lib/individual-booking";
 import {
   locationFilterLabel,
   resolveLocationsByKeys,
@@ -177,6 +179,10 @@ export function HomeView({
   // so the schedule query states stand in for the tariffs states.
   const tariffsStatus = isLoading ? "loading" : error ? "error" : ("ready" as const);
 
+  // GH #761: the individual options for the home card's price line — the same
+  // cached request the private booking form uses; off in the fallback mode.
+  const { data: individualOptions } = useIndividualBookingOptions(!fallback);
+
   // Client-side filtering by date and tag
   const selectedDateStr = selectedDate ? calendarDateKey(selectedDate) : null;
   const filteredActivities = useMemo(() => {
@@ -268,9 +274,11 @@ export function HomeView({
         variant: "custom" as const,
         title: "Индивидуальный мастер-класс",
         description: "В удобное для вас время. Материал — на ваш выбор.",
-        price: 8200,
+        // GH #761: the lowest individual tariff price; undefined until the
+        // public options arrive (or on their failure) — then no price line.
+        priceLabel: individualPriceLabel(individualOptions),
       }) as MKCardProps & { id: string },
-    [],
+    [individualOptions],
   );
 
   // ── Handlers ──

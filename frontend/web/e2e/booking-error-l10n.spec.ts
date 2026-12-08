@@ -142,9 +142,9 @@ test.describe('#538 — блок ошибки брони говорит по-р�
       expect(Number(record!.seats)).toBe(1);
 
       // ACT 2 — WITHOUT reloading the page: close the success screen and
-      // reopen the form. #697: «Готово» exits the WHOLE flow (booking +
+      // reopen the form. #697: «Закрыть» exits the WHOLE flow (booking +
       // detail); wait for the exit animations to drain before reopening.
-      await page.getByRole('button', { name: 'Готово' }).click();
+      await page.getByRole('button', { name: 'Закрыть' }).click();
       await expect(page.locator('[data-testid="booking-panel"]')).toHaveCount(0);
       await openFormOnCard(page, activity.id, 'Тест Гонка');
 

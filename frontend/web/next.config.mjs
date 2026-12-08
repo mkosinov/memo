@@ -1,3 +1,21 @@
+// App version baked into the client bundle (hamburger-menu legal line):
+// an explicit build tag when passed at build time (release deploy passes
+// the release tag like v0.9.2; the future stage deploy passes its stage-*
+// tag), otherwise dev-<short SHA> read from git. Docker builds have no
+// .git in the context and always receive the tag, so the git probe only
+// ever runs for host builds.
+const appVersion =
+  process.env.NEXT_PUBLIC_APP_VERSION ||
+  (() => {
+    try {
+      return `dev-${execSync('git rev-parse --short HEAD').toString().trim()}`;
+    } catch {
+      return 'dev';
+    }
+  })();
+
+import { execSync } from 'node:child_process';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'export',
@@ -8,6 +26,10 @@ const nextConfig = {
   // build state with an e2e run. Unset → the default 'dist'.
   distDir: process.env.NEXT_DIST_DIR || 'dist',
   allowedDevOrigins: ['imac.local'],
+  // Inline the resolved version (static export has no runtime env). The
+  // build env keeps precedence: appVersion already prefers it — this only
+  // adds the dev fallback when it is unset.
+  env: { NEXT_PUBLIC_APP_VERSION: appVersion },
 };
 
 export default nextConfig;

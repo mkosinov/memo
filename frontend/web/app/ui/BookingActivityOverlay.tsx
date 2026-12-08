@@ -2,7 +2,7 @@
 
 import type { ActivityView } from "@/app/lib/model/view/activity";
 import type { MyRecordCreate } from "@memo/api-client";
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { Overlay } from "./Overlay";
 import { Button } from "./Button";
 import { Counter, CounterStepper } from "./Counter";
@@ -93,7 +93,7 @@ export function BookingActivityOverlay({
   const [submitted, setSubmitted] = useState(false);
 
   // Contact-form state is owned here: the OTP step replaces the form without
-  // losing it, and the phone becomes session-owned once authenticated (#499).
+  // losing it, and the phone/name prefills follow the session (#759, #771).
   const [contactName, setContactName] = useState("");
   const [formPhone, setFormPhone] = useState("");
   const [comment, setComment] = useState("");
@@ -103,6 +103,17 @@ export function BookingActivityOverlay({
   // открыта: введённое вручную не перетирается подстановкой (в том числе
   // после входа по коду внутри формы); напечатал и стёр — поле пустое.
   const [nameTouched, setNameTouched] = useState(false);
+
+  // #771: телефон у вошедшего РЕДАКТИРУЕМЫЙ (блокировка #499 отменена).
+  // Пока поле не тронуто — значение равно телефону сессии; тронул —
+  // значение живёт в formPhone, и submit сравнивает его с сессией.
+  const [phoneTouched, setPhoneTouched] = useState(false);
+
+  // #771: имя на момент «Записаться». При смене номера продолжение после
+  // входа читает УЖЕ новую сессию, чья карточка пуста — заморозка здесь
+  // несёт введённое (или подставленное) имя в PUT новой учётки, как и
+  // для анонима. Ref — читается асинхронным продолжением, рендер не ждёт.
+  const pendingNameRef = useRef("");
 
   const session = useClientSession(isOpen && !!activity);
   const otp = useOtpLogin();
@@ -124,6 +135,8 @@ export function BookingActivityOverlay({
       setContactName("");
       setNameTouched(false);
       setFormPhone("");
+      setPhoneTouched(false);
+      pendingNameRef.current = "";
       setComment("");
       setIsFormValid(false);
       setSubmitted(false);
@@ -137,7 +150,15 @@ export function BookingActivityOverlay({
   const exitFlow = onExitFlow ?? onClose;
 
   const authenticated = session.client !== null;
-  const phoneValue = session.client !== null ? session.client.phone : formPhone;
+  // #771: пока поле не тронуто — телефон сессии; тронул — введённое.
+  const sessionPhone = session.client?.phone ?? null;
+  const phoneValue = sessionPhone !== null && !phoneTouched ? sessionPhone : formPhone;
+  // Зелёная галочка (#771): «введённый номер == подтверждённый телефон
+  // сессии» — компактные E.164. Отредактировал → исчезает (появляется
+  // крестик очистки), вернул тот же номер → возвращается.
+  const phoneMatchesSession =
+    sessionPhone !== null &&
+    phoneToCompact(phoneValue) === phoneToCompact(sessionPhone);
 
   // Подстановка имени (#759 §4): для вошедшего клиента с сохранённым именем
   // (не «не назвал себя» → null) поле заполнено, пока клиент не начал печатать.
@@ -179,9 +200,11 @@ export function BookingActivityOverlay({
 
   /** Имя уходит отдельным запросом (#759) непосредственно перед записью —
    * запись ждёт ответа запроса имени, чтобы снимок события «новая запись»
-   * нёс новое имя. Отказ имени запись не блокирует (помощник не пробрасывает). */
+   * нёс новое имя. Отказ имени запись не блокирует (помощник не пробрасывает).
+   * #771: значение берётся из заморозки на момент «Записаться» — после
+   * смены номера сессия уже НОВАЯ, и prefilled-имя со старой не соберётся. */
   const sendNameThenRecord = async (payload: MyRecordCreate) => {
-    await saveClientName(contactNameValue, session);
+    await saveClientName(pendingNameRef.current, session);
     await sendRecord(payload);
   };
 
@@ -203,7 +226,12 @@ export function BookingActivityOverlay({
       tariffs,
     });
     setPendingPayload(payload);
-    if (authenticated) {
+    pendingNameRef.current = contactNameValue;
+    // #771: совпал с сессией → запись напрямую; не совпал (или аноним) →
+    // штатный auth-шаг по введённому номеру; после подтверждения — refresh
+    // сессии (вход в НОВУЮ учётку, старое устройство разлогинено бэкендом)
+    // и штатное продолжение через pendingPayload.
+    if (authenticated && phoneMatchesSession) {
       void sendNameThenRecord(payload);
     } else {
       setStep("auth");
@@ -215,7 +243,7 @@ export function BookingActivityOverlay({
     const client = await otp.verify(phoneValue, code);
     if (!client) return; // the step shows its own error
     setStep("form");
-    await session.refresh(); // the phone field becomes readonly-from-session
+    await session.refresh(); // the (possibly new) account's name/phone take over
     if (pendingPayload) await sendNameThenRecord(pendingPayload);
   };
 
@@ -477,9 +505,11 @@ export function BookingActivityOverlay({
             setContactName(value);
           }}
           phone={phoneValue}
-          onPhoneChange={setFormPhone}
-          phoneReadOnly={authenticated}
-          phoneConfirmed={authenticated}
+          onPhoneChange={(value) => {
+            setPhoneTouched(true);
+            setFormPhone(value);
+          }}
+          phoneConfirmed={phoneMatchesSession}
           comment={comment}
           onCommentChange={setComment}
         />

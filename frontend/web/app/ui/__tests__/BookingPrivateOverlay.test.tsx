@@ -231,15 +231,37 @@ describe("BookingPrivateOverlay — the session (GH #761)", () => {
     expect(screen.queryByTestId("auth-method-picker")).not.toBeInTheDocument();
   });
 
-  it("the prefilled contact block: session name, read-only phone, «confirmed» check", async () => {
+  it("the prefilled contact block: session name, editable phone, «confirmed» check (#771)", async () => {
     renderOverlay();
     await waitFor(() => expect(screen.getByLabelText("Имя")).toHaveValue("Иван"));
     const phone = screen.getByLabelText("Телефон");
-    expect(phone).toHaveAttribute("readonly");
+    expect(phone).not.toHaveAttribute("readonly");
     expect(screen.getByTestId("phone-confirmed")).toHaveAttribute(
       "aria-label",
       "Номер подтверждён",
     );
+  });
+
+  it("an entered DIFFERENT number goes through the login step; the pending booking goes out after the code (#771)", async () => {
+    renderOverlay();
+    await fillBooking();
+    // The logged-in client retypes another number — the check drops.
+    fireEvent.change(screen.getByLabelText("Телефон"), {
+      target: { value: "+79995557701" },
+    });
+    expect(screen.queryByTestId("phone-confirmed")).not.toBeInTheDocument();
+    await submit();
+
+    // The login step on the ENTERED number (not a direct booking).
+    expect(mocked.create).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: /Код по SMS/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Отправить код/i }));
+    fireEvent.change(await screen.findByTestId("otp-code-input"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: /Подтвердить/i }));
+
+    // The confirmation re-entered the NEW account — the pending booking goes out.
+    expect(await screen.findByTestId("individual-success")).toBeInTheDocument();
+    expect(mocked.create).toHaveBeenCalledTimes(1);
   });
 
   it("an anonymous visitor: the login step opens, and the booking goes after the code", async () => {

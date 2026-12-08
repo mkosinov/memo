@@ -197,28 +197,27 @@ describe("ContactForm — единые тексты ошибок телефон�
   });
 });
 
-describe("ContactForm — readonly телефон сессии", () => {
-  it("shows the session phone formatted, locked, canonical value untouched", () => {
+describe("ContactForm — редактируемый телефон (#771)", () => {
+  it("the session phone renders formatted and EDITABLE — the lock is revoked", () => {
     const onPhoneChange = vi.fn();
     render(
-      <ContactForm
-        phone="+79990001122"
-        onPhoneChange={onPhoneChange}
-        phoneReadOnly
-      />,
+      <ContactForm phone="+79990001122" onPhoneChange={onPhoneChange} />,
     );
-    expect(getPhoneInput()).toHaveAttribute("readonly");
-    expect(getPhoneInput()).toHaveValue("999 000-11-22");
+    const input = getPhoneInput();
+    expect(input).toHaveValue("999 000-11-22");
     expect(screen.getByTestId("phone-country-select")).toHaveTextContent("+7");
-    expect(screen.getByRole("button", { name: "clear" })).toBeDisabled();
-    expect(onPhoneChange).not.toHaveBeenCalled();
+    expect(input).not.toHaveAttribute("readonly");
     expect(getAlert()).toHaveTextContent("");
+    // Editing fires the ordinary change flow (the × is active too).
+    expect(screen.getByTestId("phone-clear")).toBeEnabled();
+    fireEvent.change(input, { target: { value: "9990001133" } });
+    expect(onPhoneChange).toHaveBeenCalledWith("+79990001133");
   });
 });
 
-describe("ContactForm — галочка подтверждённого телефона (#759)", () => {
+describe("ContactForm — галочка подтверждённого телефона (#771)", () => {
   it("phoneConfirmed: the green check replaces the clear ×, announced as «Номер подтверждён»", () => {
-    render(<ContactForm phone="+79990001122" phoneReadOnly phoneConfirmed />);
+    render(<ContactForm phone="+79990001122" phoneConfirmed />);
     const check = screen.getByTestId("phone-confirmed");
     expect(check).toBeInTheDocument();
     expect(check).toHaveAttribute("role", "img");
@@ -226,7 +225,7 @@ describe("ContactForm — галочка подтверждённого теле
     expect(screen.queryByTestId("phone-clear")).not.toBeInTheDocument();
   });
 
-  it("without phoneConfirmed the clear × stays (the admin path is untouched)", () => {
+  it("without phoneConfirmed the clear × stays (the field is editable)", () => {
     render(<ContactForm phone="+79990001122" />);
     expect(screen.getByTestId("phone-clear")).toBeInTheDocument();
     expect(screen.queryByTestId("phone-confirmed")).not.toBeInTheDocument();

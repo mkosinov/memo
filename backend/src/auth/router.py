@@ -477,10 +477,13 @@ async def otp_verify(
     §3 account flow (card find-or-create by exact phone — active cards,
     first active on duplicates; ``UserSettings`` in the same
     transaction; ``phone_is_confirmed=true``; concurrent verify on one
-    new phone is idempotent) and the session row — one commit. Success
-    sets the ``memo_client_session`` cookie (the login attributes, the
-    #499 name) and answers ``{phone, name}``; any code refusal is the
-    single 401 (429 when a gate tripped).
+    new phone is idempotent) and the session row — one commit. The
+    presented ``memo_client_session`` cookie rides along (#771): a
+    login onto a DIFFERENT account revokes that device's old session
+    in the same commit. Success sets the ``memo_client_session``
+    cookie (the login attributes, the #499 name) and answers
+    ``{phone, name}``; any code refusal is the single 401 (429 when a
+    gate tripped).
     """
     try:
         phone = validate_phone(payload.phone)
@@ -493,6 +496,7 @@ async def otp_verify(
             phone=phone,
             code=payload.code,
             client_ip=_client_ip(request),
+            presented_token=request.cookies.get(CLIENT_SESSION_COOKIE),
         )
     except InvalidOtpError as exc:
         raise _invalid_otp() from exc
@@ -614,15 +618,17 @@ async def call_status(
     provider did not confirm it: a late call is confirmed until the
     purge margin. ``confirmed`` is the atomic consume + the SHARED
     client-login finalizer (find-or-create, ``phone_is_confirmed``,
-    NO rotation) in ONE transaction — parallel polls of one handle
-    yield exactly one session, the losers see 404; the cookie is set
-    AFTER the commit, only on this answer. No numeric gate: the volume
-    is bounded by the window and the debounce.
+    NO rotation — save the #771 device handover: a presented foreign
+    session dies in the same commit) in ONE transaction — parallel
+    polls of one handle yield exactly one session, the losers see 404;
+    the cookie is set AFTER the commit, only on this answer. No
+    numeric gate: the volume is bounded by the window and the debounce.
     """
     poll = await poll_auth_call_status(
         db_session,
         handle=payload.handle,
         client_ip=_client_ip(request),
+        presented_token=request.cookies.get(CLIENT_SESSION_COOKIE),
     )
     if poll is None:
         raise HTTPException(status_code=404)

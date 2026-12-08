@@ -292,6 +292,7 @@ async def _consume_and_finalize(
     *,
     row: AuthCall,
     client_ip: str,
+    presented_token: str | None = None,
 ) -> tuple[User, str] | None:
     """The atomic confirm: conditional consume + finalization, ONE commit.
 
@@ -305,7 +306,8 @@ async def _consume_and_finalize(
     rolls back — the row stays ``pending``, a retry repeats the attempt
     (the handle never burns in vain). The ``confirmed`` journal row and
     the session row join the SAME commit; the caller sets the cookie
-    only after it.
+    only after it. ``presented_token`` rides along for the #771 device
+    handover (a presented foreign session dies in the same commit).
     """
     now = utc_now()
     consumed = await db_session.execute(
@@ -321,7 +323,9 @@ async def _consume_and_finalize(
     if int(cast("Any", consumed).rowcount) != 1:
         return None  # a parallel poll consumed the handle — it answers 404
 
-    user, token = await finalize_client_login(db_session, phone=row.phone)
+    user, token = await finalize_client_login(
+        db_session, phone=row.phone, presented_token=presented_token
+    )
     await _append_terminal_attempt(
         db_session,
         row=row,
@@ -371,6 +375,7 @@ async def poll_auth_call_status(
     *,
     handle: str,
     client_ip: str,
+    presented_token: str | None = None,
 ) -> AuthCallPoll | None:
     """Poll a check by its one-time handle; ``None`` → the router's 404.
 
@@ -379,7 +384,8 @@ async def poll_auth_call_status(
     PROVIDER (debounced; failures are ``waiting``), and only then weigh
     the local expiry — a call in the last seconds of the window is not
     lost. Terminal answers: ``confirmed`` (atomic consume +
-    finalization + cookie token — :func:`_consume_and_finalize`),
+    finalization + cookie token — :func:`_consume_and_finalize`;
+    ``presented_token`` rides along for the #771 device handover),
     ``expired`` (provider 402, or the window over while the provider
     still says waiting); everything else is ``waiting`` — no state
     change, no journal row, no cookie.
@@ -391,7 +397,9 @@ async def poll_auth_call_status(
     provider_status = await _provider_status(row.provider_check_id, row.phone)
 
     if provider_status == CallcheckStatus.CONFIRMED:
-        finalized = await _consume_and_finalize(db_session, row=row, client_ip=client_ip)
+        finalized = await _consume_and_finalize(
+            db_session, row=row, client_ip=client_ip, presented_token=presented_token
+        )
         if finalized is None:
             return None  # lost the consume race — indistinguishable 404
         _, token = finalized

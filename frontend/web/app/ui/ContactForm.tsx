@@ -22,12 +22,11 @@ export interface ContactFormProps {
   /** Controlled value for comment (overrides internal state) */
   comment?: string;
   onCommentChange?: (comment: string) => void;
-  /** Locks the phone input (#499): a logged-in client books with the session phone. */
-  phoneReadOnly?: boolean;
-  /** The session phone is confirmed (#759): a green check replaces the
-   *  clear × — the readonly session phone cannot be edited here anyway,
-   *  and the check says WHY (verified at login). Only meaningful together
-   *  with `phoneReadOnly`. */
+  /** The entered phone IS the session's confirmed phone (#771): the green
+   *  check replaces the clear × — «подтверждён при входе». The overlay
+   *  computes it (compact E.164 comparison with the session phone); any
+   *  edit drops the check and brings the × back until the session number
+   *  is typed again. */
   phoneConfirmed?: boolean;
 }
 
@@ -49,7 +48,7 @@ export function phoneToCompact(value: string): string {
   return phoneCompact({ ...parseStoredPhone(value), pristine: false });
 }
 
-export function ContactForm({ onValidityChange, submitted, name: controlledName, onNameChange, phone: controlledPhone, onPhoneChange, confirmation: controlledConfirmation, onConfirmationChange, comment: controlledComment, onCommentChange, phoneReadOnly = false, phoneConfirmed = false }: ContactFormProps) {
+export function ContactForm({ onValidityChange, submitted, name: controlledName, onNameChange, phone: controlledPhone, onPhoneChange, confirmation: controlledConfirmation, onConfirmationChange, comment: controlledComment, onCommentChange, phoneConfirmed = false }: ContactFormProps) {
   const [internalName, setInternalName] = useState("");
   const [internalPhone, setInternalPhone] = useState("");
   const [internalComment, setInternalComment] = useState("");
@@ -157,9 +156,9 @@ export function ContactForm({ onValidityChange, submitted, name: controlledName,
       {/* Phone — the unified package field (GH #649): «+7 ⌄» selector, the
           honest national placeholder, the field-owned unified error line
           (Директива 1 — the old «Обязательное поле»/«Неверный формат номера»
-          texts are gone), strict completeness for the gate, and the readonly
-          session phone of a logged-in client shown formatted (the value stays
-          canonical). */}
+          texts are gone), strict completeness for the gate. Editable for
+          EVERYONE (#771 — the #499 lock is revoked): a logged-in client may
+          retype another number and re-auth on it. */}
       <div>
         <label
           htmlFor="contact-phone"
@@ -171,7 +170,6 @@ export function ContactForm({ onValidityChange, submitted, name: controlledName,
           id="contact-phone"
           value={fieldValue}
           onChange={handleFieldChange}
-          readOnly={phoneReadOnly}
           submitted={submitted}
           inputTestId="contact-phone-input"
           onValidityChange={setPhoneComplete}

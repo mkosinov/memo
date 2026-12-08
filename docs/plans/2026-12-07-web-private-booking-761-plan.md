@@ -2065,6 +2065,12 @@ class TestWire:
   - помощник `_refusal` и тест отката сравнивают число строк с состоянием до запроса («ничего нового не записано») вместо абсолютного нуля — подготовка теста правомерно создаёт занятия и строки журнала;
   - тесты с ожидаемым 500 шлют запрос через `TestClient(app, raise_server_exceptions=False)` с cookie клиента (идиома `tests/test_error_handlers.py`): обычный клиент перевыбрасывает исключение сервера.
 - Шаги 4.1–4.5: `# noqa: TC003` у рантайм-импорта `UUID` в `schemas/my.py` (бюджет линта; комментарий, как у соседнего `datetime`); порядок импортов по ruff I001; в докстрингах `my_booking.py` знак минуса и тире заменены на ASCII (RUF002). Поведения не меняют.
+- Шаги 4.8–4.9, контрактные пины репозитория — в плане перечислены не были; идут отдельным коммитом `test(761): контрактные пины — 6 кодов ошибок, публичный маршрут индивидуальной записи, решения по мастер-скоупу` (коммит шага 4.9 содержит ровно шесть файлов задачи). Полный прогон серверных тестов (шаг 4.8; 4890 пройдено / 5 падений / 93 пропущено за 36:31 на загруженном боксе — вместо ожидаемых «2–4 минут») упал ровно на пяти тестах, фиксирующих точные составы и числа договора; при законном росте договора они обязаны двигаться, код продукта не менялся:
+  - `tests/test_errors.py` — `TestErrorCodeEnum::test_total_code_count` и `TestErrorMessages::test_total_count_matches`: 47 → 53; `TestErrorCodeEnum::test_expected_codes_exist`: шесть новых кодов (шаг 4.1);
+  - `tests/test_auth_permissions.py::TestPublicRoutes::test_equals_spec_allowlist_exactly` — `('GET', '/api/v1/public/individual-booking-options')` (маршрут Task 3);
+  - `tests/test_master_scope_contract.py::TestMasterScopeCoverageContract::test_every_api_v1_route_is_scope_wired_or_allowlisted` — запись `ALLOWED_UNSCOPED` с обоснованием для обоих новых маршрутов (договор мастер-скоупа #263; Tasks 3 + 4).
+
+  Верификация пинов и задачи: `cd backend && uv run pytest tests/test_errors.py tests/test_auth_permissions.py tests/test_master_scope_contract.py tests/test_my_individual_booking_api.py tests/test_my_records_api.py tests/test_auth_contract.py tests/test_auth_guards.py -q` — 216 пройдено; бюджет линта зелёный. Доказательство полным прогоном всей ветки — шаг 11.3.
 
 ### Dispatch:
 

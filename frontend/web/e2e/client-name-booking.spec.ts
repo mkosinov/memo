@@ -114,6 +114,33 @@ async function openBookingForm(page: Page, activityId: string) {
   await page.getByRole('button', { name: 'Завтра' }).click();
   const card = page.locator(`[data-card-id="${activityId}"]`);
   await expect(card).toBeVisible();
+  // The other site specs open a carousel card with a plain whole-card
+  // click, which lands only while the card is the deck's TOP card: a
+  // buried card is covered at its centre (and at every inner element —
+  // the covering slide spans the full stack height) by the card above,
+  // and no UI gesture surfaces it (the stack's drag handling degrades a
+  // synthetic mouse swipe into a tap on the covering card, proven in
+  // the #759 US-2 deflake probes). This spec's US-2 legitimately holds
+  // a SECOND factory card in the deck — the US-1 activity leaves the DB
+  // only in the test's finally, and page.goto refetches it back on top.
+  // So surface the target the way the other specs do: make it the deck's
+  // only real card. The sibling factory activity (its id is read off the
+  // deck DOM, never guessed) goes through the admin-API fixture drill,
+  // then a reload rebuilds a clean deck and the plain click lands.
+  const realCards = page.locator(
+    '[data-testid="activity-card"]:not([data-card-id="custom-booking"])',
+  );
+  if ((await realCards.first().getAttribute('data-card-id')) !== activityId) {
+    const deckIds = await realCards.evaluateAll((els) =>
+      els.map((el) => el.getAttribute('data-card-id')),
+    );
+    for (const id of deckIds) {
+      if (id && id !== activityId) await deleteTestActivity(id);
+    }
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Завтра' }).click();
+    await expect(card).toBeVisible();
+  }
   await card.click();
   const detail = page.locator('[data-testid="overlay-panel"]');
   await expect(detail).toBeVisible();

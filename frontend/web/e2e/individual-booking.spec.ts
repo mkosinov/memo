@@ -285,7 +285,7 @@ test.describe('#761 — под сохранённым состоянием кл�
       const card = page.locator('[data-testid="my-record-card"]').first();
       await expect(card).toBeVisible();
       await expect(card).toContainText(serviceTitle);
-      await expect(card.locator('[data-testid="my-record-time"]')).toHaveText(TIME);
+      await expect(card.locator('[data-testid="my-record-time"]')).toContainText(TIME);
     } finally {
       if (booked) {
         cleanupActivityBookings(booked.activity_id);

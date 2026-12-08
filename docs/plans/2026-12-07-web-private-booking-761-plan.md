@@ -1053,6 +1053,11 @@ class TestShape:
 - [ ] 3.6. Прогон: `cd backend && uv run pytest tests/test_individual_booking_options_api.py tests/test_public_services_api.py tests/test_auth_contract.py tests/test_auth_guards.py tests/test_dictionaries_guard.py -q` — все пройдены (общая проверка «каждый маршрут охраняется или в списке» — `tests/test_auth_contract.py` — зелёная без правок).
 - [ ] 3.7. Коммит: `feat(761): сервер — публичный список услуг и правил времени для индивидуальной записи`.
 
+**Поправки по ходу реализации (08.12.2026, решение архитектора — план и код сведены):**
+
+- Шаг 3.2: `from collections.abc import Sequence` остался в блоке `TYPE_CHECKING` (план просил в шапку) — ruff TC003; при `from __future__ import annotations` поведение в рантайме то же.
+- Шаг 3.2: `_individual_booking_services_stmt` получила аннотацию возврата `-> Select[tuple[Service]]` (в плане её не было) — бюджет mypy (`no-untyped-def`); по конвенции соседних сервисов.
+
 ### Dispatch:
 
 1. Схемы, чтение с общим запросом пригодности, маршрут, разрешительный список — @backend-coder — верификация: `tests/test_auth_contract.py` и шаг 3.6 зелёные.

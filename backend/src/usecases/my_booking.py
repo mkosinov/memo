@@ -26,32 +26,67 @@ store) gates BEFORE any DB work and registers ONLY on success.
 NOT ``@transactional`` itself: the reused scenario owns the single
 transaction + event batch; this module only pre-checks (reads) and
 post-registers (in-memory counters).
+
+The module's second scenario is the individual booking (GH #761);
+its transaction is owned by the inner step ``_book_individual``.
 """
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from src.auth.service import booking_spam_gate, register_booking
-from src.errors import ErrorCode, ErrorDetail
+from src.auth.service import (
+    booking_spam_gate,
+    individual_booking_gate,
+    register_booking,
+    register_individual_booking,
+)
+from src.core.config import settings
+from src.domain.client_names import self_reported_name
+from src.domain.site_booking import (
+    SITE_BOOKING_SLOT_MINUTES,
+    fits_working_hours,
+    is_on_grid,
+    meets_lead_time,
+    overlaps,
+)
+from src.domain.visit_status import ACTIVE_RECORD_STATUSES
+from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
+from src.events.emitter import mark_changed
 from src.models.activity import Activity
+from src.models.client import Client
 from src.models.enums import RecordSource
 from src.models.location import Location
+from src.models.master import Master
+from src.models.record import Record
 from src.models.service import Service
+from src.models.staff import Staff
 from src.models.tariff import Tariff
-from src.schemas.my import MyRecordCreate, MyRecordResponse, MyVisitResponse
+from src.schemas.activity import ActivityCreate
+from src.schemas.my import (
+    MyIndividualBookingCreate,
+    MyIndividualBookingResponse,
+    MyRecordCreate,
+    MyRecordResponse,
+    MyVisitResponse,
+)
 from src.schemas.record import RecordCreate, VisitItem
+from src.services.activity import check_master_active
+from src.services.decorators import transactional
 from src.services.my_reads import session_client_id
+from src.services.service import get_individual_bookable_service
+from src.usecases.records import add_record
 from src.usecases.records import create_record as create_record_scenario
+from src.util.business_time import business_now
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from src.auth.permissions import AuthedUser
-    from src.models.record import Record
 
 
 def _tariff_error(code: ErrorCode, message: str) -> HTTPException:
@@ -215,4 +250,232 @@ def _to_record_create(
             )
             for visit, price in zip(data.visits, prices, strict=True)
         ],
+    )
+
+
+def _booking_error(status_code: int, code: ErrorCode) -> HTTPException:
+    """A refusal of the site individual booking with its Russian text (GH #761)."""
+    return HTTPException(
+        status_code=status_code,
+        detail=ErrorDetail(code=code, message=ERROR_MESSAGES[code]).model_dump(),
+    )
+
+
+async def _location_is_busy(
+    db_session: AsyncSession, *, location_id: str, start: datetime, duration: int
+) -> bool:
+    """Any activity of the studio overlapping ``[start, start + duration)``
+    (GH #761 rule 8) — private or not, with or without records.
+
+    Exact for any duration: a candidate must start inside
+    ``[start - the studio's longest activity, start + duration)`` — an
+    earlier start cannot reach ``start``. The strict-overlap rule itself
+    is the one shared definition (``domain.site_booking.overlaps``).
+    """
+    end = start + timedelta(minutes=duration)
+    longest = (
+        await db_session.execute(
+            select(func.max(Activity.duration)).where(
+                Activity.location_id == location_id, Activity.start < end,
+            )
+        )
+    ).scalar_one()
+    candidates = (
+        await db_session.execute(
+            select(Activity.start, Activity.duration).where(
+                Activity.location_id == location_id,
+                Activity.start >= start - timedelta(minutes=longest or 0),
+                Activity.start < end,
+            )
+        )
+    ).all()
+    return any(overlaps(start, duration, row.start, row.duration) for row in candidates)
+
+
+async def create_my_individual_booking(
+    db_session: AsyncSession,
+    data: MyIndividualBookingCreate,
+    owner: AuthedUser,
+) -> MyIndividualBookingResponse:
+    """Individual booking from the site (GH #761 §3).
+
+    The gate and the success counter stay OUTSIDE the transaction (the
+    ``create_my_record`` split): the counter registers only bookings that
+    really committed. Everything between — the checks and the creation —
+    is ``_book_individual``: one transaction.
+    """
+    gate = individual_booking_gate(owner.id)
+    if gate is not None:
+        raise gate
+    result = await _book_individual(db_session=db_session, data=data, owner=owner)
+    register_individual_booking(owner.id)
+    return result
+
+
+@transactional
+async def _book_individual(
+    db_session: AsyncSession,
+    data: MyIndividualBookingCreate,
+    owner: AuthedUser,
+) -> MyIndividualBookingResponse:
+    """Checks 3-8 of the spec's table, in order, then the rows — ONE
+    transaction: either every row appears or none, journal rows included
+    (this wrapper owns the audit and domain-event accumulators).
+
+    The activity passes the staff route's own checks — the wire schema and
+    the "master is schedulable" rule — and is then inserted directly into
+    the session, the copy-week way: the staff creation method commits and
+    would end this transaction early.
+    """
+    now = business_now()
+    service_id = str(data.service_id)
+    location_id = str(data.location_id)
+
+    # ── 3. The service is bookable ──────────────────────────────────
+    bookable = await get_individual_bookable_service(db_session, service_id)
+    if bookable is None:
+        raise _booking_error(422, ErrorCode.SERVICE_NOT_BOOKABLE)
+    service, tariff = bookable
+
+    # ── 4. The studio is bookable ───────────────────────────────────
+    location = (
+        await db_session.execute(
+            select(Location.id).where(
+                Location.id == location_id,
+                Location.is_active.is_(True),
+                Location.is_public.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if location is None:
+        raise _booking_error(422, ErrorCode.LOCATION_NOT_BOOKABLE)
+
+    # ── 5. The time: grid, working hours, lead ──────────────────────
+    if not (
+        is_on_grid(data.start, SITE_BOOKING_SLOT_MINUTES)
+        and fits_working_hours(
+            data.start,
+            service.duration,
+            settings.SITE_BOOKING_WORK_START,
+            settings.SITE_BOOKING_WORK_END,
+        )
+        and meets_lead_time(data.start, now, settings.SITE_BOOKING_LEAD_MINUTES)
+    ):
+        raise _booking_error(422, ErrorCode.BOOKING_TIME_INVALID)
+
+    # ── 6. There is a master to assign ──────────────────────────────
+    master_id = (
+        await db_session.execute(
+            select(Master.staff_id)
+            .join(Staff, Master.staff_id == Staff.id)
+            .where(Master.is_active.is_(True))
+            .order_by(Staff.sort_order, Staff.first_name, Staff.id)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if master_id is None:
+        raise _booking_error(422, ErrorCode.MASTER_UNAVAILABLE)
+
+    # The session owner's card — the record's client (the group-booking lookup).
+    card = (
+        await db_session.execute(
+            select(Client.id, Client.name).where(Client.user_id == owner.id)
+        )
+    ).one_or_none()
+    client_id = card.id if card is not None else None
+    client_name = card.name if card is not None else None
+
+    # ── 7. Not a repeat: same client, service and start ─────────────
+    if client_id is not None:
+        duplicate = (
+            await db_session.execute(
+                select(Record.id)
+                .join(Activity, Record.activity_id == Activity.id)
+                .where(
+                    Record.client_id == client_id,
+                    Record.status.in_(ACTIVE_RECORD_STATUSES),
+                    Activity.is_private.is_(True),
+                    Activity.service_id == service.id,
+                    Activity.start == data.start,
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if duplicate is not None:
+            raise _booking_error(409, ErrorCode.BOOKING_DUPLICATE)
+
+    # ── 8. The studio is free ───────────────────────────────────────
+    if await _location_is_busy(
+        db_session, location_id=location_id, start=data.start, duration=service.duration
+    ):
+        raise _booking_error(409, ErrorCode.BOOKING_LOCATION_BUSY)
+
+    # ── The activity: private, one seat, the service's duration ─────
+    # The staff route's own checks, applied explicitly: the wire schema
+    # (required fields and bounds) and the "master is schedulable" rule —
+    # the latter is already guaranteed by the selection above. The row is
+    # then inserted directly: the staff creation method commits, and this
+    # transaction is owned here.
+    activity_data = ActivityCreate(
+        master_id=master_id,
+        service_id=service.id,
+        location_id=location_id,
+        start=data.start,
+        duration=service.duration,
+        capacity=1,
+        is_private=True,
+    )
+    await check_master_active(db_session, master_id)
+    activity = Activity(**activity_data.model_dump())
+    db_session.add(activity)
+    await db_session.flush()
+
+    # The scenario wrapper has no entity of its own — the repository
+    # auto-collection is off, so the activity's journal row is marked
+    # explicitly (the delete_activity precedent). LAZY audit import —
+    # cycle discipline.
+    from src.events.audit import derive_row_label, mark_audit, snapshot_pairs_after
+
+    mark_audit(
+        entity="activities",
+        action="create",
+        entity_id=activity.id,
+        entity_label=derive_row_label("activities", activity),
+        changes=snapshot_pairs_after("activities", activity),
+    )
+    # The open admin schedule shows the new activity without a reload.
+    mark_changed("activities")
+
+    # ── The record with ONE visit — the creation chain of any record ─
+    record = await add_record(
+        db_session,
+        RecordCreate(
+            activity_id=activity.id,
+            phone=None,  # the owner is fixed by the session
+            client_id=client_id,
+            comment=data.comment.strip() if data.comment else None,
+            custom_price=None,
+            notify=False,
+            visits=[
+                VisitItem(
+                    # The client's own name off the card; «Гость» → None.
+                    name=self_reported_name(client_name),
+                    age=None,
+                    visitor_id=None,
+                    tariff_id=tariff.id,
+                    price=tariff.price,
+                )
+            ],
+        ),
+        source=RecordSource.SITE,
+    )
+    return MyIndividualBookingResponse(
+        record_id=record.id,
+        activity_id=activity.id,
+        service_id=service.id,
+        location_id=location_id,
+        start=activity.start,
+        duration_minutes=service.duration,
+        price=tariff.price,
+        comment=record.comment,
     )

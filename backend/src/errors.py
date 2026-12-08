@@ -18,6 +18,10 @@ class ErrorCode(str, Enum):
     ACTIVITY_AT_CAPACITY = "ACTIVITY_AT_CAPACITY"
     CLIENT_DUPLICATE_PHONE = "CLIENT_DUPLICATE_PHONE"
 
+    # 409 — the site individual booking conflicts (GH #761)
+    BOOKING_DUPLICATE = "BOOKING_DUPLICATE"
+    BOOKING_LOCATION_BUSY = "BOOKING_LOCATION_BUSY"
+
     # 404 — not found (one per entity)
     ACTIVITY_NOT_FOUND = "ACTIVITY_NOT_FOUND"
     RECORD_NOT_FOUND = "RECORD_NOT_FOUND"
@@ -85,6 +89,12 @@ class ErrorCode(str, Enum):
     TARIFF_REQUIRED = "TARIFF_REQUIRED"      # paid service, visit without tariff_id
     TARIFF_NOT_FOUND = "TARIFF_NOT_FOUND"    # tariff_id foreign to the activity's service
 
+    # 422 — the site individual booking is not possible (GH #761)
+    SERVICE_NOT_BOOKABLE = "SERVICE_NOT_BOOKABLE"
+    LOCATION_NOT_BOOKABLE = "LOCATION_NOT_BOOKABLE"
+    BOOKING_TIME_INVALID = "BOOKING_TIME_INVALID"
+    MASTER_UNAVAILABLE = "MASTER_UNAVAILABLE"
+
     # 422 — validation / integrity
     VALIDATION_ERROR = "VALIDATION_ERROR"
     INTEGRITY_VIOLATION = "INTEGRITY_VIOLATION"
@@ -117,6 +127,8 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.RECORD_NOT_FOUND: "Запись не найдена",
     ErrorCode.CLIENT_NOT_FOUND: "Клиент не найден",
     ErrorCode.CLIENT_DUPLICATE_PHONE: "Клиент с таким телефоном уже существует",
+    ErrorCode.BOOKING_DUPLICATE: "Вы уже записаны на это время",
+    ErrorCode.BOOKING_LOCATION_BUSY: "Студия занята в это время",
     ErrorCode.LOCATION_NOT_FOUND: "Локация не найдена",
     ErrorCode.MASTER_NOT_FOUND: "Мастер не найден",
     ErrorCode.SERVICE_NOT_FOUND: "Услуга не найдена",
@@ -158,6 +170,10 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.VALIDATION_ERROR: "Проверьте правильность заполнения полей",
     ErrorCode.TARIFF_REQUIRED: "Выберите тариф для каждого места",
     ErrorCode.TARIFF_NOT_FOUND: "Тариф не найден",
+    ErrorCode.SERVICE_NOT_BOOKABLE: "Эта услуга недоступна для записи",
+    ErrorCode.LOCATION_NOT_BOOKABLE: "Эта студия не принимает запись",
+    ErrorCode.BOOKING_TIME_INVALID: "Это время недоступно для записи",
+    ErrorCode.MASTER_UNAVAILABLE: "Запись временно недоступна",
     ErrorCode.INTEGRITY_VIOLATION: "Нарушение целостности данных",
     ErrorCode.EXPECTED_STATE_REQUIRED: (
         "Не указано ожидаемое состояние зависимостей"

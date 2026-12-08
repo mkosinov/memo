@@ -51,6 +51,11 @@ async def test_usecases_records_module_has_no_runtime_orm_imports():
     over the module source catches function-local and top-level runtime
     imports alike; ``TYPE_CHECKING``-guarded imports (annotation-only
     type references, never executed) are allowed.
+    GH #761: ``src.models.enums`` is exempt — pure value-object enums
+    (no ORM rows, no Base); the record provenance default
+    ``RecordSource.STAFF`` is evaluated at def-time, so the scenario
+    needs it at runtime. The ban is about ORM MODELS, not the package
+    path.
     """
     import ast
     import inspect
@@ -72,7 +77,11 @@ async def test_usecases_records_module_has_no_runtime_orm_imports():
     def visit(node: ast.AST, guarded: bool, found: list[str]) -> None:
         """Collect ``src.models`` imports NOT inside a TYPE_CHECKING guard."""
         if isinstance(node, ast.ImportFrom) and node.module:
-            if not guarded and node.module.startswith("src.models"):
+            if (
+                not guarded
+                and node.module.startswith("src.models")
+                and node.module != "src.models.enums"
+            ):
                 found.append(f"line {node.lineno}: from {node.module}")
             return
         if isinstance(node, ast.Import):

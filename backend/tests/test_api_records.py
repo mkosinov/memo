@@ -239,6 +239,43 @@ class TestRecordsCrud:
         )
         assert response.status_code == 404
 
+    def test_record_response_carries_source(self, api_client, create_activity, create_client) -> None:
+        """GH #761: a staff-created record reads back as ``staff`` in both
+        response schemas (RecordResponse and the inheriting RecordViewResponse)."""
+        activity = create_activity()
+        client = create_client()
+        payload = {
+            "activity_id": activity["id"],
+            "client_id": client["id"],
+            "visits": [{"price": 0, "status": "waiting"}],
+        }
+
+        created = api_client.post("/api/v1/records", json=payload)
+
+        assert created.status_code == 201, created.text
+        assert created.json()["source"] == "staff"
+        listed = api_client.get(
+            "/api/v1/records/view", params={"activity_id": activity["id"]}
+        ).json()
+        assert [row["source"] for row in listed["items"]] == ["staff"]
+
+    def test_source_on_the_staff_wire_is_forbidden(self, api_client, create_activity, create_client) -> None:
+        """GH #761: provenance is not a wire field — the strict schema answers 422."""
+        activity = create_activity()
+        client = create_client()
+        payload = {
+            "activity_id": activity["id"],
+            "client_id": client["id"],
+            "source": "site",
+            "visits": [{"price": 0, "status": "waiting"}],
+        }
+
+        resp = api_client.post("/api/v1/records", json=payload)
+
+        assert resp.status_code == 422
+        rows = query_db(f"SELECT COUNT(*) AS n FROM records WHERE activity_id = '{activity['id']}'")
+        assert rows[0]["n"] == 0
+
 
 class TestVisitsCrud:
     """CRUD tests for /api/visits endpoints."""

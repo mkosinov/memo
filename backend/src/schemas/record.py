@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.domain.visit_status import VisitStatus
+from src.models.enums import RecordSource
 from src.schemas.common import SortOrder, SortParams
 from src.schemas.pagination import PaginationParams
 
@@ -133,6 +134,10 @@ class RecordResponse(RecordBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    # GH #761: creation-only provenance — "staff" (staff API, imports) or
+    # "site" (the client routes). Response-only: RecordBase stays clean, so
+    # no create/update wire contract carries the field.
+    source: RecordSource
     created_at: str
     updated_at: str
     visits: list[VisitResponse] = []

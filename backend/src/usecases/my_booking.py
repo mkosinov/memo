@@ -38,6 +38,7 @@ from sqlalchemy import select
 from src.auth.service import booking_spam_gate, register_booking
 from src.errors import ErrorCode, ErrorDetail
 from src.models.activity import Activity
+from src.models.enums import RecordSource
 from src.models.location import Location
 from src.models.service import Service
 from src.models.tariff import Tariff
@@ -163,6 +164,7 @@ async def create_my_record(
     record: Record = await create_record_scenario(
         db_session=db_session,
         data=_to_record_create(data, owner_client_id, prices),
+        source=RecordSource.SITE,
     )
 
     register_booking(owner.id, len(data.visits))

@@ -149,11 +149,13 @@ describe("AuthScreen — форма записи (initialMethod null): пике�
     ]);
     renderScreen();
 
-    await screen.findByTestId("auth-method-picker");
+    // #777: a single available method skips the chooser entirely — the
+    // unreachable call button cannot render because the picker never lands
+    await screen.findByText("Отправить код");
     expect(
       screen.queryByRole("button", { name: /Подтвердить звонком/i }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Код по SMS/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Отправить код/i })).toBeInTheDocument();
   });
 
   it("«Подтвердить звонком» initiates with the canonical phone and shows the call screen", async () => {
@@ -252,14 +254,16 @@ describe("AuthScreen — 404 на опросе → invalid → «Обновит�
     const refresh = await screen.findByRole("button", { name: "Обновить" });
     expect(refresh).toHaveAttribute("data-testid", "auth-call-refresh");
     await screen.findByText(/Проверка недействительна/);
-    // rev.9: the exhaustive button set of the dead frame — the header
-    // arrow, «Обновить», the bottom-bar contact toggle; any reintroduced
-    // picker route breaks the exact list.
+    // rev.9: the exhaustive button set of the dead frame — the header arrow
+    // and «Обновить»; #778 removed the bottom-bar contact toggle from the
+    // call view (the channels block is visible links, not buttons). Any
+    // reintroduced picker route or toggle breaks the exact list.
     expect(
       screen
         .queryAllByRole("button")
         .map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim()),
-    ).toEqual(["Назад", "Обновить", "Связаться с нами"]);
+    ).toEqual(["Назад", "Обновить"]);
+    expect(screen.getByTestId("contact-channels")).toBeInTheDocument();
   });
 
   it("while «Обновить» is in flight from a dead phase — the message stays, the button is disabled", async () => {
@@ -335,7 +339,59 @@ describe("AuthScreen — initialMethod=\"call\" (кабинет, рев.9: од�
 
     expect(screen.getByRole("button", { name: "Назад" })).toBeInTheDocument();
     expect(screen.queryByTestId("auth-back-to-phone")).not.toBeInTheDocument();
-    expect(screen.getByTestId("contact-toggle")).toBeInTheDocument();
+    // #778: the call view carries the channels block outright, no disclosure
+    expect(screen.getByTestId("contact-channels")).toBeInTheDocument();
+    expect(screen.queryByTestId("contact-toggle")).not.toBeInTheDocument();
+  });
+});
+
+describe("single available method skips the chooser (#777)", () => {
+  it("sms only → straight to the code entry, the picker never lands", async () => {
+    mockedGetAuthMethods.mockResolvedValue([
+      { id: "sms_otp", available: true },
+      { id: "call", available: false },
+    ]);
+    renderScreen();
+
+    await screen.findByText("Отправить код");
+    expect(screen.queryByTestId("auth-method-picker")).not.toBeInTheDocument();
+  });
+
+  it("call only → the call initiates at once, no chooser", async () => {
+    mockedGetAuthMethods.mockResolvedValue([
+      { id: "sms_otp", available: false },
+      { id: "call", available: true },
+    ]);
+    renderScreen();
+
+    // the resolved initiate lands on the live call frame (the launching
+    // skeleton is a transient in between)
+    await screen.findByTestId("auth-call-screen");
+    expect(mockedInitiate).toHaveBeenCalledWith(PHONE);
+    expect(screen.queryByTestId("auth-method-picker")).not.toBeInTheDocument();
+  });
+
+  it("two available methods keep the chooser", async () => {
+    mockedGetAuthMethods.mockResolvedValue([
+      { id: "sms_otp", available: true },
+      { id: "call", available: true },
+    ]);
+    renderScreen();
+
+    await screen.findByTestId("auth-method-picker");
+    expect(screen.getByText("Выберите, как подтвердить телефон")).toBeInTheDocument();
+  });
+});
+
+describe("call view shows the channels block outright (#778)", () => {
+  it("«Всегда на связи» is visible, the disclosure trigger is gone", async () => {
+    mockedInitiate.mockImplementation(pendingInitiate);
+    renderScreen({ initialMethod: "call" });
+
+    await screen.findByTestId("auth-call-launching");
+    expect(screen.getByText("Всегда на связи:")).toBeInTheDocument();
+    expect(screen.getByTestId("contact-channels")).toBeInTheDocument();
+    expect(screen.queryByTestId("contact-toggle")).not.toBeInTheDocument();
   });
 });
 

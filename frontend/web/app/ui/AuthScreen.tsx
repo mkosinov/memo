@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthMethodPicker } from "./AuthMethodPicker";
 import { AuthCallScreen } from "./AuthCallScreen";
 import { ContactUsButton } from "./ContactUsButton";
+import { ContactUsChannels } from "./ContactUsChannels";
 import { OtpStep } from "./OtpStep";
 import { PRIMARY_BUTTON_CLASSES } from "./primary-button";
 import { useAuthMethods } from "@/app/hooks/useAuthMethods";
@@ -175,6 +176,24 @@ export function AuthScreen({
     void retryCallCheck();
   }, [handleSelectCall, retryCallCheck]);
 
+  // #777: a single available method needs no chooser (owner's rule) — once
+  // the registry resolves with exactly one available method, the screen goes
+  // straight to it: sms → code entry, call → initiate at once (the rev.9
+  // prechosen path). Two or more → the picker as before; zero → the picker's
+  // own dead end. Fires once per screen: after a manual back to the picker
+  // the single row stays visible and can be re-picked (no dead-loop back).
+  const autoSelectedRef = useRef(false);
+  useEffect(() => {
+    if (view !== "picker" || registry.isPending || autoSelectedRef.current) return;
+    if (registry.availableMethods.length !== 1) return;
+    autoSelectedRef.current = true;
+    if (registry.availableMethods[0].id === "call") {
+      void handleSelectCall();
+    } else {
+      setView("sms");
+    }
+  }, [view, registry.isPending, registry.availableMethods, handleSelectCall]);
+
   const backToPicker = () => {
     call.reset();
     setView("picker");
@@ -271,9 +290,11 @@ export function AuthScreen({
       )}
 
       {/* The bottom bar (rev.9; #648) — on every view: back to the phone form
-          (cabinet, backButton={false}) and the always-available «Связаться
-          с нами» disclosure (#593). The bar wraps: the revealed contact block
-          is a sibling of the trigger and takes a full line under the row. */}
+          (cabinet, backButton={false}) and the contacts. #778: on the call
+          view the «Всегда на связи» block is visible outright (a call is
+          already running — nothing to disclose); the other views keep the
+          «Связаться с нами» disclosure (#593). The bar wraps: the block takes
+          a full line under the row. */}
       <div className="mt-6 pt-6 border-t border-[#E0E0E1] flex flex-wrap items-center gap-x-4 gap-y-3">
         {!backButton && (
           <button
@@ -285,7 +306,16 @@ export function AuthScreen({
             ← Вернуться к вводу телефона
           </button>
         )}
-        <ContactUsButton className="ml-auto" />
+        {view === "call" ? (
+          <div
+            data-testid="contact-channels"
+            className="w-full basis-full rounded-lg border border-[#E0E0E1] bg-[#F5F5F4] p-4"
+          >
+            <ContactUsChannels />
+          </div>
+        ) : (
+          <ContactUsButton className="ml-auto" />
+        )}
       </div>
     </div>
   );

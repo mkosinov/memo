@@ -60,7 +60,7 @@ Python/FastAPI + Pydantic + SQLAlchemy (async) + Alembic (SQLite), pytest; TypeS
 
 ```python
 """Business wall clock — the studio's "now" (GH #761: moved here from
-``notification/time.py``, its #482 birthplace, so that every consumer
+the notification module, its #482 birthplace, so that every consumer
 shares one home and no second public name is left behind).
 
 ``activity.start`` is stored as naive local business time, so every
@@ -96,9 +96,10 @@ def business_now() -> datetime:
   - удалить `backend/src/notification/time.py`;
   - докстринг `backend/src/util/utc.py:9` — `src/util/business_time.py::business_now()`;
   - докстринг `backend/tests/test_util_utc.py:6` — то же;
-  - комментарий `backend/tests/test_notification_scenarios.py:108` — новый путь.
+  - комментарий `backend/tests/test_notification_scenarios.py:108` — новый путь;
+  - `docs/domain-rules/activities.md` — упоминание старого дома `business_now`: тот же оборот без пути («the notification module»).
 
-  Проверка: `rg -n "notification\.time|notification/time" backend/src backend/tests docs/domain-rules docs/ARCHITECTURE.md` — 0 совпадений.
+  Проверка: `rg -n "notification\.time|notification/time" backend/src backend/tests docs/domain-rules docs/ARCHITECTURE.md` — 0 совпадений. (Поправка 08.12.2026, в реализации: дословный докстринг шага 1.1 ранее называл старый путь — это противоречило бы самой проверке и DoD задачи; происхождение названо без пути.)
 
 - [ ] 1.3. Настройки и проверка при старте — `backend/src/core/config.py`. Импорты в шапке файла: `from datetime import time` и `from src.domain.site_booking import SITE_BOOKING_SLOT_MINUTES`. В класс `Settings`, после `BUSINESS_TIMEZONE`:
 

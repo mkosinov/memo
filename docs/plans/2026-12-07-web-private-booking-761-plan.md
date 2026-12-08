@@ -2702,7 +2702,7 @@ test.describe('#761 — под сохранённым состоянием кл�
       const card = page.locator('[data-testid="my-record-card"]').first();
       await expect(card).toBeVisible();
       await expect(card).toContainText(serviceTitle);
-      await expect(card.locator('[data-testid="my-record-time"]')).toHaveText(TIME);
+      await expect(card.locator('[data-testid="my-record-time"]')).toContainText(TIME);
     } finally {
       if (booked) {
         cleanupActivityBookings(booked.activity_id);
@@ -2723,6 +2723,7 @@ test.describe('#761 — под сохранённым состоянием кл�
 - Шаг 6.1: дословный блок импортирует `expect`, не используя его, — импорт убран.
 - Шаг 6.2: в дословном коде фабрики `firstPublicStudio` вызов `playwrightRequest.get(...)` не типизируется (`request` из `playwright/test` — это `APIRequest` только с `newContext()`); заменено на `newContext()` с `dispose()` в `finally` (приём соседнего `adminContext()`), тот же анонимный GET по полному адресу.
 - Шаг 6.4: ожидание «каждый падает на `individual-service`» не точно для US-2 — он падает на одно утверждение раньше (`#contact-name` пуст: старая декоративная форма берёт имя из локальной модели, подстановки из сессии нет — её приносит новый помощник Tasks 7–9); причина та же — формы ещё нет. Итог прогона: 5 красных / 3 зелёных, повторы 0.
+- Шаг 6.3, US-5: дословная проверка `toHaveText(TIME)` на `[data-testid="my-record-time"]` не могла сойтись — карточка записи (`MyRecordCard`) показывает диапазон «начало–конец» (`12:00–13:30` для 90-минутной услуги), а `toHaveText` требует точного совпадения; заменено на `toContainText(TIME)` (блок шага 6.3 выше поправлен). Найдено ревью качества (G6). Замечание без действия: дефлейк шага 6.1a делает один проход и видит только смонтированные карточки колоды (верхние две); при трёх и более карточках одного дня цель после перезагрузки могла бы снова оказаться накрытой — сегодня недостижимо (стенд размещает свои карточки на днях 6–11, каждая спека удаляет свои карточки в `finally`).
 
 ### Dispatch:
 

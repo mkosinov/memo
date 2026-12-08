@@ -1,22 +1,21 @@
 # Uptime probe (GH #574, spec decision 7 — minimal monitoring floor): external
 # check of the production health endpoint, run from GitHub-hosted runners
 # (outside Russia — availability does not depend on mobile whitelisting
-# regimes). The hourly schedule is DISABLED until go-live (2026-12-01, owner
-# decision 2026-11-29); manual workflow_dispatch remains. A failed probe
-# turns the run red and GitHub notifies the repo owner by email — that is
-# the whole alerting path.
+# regimes). The hourly schedule was restored on go-live 2026-12-08 (release
+# v0.9.0: DNS flip + SAN ×4 certificate); it was disabled pre-launch by owner
+# decision 2026-11-29. A failed probe turns the run red and GitHub notifies
+# the repo owner by email — that is the whole alerting path.
 
 name: Uptime probe
 
 on:
-  # Schedule DISABLED until go-live by owner decision 2026-11-29 (≈24 failure
-  # emails a day before the launch is noise); manual workflow_dispatch stays.
-  # RESTORE on 2026-12-01 (go-live day) by uncommenting the block below —
-  # cron "5 * * * *" (a plain uncomment, the original lines are kept intact).
-  # schedule:
-  #   # Hourly at minute 5; GitHub Actions cron is UTC.
-  #   - cron: "5 * * * *"
-  workflow_dispatch: {}
+  # Schedule was DISABLED until go-live by owner decision 2026-11-29 (≈24
+  # failure emails a day before the launch is noise); RESTORED 2026-12-08 on
+  # the v0.9.0 go-live (go-live checklist item). Manual workflow_dispatch
+  # stays.
+  schedule:
+    # Hourly at minute 5; GitHub Actions cron is UTC.
+    - cron: "5 * * * *"
 
 # Least privilege: read-only checkout of this repo to run the probe script;
 # nothing else.
@@ -25,11 +24,10 @@ permissions:
 
 jobs:
   probe:
-    # The schedule is OFF until go-live (owner decision 2026-11-29). A manual
-    # workflow_dispatch run before go-live is expected RED: the domain
-    # currently answers HTTP 302 (a Tilda landing redirect) and the probe
-    # requires HTTP 200 with the health marker. After the schedule is
-    # restored on 2026-12-01 the hourly runs are expected green.
+  # The schedule was OFF until go-live (owner decision 2026-11-29): the
+  # domain answered a Tilda redirect then, and the probe requires HTTP 200
+  # with the health marker. Restored 2026-12-08 with the v0.9.0 go-live —
+  # the hourly runs are expected green.
     name: Health probe (colourmountains.ru)
     runs-on: ubuntu-24.04
     timeout-minutes: 5

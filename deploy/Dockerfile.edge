@@ -37,7 +37,14 @@ RUN apk add --no-cache bash && npm install -g pnpm@11.5.1
 # Public build arg → ENV BEFORE `next build`: Next inlines NEXT_PUBLIC_* at
 # build time.
 ARG NEXT_PUBLIC_API_URL=/api
-ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
+# Menu-version tag baked into the web static export (hamburger-menu legal
+# line: «Оферта · Политика · <версия>»): the release tag passed by deploy.yml
+# (the future stage deploy passes its stage-* tag the same way). Unset →
+# empty → next.config.mjs falls back to dev-<short SHA> from git, which
+# cannot run inside a Docker build (no .git in the context) and renders as
+# plain "dev".
+ARG NEXT_PUBLIC_APP_VERSION
+ENV NEXT_PUBLIC_APP_VERSION=${NEXT_PUBLIC_APP_VERSION} \
     NEXT_TELEMETRY_DISABLED=1
 
 WORKDIR /repo

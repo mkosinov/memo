@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import { HamburgerMenu } from "../HamburgerMenu";
 
@@ -83,5 +83,25 @@ describe("HamburgerMenu", () => {
         within(group).getByRole("link", { name: new RegExp(`^${caption}`) }),
       ).toBeInTheDocument();
     }
+  });
+
+  // Версия сборки в юридической строке (решение владельца 08.12.2026):
+  // тег вшивается при сборке (release → v0.9.2, stage → stage-*, иначе
+  // dev-<SHA> из next.config.mjs — здесь подменяем процессное окружение).
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("shows the baked build version in the legal line", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_VERSION", "v0.9.2");
+    render(<HamburgerMenu isOpen onClose={vi.fn()} />);
+    const version = screen.getByTestId("menu-app-version");
+    expect(version).toHaveTextContent("v0.9.2");
+    // Не ссылка: юридические подсчёты ссылок в e2e не должны меняться.
+    expect(version.closest("a")).not.toBeInTheDocument();
+  });
+
+  it("falls back to the plain «dev» marker when no version was baked in", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_VERSION", "");
+    render(<HamburgerMenu isOpen onClose={vi.fn()} />);
+    expect(screen.getByTestId("menu-app-version")).toHaveTextContent("dev");
   });
 });

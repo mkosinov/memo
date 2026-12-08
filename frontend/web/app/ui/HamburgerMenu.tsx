@@ -107,6 +107,13 @@ export function HamburgerMenu({ isOpen, onClose, onItemSelect }: HamburgerMenuPr
               >
                 Политика конфиденциальности
               </Link>
+              {/* Версия сборки в той же строке после юридических ссылок
+                  (решение владельца 08.12.2026): тег релиза / stage-тег или
+                  dev-<SHA>, вшивается при сборке (next.config.mjs, схема в
+                  его шапке). Не ссылка, чтобы e2e-подсчёты ссылок не менялись. */}
+              <span data-testid="menu-app-version" className="text-xs text-[#888888]">
+                {process.env.NEXT_PUBLIC_APP_VERSION || "dev"}
+              </span>
             </div>
           </motion.div>
         </motion.div>

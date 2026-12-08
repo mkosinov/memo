@@ -144,8 +144,9 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       # Build args are baked into the Dockerfiles (public values only, spec
-      # §3.3). The workflow passes one to the admin image only: the release
-      # tag as NEXT_PUBLIC_APP_VERSION (sidebar "memo <tag>"). Contexts:
+      # §3.3). The workflow passes the release tag as NEXT_PUBLIC_APP_VERSION
+      # to two images: admin (sidebar "memo <tag>") and edge (web menu legal
+      # line «Оферта · Политика · <версия>»). Contexts:
       # backend image builds from
       # backend/; admin/edge need the repo root (pnpm workspace: packages/ +
       # root lockfile; edge serves the web SPA statics + nginx). Per-image
@@ -180,6 +181,8 @@ jobs:
           file: deploy/Dockerfile.edge
           push: true
           tags: ${{ steps.registry.outputs.prefix }}/edge:${{ steps.tag.outputs.tag }}
+          build-args: |
+            NEXT_PUBLIC_APP_VERSION=${{ steps.tag.outputs.tag }}
           cache-from: type=gha,scope=memo-edge
           cache-to: type=gha,mode=max,scope=memo-edge
 

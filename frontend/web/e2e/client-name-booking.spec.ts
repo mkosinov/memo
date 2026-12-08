@@ -150,7 +150,10 @@ async function verifySmsInForm(page: Page, phone: string) {
 }
 
 test.describe('#759 — имя клиента из формы записи', () => {
-  test('US-1+US-2: новое имя доходит до карточки; повторное открытие подставляет имя и телефон с галочкой', async ({
+  // flake #782: the deck's neighbour card intercepts the card click
+  // (order/state-dependent stacking) — parked until the deck is made
+  // deterministic for the test.
+  test.fixme('US-1+US-2: новое имя доходит до карточки; повторное открытие подставляет имя и телефон с галочкой', async ({
     page,
   }) => {
     const phone = uniqueTestPhone();

@@ -97,6 +97,9 @@ import {
   MyPaymentRecordContextSchema,
   MyPaymentItemSchema,
   MyPaymentListResponseSchema,
+  IndividualBookingOptionsResponseSchema,
+  MyIndividualBookingCreateSchema,
+  MyIndividualBookingResponseSchema,
   UserSettingsCreateSchema,
   UserSettingsResponseSchema,
   UserSettingsUpdateSchema,
@@ -120,6 +123,20 @@ import {
   PaymentCreateSchema,
 } from './schemas';
 import backendFixtures from './__fixtures__/backend-responses.json';
+
+// Module-scope mirror of the §3.3 expectZodError helper (GH #761 blocks use it
+// outside that describe): parse must throw exactly a ZodError — the fail-closed
+// escape type, never an ApiError.
+function expectZodError(schema: z.ZodTypeAny, data: unknown): void {
+  let thrown: unknown = undefined;
+  try {
+    schema.parse(data);
+  } catch (error) {
+    thrown = error;
+  }
+  expect(thrown).toBeInstanceOf(ZodError);
+  expect(thrown).not.toBeInstanceOf(ApiError);
+}
 
 // ─── Contract enums (#480 — named enum dictionaries, spec §3.1) ─────────────
 // The six contract enums as named schemas: `.options` is the runtime value
@@ -289,6 +306,7 @@ describe('Strict response fields (#480 §3.3)', () => {
     seats: 2,
     comment: null,
     custom_price: null,
+    source: 'staff',
     created_at: '2026-01-01T10:00:00Z',
     updated_at: '2026-01-01T10:00:00Z',
     visits: [visitRow],
@@ -1907,6 +1925,7 @@ const validRecord: RecordResponse = {
   seats: 2,
   comment: 'VIP guests',
   custom_price: null,
+  source: 'staff',
   created_at: '2024-06-01T12:00:00Z',
   updated_at: '2024-06-01T12:00:00Z',
   visits: [validVisit],
@@ -1941,6 +1960,11 @@ describe('RecordResponseSchema', () => {
   it('rejects missing required field', () => {
     const { id, ...without } = validRecord;
     expect(() => RecordResponseSchema.parse(without)).toThrow();
+  });
+
+  it('requires source — creation-only provenance (GH #761)', () => {
+    expectZodError(RecordResponseSchema, { ...validRecord, source: undefined });
+    expect(RecordResponseSchema.parse({ ...validRecord, source: 'site' }).source).toBe('site');
   });
 });
 
@@ -1986,6 +2010,7 @@ const validRecordView: RecordView = {
   seats: 2,
   comment: 'VIP guests',
   custom_price: null,
+  source: 'staff',
   created_at: '2024-06-01T12:00:00Z',
   updated_at: '2024-06-01T12:00:00Z',
   visits: [recordViewVisit],
@@ -3558,6 +3583,41 @@ describe('My lists ride the paginated envelope (GH #513)', () => {
     expect(() =>
       MyPaymentListResponseSchema.parse({ ...envelope, items: [{ id: 'pay-1', amount: 4500 }] }),
     ).toThrow();
+  });
+});
+
+describe('GH #761 — individual booking schemas', () => {
+  const schedule = { work_start: '10:30', work_end: '21:00', slot_minutes: 30, lead_minutes: 120 };
+
+  it('IndividualBookingOptionsResponseSchema parses the public options', () => {
+    const options = {
+      services: [
+        { service_id: 's1', title: 'Керамика', duration_minutes: 120, tariff: { id: 't1', price: 4500 } },
+      ],
+      schedule,
+    };
+    expect(IndividualBookingOptionsResponseSchema.parse(options)).toEqual(options);
+  });
+
+  it('MyIndividualBookingCreateSchema accepts the wire and rejects an extra field', () => {
+    const body = {
+      service_id: 's1', location_id: 'l1', start: '2026-12-11T14:00:00', comment: null,
+    };
+    expect(MyIndividualBookingCreateSchema.parse(body)).toEqual(body);
+    expectZodError(MyIndividualBookingCreateSchema, { ...body, master_id: 'm1' });
+  });
+
+  it('MyIndividualBookingCreateSchema — comment is optional', () => {
+    const body = { service_id: 's1', location_id: 'l1', start: '2026-12-11T14:00:00' };
+    expect(MyIndividualBookingCreateSchema.parse(body)).toEqual(body);
+  });
+
+  it('MyIndividualBookingResponseSchema parses the 201 body', () => {
+    const created = {
+      record_id: 'r1', activity_id: 'a1', service_id: 's1', location_id: 'l1',
+      start: '2026-12-11T14:00:00', duration_minutes: 120, price: 4500, comment: 'Привет',
+    };
+    expect(MyIndividualBookingResponseSchema.parse(created)).toEqual(created);
   });
 });
 

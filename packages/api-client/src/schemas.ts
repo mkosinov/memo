@@ -13,6 +13,11 @@ import { z } from 'zod';
 export const VisitStatusSchema = z.enum(['waiting', 'visited', 'missed', 'cancelled']);
 export type VisitStatus = z.infer<typeof VisitStatusSchema>;
 
+// GH #761: where a record came from — creation-only provenance. A response
+// field only; absent from every create/update schema.
+export const RecordSourceSchema = z.enum(['staff', 'site']);
+export type RecordSource = z.infer<typeof RecordSourceSchema>;
+
 export const PaymentMethodSchema = z.enum(['cash', 'card', 'transfer']);
 export type PaymentMethod = z.infer<typeof PaymentMethodSchema>;
 
@@ -650,6 +655,8 @@ export const RecordResponseSchema = z.object({
   seats: z.number(),
   comment: z.string().nullable(),
   custom_price: z.number().nullable(),
+  // GH #761: creation-only provenance — "site" for the client routes.
+  source: RecordSourceSchema,
   created_at: z.string(),
   updated_at: z.string(),
   visits: z.array(VisitResponseSchema),
@@ -1279,6 +1286,58 @@ export const MyRecordResponseSchema = z.object({
   visits: z.array(MyVisitResponseSchema),
 });
 export type MyRecordResponse = z.infer<typeof MyRecordResponseSchema>;
+
+// ─── GH #761: individual booking from the site ──────────────────────────────
+
+/** One service the site individual booking form may offer. */
+export const IndividualBookingServiceSchema = z.object({
+  service_id: z.string(),
+  title: z.string(),
+  duration_minutes: z.number().int().positive(),
+  tariff: z.object({ id: z.string(), price: z.number().int().nonnegative() }),
+});
+export type IndividualBookingService = z.infer<typeof IndividualBookingServiceSchema>;
+
+/** The schedule rules as the site consumes them (the SITE_BOOKING_* settings). */
+export const IndividualBookingScheduleSchema = z.object({
+  work_start: z.string(),
+  work_end: z.string(),
+  slot_minutes: z.number().int().positive(),
+  lead_minutes: z.number().int().nonnegative(),
+});
+export type IndividualBookingSchedule = z.infer<typeof IndividualBookingScheduleSchema>;
+
+/** `GET /api/v1/public/individual-booking-options`. */
+export const IndividualBookingOptionsResponseSchema = z.object({
+  services: z.array(IndividualBookingServiceSchema),
+  schedule: IndividualBookingScheduleSchema,
+});
+export type IndividualBookingOptionsResponse = z.infer<
+  typeof IndividualBookingOptionsResponseSchema
+>;
+
+/** `POST /api/v1/my/client/individual-bookings` body — the strict wire. */
+export const MyIndividualBookingCreateSchema = z.strictObject({
+  service_id: z.string(),
+  location_id: z.string(),
+  // Naive studio wall-clock time, "YYYY-MM-DDTHH:MM:00" (the activities.start canon).
+  start: z.string(),
+  comment: z.string().nullable().optional(),
+});
+export type MyIndividualBookingCreate = z.infer<typeof MyIndividualBookingCreateSchema>;
+
+/** 201 of the individual booking. */
+export const MyIndividualBookingResponseSchema = z.object({
+  record_id: z.string(),
+  activity_id: z.string(),
+  service_id: z.string(),
+  location_id: z.string(),
+  start: z.string(),
+  duration_minutes: z.number().int().positive(),
+  price: z.number().int().nonnegative(),
+  comment: z.string().nullable(),
+});
+export type MyIndividualBookingResponse = z.infer<typeof MyIndividualBookingResponseSchema>;
 
 // ─── Client cabinet read (GH #513 — mirrors backend src/schemas/my.py item
 // shapes). The three /my lists are OWN-scoped (the memo_client_session cookie

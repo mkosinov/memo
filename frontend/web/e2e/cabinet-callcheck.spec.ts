@@ -95,13 +95,11 @@ test.describe('#651 cabinet callcheck (dev transport)', () => {
       await expect(number).toHaveText(DEV_CALL_PRETTY);
       await expect(page.locator('[data-testid="auth-call-timer"]')).toBeVisible();
 
-      // #648: the bottom bar's «Связаться с нами» — collapsed on arrival,
-      // four channel icons when opened, each found by its visible caption.
-      const toggle = page.locator('[data-testid="contact-toggle"]');
-      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-      await toggle.click();
+      // #648 → #778: the call view carries the «Всегда на связи» block
+      // outright (no disclosure) — four channel icons by visible caption.
       const contactBlock = page.locator('[data-testid="contact-channels"]');
       await expect(contactBlock).toBeVisible();
+      await expect(page.locator('[data-testid="contact-toggle"]')).toHaveCount(0);
       await expect(contactBlock.locator('a')).toHaveCount(4);
       for (const caption of ['Max', 'Telegram', 'Телефон', 'Почта']) {
         await expect(

@@ -346,14 +346,16 @@ describe("Cabinet page — вход звонком (US-2, rev.9)", () => {
     expect(mockedRequestOtpCode).not.toHaveBeenCalled();
   });
 
-  it("«Связаться с нами» opens the contact block — four channel icons (no message, no copying)", async () => {
+  it("the call view shows the contact block outright — four channel icons (#778, no message, no copying)", async () => {
     renderCabinet();
     await screen.findByTestId("cabinet-phone-input");
     typePhone("8 999 123-45-67");
     fireEvent.click(screen.getByTestId("cabinet-phone-submit"));
     await screen.findByTestId("auth-call-screen");
 
-    fireEvent.click(await screen.findByTestId("contact-toggle"));
+    // #778: on the call view the «Всегда на связи» block is visible without
+    // the disclosure — the trigger is gone
+    expect(screen.queryByTestId("contact-toggle")).not.toBeInTheDocument();
     const block = await screen.findByTestId("contact-channels");
     // Four channel icons (#648), each named by its visible caption.
     const links = within(block).getAllByRole("link");

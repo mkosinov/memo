@@ -360,7 +360,7 @@ export function HomeView({
     setBookingActivity(null);
   }, []);
 
-  /** #697: the WHOLE flow exit — the success screen's «Готово»/swipe and the
+  /** #697: the WHOLE flow exit — the success screen's «Закрыть»/swipe and the
    * flow menu clear the booking AND the card beneath, otherwise a post-booking
    * close would reopen the card. */
   const handleExitBookingFlow = useCallback(() => {

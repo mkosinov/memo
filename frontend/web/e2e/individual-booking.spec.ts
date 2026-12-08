@@ -28,11 +28,16 @@ import { uniqueTestPhone, cleanupCallcheckData, escSql } from './fixtures/callch
 import { verifySmsInForm } from './fixtures/otp-in-form';
 import { BOOKING_PHONE } from './fixtures/api-booking';
 import { isoDateDaysAhead } from './fixtures/calendar';
+import { resolveBackendUrl } from './lib/backend-url';
+import { resolveWebPort } from './lib/stack-port';
 import { queryDB, queryDBRow, queryDBRows } from './fixtures/db-query';
 import { cleanupActivityBookings } from './fixtures/seed-individual-activity';
 
 /** A start far from the lead boundary and inside the working day. */
 const TIME = '12:00';
+
+/** The seeded name of client c1 — what US-2 asserts on the form prefill. */
+const SEED_CLIENT_NAME = 'Анна Иванова';
 
 /** The booking day — 3 days ahead, resolved at call time (never at import). */
 function bookingDay(): string {
@@ -165,13 +170,41 @@ test.describe('#761 — анонимный старт', () => {
 });
 
 test.describe('#761 — под сохранённым состоянием клиента', () => {
+/** Restore the seeded name of client c1 through the authenticated wire
+ * (PUT /my/client, #759). Foreign specs that submit the group form as c1
+ * (free-slots-capacity, individual-tariff-group) rename the card and
+ * never restore it — the overwrite is unconditional by design — and US-2
+ * asserts the SEED name on the form prefill. page.request shares the c1
+ * session cookie (project storageState); the Origin header is the same
+ * the booking fixture rides (fetch-metadata/origin CSRF posture).
+ *
+ * Called ONLY before US-2: every successful PUT registers in the shared
+ * 10-renames-per-15-min window (#759) — the booking forms' own
+ * name-saves fire the same PUT on every authenticated submit, so extra
+ * restores would steal the budget from later tests of the suite (a
+ * whole-describe beforeEach did exactly that and tripped the gate). The
+ * other tests of this describe never assert the name. */
+async function restoreSeedClientName(page: Page): Promise<void> {
+  const resp = await page.request.put(`${resolveBackendUrl()}/api/v1/my/client`, {
+    headers: { Origin: `http://127.0.0.1:${resolveWebPort()}` },
+    data: { name: SEED_CLIENT_NAME },
+  });
+  if (resp.status() !== 200) {
+    throw new Error(
+      `[individual-booking] seed-name restore failed: HTTP ${resp.status()} ` +
+        (await resp.text()).slice(0, 200),
+    );
+  }
+}
+
   test('US-2: вошедший клиент — без шага входа, имя и телефон подставлены', async ({ page }) => {
+    await restoreSeedClientName(page); // foreign specs may have renamed c1 (see the helper)
     const studio = await firstPublicStudio();
     const visitorsBefore = visitorIds();
     let booked: Booked | null = null;
     try {
       const panel = await openIndividualForm(page);
-      await expect(panel.locator('#contact-name')).toHaveValue('Анна Иванова');
+      await expect(panel.locator('#contact-name')).toHaveValue(SEED_CLIENT_NAME);
       await expect(panel.locator('#contact-phone')).toHaveAttribute('readonly');
       await expect(panel.locator('[data-testid="phone-confirmed"]')).toHaveAttribute(
         'aria-label', 'Номер подтверждён',

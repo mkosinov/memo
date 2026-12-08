@@ -15,13 +15,13 @@
  *
  * The scenario (US-3 semantics for a non-RU session + the US-1 BY carry):
  * the logged-in BY client opens a factory activity's booking form — the
- * composite field shows the session phone LOCKED on the re-bound «+375»
- * selector (no country pick needed: the session binds it), the remainder
- * showing the national digits «291234567» (BY carries no AsYouType
- * national template for the 29-prefix digits — the pretty «29 123 45 67»
- * is the dictionary placeholder, not a grouping rule) — and the booking
- * POST carries the canonical BY phone, with the record + client landing
- * in the test DB under it.
+ * composite field shows the session phone EDITABLE (#771 — the #499 lock
+ * is revoked) on the re-bound «+375» selector with the green «confirmed»
+ * check (untouched = matches the session; BY carries no AsYouType national
+ * template for the 29-prefix digits — the pretty «29 123 45 67» is the
+ * dictionary placeholder, not a grouping rule) — and the booking POST
+ * carries the canonical BY phone, with the record + client landing in the
+ * test DB under it.
  */
 import { test, expect } from 'playwright/test';
 import type { Page, Response } from 'playwright/test';
@@ -40,7 +40,14 @@ function isBookingPost(r: Response): boolean {
 }
 
 test.describe('#649 — единое поле: BY-кейс записи на record-only пути', () => {
-  test('вошедший BY-клиент: телефон сессии заблокирован на «+375», запись уносит канонический +375', async ({
+  // Anonymous start: opt out of the project-level storageState (the c1
+  // session). MANDATORY since #771: this spec's OTP verify must not ride
+  // c1's cookie — the verify would treat it as a foreign-account handover
+  // and revoke c1's session for every later spec of the run (the lesson
+  // of the 08.12 CI red: this spec poisoned the shared c1 session).
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('вошедший BY-клиент: телефон сессии подставлен на «+375» и редактируемый, запись уносит канонический +375', async ({
     page,
   }) => {
     const phone = uniqueTestPhoneBy();
@@ -76,16 +83,22 @@ test.describe('#649 — единое поле: BY-кейс записи на rec
       const panel = page.locator('[data-testid="booking-panel"]');
       await expect(panel).toBeVisible();
 
-      // US-3 for a non-RU session: the phone is LOCKED, the selector shows
-      // «+375», the remainder shows the national digits of the SESSION phone
-      // (derived from the fixture's own +375 number — never hardcoded; BY
-      // carries no AsYouType grouping for the 29-prefix digits, so the
-      // honest display is the raw remainder).
+      // US-3 for a non-RU session: the phone is prefilled with the session
+      // number (#771: EDITABLE), the selector shows «+375», the remainder
+      // shows the national digits of the SESSION phone (derived from the
+      // fixture's own +375 number — never hardcoded; BY carries no
+      // AsYouType grouping for the 29-prefix digits, so the honest display
+      // is the raw remainder), and the untouched value matches the session
+      // → the green «confirmed» check.
       const expectedRemainder = phone.slice('+375'.length);
       const phoneInput = panel.locator('#contact-phone');
       await expect(phoneInput).toHaveValue(expectedRemainder);
-      await expect(phoneInput).toHaveAttribute('readonly');
+      await expect(phoneInput).not.toHaveAttribute('readonly');
       await expect(panel.locator('[data-testid="phone-country-select"]')).toContainText('+375');
+      await expect(panel.locator('[data-testid="phone-confirmed"]')).toHaveAttribute(
+        'aria-label',
+        'Номер подтверждён',
+      );
 
       await panel.locator('#contact-name').fill('Тест Беларус');
       await panel.getByLabel('Increase').first().click();

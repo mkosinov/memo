@@ -304,7 +304,7 @@ export function BookingActivityOverlay({
           </div>
 
           <Button variant="primary" size="lg" onClick={exitFlow}>
-            Готово
+            Закрыть
           </Button>
         </div>
       </Overlay>

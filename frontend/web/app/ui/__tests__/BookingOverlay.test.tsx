@@ -335,7 +335,7 @@ describe("BookingActivityOverlay — form flow", () => {
 
     expect(await screen.findByTestId("booking-success")).toBeInTheDocument();
     expect(screen.getByText("Вы записаны!")).toBeInTheDocument();
-    expect(screen.getByText("Готово")).toBeInTheDocument();
+    expect(screen.getByText("Закрыть")).toBeInTheDocument();
   });
 
   it("calls onClose when back button clicked", () => {

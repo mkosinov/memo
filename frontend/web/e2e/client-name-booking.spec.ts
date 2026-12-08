@@ -141,6 +141,15 @@ async function openBookingForm(page: Page, activityId: string) {
     await page.getByRole('button', { name: 'Завтра' }).click();
     await expect(card).toBeVisible();
   }
+  // Урок #706: под нагрузкой CI колода гидрируется/дозагружается и бокс
+  // карточки плывёт — сырой клик падает на «element is not stable» (флейк
+  // 08.12 на US-1+US-2). Ждём успокоения бокса до клика.
+  await expect(async () => {
+    const before = await card.boundingBox();
+    await page.waitForTimeout(150);
+    const after = await card.boundingBox();
+    expect(after).toEqual(before);
+  }).toPass({ timeout: 15_000 });
   await card.click();
   const detail = page.locator('[data-testid="overlay-panel"]');
   await expect(detail).toBeVisible();
@@ -159,6 +168,7 @@ async function fillAndSubmit(panel: ReturnType<Page['locator']>, name: string) {
 }
 
 test.describe('#759 — имя клиента из формы записи', () => {
+  // Дефлейк #761: помощник держит в колоде одну карточку — цель клика не накрыта соседней (#782).
   test('US-1+US-2: новое имя доходит до карточки; повторное открытие подставляет имя и телефон с галочкой', async ({
     page,
   }) => {
@@ -192,11 +202,11 @@ test.describe('#759 — имя клиента из формы записи', () 
       expect(linkedCardRow(phone)?.name).toBe('Максим');
 
       // ── US-2: the same client reopens the form ─────────────────────────
-      // Exit the success screen via «Готово» — it clears the booking AND
+      // Exit the success screen via «Закрыть» — it clears the booking AND
       // the activity card beneath (#697), so the home page keeps exactly
       // ONE tomorrow card for the second form: two factory cards land in
       // the MKCarousel deck and the side card intercepts the click.
-      await page.getByRole('button', { name: 'Готово' }).click();
+      await page.getByRole('button', { name: 'Закрыть' }).click();
       secondActivity = await createTomorrowActivity();
       await page.goto('/');
       const panel2 = await openBookingForm(page, secondActivity.id);

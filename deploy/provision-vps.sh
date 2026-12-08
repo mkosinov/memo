@@ -50,8 +50,8 @@
 # www.colourmountains.ru, xn--b1acfa3biol7a6ce.xn--p1ai) still point at the
 # OLD site (Tilda), so a 4-name certificate CANNOT be issued now. Hence ONE
 # lineage (/etc/letsencrypt/live/colourmountains.ru) issued in TWO stages:
-#   NOW (rehearsal, default mode) — SAN: memo.colourmountains.ru only; the
-#   stack is rehearsed with live HTTPS at https://memo.colourmountains.ru:
+#   NOW (rehearsal, default mode) — SAN: stage.colourmountains.ru only; the
+#   stack is rehearsed with live HTTPS at https://stage.colourmountains.ru:
 #     sudo ./provision-vps.sh --user deploy --pubkey <pubkey> --email <email> \
 #          --server-ip <VM public IPv4>
 #   AT GO-LIVE (owner flips the three A records to this VM first) — the same
@@ -71,7 +71,7 @@
 #   0   all eight blocks done
 #   1   usage error / lock-out guard / block failure
 #   2   wrong host: not root, or /etc/os-release ID != ubuntu
-#   10  PAUSED — memo.colourmountains.ru does not resolve via PUBLIC
+#   10  PAUSED — stage.colourmountains.ru does not resolve via PUBLIC
 #       resolvers to this server's public IPv4 (--server-ip missing, or the
 #       A record points elsewhere); do the printed manual step, then RE-RUN
 #       this script (not an error)
@@ -104,7 +104,7 @@ readonly CERT_NAME='colourmountains.ru'
 # Staged issuance (owner decision 2026-11-29): ONE lineage, TWO stages. The
 # lineage name must NOT change — the deploy hook and every path reference
 # /etc/letsencrypt/live/colourmountains.ru/.
-readonly GATE_DOMAIN='memo.colourmountains.ru'
+readonly GATE_DOMAIN='stage.colourmountains.ru'
 readonly -a MAIN_DOMAINS=(
   colourmountains.ru
   www.colourmountains.ru
@@ -144,11 +144,11 @@ Run as root, on a fresh Ubuntu 24.04 VM — once, then re-runs are safe.
                NO usable key anywhere → abort BEFORE touching sshd (lock-out guard).
   --email      Let's Encrypt account e-mail; omitted → register without one.
   --server-ip  THIS VM's public IPv4 — the A-record target of
-               memo.colourmountains.ru. Env fallback: PROVISION_SERVER_IP
+               stage.colourmountains.ru. Env fallback: PROVISION_SERVER_IP
                (flag wins). REQUIRED for the certificate block; missing or
                mismatched → PAUSE with exit 10.
   --cert-mode  rehearsal (default) — issue a certificate for
-               memo.colourmountains.ru ONLY (SAN ×1, rehearsal entry);
+               stage.colourmountains.ru ONLY (SAN ×1, rehearsal entry);
                golive — expand the SAME lineage to SAN ×4 (--expand) after
                the owner flipped the three main A records to this VM.
 
@@ -156,7 +156,7 @@ Exit codes:
   0   all eight blocks done
   1   usage error / lock-out guard / block failure
   2   wrong host: not root, or /etc/os-release ID != ubuntu
-  10  PAUSED — memo.colourmountains.ru does not resolve via PUBLIC resolvers
+  10  PAUSED — stage.colourmountains.ru does not resolve via PUBLIC resolvers
       to this server's public IPv4 (--server-ip missing, or the A record
       points elsewhere); do the printed manual step, then RE-RUN this script
   11  port 80 already in use — never fights a running edge/web server
@@ -175,7 +175,7 @@ Blocks (each idempotent, each prints the next manual step):
   4 Docker CE (official repo) + compose v2 + python3
   5 certbot from snap (+ stock renew timer)
   6 /opt/memo/{env,deploy,data,media,media/public,certs,acme} + ownership
-  7 STAGED certificate — rehearsal: SAN memo.colourmountains.ru (default);
+  7 STAGED certificate — rehearsal: SAN stage.colourmountains.ru (default);
     golive: --expand to SAN ×4 + replace /opt/memo/certs + reload edge
   8 certbot deploy hook: re-copy certs into /opt/memo/certs + reload edge
 
@@ -597,7 +597,7 @@ certbot_email_args() { # → echoes the email argv (local array assignment)
   fi
 }
 
-# Stage 1 (default): rehearsal — SAN: memo.colourmountains.ru ONLY. The three
+# Stage 1 (default): rehearsal — SAN: stage.colourmountains.ru ONLY. The three
 # main names still point at the old site, so a wider order cannot validate.
 block7_cert_rehearsal() {
   log "[7/8] staged certificate — mode rehearsal: SAN: $GATE_DOMAIN via a temporary :80 webroot"

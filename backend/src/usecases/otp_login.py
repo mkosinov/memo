@@ -15,7 +15,8 @@ Two entry points called by the auth router (the HTTP mapping — 202 /
   (:func:`src.usecases.client_login.finalize_client_login` — extracted
   by #593 Task 4 so ``call/status`` confirms through the exact same
   code: find-or-create the client account, ``phone_is_confirmed=true``,
-  no rotation); the client session row is added in the SAME commit as
+  no rotation — save the #771 presented-foreign-session handover); the
+  client session row is added in the SAME commit as
   the code absorption.
 
 Commit discipline mirrors ``AuthService`` (not ``@transactional`` —
@@ -120,6 +121,7 @@ async def verify_otp_login(
     phone: str,
     code: str,
     client_ip: str,
+    presented_token: str | None = None,
 ) -> tuple[User, str]:
     """Verify the code and issue the client session — one commit.
 
@@ -127,15 +129,20 @@ async def verify_otp_login(
     use, §4.1); the SHARED finalizer's account flow (§3 — extracted to
     :mod:`src.usecases.client_login` by #593 Task 4) and the new session
     row join it, and the single commit makes the login atomic with the
-    absorption. Any code refusal raises :class:`InvalidOtpError` (the
-    unified answer; the gates may raise 429 first — a tripped budget
+    absorption. ``presented_token`` (the device's current
+    ``memo_client_session`` cookie, #771) rides along: a foreign
+    account's live session dies in the SAME commit (the device handover
+    — see the finalizer). Any code refusal raises :class:`InvalidOtpError`
+    (the unified answer; the gates may raise 429 first — a tripped budget
     rejects even the correct code). Returns ``(user, token)``; the
     router sets the ``memo_client_session`` cookie with the token.
     """
     if not await get_otp_service().verify(db_session, phone, code, client_ip):
         raise InvalidOtpError(InvalidOtpError.MESSAGE)
 
-    user, token = await finalize_client_login(db_session, phone=phone)
+    user, token = await finalize_client_login(
+        db_session, phone=phone, presented_token=presented_token
+    )
 
     await db_session.commit()
     return user, token

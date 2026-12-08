@@ -17,7 +17,7 @@ import { formatDate, formatPrice } from "@/app/lib/mappers/format";
 import type { ScheduleView } from "@/app/lib/model/view/schedule";
 import { AuthScreen } from "./AuthScreen";
 import { Button } from "./Button";
-import { ContactForm } from "./ContactForm";
+import { ContactForm, phoneToCompact } from "./ContactForm";
 import { LocationPickerList } from "./LocationPickerList";
 import { Overlay } from "./Overlay";
 
@@ -80,7 +80,16 @@ export function BookingPrivateOverlay({
   // #759 name-autofill guard: a name typed by the client wins over the
   // session one once the session appears.
   const [nameTouched, setNameTouched] = useState(false);
+  // #771: the phone is EDITABLE for a logged-in client (the #499 lock is
+  // revoked) — untouched keeps the session phone, touched lives in formPhone
+  // and submit compares it with the session.
+  const [phoneTouched, setPhoneTouched] = useState(false);
   const [pendingPayload, setPendingPayload] = useState<MyIndividualBookingCreate | null>(null);
+  // #771: the name as of «Записаться» — the post-login continuation reads
+  // the NEW session whose card is empty; the frozen value carries the
+  // entered/prefilled name into the new account's PUT (a ref: read by the
+  // async continuation, no re-render needed).
+  const pendingNameRef = useRef("");
   const [booked, setBooked] = useState<MyIndividualBookingResponse | null>(null);
   // «Now» of the studio clock — the slot list is recounted every minute.
   const [nowKey, setNowKey] = useState(() => businessTimeKey());
@@ -102,6 +111,9 @@ export function BookingPrivateOverlay({
     setIsFormValid(false);
     setSubmitted(false);
     setNameTouched(false);
+    setFormPhone("");
+    setPhoneTouched(false);
+    pendingNameRef.current = "";
     setPendingPayload(null);
     setBooked(null);
     setNowKey(businessTimeKey());
@@ -135,7 +147,14 @@ export function BookingPrivateOverlay({
   // property chain `session.client` does not narrow — GH #761).
   const client = session.client;
   const authenticated = client !== null;
-  const phoneValue = authenticated ? client.phone : formPhone;
+  // #771: untouched keeps the session phone; touched — the entered value.
+  const sessionPhone = client?.phone ?? null;
+  const phoneValue = sessionPhone !== null && !phoneTouched ? sessionPhone : formPhone;
+  // The green check (#771): the entered phone IS the session's confirmed
+  // phone (compact E.164 comparison); an edit drops it, retyping restores.
+  const phoneMatchesSession =
+    sessionPhone !== null &&
+    phoneToCompact(phoneValue) === phoneToCompact(sessionPhone);
   const contactNameValue =
     authenticated && !nameTouched && client.name !== null
       ? client.name
@@ -195,9 +214,11 @@ export function BookingPrivateOverlay({
     }
   };
 
-  /** The name goes first (#759); its failure never blocks the booking. */
+  /** The name goes first (#759); its failure never blocks the booking.
+   *  #771: the value is the submit-time freeze — after a number change the
+   *  session is already the NEW account. */
   const sendNameThenBooking = async (payload: MyIndividualBookingCreate) => {
-    await saveClientName(contactNameValue, session);
+    await saveClientName(pendingNameRef.current, session);
     await sendBooking(payload);
   };
 
@@ -212,7 +233,12 @@ export function BookingPrivateOverlay({
       comment: comment.trim() || null,
     };
     setPendingPayload(payload);
-    if (authenticated) {
+    pendingNameRef.current = contactNameValue;
+    // #771: the session phone (untouched) → book directly; an entered
+    // different number (or anonymous) → the ordinary auth step on THAT
+    // number; the confirmation re-enters the NEW account (the backend
+    // revokes this device's old session) and the pending booking goes out.
+    if (authenticated && phoneMatchesSession) {
       void sendNameThenBooking(payload);
     } else {
       setStep("auth");
@@ -487,9 +513,11 @@ export function BookingPrivateOverlay({
                 setContactName(value);
               }}
               phone={phoneValue}
-              onPhoneChange={setFormPhone}
-              phoneReadOnly={authenticated}
-              phoneConfirmed={authenticated}
+              onPhoneChange={(value) => {
+                setPhoneTouched(true);
+                setFormPhone(value);
+              }}
+              phoneConfirmed={phoneMatchesSession}
               comment={comment}
               onCommentChange={setComment}
             />

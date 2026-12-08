@@ -28,12 +28,13 @@ Domain rules: docs/domain-rules/auth.md («Клиентская аутентиф
 from __future__ import annotations
 
 import logging
+import secrets
 
 import pytest
 
 from src.core.config import settings
 from src.errors import ErrorCode
-from tests.conftest import insert_user, query_db
+from tests.conftest import insert_user, query_db, query_db_params
 
 pytestmark = pytest.mark.api
 
@@ -384,6 +385,111 @@ class TestOtpVerifySuccess:
             f"SELECT COUNT(*) AS n FROM sessions WHERE user_id = '{users[0]['id']}'"
         )
         assert sessions[0]["n"] == 2, "one session row per login"
+
+
+# ─── POST /otp/verify — the #771 device handover ───────────────────────────────
+
+
+def _mint_client_session(user_id: str) -> str:
+    """A live CLIENT-audience session row, minted directly (the
+    client-session-suite pattern) — «another device» of an account."""
+    token = secrets.token_urlsafe(32)
+    query_db_params(
+        "INSERT INTO sessions (token, user_id, audience, created_at, "
+        "last_extended_at, idle_deadline, absolute_deadline) VALUES "
+        "(:t, :u, 'client', datetime('now'), datetime('now'), "
+        "datetime('now', '+6 days'), datetime('now', '+29 days'))",
+        {"t": token, "u": user_id},
+    )
+    return token
+
+
+def _session_tokens(user_id: str) -> list[str]:
+    return [
+        row["token"]
+        for row in query_db(f"SELECT token FROM sessions WHERE user_id = '{user_id}'")
+    ]
+
+
+class TestOtpVerifySessionHandover:
+    """GH #771: the login onto a DIFFERENT account revokes the session
+    the device presented (the ``memo_client_session`` cookie) — atomic
+    with the new session's insert. The fork (owner decision 08.12): ONLY
+    the presented device's session dies; the old account's other devices
+    keep theirs. No cookie / garbage / expired / the SAME account's
+    session → the no-rotation behavior unchanged."""
+
+    def test_foreign_session_revoked_device_only(
+        self, api_client, dev_transport
+    ) -> None:
+        # Device session: A logs in via the OTP dance.
+        assert _verify_code(api_client, code=_dev_code(api_client)).status_code == 200
+        user_a = _user_row(PHONE)
+        device_token = api_client.cookies.get("memo_client_session")
+        assert device_token
+        # A's OTHER device: a minted parallel session.
+        other_token = _mint_client_session(user_a["id"])
+
+        # The SAME device re-logins onto a different account (B).
+        assert (
+            _verify_code(api_client, phone=OTHER_PHONE, code=_dev_code(api_client, OTHER_PHONE)).status_code
+            == 200
+        )
+
+        tokens_a = _session_tokens(user_a["id"])
+        assert device_token not in tokens_a, "the presented device session is revoked"
+        assert other_token in tokens_a, "the old account's other device keeps its session"
+        user_b = _user_row(OTHER_PHONE)
+        assert user_b is not None
+        assert api_client.cookies.get("memo_client_session") in _session_tokens(
+            user_b["id"]
+        ), "the device continues under the new account"
+
+    def test_same_user_relogin_keeps_session(
+        self, api_client, dev_transport
+    ) -> None:
+        """Two logins of the SAME account: the first session survives —
+        #771 revokes only a FOREIGN session (no rotation within one
+        account, the 2026-11-11 decision intact)."""
+        assert _verify_code(api_client, code=_dev_code(api_client)).status_code == 200
+        first = api_client.cookies.get("memo_client_session")
+        assert _verify_code(api_client, code=_dev_code(api_client)).status_code == 200
+
+        tokens = _session_tokens(_user_row(PHONE)["id"])
+        assert tokens.count(first) == 1, "the same account's presented session survives"
+
+    def test_no_client_cookie_revokes_nothing(
+        self, api_client, dev_transport
+    ) -> None:
+        """A login from a device WITHOUT a client cookie touches no
+        existing session — there is nothing presented to hand over."""
+        user_a = insert_user(PHONE, None, role=None)
+        other_token = _mint_client_session(user_a["id"])
+        api_client.cookies.clear()
+
+        assert (
+            _verify_code(api_client, phone=OTHER_PHONE, code=_dev_code(api_client, OTHER_PHONE)).status_code
+            == 200
+        )
+
+        assert other_token in _session_tokens(user_a["id"])
+
+    def test_garbage_cookie_is_ignored(
+        self, api_client, dev_transport
+    ) -> None:
+        """An unresolvable presented cookie changes nothing — the verify
+        answers 200 and existing foreign sessions survive."""
+        user_a = insert_user(PHONE, None, role=None)
+        other_token = _mint_client_session(user_a["id"])
+        api_client.cookies.clear()
+        api_client.cookies.set("memo_client_session", "garbage-token")
+
+        assert (
+            _verify_code(api_client, phone=OTHER_PHONE, code=_dev_code(api_client, OTHER_PHONE)).status_code
+            == 200
+        )
+
+        assert other_token in _session_tokens(user_a["id"])
 
 
 class TestOtpVerifyFailure:

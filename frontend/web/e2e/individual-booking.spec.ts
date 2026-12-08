@@ -205,7 +205,9 @@ async function restoreSeedClientName(page: Page): Promise<void> {
     try {
       const panel = await openIndividualForm(page);
       await expect(panel.locator('#contact-name')).toHaveValue(SEED_CLIENT_NAME);
-      await expect(panel.locator('#contact-phone')).toHaveAttribute('readonly');
+      // #771: the prefilled session phone is EDITABLE; the untouched value
+      // matches the session → the green «confirmed» check.
+      await expect(panel.locator('#contact-phone')).not.toHaveAttribute('readonly');
       await expect(panel.locator('[data-testid="phone-confirmed"]')).toHaveAttribute(
         'aria-label', 'Номер подтверждён',
       );

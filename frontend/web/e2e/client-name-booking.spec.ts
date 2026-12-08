@@ -211,11 +211,12 @@ test.describe('#759 — имя клиента из формы записи', () 
       await page.goto('/');
       const panel2 = await openBookingForm(page, secondActivity.id);
 
-      // Prefill: the saved name; the session phone readonly WITH the
-      // green «confirmed» check instead of the clear ×.
+      // Prefill: the saved name; the session phone WITH the green
+      // «confirmed» check — editable since #771, the check marks the
+      // untouched value as the session one.
       await expect(panel2.locator('#contact-name')).toHaveValue('Максим');
       const phoneInput = panel2.locator('#contact-phone');
-      await expect(phoneInput).toHaveAttribute('readonly');
+      await expect(phoneInput).not.toHaveAttribute('readonly');
       await expect(panel2.locator('[data-testid="phone-confirmed"]')).toHaveAttribute(
         'aria-label',
         'Номер подтверждён',
@@ -258,7 +259,7 @@ test.describe('#759 — имя клиента из формы записи', () 
 
       await expect(panel.locator('#contact-name')).toHaveValue('');
       const phoneInput = panel.locator('#contact-phone');
-      await expect(phoneInput).toHaveAttribute('readonly');
+      await expect(phoneInput).not.toHaveAttribute('readonly');
       await expect(panel.locator('[data-testid="phone-confirmed"]')).toBeVisible();
 
       await fillAndSubmit(panel, 'Пётр');
@@ -266,6 +267,50 @@ test.describe('#759 — имя клиента из формы записи', () 
       expect(linkedCardRow(phone)?.name).toBe('Пётр');
     } finally {
       if (token) cleanupMintedLogin(phone, token);
+      await deleteTestActivity(activity.id);
+    }
+  });
+
+  test('#771 смена номера: вошедший ввёл другой номер — вход по нему, имя и запись в новой учётке, старая сессия погашена', async ({
+    page,
+  }) => {
+    const phoneA = uniqueTestPhone();
+    const phoneB = uniqueTestPhone();
+    const activity = await createTomorrowActivity();
+    let tokenA: string | null = null;
+    try {
+      // Logged-in under phone A (minted session — no OTP send).
+      tokenA = mintClientLogin(page, phoneA, 'Старая учётка');
+
+      await page.goto('/');
+      const panel = await openBookingForm(page, activity.id);
+
+      // The session phone prefills with the check; retyping another
+      // number drops the check (the × returns).
+      await expect(panel.locator('[data-testid="phone-confirmed"]')).toBeVisible();
+      await panel.locator('#contact-phone').fill(`8${phoneB.slice(2)}`);
+      await expect(panel.locator('[data-testid="phone-confirmed"]')).toHaveCount(0);
+
+      await fillAndSubmit(panel, 'Новый Клиент');
+      // The in-form login by the ENTERED number: SMS method → dev code → verify.
+      await verifySmsInForm(page, phoneB);
+
+      await expect(page.locator('[data-testid="booking-success"]')).toBeVisible();
+      // The device handover (the backend revoked the presented foreign
+      // session in the verify commit): A's minted session is gone.
+      expect(
+        queryDBRow(`SELECT token FROM sessions WHERE token = '${tokenA}'`),
+      ).toBeNull();
+      // The name PUT and the record live under B's (new) account.
+      expect(linkedCardRow(phoneB)?.name).toBe('Новый Клиент');
+      const row = queryDBRow(
+        `SELECT r.id FROM records r JOIN clients c ON r.client_id = c.id ` +
+          `JOIN users u ON c.user_id = u.id WHERE u.phone = '${escSql(phoneB)}'`,
+      );
+      expect(row, 'the record exists under the new account').not.toBeNull();
+    } finally {
+      if (tokenA) cleanupMintedLogin(phoneA, tokenA);
+      cleanupCallcheckData(phoneB);
       await deleteTestActivity(activity.id);
     }
   });

@@ -490,21 +490,66 @@ describe("BookingActivityOverlay — OTP step errors (US-4)", () => {
 });
 
 describe("BookingActivityOverlay — authenticated client", () => {
-  it("prefills the phone from the session and locks it readonly", async () => {
+  it("prefills the session phone formatted and EDITABLE, with the green check (#771)", async () => {
     mockedGetMyClient.mockResolvedValue({ phone: "+79990001122", name: "Анна" });
     renderOverlay();
 
-    // US-3 (#649): the phone is blocked AND shown formatted in the composite
-    // field — «+7 ⌄» selector + the grouped remainder «999 000-11-22» (the
-    // Behavioral Delta «телефон показывается форматированным»), never the
-    // raw session string.
+    // #771: the #499 lock is revoked — the field shows the session number
+    // formatted («+7 ⌄» + «999 000-11-22»), editable, and the untouched
+    // value matches the session → the check, not the clear ×.
     const phoneInput = await screen.findByLabelText("Телефон");
     expect(phoneInput).toHaveValue("999 000-11-22");
-    expect(phoneInput).toHaveAttribute("readonly");
+    expect(phoneInput).not.toHaveAttribute("readonly");
     expect(screen.getByTestId("phone-country-select")).toHaveTextContent("+7");
+    expect(screen.getByTestId("phone-confirmed")).toBeInTheDocument();
+    expect(screen.queryByTestId("phone-clear")).not.toBeInTheDocument();
   });
 
-  it("submits directly without the OTP step", async () => {
+  it("an edit drops the check and returns the clear ×; the session number typed back restores it", async () => {
+    mockedGetMyClient.mockResolvedValue({ phone: "+79990001122", name: null });
+    renderOverlay();
+
+    const phoneInput = await screen.findByDisplayValue("999 000-11-22");
+    fireEvent.change(phoneInput, { target: { value: "9990001133" } });
+    expect(screen.queryByTestId("phone-confirmed")).not.toBeInTheDocument();
+    expect(screen.getByTestId("phone-clear")).toBeInTheDocument();
+    fireEvent.change(phoneInput, { target: { value: "9990001122" } });
+    expect(screen.getByTestId("phone-confirmed")).toBeInTheDocument();
+    expect(screen.queryByTestId("phone-clear")).not.toBeInTheDocument();
+  });
+
+  it("an entered DIFFERENT number opens the auth step instead of booking (the #771 handover)", async () => {
+    mockedGetMyClient.mockResolvedValue({ phone: "+79990001122", name: null });
+    renderOverlay();
+
+    await screen.findByDisplayValue("999 000-11-22");
+    fillContactForm("Иван", "+79991234567");
+    increaseTariffSeats("tariff-counter-tariff-kid", 1);
+    await clickSubmit();
+
+    // The auth step on the ENTERED number — no direct record.
+    expect(mockedCreateMyRecord).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("auth-method-picker")).toBeInTheDocument();
+
+    // The verified code re-enters the (new) account; the pending record
+    // goes out automatically, and the name PUT carries the frozen value.
+    await chooseSmsMethod();
+    fireEvent.click(screen.getByRole("button", { name: /Отправить код/i }));
+    fireEvent.change(await screen.findByTestId("otp-code-input"), {
+      target: { value: "123456" },
+    });
+    mockedGetMyClient.mockResolvedValue({ phone: "+79991234567", name: null });
+    fireEvent.click(screen.getByRole("button", { name: /Подтвердить/i }));
+
+    await waitFor(() => expect(mockedCreateMyRecord).toHaveBeenCalledTimes(1));
+    expect(mockedCreateMyRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ phone: "+79991234567" }),
+    );
+    expect(mockedUpdateMyClient).toHaveBeenCalledWith({ name: "Иван" });
+    expect(await screen.findByTestId("booking-success")).toBeInTheDocument();
+  });
+
+  it("submits directly without the OTP step while the phone matches the session", async () => {
     mockedGetMyClient.mockResolvedValue({ phone: "+79990001122", name: null });
     renderOverlay();
 

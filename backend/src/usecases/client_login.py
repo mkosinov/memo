@@ -17,10 +17,14 @@ The finalizer contract (spec §Финализация):
   transaction), and stamp ``phone_is_confirmed = true`` (idempotent);
 - **the session row** joins the CALLER's transaction — for ``call/status``
   that is what makes the consume atomic with the finalization;
-- **NO rotation** (owner decision 2026-11-11): a presented or previously
-  issued client session is NEVER revoked here — parallel sessions live,
-  gashing is only the explicit logout. Contrast: staff ``auth/login``
-  rotates;
+- **NO rotation** (owner decision 2026-11-11): previously issued client
+  sessions are NEVER revoked here — parallel sessions live, gashing is
+  only the explicit logout. Contrast: staff ``auth/login`` rotates.
+  #771 carves the ONE exception: a client session PRESENTED by this
+  device (the ``memo_client_session`` cookie) dies when the login
+  confirms a DIFFERENT account (``presented_token``) — the device's own
+  handover, atomic with the new session's insert; the old account's
+  other devices keep their sessions;
 - **no commit** — the caller owns the transaction boundary
   (``verify_otp_login`` / the callcheck consume commit when their atomic
   unit completes); the router sets the cookie only AFTER that commit
@@ -57,7 +61,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from src.auth.permissions import CLIENT_SESSION_COOKIE
-from src.auth.session import ABSOLUTE_CAP, SessionAudience, new_session
+from src.auth.session import ABSOLUTE_CAP, Session, SessionAudience, new_session
 from src.core.config import settings
 from src.domain.client_names import CLIENT_STUB_NAME
 from src.events.emitter import mark_changed
@@ -65,6 +69,7 @@ from src.models.client import Client
 from src.models.user import User
 from src.services.client import get_client_service
 from src.services.user_settings import UserSettingsService
+from src.util.utc import utc_now
 
 if TYPE_CHECKING:
     from fastapi import Response
@@ -267,21 +272,64 @@ async def find_or_create_client_user(
         return await _create_client_user(db_session, phone)
 
 
+async def _revoke_presented_foreign_session(
+    db_session: AsyncSession,
+    presented_token: str | None,
+    user_id: str,
+) -> None:
+    """#771: a login onto ANOTHER account kills THIS device's old session.
+
+    The ``memo_client_session`` cookie the request presented IS the
+    device's current session. When its row resolves to a LIVE
+    CLIENT-audience session of a DIFFERENT user than the one just
+    confirmed, that row is deleted — INSIDE the caller's transaction,
+    so the handover (old session gone + new session created) is one
+    commit. The owner decision 08.12 (issue #771): «при успешной новой
+    авторизации предыдущая сессия logout», the fork: ONLY the session
+    on the device where the new number was confirmed — the old
+    account's other devices keep theirs. No cookie, garbage, an
+    already-expired row (dead for the guards anyway — «истекла» behaves
+    as before) or the SAME user's session (the no-rotation rule) →
+    untouched. A STAFF-audience row never matches the audience filter —
+    a client-cookie re-login never touches a staff device.
+    """
+    if not presented_token:
+        return
+    row = (
+        await db_session.execute(
+            select(Session).where(
+                Session.token == presented_token,
+                Session.audience == SessionAudience.CLIENT,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None or row.user_id == user_id:
+        return
+    now = utc_now()
+    if now >= row.idle_deadline or now >= row.absolute_deadline:
+        return
+    await db_session.delete(row)
+
+
 async def finalize_client_login(
     db_session: AsyncSession,
     *,
     phone: str,
+    presented_token: str | None = None,
 ) -> tuple[User, str]:
     """The §Финализация finalizer: account flow + the session row.
 
     Runs INSIDE the caller's transaction and does NOT commit: the caller's
     atomic unit (code absorption / handle consume) and the finalization
-    are one commit. Does NOT rotate anything — previously issued client
-    sessions of the user stay alive (the owner's no-rotation decision).
+    are one commit. Does NOT rotate previously issued client sessions of
+    the user (the owner's no-rotation decision) — EXCEPT the #771 device
+    handover: a presented foreign session dies in this same transaction
+    (:func:`_revoke_presented_foreign_session`).
     Returns ``(user, token)``; set the cookie with
     :func:`set_client_session_cookie` AFTER the caller's commit.
     """
     user = await find_or_create_client_user(db_session, phone)
+    await _revoke_presented_foreign_session(db_session, presented_token, user.id)
     # #611: the client-login finalizer issues a CLIENT-audience session
     # (OTP verify and call confirm converge here — the single issuance
     # site for the client persona).

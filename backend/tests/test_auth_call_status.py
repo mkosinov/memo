@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 from datetime import timedelta
 
 import pytest
@@ -45,7 +46,7 @@ from src.auth.callcheck_provider import (
     CallcheckStatus,
     CheckCreated,
 )
-from tests.conftest import insert_user, query_db
+from tests.conftest import insert_user, query_db, query_db_params
 
 pytestmark = pytest.mark.api
 
@@ -319,6 +320,31 @@ class TestStatusConfirmed:
             headers={"Cookie": f"memo_client_session={first_token}"},
         )
         assert old_session.status_code == 200, "no rotation: the first session lives"
+
+    def test_confirmed_revokes_presented_foreign_session(self, api_client, stub_provider) -> None:
+        """GH #771: the confirm onto a DIFFERENT account kills the session
+        the device presented. The OTP suite owns the 4-case matrix; here —
+        the call-method leg of the same finalizer (the only prod method
+        while SMS is off)."""
+        user_a = insert_user(PHONE, None, role=None)
+        foreign_token = secrets.token_urlsafe(32)
+        query_db_params(
+            "INSERT INTO sessions (token, user_id, audience, created_at, "
+            "last_extended_at, idle_deadline, absolute_deadline) VALUES "
+            "(:t, :u, 'client', datetime('now'), datetime('now'), "
+            "datetime('now', '+6 days'), datetime('now', '+29 days'))",
+            {"t": foreign_token, "u": user_a["id"]},
+        )
+        api_client.cookies.clear()
+        api_client.cookies.set("memo_client_session", foreign_token)
+
+        handle = _initiated_handle(api_client, PHONE2)
+        stub_provider.result = CallcheckStatus.CONFIRMED
+        assert _poll(api_client, handle).status_code == 200
+
+        assert _session_count(user_a["id"]) == 0, "the presented foreign session died"
+        user_b = query_db(f"SELECT * FROM users WHERE phone = '{PHONE2}'")
+        assert _session_count(user_b[0]["id"]) == 1, "the new account session exists"
 
     async def test_parallel_polls_exactly_one_session(
         self, app, api_client, stub_provider, monkeypatch

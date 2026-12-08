@@ -325,13 +325,13 @@ def _settings(**overrides) -> Settings:
 class TestSiteBookingSettings:
     def test_defaults(self) -> None:
         s = _settings()
-        assert s.SITE_BOOKING_WORK_START == time(10, 30)
-        assert s.SITE_BOOKING_WORK_END == time(21, 0)
+        assert time(10, 30) == s.SITE_BOOKING_WORK_START
+        assert time(21, 0) == s.SITE_BOOKING_WORK_END
         assert s.SITE_BOOKING_LEAD_MINUTES == 120
 
     def test_env_hhmm_is_parsed_into_a_time_value(self) -> None:
         s = _settings(SITE_BOOKING_WORK_END="20:30")
-        assert s.SITE_BOOKING_WORK_END == time(20, 30)
+        assert time(20, 30) == s.SITE_BOOKING_WORK_END
 
     def test_empty_window_is_rejected(self) -> None:
         with pytest.raises(ValidationError, match="SITE_BOOKING_WORK_START"):
@@ -349,6 +349,8 @@ class TestSiteBookingSettings:
         with pytest.raises(ValidationError):
             _settings(SITE_BOOKING_WORK_END="evening")
 ```
+
+  (Поправка 08.12.2026, по ревью качества: в трёх `assert` с `time(...)` значение времени стоит слева от `==` — имя настройки заглавными буквами слева триггерит ruff SIM300 и краснит бюджет линта CI.)
 
 - [ ] 1.7. Прогон: `cd backend && uv run pytest tests/test_site_booking_domain.py tests/test_site_booking_settings.py tests/test_notification_settings_time.py tests/test_util_utc.py tests/test_notification_scenarios.py -q` — все пройдены.
 - [ ] 1.8. Коммит: `feat(761): сервер — общее время студии, настройки и правила записи с сайта`.

@@ -301,7 +301,7 @@ export function BookingPrivateOverlay({
           </div>
 
           <Button variant="primary" size="lg" onClick={onClose}>
-            Готово
+            Закрыть
           </Button>
         </div>
       </Overlay>

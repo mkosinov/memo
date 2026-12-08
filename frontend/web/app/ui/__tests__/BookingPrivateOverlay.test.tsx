@@ -217,7 +217,7 @@ describe("BookingPrivateOverlay — the wire (GH #761)", () => {
     expect(success).toHaveTextContent("15 января, 12:00 · 2 часа");
     expect(success).toHaveTextContent(LOCATIONS[0].title);
     expect(success).toHaveTextContent("Итого: 4 500 ₽");
-    fireEvent.click(screen.getByRole("button", { name: "Готово" }));
+    fireEvent.click(screen.getByRole("button", { name: "Закрыть" }));
   });
 });
 

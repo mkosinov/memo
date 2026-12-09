@@ -11,8 +11,9 @@
  * location (the #600 shape, not #601's dedicated locations). Each
  * service gets an unmistakable title (activities carry no title — the
  * schedule card heading is the service title) and ONE activity at the
- * shared current-week slot (weekSlot, re-exported from the #600
- * fixture — one slot rule, three fixtures):
+ * shared time-proof future slot (weekSlot, re-exported from the #600
+ * fixture — one slot rule, three fixtures; GH #708/#765: tomorrow 12:00,
+ * never inside the booking lead window):
  *   «606-E2E-СКРЫТАЯ-УСЛУГА»    → is_public = 0 (absent from the site
  *                                 schedule; direct-id booking → 404)
  *   «606-E2E-КОНТРОЛЬ-УСЛУГА»   → is_public = 1 (the positive control)

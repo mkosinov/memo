@@ -61,6 +61,20 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "$0")" && pwd)
 cd "$SCRIPT_DIR"
 COMPOSE_FILE=docker-compose.stage.yml
 
+# Compose project name — EXPLICIT (GH #769 incident lesson, deploy #4): BOTH
+# stacks' deploy directories are named `deploy` (/opt/memo/deploy,
+# /opt/memo-stage/deploy), so the directory-derived project name would be
+# `deploy` for both. compose scopes containers AND networks by project:
+# with the derived name this script's calls saw PROD's containers as
+# "orphans" of its own project and the migration `compose run` tried to
+# remove/reconfigure PROD's default network (deploy_default, with prod's
+# containers attached) → hard failure. `memo-stage` keeps the projects
+# fully apart: every compose call here touches ONLY stage containers and
+# the memo-stage-net network. Also written to .env below, so MANUAL compose
+# commands on the host land in the same project.
+COMPOSE_PROJECT_NAME=memo-stage
+export COMPOSE_PROJECT_NAME
+
 die() { # die <exit-code> <message...>
   local code=$1
   shift
@@ -102,8 +116,8 @@ export MEMO_REGISTRY_PREFIX="$REGISTRY_PREFIX"
 # atomic temp+mv in the same dir, no secrets, loud failure).
 env_tmp=$(mktemp -- "$SCRIPT_DIR/.env.XXXXXX") ||
   die 1 "cannot write $SCRIPT_DIR/.env — mktemp failed"
-if ! { printf 'MEMO_IMAGE_TAG=%s\nMEMO_REGISTRY_PREFIX=%s\n' \
-       "$tag" "$REGISTRY_PREFIX" > "$env_tmp" \
+if ! { printf 'COMPOSE_PROJECT_NAME=%s\nMEMO_IMAGE_TAG=%s\nMEMO_REGISTRY_PREFIX=%s\n' \
+       "$COMPOSE_PROJECT_NAME" "$tag" "$REGISTRY_PREFIX" > "$env_tmp" \
      && chmod 0644 -- "$env_tmp" \
      && mv -f -- "$env_tmp" "$SCRIPT_DIR/.env"; }; then
   rm -f -- "$env_tmp" 2>/dev/null || :

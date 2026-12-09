@@ -117,7 +117,7 @@ nginx 1.29-alpine (конфиг запечён в образ), docker compose v2
 3. обновление данных: `python3 "$MEMO_STAGE_DIR/deploy/refresh_stage_data.py" --prod-db /opt/memo/data/memo.db --stage-db "$MEMO_STAGE_DIR/data/memo.db" --prod-media /opt/memo/media --stage-media "$MEMO_STAGE_DIR/media"` (сбой — стоп выкладки, код 2);
 4. `docker compose pull`;
 5. миграции: `docker compose run --rm stage-backend alembic upgrade head` (сбой — код 2, стек остановлен; расходящаяся цепочка кандидата падает здесь);
-6. статики: вход — архив по фиксированному пути `$MEMO_STAGE_DIR/deploy/statics.tar.gz` (его кладёт воркфлоу; нет файла — стоп, код 1): распаковка в `statics.incoming/` → зеркало python-stdlib statics.incoming/ → statics/ (обновление на месте; переименование-своп запрещено — bind-mount держит каталог по inode); единственный владелец распаковки — этот скрипт, воркфлоу архив только доставляет;
+6. статики: вход — архив по фиксированному пути `$MEMO_STAGE_DIR/deploy/statics.tar.gz` (его кладёт воркфлоу; нет файла — стоп, код 1): распаковка с `--strip-components=1` + assert на `index.html` в корне → зеркало python-stdlib statics.incoming/ → statics/ (обновление на месте; переименование-своп запрещено — bind-mount держит каталог по inode); единственный владелец распаковки — этот скрипт, воркфлоу архив только доставляет;
 7. `docker compose up -d`;
 8. health: python-loop `urlopen` **внутри контейнера** (`docker compose exec -T stage-backend python3 -c '…urllib…http://localhost:8000/api/v1/health…'`) — на сервере `127.0.0.1` указывает на прод-edge.
 
@@ -138,7 +138,7 @@ nginx 1.29-alpine (конфиг запечён в образ), docker compose v2
 `deploy-stage.yml`:
 - триггеры: `push: { tags: ['stage-*'] }`, `workflow_dispatch` с входом `ref` (required);
 - `concurrency: stage-deploy` (cancel-in-progress: false), `environment: stage`;
-- разрешение тега: из stage-тега push; при dispatch — ref чекаут + вычисление `stage-YYYYMMDD[a-z]`: первая свободная буква по `git ls-remote --tags origin 'stage-YYYYMMDD*'`; guard на charset `^[A-Za-z0-9][A-Za-z0-9._-]*$` (как прод);
+- разрешение тега: из stage-тега push; при dispatch — ref чекаут + вычисление `stage-YYYYMMDD[a-z]`: первая свободная буква по образам-тегам дня в GHCR (см. урок в спеке §4.5); guard на charset `^[A-Za-z0-9][A-Za-z0-9._-]*$` (как прод);
 - сборка образов: buildx с `-f deploy/Dockerfile.backend` / `-f deploy/Dockerfile.admin`, контекст — корень репозитория (как в prod-воркфлоу); имена — `${префикс}/memo/backend:<тег>` и `${префикс}/memo/admin:<тег>` (префикс тот же, что в prod-воркфлоу — по умолчанию `ghcr.io/mkosinov/memo`); admin получает build-arg `NEXT_PUBLIC_APP_VERSION=<тег>` (у backend публичных args нет);
 - статики web: `docker buildx build -f deploy/Dockerfile.edge --target builder --output type=local,dest=out --build-arg NEXT_PUBLIC_APP_VERSION=<тег> .` (контекст — корень репозитория) → tar папки `out` в артефакт `statics.tar.gz`; в `Dockerfile.edge` builder-слой получает имя `AS builder` (правка — только имя, если не назван);
 - nginx-gate в stage-воркфлоу НЕ нужен — оно не собирает edge-образ; gate `nginx -t` живёт только в продовом `deploy.yml`;

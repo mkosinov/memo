@@ -114,8 +114,8 @@ fi
 #    idempotently, by refresh_stage_data.py under sudo) ────────────────────
 command -v python3 >/dev/null 2>&1 \
   || die 1 "python3 not found on the host — the health probe and the data refresh need it"
-[ -f "$SCRIPT_DIR/../../env/stage.env" ] \
-  || die 1 "missing $SCRIPT_DIR/../../env/stage.env — render it first: render-env.sh --output (the workflow renders it BEFORE this script)"
+[ -f "$SCRIPT_DIR/../env/stage.env" ] \
+  || die 1 "missing $SCRIPT_DIR/../env/stage.env — render it first: render-env.sh --output (the workflow renders it BEFORE this script)"
 [ -f "$SCRIPT_DIR/statics.tar.gz" ] \
   || die 1 "missing $SCRIPT_DIR/statics.tar.gz — the workflow must deliver the statics archive (fixed name)"
 [ -f "$SCRIPT_DIR/refresh_stage_data.py" ] \

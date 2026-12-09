@@ -20,6 +20,7 @@ from datetime import UTC, datetime, time, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from src.core.config import settings
 from tests.conftest import FROZEN_BUSINESS_NOW
 
 pytestmark = pytest.mark.api
@@ -539,4 +540,69 @@ class TestLeadWindowVisibility:
 
         body = self._list(anon_client)
         assert body["items"] == [], "all-cancelled activity must re-hide"
+        assert body["total"] == 0
+
+
+class TestLeadZeroOffSwitch:
+    """GH #765: запас 0 — «выключатель» окна. Окно пусто, поэтому
+    пустое ещё не начавшееся занятие ВИДНО (и через 30 минут, и в сам
+    момент старта — «начавшееся» это строго ``start < now``), начавшееся
+    скрыто как и прежде. Спец-обработка логики окна не требуется."""
+
+    @pytest.fixture
+    def lead_zero_frozen(self, freeze_business_now, monkeypatch) -> datetime:
+        """Запас = 0 (патч синглтона ``settings`` — сервис читает его
+        на каждый запрос) + замороженное «сейчас» списка."""
+        monkeypatch.setattr(settings, "SITE_BOOKING_LEAD_MINUTES", 0)
+        return freeze_business_now("src.services.activity", FROZEN_BUSINESS_NOW)
+
+    @staticmethod
+    def _at(minutes: int) -> datetime:
+        """Наивный start через ``minutes`` от замороженного «сейчас»."""
+        return FROZEN_BUSINESS_NOW + timedelta(minutes=minutes)
+
+    def _list(self, anon_client: TestClient, **extra: object) -> dict:
+        """GET расписания в замороженном окне (200, тело-конверт)."""
+        resp = anon_client.get(URL, params={**_WINDOW, **extra})
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    def test_empty_near_future_visible_at_lead_zero(
+        self, anon_client, create_activity, lead_zero_frozen
+    ) -> None:
+        """Пустое занятие через 30 минут (при запасе 120 скрылось бы)
+        при запасе 0 ВИДНО; начавшееся остаётся скрытым."""
+        soon_empty = create_activity(start=self._at(30))
+        create_activity(start=self._at(-5))  # начавшееся — скрыто
+
+        body = self._list(anon_client)
+        assert [a["id"] for a in body["items"]] == [soon_empty["id"]], (
+            "empty not-yet-started activity must be visible at lead 0"
+        )
+        assert body["total"] == 1
+
+    def test_start_moment_empty_visible_at_lead_zero(
+        self, anon_client, create_activity, lead_zero_frozen
+    ) -> None:
+        """Сам момент старта (start == сейчас) пустого занятия — ВИДНО:
+        «начавшееся» — строго ``start < now`` (при запасе 120 скрылось бы)."""
+        at_start = create_activity(start=self._at(0))
+
+        body = self._list(anon_client)
+        assert [a["id"] for a in body["items"]] == [at_start["id"]], (
+            "the start instant is not 'started' — must stay visible at lead 0"
+        )
+        assert body["total"] == 1
+
+    def test_started_with_record_still_hidden_at_lead_zero(
+        self, anon_client, create_activity, create_record, lead_zero_frozen
+    ) -> None:
+        """Начавшееся скрыто и С активной записью («навсегда после
+        начала») — правило не зависит от запаса."""
+        create_activity(start=self._at(-3))
+        past_booked = create_activity(start=self._at(-2))
+        create_record(activity_id=past_booked["id"])
+
+        body = self._list(anon_client)
+        assert body["items"] == [], "started activities must stay hidden at lead 0"
         assert body["total"] == 0

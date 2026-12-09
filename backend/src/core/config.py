@@ -1,5 +1,6 @@
 """Application settings loaded from environment variables."""
 
+import logging
 import os
 from datetime import time
 from typing import Annotated, Literal
@@ -10,6 +11,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic_settings.sources import NoDecode
 
 from src.domain.site_booking import SITE_BOOKING_SLOT_MINUTES
+
+logger = logging.getLogger("memo.core.config")
 
 
 class Settings(BaseSettings):
@@ -260,6 +263,16 @@ class Settings(BaseSettings):
             )
         if self.SITE_BOOKING_LEAD_MINUTES < 0:
             raise ValueError("SITE_BOOKING_LEAD_MINUTES must not be negative")
+        if self.SITE_BOOKING_LEAD_MINUTES == 0:
+            # GH #765: a lead of 0 is an honest off-switch for the group
+            # booking window — valid, but easy to set unintentionally, so
+            # the startup says so: empty sessions stay visible and
+            # bookable right up to their start.
+            logger.warning(
+                "SITE_BOOKING_LEAD_MINUTES is 0 — the booking lead window "
+                "is disabled: empty group sessions stay visible and "
+                "bookable right up to their start"
+            )
         if self.SITE_BOOKING_WORK_START.minute % SITE_BOOKING_SLOT_MINUTES != 0:
             raise ValueError(
                 "SITE_BOOKING_WORK_START minutes must be a multiple of the slot step"

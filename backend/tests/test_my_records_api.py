@@ -35,6 +35,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from src.core.config import settings
 from src.errors import ERROR_MESSAGES, ErrorCode
 from src.util.utc import utc_now
 from tests.conftest import (
@@ -709,6 +710,75 @@ class TestLeadWindowRefusal:
 
         booked = self._book(api_client, visible)
         assert booked.status_code == 201, booked.text
+
+
+class TestLeadZeroOffSwitchBooking:
+    """GH #765: запас 0 — сторона записи. Окно пусто, ветка отказа
+    BOOKING_TOO_LATE недостижима: пустое будущее занятие записывается
+    (и через 30 минут, и в сам момент старта), начавшееся отвергается
+    прежним BOOKING_TIME_INVALID. Спец-обработка логики не требует."""
+
+    @pytest.fixture
+    def lead_zero_frozen(self, freeze_business_now, monkeypatch) -> datetime:
+        """Запас = 0 (патч синглтона ``settings`` — юзкейс читает его
+        на каждый запрос) + замороженное «сейчас» сценария записи."""
+        monkeypatch.setattr(settings, "SITE_BOOKING_LEAD_MINUTES", 0)
+        return freeze_business_now("src.usecases.my_booking", FROZEN_BUSINESS_NOW)
+
+    @staticmethod
+    def _at(minutes: int) -> datetime:
+        """Наивный start через ``minutes`` от замороженного «сейчас»."""
+        return FROZEN_BUSINESS_NOW + timedelta(minutes=minutes)
+
+    @staticmethod
+    def _book(api_client, activity: dict):
+        """Минимальная запись на тарифно-свободное занятие (visits [{}])."""
+        return api_client.post(MY_RECORDS_URL, json={
+            "activity_id": activity["id"],
+            "phone": CLIENT_PHONE,
+            "visits": [{}],
+        })
+
+    def test_empty_near_future_201_at_lead_zero(
+        self, api_client, create_activity, lead_zero_frozen
+    ) -> None:
+        """Пустое занятие через 30 минут (при запасе 120 — 422 TOO_LATE)
+        при запасе 0 записывается: 201, строка записи в БД."""
+        soon_empty = create_activity(start=self._at(30))
+        _owner(api_client)
+
+        resp = self._book(api_client, soon_empty)
+
+        assert resp.status_code == 201, resp.text
+        assert query_db("SELECT COUNT(*) AS n FROM records")[0]["n"] == 1
+
+    def test_started_still_422_booking_time_invalid_at_lead_zero(
+        self, api_client, create_activity, lead_zero_frozen
+    ) -> None:
+        """Начавшееся (start < сейчас) не записывается и при запасе 0:
+        422 BOOKING_TIME_INVALID («навсегда после начала» — вне окна)."""
+        past_empty = create_activity(start=self._at(-5))
+        _owner(api_client)
+
+        resp = self._book(api_client, past_empty)
+
+        assert resp.status_code == 422, resp.text
+        detail = resp.json()["detail"]
+        assert detail["code"] == ErrorCode.BOOKING_TIME_INVALID.value
+        assert query_db("SELECT COUNT(*) AS n FROM records")[0]["n"] == 0
+
+    def test_start_moment_empty_201_at_lead_zero(
+        self, api_client, create_activity, lead_zero_frozen
+    ) -> None:
+        """Сам момент старта (start == сейчас) пустого занятия
+        записывается: 201 («вплоть до начала включительно»; при запасе
+        0 ограничений окна нет вовсе)."""
+        at_start = create_activity(start=self._at(0))
+        _owner(api_client)
+
+        resp = self._book(api_client, at_start)
+
+        assert resp.status_code == 201, resp.text
 
 
 # ─── GH #600: a private activity id books exactly like a missing one ───────────

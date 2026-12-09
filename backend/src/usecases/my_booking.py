@@ -47,10 +47,12 @@ from src.auth.service import (
 )
 from src.core.config import settings
 from src.domain.client_names import self_reported_name
+from src.domain.record_visits import active_record_filter
 from src.domain.site_booking import (
     SITE_BOOKING_SLOT_MINUTES,
     fits_working_hours,
     is_on_grid,
+    lead_window_phrase,
     meets_lead_time,
     overlaps,
 )
@@ -105,7 +107,11 @@ async def create_my_record(
     """Book from the web form under a client session (spec §5).
 
     Step order: anti-spam gate → activity probe (404; also yields the
-    service key + ``start``) → ONE tariff query for the service →
+    service key + ``start``) → GH #765 time refusals (a started session
+    is 422 ``BOOKING_TIME_INVALID`` even with records; an EMPTY session
+    inside the lead window is 422 ``BOOKING_TOO_LATE`` with the dynamic
+    lead text; a session WITH an active record books up to and including
+    its start moment) → ONE tariff query for the service →
     server-side price validation/computation → the reused
     ``create_record`` scenario (capacity 409, visitors, seats/status,
     audit, domain event — one transaction) → register the counters on
@@ -155,6 +161,29 @@ async def create_my_record(
                 message="Activity not found",
             ).model_dump(),
         )
+
+    # ── GH #765: the time refusals — after the 404 probe, before the ──
+    # tariffs and capacity. ONE clock read per request (the list side
+    # reads it once too). A started session (``start < now``) is never
+    # bookable by the client — the common ``BOOKING_TIME_INVALID`` text
+    # (GH #761); an EMPTY session inside the lead window is closed for
+    # online booking — 422 ``BOOKING_TOO_LATE`` with the dynamic lead
+    # text; a session WITH an active record takes place and books up to
+    # and including its start moment (``meets_lead_time`` boundary is
+    # inclusive). The emptiness criterion is the shared
+    # ``active_record_filter`` — NOT the list predicate (the booking
+    # check must not inherit it: a window refusal would degrade to 404).
+    now = business_now()
+    if activity.start < now:
+        raise _booking_error(422, ErrorCode.BOOKING_TIME_INVALID)
+    # Inside the window (``start < now + lead``): an EMPTY session is
+    # closed for online booking; a session WITH an active record falls
+    # through to the tariffs/capacity checks.
+    in_lead_window = not meets_lead_time(
+        activity.start, now, settings.SITE_BOOKING_LEAD_MINUTES
+    )
+    if in_lead_window and not await _has_active_record(db_session, str(activity.id)):
+        raise _too_late_error(settings.SITE_BOOKING_LEAD_MINUTES)
 
     # ── ONE tariff query for the activity's service (active rows) ─────
     tariffs: dict[str, Tariff] = {
@@ -258,6 +287,46 @@ def _booking_error(status_code: int, code: ErrorCode) -> HTTPException:
     return HTTPException(
         status_code=status_code,
         detail=ErrorDetail(code=code, message=ERROR_MESSAGES[code]).model_dump(),
+    )
+
+
+def _too_late_error(lead_minutes: int) -> HTTPException:
+    """422 — an EMPTY group session inside the booking lead window (GH #765).
+
+    The text is built DYNAMICALLY from the configured lead (the static
+    ``ERROR_MESSAGES`` entry is a non-authoritative stub): «До начала
+    занятия осталось менее 2 часов» at the default 120. Direct
+    ``ErrorDetail(code, message)`` assembly — the ``_tariff_error``
+    pattern; ``_booking_error`` is pinned to the static dictionary.
+    """
+    return HTTPException(
+        status_code=422,
+        detail=ErrorDetail(
+            code=ErrorCode.BOOKING_TOO_LATE,
+            message=(
+                "До начала занятия осталось менее "
+                f"{lead_window_phrase(lead_minutes)}"
+            ),
+        ).model_dump(),
+    )
+
+
+async def _has_active_record(db_session: AsyncSession, activity_id: str) -> bool:
+    """An active record exists on the activity (GH #765).
+
+    The booking-side emptiness probe: an EXISTS semi-join over the
+    shared ``active_record_filter`` criterion (``ACTIVE_RECORD_STATUSES``,
+    correlated to this activity's id) — the same definition as the
+    capacity guard and the public-list EXISTS, so the three can never
+    drift apart. A session WITH an active record takes place and books
+    up to and including its start moment; a zero-visit record still
+    counts (the criterion is the record row, not seats).
+    """
+    active_record_exists = (
+        select(Record.id).where(*active_record_filter(activity_id)).exists()
+    )
+    return bool(
+        (await db_session.execute(select(active_record_exists))).scalar()
     )
 
 

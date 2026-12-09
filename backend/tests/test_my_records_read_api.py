@@ -31,12 +31,12 @@ from __future__ import annotations
 
 import secrets
 import uuid as _uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
 from src.errors import ErrorCode
-from tests.conftest import insert_user, query_db, query_db_params
+from tests.conftest import FROZEN_BUSINESS_NOW, insert_user, query_db, query_db_params
 
 pytestmark = pytest.mark.api
 
@@ -430,19 +430,20 @@ class TestVisitSnapshotPrice:
         assert item["visits"][0]["price"] == 3500
         assert "custom_price" not in item
 
-    def test_price_survives_tariff_deletion(self, api_client, create_activity) -> None:
+    def test_price_survives_tariff_deletion(
+        self, api_client, create_activity, freeze_business_now,
+    ) -> None:
         """Book through the client branch (price snapshotted from the
         tariff), then DELETE the tariff row — the read must return the
         stored snapshot without ever consulting the tariff (#357).
 
-        The start is a fixed far-future instant (GH #765): the client
-        booking path refuses started (422 BOOKING_TIME_INVALID) and
-        empty-in-lead-window (422 BOOKING_TOO_LATE) activities, so a
-        past «today» planting would fail at any run hour after that
-        day — 2030-06-15 15:00 stays bookable both against the real
-        clock for years and against the shared frozen clock
-        (``FROZEN_BUSINESS_NOW`` 12:00 + 120 min lead < 15:00)."""
-        activity = create_activity(start=datetime(2030, 6, 15, 15, 0))
+        The booking clock is frozen with the shared fixture (GH #765):
+        the client booking path refuses started (422 BOOKING_TIME_INVALID)
+        and empty-in-lead-window (422 BOOKING_TOO_LATE) activities, so the
+        start is planted +3 h from the frozen «now» — inside the booking
+        window, time-proof against the real calendar (no fixed-date bomb)."""
+        frozen = freeze_business_now("src.usecases.my_booking", FROZEN_BUSINESS_NOW)
+        activity = create_activity(start=frozen + timedelta(hours=3))
         tariff_id = f"tariff-{secrets.token_hex(8)}"
         query_db_params(
             "INSERT INTO tariffs (id, service_id, title, price, is_active, "

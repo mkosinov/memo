@@ -1,6 +1,6 @@
 """Tests for the seed data script."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 import pytest
 from sqlalchemy import text
@@ -415,8 +415,6 @@ async def _public_activity_keys(
     publicly visible activity — the present/absent comparison basis for
     ``test_seed_public_list_mirror_matches_endpoint``.
     """
-    from datetime import datetime as _dt
-
     from src.util.business_time import business_now
 
     if now is None:
@@ -439,7 +437,7 @@ async def _public_activity_keys(
         (
             row.id,
             row.title,
-            _dt.fromisoformat(row.start) if isinstance(row.start, str) else row.start,
+            datetime.fromisoformat(row.start) if isinstance(row.start, str) else row.start,
         )
         for row in rows
     ]
@@ -455,8 +453,6 @@ async def test_seed_web_stand_clears_days_zero_to_five(db_manager: DBManager) ->
     parks on days 6..11: nothing dated today..today+5, and every activity
     from today onward lies within [today+6, today+11].
     """
-    from datetime import datetime, time, timedelta
-
     from src.seed.seed import seed_data
 
     await seed_data(db_manager)
@@ -498,8 +494,6 @@ async def test_seed_web_stand_window_in_two_public_locations(db_manager: DBManag
     The web carousel fetches date_from=today .. date_to=today+14; the seed
     stand block must populate that whole window, not only the first day.
     """
-    from datetime import datetime, time, timedelta
-
     from src.seed.seed import seed_data
 
     await seed_data(db_manager)
@@ -537,8 +531,6 @@ async def test_seed_public_list_mirror_matches_endpoint(
     proven before the clause was added).
     """
     from collections import Counter
-    from datetime import datetime as _dt
-    from datetime import time, timedelta
 
     from src.schemas.activity import PublicActivityListParams
     from src.seed.seed import (
@@ -564,8 +556,8 @@ async def test_seed_public_list_mirror_matches_endpoint(
         loc_rows = (await session.execute(text("SELECT id, title FROM locations"))).all()
     titles = {row.id: row.title for row in loc_rows}
 
-    lo = _dt.combine(window_from, time.min).isoformat(sep=" ")
-    hi = _dt.combine(window_to, time.max).isoformat(sep=" ")
+    lo = datetime.combine(window_from, time.min).isoformat(sep=" ")
+    hi = datetime.combine(window_to, time.max).isoformat(sep=" ")
     where = f"a.start >= '{lo}' AND a.start <= '{hi}'"
 
     mirror_rows = await _public_locations_with_activities(db_manager, where, now=frozen)
@@ -609,7 +601,6 @@ async def test_seed_time_proof_at_any_day_zero_run_hour(
     - nothing planted in the forward zone (day 0 00:00 onward) is
       already started (``start < now``).
     """
-    from datetime import time
 
     from src.core.config import settings
     from src.schemas.activity import PublicActivityListParams
@@ -774,8 +765,6 @@ async def test_seed_creates_fixed_week_activities(db_manager: DBManager) -> None
 
 async def test_seed_fixed_week_dates_in_range(db_manager: DBManager) -> None:
     """All fixed-week activities fall within 2026-06-15 to 2026-06-21 (Mon-Sun)."""
-    from datetime import datetime as _dt
-
     from src.seed.seed import seed_data
 
     await seed_data(db_manager)
@@ -792,7 +781,7 @@ async def test_seed_fixed_week_dates_in_range(db_manager: DBManager) -> None:
         assert len(rows) == 10
         for row in rows:
             # SQLite stores datetime as ISO string; parse it.
-            start = _dt.fromisoformat(row.start) if isinstance(row.start, str) else row.start
+            start = datetime.fromisoformat(row.start) if isinstance(row.start, str) else row.start
             assert start.year == 2026, f"{start}: expected year 2026"
             assert start.month == 6, f"{start}: expected month 6"
             assert 15 <= start.day <= 21, f"{start}: expected day 15-21"
@@ -851,22 +840,20 @@ async def test_seed_photos_fixed_dates(db_manager: DBManager) -> None:
     here instead of silently passing. Rising dates are the determinism
     contract behind DESC ordering of the photos feed.
     """
-    from datetime import datetime as _dt
-
     from src.seed.seed import seed_data
 
     await seed_data(db_manager)
 
-    expected: list[_dt] = [
-        _dt(2026, 6, 15, 12, 0, 0),
-        _dt(2026, 6, 16, 12, 0, 0),
-        _dt(2026, 6, 17, 12, 0, 0),
-        _dt(2026, 6, 18, 12, 0, 0),
-        _dt(2026, 6, 19, 12, 0, 0),
-        _dt(2026, 6, 20, 12, 0, 0),
-        _dt(2026, 6, 21, 12, 0, 0),
-        _dt(2026, 6, 22, 12, 0, 0),
-        _dt(2026, 6, 23, 12, 0, 0),
+    expected: list[datetime] = [
+        datetime(2026, 6, 15, 12, 0, 0),
+        datetime(2026, 6, 16, 12, 0, 0),
+        datetime(2026, 6, 17, 12, 0, 0),
+        datetime(2026, 6, 18, 12, 0, 0),
+        datetime(2026, 6, 19, 12, 0, 0),
+        datetime(2026, 6, 20, 12, 0, 0),
+        datetime(2026, 6, 21, 12, 0, 0),
+        datetime(2026, 6, 22, 12, 0, 0),
+        datetime(2026, 6, 23, 12, 0, 0),
     ]
 
     async with db_manager.async_session() as session:
@@ -874,11 +861,11 @@ async def test_seed_photos_fixed_dates(db_manager: DBManager) -> None:
         rows = result.all()
         assert len(rows) == 9
 
-        dates: list[_dt] = []
+        dates: list[datetime] = []
         for row in rows:
             # SQLite stores datetime as ISO string; parse it.
             created_at = (
-                _dt.fromisoformat(row.created_at)
+                datetime.fromisoformat(row.created_at)
                 if isinstance(row.created_at, str)
                 else row.created_at
             )
@@ -972,8 +959,6 @@ async def test_seed_records_match_original_master_service(db_manager: DBManager)
       r5 → Середа/Морской пейзаж Thu   (client Ольга Новикова)
       r6 → Середа/Морской пейзаж Sat   (client Дмитрий Козлов)
     """
-    from datetime import datetime as _dt
-
     from src.seed.seed import seed_data
 
     await seed_data(db_manager)
@@ -992,9 +977,9 @@ async def test_seed_records_match_original_master_service(db_manager: DBManager)
         )
         rows = result.all()
 
-        def _parse_dt(val: object) -> _dt:
+        def _parsedatetime(val: object) -> datetime:
             """Parse ISO string from SQLite into datetime."""
-            return _dt.fromisoformat(val) if isinstance(val, str) else val
+            return datetime.fromisoformat(val) if isinstance(val, str) else val
 
         expected: set[tuple[str, str, str, int]] = {
             ("Анна Иванова", "Морской пейзаж", "Середа", 0),  # r1
@@ -1005,7 +990,7 @@ async def test_seed_records_match_original_master_service(db_manager: DBManager)
             ("Дмитрий Козлов", "Морской пейзаж", "Середа", 5),  # r6
         }
         actual = {
-            (r.client_name, r.service_title, r.master_last_name, _parse_dt(r.start).weekday())
+            (r.client_name, r.service_title, r.master_last_name, _parsedatetime(r.start).weekday())
             for r in rows
         }
         assert actual == expected
@@ -1021,7 +1006,6 @@ async def test_seed_handles_month_boundary_overflow(db_manager: DBManager) -> No
     Triggered by: WEEK3_START computing to 2026-06-29 (a Monday), so day=2
     (Wednesday) gives day=31 which is invalid for June.
     """
-    from datetime import datetime
 
     from src.seed import seed as seed_module
     from src.seed.seed import seed_data

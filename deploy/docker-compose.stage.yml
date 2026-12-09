@@ -1,0 +1,80 @@
+# STAGE compose stack (GH #769, spec §4.4) — the acceptance stand BEFORE
+# prod. A SEPARATE compose project from deploy/docker-compose.prod.yml: this
+# file is scp'ed to /opt/memo-stage/deploy/ and runs with its own project
+# directory, so service container names never collide with prod's.
+#
+# Topology (spec §3): stage-backend and stage-admin publish NOTHING — the
+# PROD edge proxies the stage host's /api and /admin to them over the
+# shared network `memo-stage-net` (created HERE, fixed name + pinned subnet;
+# prod compose references it as external and pins edge's address on it,
+# 172.20.0.10). Stage statics are NOT served by this stack at all — the prod
+# edge mounts /opt/memo-stage/statics read-only and serves them from its own
+# stage 443 server block (deploy/nginx.conf).
+#
+# Two interpolation variables — same contract as prod:
+#   MEMO_IMAGE_TAG        REQUIRED — stage tag (deploy-stage.sh <tag>).
+#   MEMO_REGISTRY_PREFIX  optional — default ghcr.io/mkosinov/memo.
+#
+# Deliberately ABSENT vs prod (spec D4): no edge (prod nginx IS the entry),
+# no Redis, no notification trio (relay/dispatcher/worker) — notifications
+# go live on both stacks together in v1.1, not on stage first.
+#
+# No `version:` key — deprecated and ignored by Compose v2.
+
+services:
+  stage-backend:
+    image: ${MEMO_REGISTRY_PREFIX:-ghcr.io/mkosinov/memo}/backend:${MEMO_IMAGE_TAG:?MEMO_IMAGE_TAG must be set to the stage tag}
+    # Server env contract (spec §4.5): /opt/memo-stage/env/stage.env on the
+    # VPS, root:root 0600, rendered by deploy/render-env.sh per stage deploy.
+    env_file: /opt/memo-stage/env/stage.env
+    # Trust boundary — same pattern as prod (deploy/docker-compose.prod.yml
+    # backend service): compose `environment:` beats env_file, and the value
+    # reaches uvicorn via shell expansion of the image CMD's
+    # --forwarded-allow-ips flag. THIS address is edge's static IP on
+    # memo-stage-net (prod compose, edge service networks) — the per-IP
+    # ladder (#649) and login Origin logic need REAL client IPs, not the
+    # proxy's. TWO places carry 172.20.0.10 and must stay in sync: this
+    # value and the memo-stage-net ipv4_address on prod edge.
+    environment:
+      FORWARDED_ALLOW_IPS: "172.20.0.10"
+    # NO ports: the prod edge proxies stage /api here by compose DNS name
+    # (stage-backend:8000 on memo-stage-net). The healthcheck probes
+    # 127.0.0.1:8000 INSIDE the container; deploy-stage.sh re-uses the same
+    # in-container probe for its deploy health wait.
+    volumes:
+      # SQLite on a bind mount, no DB service (ADR-001) — the stage's own
+      # COPY of prod data, refreshed by deploy-stage.sh while the stack is
+      # stopped (spec D1). Container path matches the stage env contract
+      # verbatim (DATABASE_URL=sqlite+aiosqlite:////opt/memo-stage/data/memo.db).
+      - /opt/memo-stage/data:/opt/memo-stage/data
+      # Stage media COPY, ROOT mounted rw (same shape as prod): avatars/
+      # uploads live under FILES_DIR=/opt/memo-stage/media; the prod edge
+      # mounts ONLY the public/ subtree read-only.
+      - /opt/memo-stage/media:/opt/memo-stage/media
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+  stage-admin:
+    image: ${MEMO_REGISTRY_PREFIX:-ghcr.io/mkosinov/memo}/admin:${MEMO_IMAGE_TAG:?MEMO_IMAGE_TAG must be set to the stage tag}
+    environment:
+      # Next standalone server.js binds process.env.HOSTNAME (prod parity).
+      HOSTNAME: "0.0.0.0"
+    # NO ports: the prod edge proxies stage /admin here (stage-admin:3000).
+    restart: unless-stopped
+
+# The shared stage network: fixed NAME (prod compose references it as
+# external by this exact name) and pinned subnet (edge's static IP
+# 172.20.0.10 must never drift — it is the trust value above).
+networks:
+  default:
+    name: memo-stage-net
+    ipam:
+      config:
+        - subnet: 172.20.0.0/24
+          gateway: 172.20.0.1

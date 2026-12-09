@@ -186,6 +186,27 @@ jobs:
           cache-from: type=gha,scope=memo-edge
           cache-to: type=gha,mode=max,scope=memo-edge
 
+      # Conf gate (GH #769): the stage 443 server block lives in the SAME
+      # nginx.conf as prod — a conf that parses nowhere would take prod DOWN
+      # at deploy time (the fresh edge container refuses to start). Catch it
+      # before the rollout: `nginx -t` inside the freshly built image with a
+      # throwaway self-signed pair at the contract paths (the 443 servers
+      # refuse to parse without certs; same mechanism as deploy/verify-edge.sh
+      # stage 3).
+      - name: nginx -t inside the edge image (conf gate)
+        env:
+          EDGE_IMAGE: ${{ steps.registry.outputs.prefix }}/edge:${{ steps.tag.outputs.tag }}
+        run: |
+          CERTDIR="$(mktemp -d)"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+            -keyout "$CERTDIR/privkey.pem" -out "$CERTDIR/fullchain.pem" \
+            -subj "/CN=edge-conf-gate.local" >/dev/null 2>&1
+          CID=memo-edge-conf-gate
+          docker create --name "$CID" "$EDGE_IMAGE" nginx -t >/dev/null
+          docker cp "$CERTDIR" "$CID:/etc/nginx/certs"
+          docker start -a "$CID"
+          docker rm "$CID" >/dev/null
+
     outputs:
       # Plain strings: job outputs accept no description metadata.
       tag: ${{ steps.tag.outputs.tag }}

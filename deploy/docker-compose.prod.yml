@@ -39,6 +39,16 @@
 #
 # The notification stack (dispatcher/worker/relay) is intentionally absent
 # (spec §3.2): the subsystem is off at launch and ships with its own card.
+#
+# Stage stand (GH #769): edge additionally serves stage.colourmountains.ru
+# (its own 443 server block in nginx.conf) — stage statics and the stage
+# media copy are ro MOUNTS on edge, /api + /admin of the stage host proxy to
+# the SEPARATE stage compose project (deploy/docker-compose.stage.yml) over
+# the shared external network `memo-stage-net` (edge's static IP there,
+# 172.20.0.10, is the stage backend's trust value). The network is CREATED
+# by the stage project — the first stage deploy must precede the prod
+# release that ships this attachment (spec §5 runbook order 2→3), otherwise
+# compose refuses to start ("declared as external, but could not be found").
 
 services:
   edge:
@@ -63,15 +73,26 @@ services:
       # whatever a future config edit says. nginx location /images/public/
       # aliases here; backend mounts the volume ROOT read-write (below).
       - /opt/memo/media/public:/var/www/media-public:ro
+      # Stage stand (GH #769): the candidate's static export and the public
+      # subtree of the stage media COPY — same privacy boundary as prod, on
+      # the stage paths. nginx stage block serves them (root
+      # /var/www/stage-html, alias /var/www/stage-media-public/); contents
+      # are refreshed in place by deploy-stage.sh per stage deploy.
+      - /opt/memo-stage/statics:/var/www/stage-html:ro
+      - /opt/memo-stage/media/public:/var/www/stage-media-public:ro
     # No healthcheck for edge in v1: no curl in nginx:alpine, no probe
     # endpoint of its own; the backend healthcheck below covers the chain
     # behind edge.
     restart: unless-stopped
     # Static IP — the backend's trust value (FORWARDED_ALLOW_IPS on the
-    # backend service; see the networks block at the bottom).
+    # backend service; see the networks block at the bottom). The SECOND
+    # address (memo-stage-net below) is the STAGE backend's trust value
+    # (stage compose environment, GH #769).
     networks:
       default:
         ipv4_address: 172.16.0.10
+      memo-stage-net:
+        ipv4_address: 172.20.0.10
 
   backend:
     image: ${MEMO_REGISTRY_PREFIX:-ghcr.io/mkosinov/memo}/backend:${MEMO_IMAGE_TAG:?MEMO_IMAGE_TAG must be set to the release tag}
@@ -139,9 +160,16 @@ services:
 # and uvicorn would stop trusting edge's proxy headers (client IPs feed the
 # login-blocking ladder). The gateway 172.16.0.1 stays the network's default
 # route and is NOT a trust address (round-1 trusted it — rev.6 fixes that).
+#
+# memo-stage-net (GH #769): created and subnet-pinned by the STAGE project
+# (deploy/docker-compose.stage.yml); this file only REFERENCES it (external)
+# and pins edge's address on it (edge service above). See the stage-stand
+# note in the file header for the creation-order contract.
 networks:
   default:
     ipam:
       config:
         - subnet: 172.16.0.0/24
           gateway: 172.16.0.1
+  memo-stage-net:
+    external: true

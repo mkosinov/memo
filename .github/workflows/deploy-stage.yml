@@ -304,6 +304,29 @@ jobs:
         with:
           name: stage-statics
 
+      # /opt is root-owned on the VPS: the deploy user cannot mkdir there,
+      # so the tree is provisioned via the SAME mechanism as the data
+      # refresh — `sudo -n python3` over ssh (passwordless sudo, the
+      # backup_pull.sh precedent). Ownerships mirror
+      # refresh_stage_data.py's provision_tree: deploy/env/statics → deploy
+      # user (scp, render-env.sh, statics rsync), data/media → backend image
+      # user 1001. Idempotent: every deploy re-runs it, refresh_stage_data.py
+      # re-asserts the same owners later.
+      - name: Provision /opt/memo-stage tree (sudo python over ssh)
+        run: |
+          ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" "sudo -n python3 -" <<'PY'
+          import os
+          base = "/opt/memo-stage"
+          layout = [("deploy", 1000), ("env", 1000), ("statics", 1000),
+                    ("data", 1001), ("media", 1001), ("media/public", 1001)]
+          for rel, uid in layout:
+              path = os.path.join(base, *rel.split("/"))
+              os.makedirs(path, exist_ok=True)
+              os.chown(path, uid, uid)
+          os.chown(base, 1000, 1000)
+          print("provisioned:", sorted(os.listdir(base)))
+          PY
+
       - name: Copy deploy files to the VPS
         run: |
           ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" "mkdir -p /opt/memo-stage/deploy"

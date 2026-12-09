@@ -37,7 +37,7 @@ flowchart TD
 ```
 
 - Прод и stage — два compose-проекта на одном сервере: прод как сегодня (`/opt/memo`), stage в `/opt/memo-stage/{deploy,data,media,env,statics}`.
-- Связь прод edge → stage-контейнеры: обе стороны используют **сеть с фиксированным именем `memo-stage-net`** (подсеть `172.17.0.0/24`). Stage-compose создаёт её как свою основную; прод edge подключается к ней как к external со **статическим адресом `172.17.0.10`** — по нему stage-backend доверяет прокси (FORWARDED_ALLOW_IPS, §4.4). Сеть создаётся первым stage-деплоем; прод-релиз, подключающий edge к сети, идёт ПОСЛЕ него (§5) — иначе compose откажется подниматься («declared as external, but could not be found»).
+- Связь прод edge → stage-контейнеры: обе стороны используют **сеть с фиксированным именем `memo-stage-net`** (подсеть `172.20.0.0/24` — вне дефолтной docker-сети docker0 172.17.0.0/16: пересечение уронило бы создание сети и на сервере, и в CI-смоуке; продовая сеть занимает 172.16.0.0/24). Stage-compose создаёт её как свою основную; прод edge подключается к ней как к external со **статическим адресом `172.20.0.10`** — по нему stage-backend доверяет прокси (FORWARDED_ALLOW_IPS, §4.4). Сеть создаётся первым stage-деплоем; прод-релиз, подключающий edge к сети, идёт ПОСЛЕ него (§5) — иначе compose откажется подниматься («declared as external, but could not be found»).
 - Имена сервисов stage — **`stage-backend` и `stage-admin`** (имя сервиса = DNS-алиас). Повтор продовых имён `backend`/`admin` на второй сети дал бы неоднозначность DNS для edge, подключённого к обеим сетям, — прод-трафик мог бы уйти в stage-контейнер.
 - TLS один — существующий сертификат (SAN ×4 уже включает stage, #774). stage-блок обслуживает имя по точному `server_name`; редирект-карта #774 для stage становится мёртвым кодом и удаляется (другие чужие имена продолжают редиректиться на канон).
 - Изоляция сессий: cookie приложения не задают Domain → привязаны к хосту, у stage свои `SECRET_KEY`/`OTP_PEPPER` — сессии прода и stage не пересекаются.
@@ -64,13 +64,13 @@ flowchart TD
 
 ### 4.3. `deploy/docker-compose.prod.yml` — edge
 
-Сервису edge: +2 ro-маунта (`/opt/memo-stage/statics` → `/var/www/stage-html`, `/opt/memo-stage/media/public` → `/var/www/stage-media-public`) и подключение к `memo-stage-net` (external) со статическим адресом `172.17.0.10`. Остальной прод без изменений. Папки stage-маунтов существуют к моменту релиза — их создаёт первый stage-деплой (§5, порядок 2→3).
+Сервису edge: +2 ro-маунта (`/opt/memo-stage/statics` → `/var/www/stage-html`, `/opt/memo-stage/media/public` → `/var/www/stage-media-public`) и подключение к `memo-stage-net` (external) со статическим адресом `172.20.0.10`. Остальной прод без изменений. Папки stage-маунтов существуют к моменту релиза — их создаёт первый stage-деплой (§5, порядок 2→3).
 
 ### 4.4. `deploy/docker-compose.stage.yml` (новый)
 
 - сервисы `stage-backend` и `stage-admin` (без опубликованных портов);
-- основная сеть — `memo-stage-net` (объявлена с фиксированным `name:`, подсеть `172.17.0.0/24`);
-- env_file `/opt/memo-stage/env/stage.env`; в нём `FORWARDED_ALLOW_IPS=172.17.0.10` — env перекрывает вшитый в образ дефолт (`Dockerfile.backend` ARG `172.16.0.10`), иначе uvicorn не доверяет X-Forwarded-For и лимит #649 считает все запросы от адреса edge, а не клиентов;
+- основная сеть — `memo-stage-net` (объявлена с фиксированным `name:`, подсеть `172.20.0.0/24`);
+- env_file `/opt/memo-stage/env/stage.env`; доверие к прокси закрепляет сам compose: `environment: FORWARDED_ALLOW_IPS=172.20.0.10` (compose `environment` сильнее env_file — тот же паттерн, что в проде; значение доходит до флага uvicorn через shell-подстановку CMD образа). Без этого uvicorn не доверяет X-Forwarded-For и лимит #649 считает все запросы от адреса edge, а не клиентов;
 - маунты `/opt/memo-stage/data` и `/opt/memo-stage/media`;
 - без edge, без Redis, без тройки уведомлений (D4).
 
@@ -80,7 +80,7 @@ flowchart TD
 - **Триггеры stage:** `push: tags: ['stage-*']` и `workflow_dispatch` с входом `ref` (ветка или тег). Тег образов/версии: stage-тег; при ручном запуске с веткой тег `stage-YYYYMMDD[a-z]` вычисляется как первая свободная буква по списку существующих тегов (`git ls-remote --tags`) — гонок нет, concurrency-группа `stage-deploy` (без cancel-in-progress, как прод) делает деплои серийными.
 - **Сборка:** образы `stage-backend` (публичных аргументов сборки у backend нет — только внутренние ARG) и `stage-admin` (build-arg `NEXT_PUBLIC_APP_VERSION=<тег>`; `NEXT_PUBLIC_API_URL` — дефолт `/api`, same-origin). Статики web — экспорт builder-слоя `Dockerfile.edge` через buildx output (тот же рецепт сборки; builder-слой получает явное имя `AS builder`, если не назван) с `NEXT_PUBLIC_APP_VERSION=<тег>`; API-URL — тот же дефолт `/api`. Образы — в тот же реестр GHCR с тем же префиксом; логин сервера уже настроен провижинингом.
 - **Доставка:** scp `deploy-stage.sh`, `docker-compose.stage.yml`, `render-env.sh`, `refresh_stage_data.py`, архив статиков (фиксированное имя `statics.tar.gz`) → `/opt/memo-stage/deploy/`; рендер `/opt/memo-stage/env/stage.env` тем же механизмом `render-env.sh` (атомарно, 0600, явный путь вывода — не продовый путь по привычке).
-- **Контракт stage.env (полный):** `ENV=production`; `DATABASE_URL=sqlite+aiosqlite:////opt/memo-stage/data/memo.db`; `FILES_DIR=/opt/memo-stage/media`; `CORS_ORIGINS=https://stage.colourmountains.ru`; `CALLCHECK_TRANSPORT=smsru` + `SMSRU_CALLCHECK_API_KEY` (общий ключ прода); `OTP_TRANSPORT` — пусто (SMS-код выключен, как на проде); `NOTIFICATION_ENABLED=false`; `FORWARDED_ALLOW_IPS=172.17.0.10`; `SECRET_KEY`, `OTP_PEPPER` — собственные значения stage (окружение GitHub `stage`: SSH-доступы те же, что у `production`, ключи sms.ru общий; конфигурация не-секретная — Variables); `HAWK_DSN`, `REDIS_URL`, `TELEGRAM_*` — отсутствуют (ошибки кандидата не текут в прод-мониторинг; очередь и Telegram-сессия на stage не нужны, D4).
+- **Контракт stage.env (полный):** `ENV=production`; `DATABASE_URL=sqlite+aiosqlite:////opt/memo-stage/data/memo.db`; `FILES_DIR=/opt/memo-stage/media`; `CORS_ORIGINS=https://stage.colourmountains.ru`; `CALLCHECK_TRANSPORT=smsru` + `SMSRU_CALLCHECK_API_KEY` (общий ключ прода); `OTP_TRANSPORT` — пусто (SMS-код выключен, как на проде); `NOTIFICATION_ENABLED=false`; `FORWARDED_ALLOW_IPS` в env-файл не входит — закреплён stage-compose через `environment` (§4.4); `SECRET_KEY`, `OTP_PEPPER` — собственные значения stage (окружение GitHub `stage`: SSH-доступы те же, что у `production`, ключи sms.ru общий; конфигурация не-секретная — Variables); `HAWK_DSN`, `REDIS_URL`, `TELEGRAM_*` — отсутствуют (ошибки кандидата не текут в прод-мониторинг; очередь и Telegram-сессия на stage не нужны, D4).
 - **Деплой (`deploy-stage.sh` по образцу `deploy.sh` — та же последовательность и канон кодов выхода; отдельный скрипт сознательно: различия ниже не параметризуются):**
   1. `compose stop` — **старый стек останавливается до подмены данных**: без остановки `up -d` не пересоздаёт неизменившийся контейнер, sqlite держал бы файл за старым дескриптором, а новые записи уходили в осиротевший inode;
   2. обновление данных: снимок прод-БД (SQLite backup API по read-only соединению) + `integrity_check` снимка (неисправный снимок = остановка выкладки) + `rsync` media → stage-пути;
@@ -131,7 +131,7 @@ Kuma следит только за каноническим именем (ре�
 - **V-7** — `nginx -t` проходит внутри нового edge-образа в CI; релиз v0.9.3 (после первого stage-деплоя) деплоится зелёным, прод жив.
 - **V-8** — ручной запуск с `ref=ветка` деплоит содержимое ветки (версия сборки/фича ветки видна), не main.
 - **V-9** — чистая проверка без действий: DNS stage резолвится в сервер; сертификат на stage-имени валиден (SAN ×4). Исполнение пропущенных владельческих шагов #774 — шаг 4 runbook, не часть V-9.
-- **V-10** — доверие к прокси: в логах stage-backend адрес клиента виден как X-Forwarded-For (не как `172.17.0.10`) — лимит #649 считает по реальным IP.
+- **V-10** — доверие к прокси: в логах stage-backend адрес клиента виден как X-Forwarded-For (не как `172.20.0.10`) — лимит #649 считает по реальным IP.
 
 ## 10. Что сознательно не строим
 

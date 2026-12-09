@@ -6,7 +6,7 @@
 
 ## Architecture
 
-- Один nginx (прод edge): stage-блок по точному `server_name`, статики кандидата из маунта `/opt/memo-stage/statics`, `/api`/`/admin` — прокси в stage-контейнеры через сеть `memo-stage-net` (`172.17.0.0/24`), edge в ней со статическим адресом `172.17.0.10` (доверие прокси для X-Forwarded-For).
+- Один nginx (прод edge): stage-блок по точному `server_name`, статики кандидата из маунта `/opt/memo-stage/statics`, `/api`/`/admin` — прокси в stage-контейнеры через сеть `memo-stage-net` (`172.20.0.0/24`), edge в ней со статическим адресом `172.20.0.10` (доверие прокси для X-Forwarded-For).
 - Stage-compose: `stage-backend`, `stage-admin` (без опубликованных портов), env из `/opt/memo-stage/env/stage.env`, маунты data/media.
 - Конвейер: `deploy-stage.yml` (новый) — триггеры stage-тег/ручной ref → сборка 2 образов + статиков (экспорт builder-слоя `Dockerfile.edge`) → scp на сервер → `deploy-stage.sh`: stop → снимок БД+media → pull → миграции → rsync статиков → up → health внутри контейнера.
 - Прод: правки — stage-блок в `nginx.conf` (+зеркало+страж), маунты/сеть edge в prod-compose, один защитный шаг `nginx -t` в `deploy.yml`.
@@ -52,7 +52,7 @@ nginx 1.29-alpine (конфиг запечён в образ), docker compose v2
 Файл: `deploy/docker-compose.prod.yml`.
 
 - edge: +2 ro-маунта `/opt/memo-stage/statics:/var/www/stage-html:ro`, `/opt/memo-stage/media/public:/var/www/stage-media-public:ro`;
-- edge: сети — текущая default без изменений + `memo-stage-net` (external) с `ipv4_address: 172.17.0.10`;
+- edge: сети — текущая default без изменений + `memo-stage-net` (external) с `ipv4_address: 172.20.0.10`;
 - top-level `networks:` — объявление `memo-stage-net: { external: true }`;
 - остальное (backend/admin/ports/env) не трогать.
 
@@ -72,7 +72,7 @@ nginx 1.29-alpine (конфиг запечён в образ), docker compose v2
 
 - сервисы `stage-backend` (env_file `/opt/memo-stage/env/stage.env`; маунты `/opt/memo-stage/data` и `/opt/memo-stage/media`; healthcheck python-urllib как у прода, на localhost контейнера) и `stage-admin` (`HOSTNAME=0.0.0.0`);
 - образы из того же реестра/префикса, `MEMO_IMAGE_TAG` обязателен (fail-closed, как прод);
-- сеть `memo-stage-net` — основная, с фиксированным `name:` и `ipam` подсетью `172.17.0.0/24`;
+- сеть `memo-stage-net` — основная, с фиксированным `name:` и `ipam` подсетью `172.20.0.0/24`;
 - без портов наружу, без edge/Redis/тройки уведомлений.
 
 ### Required Docs
@@ -143,7 +143,7 @@ nginx 1.29-alpine (конфиг запечён в образ), docker compose v2
 - статики web: `docker buildx build -f deploy/Dockerfile.edge --target builder --output type=local,dest=out --build-arg NEXT_PUBLIC_APP_VERSION=<тег> .` (контекст — корень репозитория) → tar папки `out` в артефакт `statics.tar.gz`; в `Dockerfile.edge` builder-слой получает имя `AS builder` (правка — только имя, если не назван);
 - nginx-gate в stage-воркфлоу НЕ нужен — оно не собирает edge-образ; gate `nginx -t` живёт только в продовом `deploy.yml`;
 - деплой: scp `deploy-stage.sh`, `docker-compose.stage.yml`, `render-env.sh`, `refresh_stage_data.py` → `/opt/memo-stage/deploy/`; scp `statics.tar.gz` → `/opt/memo-stage/deploy/statics.tar.gz` (фиксированное имя; распаковку делает deploy-stage.sh — см. Task 5 шаг 6); рендер env: строки `KEY=VALUE` поверх ssh stdin → `render-env.sh --output /opt/memo-stage/env/stage.env` (контракт сверен — см. шапку плана); запуск `deploy-stage.sh <тег>`;
-- payload env: по контракту спеки §4.5 (ENV=production, пути stage, CORS stage, CALLCHECK_TRANSPORT=smsru + ключ из secrets, OTP_TRANSPORT пусто, NOTIFICATION_ENABLED=false, FORWARDED_ALLOW_IPS=172.17.0.10, SECRET_KEY/OTP_PEPPER из secrets окружения stage, HAWK/REDIS/TELEGRAM отсутствуют).
+- payload env: по контракту спеки §4.5 (ENV=production, пути stage, CORS stage, CALLCHECK_TRANSPORT=smsru + ключ из secrets, OTP_TRANSPORT пусто, NOTIFICATION_ENABLED=false, FORWARDED_ALLOW_IPS закрепляет stage-compose через environment, SECRET_KEY/OTP_PEPPER из secrets окружения stage, HAWK/REDIS/TELEGRAM отсутствуют).
 
 `deploy.yml` (прод): один шаг после сборки edge — `nginx -t` внутри образа по образцу `verify-edge.sh` (создать контейнер, docker cp фиктивной пары сертификатов в `/etc/nginx/certs`, запустить, `nginx -t`; не «голый» прогон — упадёт на отсутствии сертификатов). Существование `.github/workflows/deploy.yml` перепроверить перед правкой (у ревьюера glob не нашёл файл — у скаутов он есть и разобран).
 

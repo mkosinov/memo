@@ -7,7 +7,7 @@
 # PROD edge proxies the stage host's /api and /admin to them over the
 # shared network `memo-stage-net` (created HERE, fixed name + pinned subnet;
 # prod compose references it as external and pins edge's address on it,
-# 172.17.0.10). Stage statics are NOT served by this stack at all — the prod
+# 172.20.0.10). Stage statics are NOT served by this stack at all — the prod
 # edge mounts /opt/memo-stage/statics read-only and serves them from its own
 # stage 443 server block (deploy/nginx.conf).
 #
@@ -33,10 +33,10 @@ services:
     # --forwarded-allow-ips flag. THIS address is edge's static IP on
     # memo-stage-net (prod compose, edge service networks) — the per-IP
     # ladder (#649) and login Origin logic need REAL client IPs, not the
-    # proxy's. TWO places carry 172.17.0.10 and must stay in sync: this
+    # proxy's. TWO places carry 172.20.0.10 and must stay in sync: this
     # value and the memo-stage-net ipv4_address on prod edge.
     environment:
-      FORWARDED_ALLOW_IPS: "172.17.0.10"
+      FORWARDED_ALLOW_IPS: "172.20.0.10"
     # NO ports: the prod edge proxies stage /api here by compose DNS name
     # (stage-backend:8000 on memo-stage-net). The healthcheck probes
     # 127.0.0.1:8000 INSIDE the container; deploy-stage.sh re-uses the same
@@ -70,11 +70,11 @@ services:
 
 # The shared stage network: fixed NAME (prod compose references it as
 # external by this exact name) and pinned subnet (edge's static IP
-# 172.17.0.10 must never drift — it is the trust value above).
+# 172.20.0.10 must never drift — it is the trust value above).
 networks:
   default:
     name: memo-stage-net
     ipam:
       config:
-        - subnet: 172.17.0.0/24
-          gateway: 172.17.0.1
+        - subnet: 172.20.0.0/24
+          gateway: 172.20.0.1

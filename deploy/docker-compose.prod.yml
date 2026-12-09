@@ -45,7 +45,7 @@
 # media copy are ro MOUNTS on edge, /api + /admin of the stage host proxy to
 # the SEPARATE stage compose project (deploy/docker-compose.stage.yml) over
 # the shared external network `memo-stage-net` (edge's static IP there,
-# 172.17.0.10, is the stage backend's trust value). The network is CREATED
+# 172.20.0.10, is the stage backend's trust value). The network is CREATED
 # by the stage project — the first stage deploy must precede the prod
 # release that ships this attachment (spec §5 runbook order 2→3), otherwise
 # compose refuses to start ("declared as external, but could not be found").
@@ -92,7 +92,7 @@ services:
       default:
         ipv4_address: 172.16.0.10
       memo-stage-net:
-        ipv4_address: 172.17.0.10
+        ipv4_address: 172.20.0.10
 
   backend:
     image: ${MEMO_REGISTRY_PREFIX:-ghcr.io/mkosinov/memo}/backend:${MEMO_IMAGE_TAG:?MEMO_IMAGE_TAG must be set to the release tag}

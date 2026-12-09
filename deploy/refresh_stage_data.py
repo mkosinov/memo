@@ -30,8 +30,8 @@ Exit codes: 0 ok · 1 preflight · 2 dump/integrity failure · 3 rsync failure.
 
 import argparse
 import os
+import shutil
 import sqlite3
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -94,13 +94,26 @@ def refresh_db(prod_db, stage_db):
 
 
 def refresh_media(prod_media, stage_media):
-    result = subprocess.run(
-        ["rsync", "-a", "--delete", f"{prod_media}/", f"{stage_media}/"],
-        capture_output=True, text=True,
-    )
-    if result.returncode != 0:
-        die(3, f"rsync media не прошёл: {result.stderr.strip()[:300]}")
+    """Mirror prod → stage with stdlib only (the deploy equivalent of
+    `rsync -a --delete`): copy new/changed files, remove stage-only entries.
+    The VPS does not ship rsync (minimal server image) — a dependency the
+    deploy must not have. Media is small (photos + avatars), so a plain
+    walk is fast. Ownership is re-asserted to the backend image user at the
+    end (copy2 runs as root here)."""
+    prod_media, stage_media = Path(prod_media), Path(stage_media)
+    for src in prod_media.rglob("*"):
+        dst = stage_media / src.relative_to(prod_media)
+        if src.is_dir():
+            dst.mkdir(parents=True, exist_ok=True)
+        else:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+    for dst in sorted(stage_media.rglob("*"), reverse=True):
+        if not (prod_media / dst.relative_to(stage_media)).exists():
+            (dst.unlink() if dst.is_file() else dst.rmdir())
     os.chown(stage_media, BACKEND_UID, BACKEND_GID)
+    for path in stage_media.rglob("*"):
+        os.chown(path, BACKEND_UID, BACKEND_GID)
 
 
 def main():

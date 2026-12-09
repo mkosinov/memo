@@ -164,15 +164,34 @@ if ! compose run --rm -T stage-backend alembic upgrade head; then
   die 2 "migrations failed — stack left STOPPED; a candidate with a divergent migration chain fails HERE, not on prod"
 fi
 
-# ── statics: unpack archive → in-place rsync (rename-swap FORBIDDEN) ────────
-log "statics: unpack statics.tar.gz → rsync into the mounted dir"
+# ── statics: unpack archive → in-place mirror (rename-swap FORBIDDEN) ───────
+# The mirror is python stdlib (copy new/changed, prune stage-only) — the VPS
+# does not ship rsync and the deploy must not require it.
+log "statics: unpack statics.tar.gz → mirror into the mounted dir"
 rm -rf -- "$SCRIPT_DIR/statics.incoming"
 mkdir -p -- "$SCRIPT_DIR/statics.incoming"
 if ! tar -xzf "$SCRIPT_DIR/statics.tar.gz" -C "$SCRIPT_DIR/statics.incoming"; then
   die 6 "statics.tar.gz unpack failed — archive corrupt or not a gzip tar"
 fi
-if ! rsync -a --delete "$SCRIPT_DIR/statics.incoming/" /opt/memo-stage/statics/; then
-  die 6 "statics rsync failed — the prod edge keeps serving the previous statics (in-place update, no swap)"
+if ! python3 - "$SCRIPT_DIR/statics.incoming" /opt/memo-stage/statics <<'PY'
+import shutil, sys
+from pathlib import Path
+
+src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+dst.mkdir(parents=True, exist_ok=True)
+for path in src.rglob("*"):
+    target = dst / path.relative_to(src)
+    if path.is_dir():
+        target.mkdir(parents=True, exist_ok=True)
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
+for path in sorted(dst.rglob("*"), reverse=True):
+    if not (src / path.relative_to(dst)).exists():
+        (path.unlink() if path.is_file() else path.rmdir())
+PY
+then
+  die 6 "statics mirror failed — the prod edge keeps serving the previous statics (in-place update, no swap)"
 fi
 
 # ── up ─────────────────────────────────────────────────────────────────────

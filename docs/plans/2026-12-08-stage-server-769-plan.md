@@ -8,7 +8,7 @@
 
 - Один nginx (прод edge): stage-блок по точному `server_name`, статики кандидата из маунта `/opt/memo-stage/statics`, `/api`/`/admin` — прокси в stage-контейнеры через сеть `memo-stage-net` (`172.20.0.0/24`), edge в ней со статическим адресом `172.20.0.10` (доверие прокси для X-Forwarded-For).
 - Stage-compose: `stage-backend`, `stage-admin` (без опубликованных портов), env из `/opt/memo-stage/env/stage.env`, маунты data/media.
-- Конвейер: `deploy-stage.yml` (новый) — триггеры stage-тег/ручной ref → сборка 2 образов + статиков (экспорт builder-слоя `Dockerfile.edge`) → scp на сервер → `deploy-stage.sh`: stop → снимок БД+media → pull → миграции → rsync статиков → up → health внутри контейнера.
+- Конвейер: `deploy-stage.yml` (новый) — триггеры stage-тег/ручной ref → сборка 2 образов + статиков (экспорт builder-слоя `Dockerfile.edge`) → scp на сервер → `deploy-stage.sh`: stop → снимок БД+media → pull → миграции → зеркало статиков → up → health внутри контейнера.
 - Прод: правки — stage-блок в `nginx.conf` (+зеркало+страж), маунты/сеть edge в prod-compose, один защитный шаг `nginx -t` в `deploy.yml`.
 - Код backend/web/admin не меняется. Behavioral delta — в спеке §6; ниже DoD-якоря — приёмочные V-проверки спеки §9 (инфраструктурная задача: E2E-правило канона заменено V-проверками, сценарии US-1…7 → V-1…V-10, прецедент #774).
 - **Про Dispatch-секции (замечание plan-reviewer):** канон требует Dispatch только для large-задач и standard-задач с >5 файлами или полными прогонами тестовых сюит. В плане large нет; Task 1 — 3 файла, Task 6 — 3 файла, остальные — по 1; полные прогоны тестов не затрагиваются (код приложения не меняется). Исполнение — эта же сессия последовательно (решение владельца: IMPL без контейнера opencode, контейнерных исполнителей @backend-coder и т.п. здесь нет) — фиктивные секции с несуществующими исполнителями вводить не буду.
@@ -92,7 +92,7 @@ nginx 1.29-alpine (конфиг запечён в образ), docker compose v2
 - args: пути прод-БД, stage-БД, prod-media, stage-media;
 - снимок: `sqlite3.connect('file:<prod>?mode=ro', uri=True)` → `src.backup(dst)`;
 - контроль: `PRAGMA integrity_check` + `foreign_key_check` на снимке; не «ok» → exit ≠ 0 (выкладка останавливается);
-- media: `rsync -a --delete <prod-media>/ <stage-media>/` (subprocess, код возврата проверяется);
+- media: зеркало `shutil` (копирование + удаление лишнего; на сервере нет rsync);
 - идемпотентен, ничего не удаляет в прода; только чтение прода (read-only соединение).
 
 ### Required Docs
@@ -117,7 +117,7 @@ nginx 1.29-alpine (конфиг запечён в образ), docker compose v2
 3. обновление данных: `python3 "$MEMO_STAGE_DIR/deploy/refresh_stage_data.py" --prod-db /opt/memo/data/memo.db --stage-db "$MEMO_STAGE_DIR/data/memo.db" --prod-media /opt/memo/media --stage-media "$MEMO_STAGE_DIR/media"` (сбой — стоп выкладки, код 2);
 4. `docker compose pull`;
 5. миграции: `docker compose run --rm stage-backend alembic upgrade head` (сбой — код 2, стек остановлен; расходящаяся цепочка кандидата падает здесь);
-6. статики: вход — архив по фиксированному пути `$MEMO_STAGE_DIR/deploy/statics.tar.gz` (его кладёт воркфлоу; нет файла — стоп, код 1): распаковка в `statics.incoming/` → `rsync -a --delete statics.incoming/ statics/` (обновление на месте; переименование-своп запрещено — bind-mount держит каталог по inode); единственный владелец распаковки — этот скрипт, воркфлоу архив только доставляет;
+6. статики: вход — архив по фиксированному пути `$MEMO_STAGE_DIR/deploy/statics.tar.gz` (его кладёт воркфлоу; нет файла — стоп, код 1): распаковка в `statics.incoming/` → зеркало python-stdlib statics.incoming/ → statics/ (обновление на месте; переименование-своп запрещено — bind-mount держит каталог по inode); единственный владелец распаковки — этот скрипт, воркфлоу архив только доставляет;
 7. `docker compose up -d`;
 8. health: python-loop `urlopen` **внутри контейнера** (`docker compose exec -T stage-backend python3 -c '…urllib…http://localhost:8000/api/v1/health…'`) — на сервере `127.0.0.1` указывает на прод-edge.
 

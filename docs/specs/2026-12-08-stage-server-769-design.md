@@ -33,7 +33,7 @@ flowchart TD
     edge -- "prod-имя: как сегодня" --> prod["прод-стек: backend + admin, статики из образа"]
     edge -- "stage-имя: статики из папки /opt/memo-stage/statics" --> stagebackend["stage-стек: stage-backend + stage-admin (без наружных портов)"]
     stagebackend -- "/api, /admin" --> stagedb["копия БД + копия media в /opt/memo-stage"]
-    copy["при каждой выкладке: снимок прод-БД + rsync media → /opt/memo-stage"]
+    copy["при каждой выкладке: снимок прод-БД + зеркало media → /opt/memo-stage"]
 ```
 
 - Прод и stage — два compose-проекта на одном сервере: прод как сегодня (`/opt/memo`), stage в `/opt/memo-stage/{deploy,data,media,env,statics}`.
@@ -83,10 +83,10 @@ flowchart TD
 - **Контракт stage.env (полный):** `ENV=production`; `DATABASE_URL=sqlite+aiosqlite:////opt/memo-stage/data/memo.db`; `FILES_DIR=/opt/memo-stage/media`; `CORS_ORIGINS=https://stage.colourmountains.ru`; `CALLCHECK_TRANSPORT=smsru` + `SMSRU_CALLCHECK_API_KEY` (общий ключ прода); `OTP_TRANSPORT` — пусто (SMS-код выключен, как на проде); `NOTIFICATION_ENABLED=false`; `FORWARDED_ALLOW_IPS` в env-файл не входит — закреплён stage-compose через `environment` (§4.4); `SECRET_KEY`, `OTP_PEPPER` — собственные значения stage (окружение GitHub `stage`: SSH-доступы те же, что у `production`, ключи sms.ru общий; конфигурация не-секретная — Variables); `HAWK_DSN`, `REDIS_URL`, `TELEGRAM_*` — отсутствуют (ошибки кандидата не текут в прод-мониторинг; очередь и Telegram-сессия на stage не нужны, D4).
 - **Деплой (`deploy-stage.sh` по образцу `deploy.sh` — та же последовательность и канон кодов выхода; отдельный скрипт сознательно: различия ниже не параметризуются):**
   1. `compose stop` — **старый стек останавливается до подмены данных**: без остановки `up -d` не пересоздаёт неизменившийся контейнер, sqlite держал бы файл за старым дескриптором, а новые записи уходили в осиротевший inode;
-  2. обновление данных: снимок прод-БД (SQLite backup API по read-only соединению) + `integrity_check` снимка (неисправный снимок = остановка выкладки) + `rsync` media → stage-пути;
+  2. обновление данных: снимок прод-БД (SQLite backup API по read-only соединению) + `integrity_check` снимка (неисправный снимок = остановка выкладки) + зеркало media на stage-пути (чистый python stdlib — на сервере нет rsync);
   3. `pull` образов;
   4. миграции: `compose run --rm stage-backend alembic upgrade head` — сбой останавливает выкладку со стеком остановленным; кандидат с цепочкой миграций, расходящейся с прод-головой, громко падает здесь, а не на проде — это и есть проверка;
-  5. статики: распаковка архива в соседнюю папку → `rsync --delete` **в примонтированную папку, без переименования-свопа** — bind-mount держит каталог по inode, переименование подменило бы каталог мимо контейнера;
+  5. статики: распаковка архива в соседнюю папку → зеркало питоном **в примонтированную папку, без переименования-свопа** — bind-mount держит каталог по inode, переименование подменило бы каталог мимо контейнера;
   6. `compose up -d`; health-проба **внутри контейнера stage-backend** (на сервере `127.0.0.1` указывает на прод-edge — продовая проба через порт 80 здесь неприменима).
 
 ### 4.6. Изоляция уведомлений и мониторинга

@@ -748,12 +748,15 @@ jobs:
           # memo-stage-net as EXTERNAL — on the VPS it is created by the
           # stage project BEFORE the first prod release that attaches to it
           # (spec §5 runbook order); the runner never runs a stage deploy,
-          # so the smoke stack creates the stand-in itself. Empty is fine:
-          # the edge !override below drops the stage mounts wholesale, and
-          # the smoke checks go through the default server only (the stage
-          # block's variable upstreams resolve per-request, never at
-          # startup).
-          docker network create memo-stage-net >/dev/null 2>&1 || true
+          # so the smoke stack creates the stand-in itself — with the SAME
+          # pinned subnet as deploy/docker-compose.stage.yml: prod edge
+          # carries a static address on it (172.17.0.10), and docker only
+          # allows user-specified IPs in user-configured-subnet networks.
+          # Empty is fine otherwise: the edge !override below drops the
+          # stage mounts wholesale, and the smoke checks go through the
+          # default server only (the stage block's variable upstreams
+          # resolve per-request, never at startup).
+          docker network create memo-stage-net --subnet 172.17.0.0/24 --gateway 172.17.0.1 >/dev/null 2>&1 || true
 
           # Unquoted heredoc: SMOKE_DIR / GITHUB_WORKSPACE / the port
           # default expand into literal paths (runner temp has no

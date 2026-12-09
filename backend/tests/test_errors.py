@@ -19,11 +19,11 @@ from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
 
 @pytest.mark.pure_unit
 class TestErrorCodeEnum:
-    """Verify ErrorCode has all 53 codes (18 base + 5 GH #247 auth + 6 GH #266 staff + 2 GH #262 files + 3 GH #242 copy-week + 2 GH #286 deferred-delete + 2 GH #348 user accounts + 3 GH #499 client booking + 2 GH #599 specialty dictionary + 1 GH #708 location link key + 6 GH #761 site booking)."""
+    """Verify ErrorCode has all 54 codes (18 base + 5 GH #247 auth + 6 GH #266 staff + 2 GH #262 files + 3 GH #242 copy-week + 2 GH #286 deferred-delete + 2 GH #348 user accounts + 3 GH #499 client booking + 2 GH #599 specialty dictionary + 1 GH #708 location link key + 6 GH #761 site booking + 1 GH #765 group-booking lead)."""
 
     def test_total_code_count(self):
-        """All 53 error codes are present (base + auth + staff #266 + files #262 + copy-week #242 + deferred-delete #286 + user-accounts #348 + client-booking #499 + specialty dictionary #599 + location link key #708 + site booking #761)."""
-        assert len(ErrorCode) == 53
+        """All 54 error codes are present (base + auth + staff #266 + files #262 + copy-week #242 + deferred-delete #286 + user-accounts #348 + client-booking #499 + specialty dictionary #599 + location link key #708 + site booking #761 + group-booking lead #765)."""
+        assert len(ErrorCode) == 54
 
     def test_expected_codes_exist(self):
         """Every code from spec §5 (plus auth/staff additions) exists."""
@@ -98,6 +98,8 @@ class TestErrorCodeEnum:
             "MASTER_UNAVAILABLE",            # 422 — no active master to assign
             "BOOKING_DUPLICATE",             # 409 — same client, service and start
             "BOOKING_LOCATION_BUSY",         # 409 — the studio carries an overlapping activity
+            # GH #765 — group booking inside the lead window
+            "BOOKING_TOO_LATE",              # 422 — group booking closer than SITE_BOOKING_LEAD_MINUTES
         }
         actual = {code.value for code in ErrorCode}
         assert actual == expected
@@ -162,8 +164,8 @@ class TestErrorMessages:
             assert code in ERROR_MESSAGES, f"Missing ERROR_MESSAGES entry for {code.value}"
 
     def test_total_count_matches(self):
-        """ERROR_MESSAGES has exactly 53 entries (one per ErrorCode)."""
-        assert len(ERROR_MESSAGES) == 53
+        """ERROR_MESSAGES has exactly 54 entries (one per ErrorCode)."""
+        assert len(ERROR_MESSAGES) == 54
 
     def test_all_values_are_strings(self):
         """Every message is a non-empty string."""
@@ -186,6 +188,12 @@ class TestErrorMessages:
         assert (
             ERROR_MESSAGES[ErrorCode.INTEGRITY_VIOLATION]
             == "Нарушение целостности данных"
+        )
+        # GH #765 — non-authoritative stub with the default-lead text;
+        # the actual refusal always carries the dynamic phrase.
+        assert (
+            ERROR_MESSAGES[ErrorCode.BOOKING_TOO_LATE]
+            == "До начала занятия осталось менее 2 часов"
         )
 
 

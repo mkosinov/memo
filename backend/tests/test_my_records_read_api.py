@@ -433,8 +433,16 @@ class TestVisitSnapshotPrice:
     def test_price_survives_tariff_deletion(self, api_client, create_activity) -> None:
         """Book through the client branch (price snapshotted from the
         tariff), then DELETE the tariff row — the read must return the
-        stored snapshot without ever consulting the tariff (#357)."""
-        activity = create_activity(start=datetime(2026, 11, 5, 18, 30))
+        stored snapshot without ever consulting the tariff (#357).
+
+        The start is a fixed far-future instant (GH #765): the client
+        booking path refuses started (422 BOOKING_TIME_INVALID) and
+        empty-in-lead-window (422 BOOKING_TOO_LATE) activities, so a
+        past «today» planting would fail at any run hour after that
+        day — 2030-06-15 15:00 stays bookable both against the real
+        clock for years and against the shared frozen clock
+        (``FROZEN_BUSINESS_NOW`` 12:00 + 120 min lead < 15:00)."""
+        activity = create_activity(start=datetime(2030, 6, 15, 15, 0))
         tariff_id = f"tariff-{secrets.token_hex(8)}"
         query_db_params(
             "INSERT INTO tariffs (id, service_id, title, price, is_active, "

@@ -151,6 +151,14 @@ WEB_STAND_WEEK_START = datetime.now(UTC).replace(
 # day (the home card stack mounts only cards[0..1]), and «Сегодня» must
 # stay empty out of the box (individual-tariff-group S5). Days 6..11 are
 # free (chips cover today..today+13, specs max out at +5).
+#
+# GH #765: the +6 anchor doubles as the time-proof guard for the new
+# public-list clock — a «today» planting at fixed hours would be a time
+# bomb (GH #708 lesson): depending on the run hour it is already started
+# (hidden from the public list forever) or recordless inside the
+# SITE_BOOKING_LEAD_MINUTES lead window (hidden as well). Days 0..5 must
+# stay planting-free at ANY run hour — pinned by
+# test_seed_time_proof_at_any_day_zero_run_hour.
 WEB_STAND_FIRST_DAY_OFFSET = 6
 
 # Fixed rising created_at for the 9 seed photos (aliases ph1–ph7 +

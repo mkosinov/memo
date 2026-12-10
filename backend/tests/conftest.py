@@ -25,6 +25,7 @@ import asyncio
 import os
 import sqlite3
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -314,6 +315,47 @@ def login_as(app):
             f"login_as({phone}) failed: {resp.status_code}: {resp.text}"
         )
         return client
+    return factory
+
+
+# ─── Frozen business clock (GH #765) ────────────────────────────────────────────
+
+#: The shared frozen «now» of the GH #765 test contour — a naive business
+#: wall-clock datetime (the ``business_now()`` canon: same frame as the
+#: stored ``activity.start``). Module-level constant so every consumer
+#: test module (the public-list suite here, the my-booking suite in the
+#: follow-up task) pins the SAME instant.
+FROZEN_BUSINESS_NOW = datetime(2030, 6, 15, 12, 0)
+
+
+@pytest.fixture
+def freeze_business_now(monkeypatch):
+    """Factory: freeze ``business_now()`` in a TARGET module (GH #765).
+
+    ``business_now`` is imported INTO every consumer module
+    (``from src.util.business_time import business_now``), so patching
+    the util module alone reaches nobody — the attribute must be
+    replaced on the consumer's own namespace. Pass that module (or its
+    import path); the factory is callable SEVERAL times within one
+    test — each call re-pins the clock (US-5/US-6 shift the hours
+    mid-test). Restored by monkeypatch at teardown.
+
+    Usage::
+
+        from tests.conftest import FROZEN_BUSINESS_NOW
+
+        freeze_business_now("src.services.activity", FROZEN_BUSINESS_NOW)
+        # another consumer module (follow-up task):
+        freeze_business_now("src.usecases.my_booking", FROZEN_BUSINESS_NOW)
+    """
+    import importlib
+    from types import ModuleType
+
+    def factory(target: str | ModuleType, frozen: datetime = FROZEN_BUSINESS_NOW) -> datetime:
+        module = importlib.import_module(target) if isinstance(target, str) else target
+        monkeypatch.setattr(module, "business_now", lambda: frozen)
+        return frozen
+
     return factory
 
 

@@ -1,11 +1,12 @@
 """Tests for the Records + Visits CRUD API endpoints."""
 
 import uuid as _uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
+from fastapi.testclient import TestClient
 
-from tests.conftest import query_db
+from tests.conftest import FROZEN_BUSINESS_NOW, query_db
 
 pytestmark = pytest.mark.api
 
@@ -2073,3 +2074,52 @@ class TestRecordsListIdFilter:
         body = resp.json()
         assert [r["id"] for r in body["items"]] == [keep["id"]]
         assert body["total"] == 1
+
+
+# ─── GH #765: the staff/admin path is OUTSIDE the lead-window rule ─────────────
+
+
+class TestLeadWindowAdminPath:
+    """GH #765: an admin record into an EMPTY in-window activity —
+    hidden from the public list and refused to web clients with
+    BOOKING_TOO_LATE — succeeds with no time refusal (owner: «админки
+    это правило 2х часов не касается»). The admin write path has no
+    lead/start checks; the frozen clock is pinned ONLY to make the
+    activity genuinely in-window."""
+
+    @pytest.fixture
+    def anon_client(self, app):
+        """A fresh TestClient with an empty jar — for the public list
+        probe proving the activity is genuinely inside the window."""
+        client = TestClient(app)
+        yield client
+        client.close()
+
+    def test_admin_record_into_empty_in_window_activity_201(
+        self, api_client, anon_client, create_activity, freeze_business_now,
+    ) -> None:
+        freeze_business_now("src.services.activity", FROZEN_BUSINESS_NOW)
+        freeze_business_now("src.usecases.my_booking", FROZEN_BUSINESS_NOW)
+        soon_empty = create_activity(
+            start=FROZEN_BUSINESS_NOW + timedelta(minutes=90)
+        )
+
+        # Precondition: the session is genuinely inside the window —
+        # the public list hides it (the #765 criterion).
+        listed = anon_client.get(
+            "/api/v1/public/activities",
+            params={
+                "date_from": "2030-06-15",
+                "date_to": "2030-06-15",
+                "id": soon_empty["id"],
+            },
+        )
+        assert listed.status_code == 200, listed.text
+        assert listed.json()["items"] == [], "precondition: in-window activity is hidden"
+
+        resp = api_client.post("/api/v1/records", json={
+            "activity_id": soon_empty["id"],
+            "phone": "+79990001198",
+            "visits": [{"name": "Гость", "price": 3500, "status": "waiting"}],
+        })
+        assert resp.status_code == 201, resp.text

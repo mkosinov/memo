@@ -24,6 +24,7 @@ import { masterAuthStatePath, resolveAuthStatePath } from './fixtures/auth-state
 import { resetToSeed, resolveSeedCanonPath, wipeAvatarsDir } from './fixtures/seed-reset';
 import { sqliteExecWithRetry } from './fixtures/sqlite-exec';
 import { SEED_WEEK_MONDAY, SEED_WEEK_SUNDAY } from './fixtures/seed-week';
+import { adminApiContext } from './fixtures/admin-context';
 import { WARMUP_ROUTES } from './fixtures/warmup-routes';
 
 /**
@@ -192,11 +193,12 @@ export default async function globalSetup() {
   //     scripts/e2e-shard-start.sh; a manual `npx playwright test` bypass
   //     on a foreign DB aborts with a diagnostic. (Count-based since
   //     GH #491: seed ids are UUIDs, there is no id pattern to grep.)
-  // (b) assert API returns ≥1 activity for the seed REFERENCE week
-  //     (GH #422: the seed pins functional weeks to fixed dates — the
-  //     reference week is 2026-06-01…07, not the current calendar week).
-  //     Empty = seed did not populate (e.g., seed failure, stale DB or
-  //     canon, missing seed subprocess). Abort with diagnostic.
+  // (b) assert the STAFF schedule route returns ≥1 activity for the seed
+  //     REFERENCE week (GH #422: the seed pins functional weeks to fixed
+  //     dates — the reference week is 2026-06-01…07, not the current
+  //     calendar week). Empty = seed did not populate (e.g., seed
+  //     failure, stale DB or canon, missing seed subprocess). Abort
+  //     with diagnostic.
 
   // (a) Seeded-volume presence check
   let seedVolume: { activities: number; records: number; visits: number; payments: number } | null = null;
@@ -238,35 +240,20 @@ export default async function globalSetup() {
   // defaults and factory dates must not drift apart). date_from/date_to
   // are derived from the constant itself, never serialized from the real
   // clock, so the guard stays deterministic on any run date.
-  // GH #600: the probe rides the PUBLIC schedule route — the bare
-  // /api/v1/activities is staff-only (activities:read) and this fetch is
-  // deliberately anonymous (it runs BEFORE the admin login below; the
-  // bare route would 401 and abort globalSetup).
+  // GH #600 → GH #765: the probe used to ride the anonymous PUBLIC
+  // /api/v1/public/activities route (the bare staff route was 401 before
+  // the login). #765's predicate hides started/past activities from that
+  // route FOREVER, so the seed's past reference week (2026-06-01…07)
+  // correctly vanished from it and the guard false-failed on a healthy
+  // stack. The probe now rides the STAFF schedule route
+  // GET /api/v1/activities with the ADMIN session — the staff list is
+  // untouched by #765 (ActivityService.list, backend/src/services/
+  // activity.py; #600 domain rule: never reintroduce private/started
+  // filtering there), so the June canon stays visible there. Order: the
+  // admin login below needs the backend up anyway — a successful login
+  // proves readiness BEFORE the canon check; the 5×1s retry on the probe
+  // stays for the route's own 503 race.
   const backendBase = resolveBackendUrl();
-  const activitiesUrl = `${backendBase}/api/v1/public/activities?date_from=${SEED_WEEK_MONDAY}&date_to=${SEED_WEEK_SUNDAY}`;
-
-  let activitiesResponse: Response | null = null;
-  let lastErr: any = null;
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try {
-      activitiesResponse = await fetch(activitiesUrl, { signal: AbortSignal.timeout(5000) });
-      if (activitiesResponse.ok) break;
-    } catch (err: any) {
-      lastErr = err;
-    }
-    await new Promise(r => setTimeout(r, 1000));
-  }
-
-  if (!activitiesResponse || !activitiesResponse.ok) {
-    throw new Error(`[#152] Backend /api/v1/public/activities not responding at ${activitiesUrl} after 5 retries. Last error: ${lastErr?.message || 'HTTP ' + activitiesResponse?.status}. Backend not started? Run \`bash scripts/test-all.sh\` to start the full stack.`);
-  }
-  const activitiesJson = await activitiesResponse.json() as any;
-  // #182: activities list is paginated ({items,total,page,per_page}) — unwrap envelope
-  const activitiesList: any[] = activitiesJson.items || activitiesJson;
-  if (activitiesList.length === 0) {
-    throw new Error(`[#152] No activities for the seed reference week (${SEED_WEEK_MONDAY} to ${SEED_WEEK_SUNDAY}) at ${dbPath}. сид не в опорной неделе — перезапусти стек (канон пуст или устарел).`);
-  }
-  console.log(`[globalSetup] Seed contract verified: ${JSON.stringify(volume)} + ${activitiesList.length} activities for the seed reference week.`);
 
   // GH #247 T14: authenticate as the seeded admin ONCE per run and persist
   // the session cookie as a Playwright storageState file. Every project
@@ -282,7 +269,9 @@ export default async function globalSetup() {
   // The filename is shard-scoped (shared helper — playwright.config.ts
   // derives the SAME admin path, fixtures/master-session.ts the SAME
   // master path): parallel shards must not read each other's
-  // foreign-DB tokens.
+  // foreign-DB tokens. The login also doubles as the #152 backend
+  // readiness gate for the staff probe below (it throws loudly if the
+  // backend is down).
   await loginAndSaveStorageState(
     backendBase,
     '+79990000001',
@@ -290,6 +279,43 @@ export default async function globalSetup() {
     'admin',
     resolveAuthStatePath(),
   );
+
+  // Staff probe rides the admin session via the shared staff-request
+  // helper (fixtures/admin-context.ts adminApiContext — the same
+  // authenticated context master-role specs use for admin-scoped API
+  // calls): baseURL = backend, storageState = the file saved just above.
+  const staff = await adminApiContext();
+  const activitiesUrl = `/api/v1/activities?date_from=${SEED_WEEK_MONDAY}&date_to=${SEED_WEEK_SUNDAY}`;
+
+  let activitiesJson: any = null;
+  let lastErr: any = null;
+  try {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        const resp = await staff.get(activitiesUrl, { timeout: 5000 });
+        if (resp.ok()) {
+          activitiesJson = await resp.json();
+          break;
+        }
+        lastErr = new Error(`HTTP ${resp.status()}`);
+      } catch (err: any) {
+        lastErr = err;
+      }
+      await new Promise(r => setTimeout(r, 1000));
+    }
+  } finally {
+    await staff.dispose();
+  }
+
+  if (!activitiesJson) {
+    throw new Error(`[#152] Backend staff route /api/v1/activities not responding at ${backendBase}${activitiesUrl} after 5 retries. Last error: ${lastErr?.message || 'unknown'}. Backend not started? Run \`bash scripts/test-all.sh\` to start the full stack.`);
+  }
+  // #182: activities list is paginated ({items,total,page,per_page}) — unwrap envelope
+  const activitiesList: any[] = activitiesJson.items || activitiesJson;
+  if (activitiesList.length === 0) {
+    throw new Error(`[#152] Staff route /api/v1/activities returned no activities for the seed reference week (${SEED_WEEK_MONDAY} to ${SEED_WEEK_SUNDAY}) at ${dbPath}. сид не в опорной неделе — перезапусти стек (канон пуст или устарел).`);
+  }
+  console.log(`[globalSetup] Seed contract verified: ${JSON.stringify(volume)} + ${activitiesList.length} activities for the seed reference week (staff route).`);
 
   // GH #263 T8: second login — the seeded DEMO MASTER (#247 §3.11). The
   // token lands in a separate shard-scoped file; master-role specs (T9/T10)

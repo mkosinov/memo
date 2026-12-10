@@ -7,9 +7,10 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002 — runtime SQLAlchemy dep
 
+from src.core.config import settings
 from src.domain.dates import day_range
 from src.domain.record_visits import active_record_filter
 from src.domain.visit_status import ACTIVE_RECORD_STATUSES
@@ -35,6 +36,7 @@ from src.schemas.activity import (
 from src.schemas.common import PaginatedResponse
 from src.services.decorators import transactional
 from src.services.generic import GenericService
+from src.util.business_time import business_now
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -606,9 +608,26 @@ async def list_public_activities_view(
 
     Returns ``(items, total)``; the router assembles the
     ``PaginatedResponse`` envelope echoing the client's page/per_page.
+
+    GH #765: the business clock (``business_now()``) is read ONCE per
+    request and the composite WHERE additionally hides:
+    - ``start < now`` — started/past activities, forever, regardless of
+      records («навсегда после начала»; ``start == now`` is not yet
+      started);
+    - empty activities inside the booking lead window — ``start <
+      now + SITE_BOOKING_LEAD_MINUTES`` with NO record in
+      ``ACTIVE_RECORD_STATUSES`` (EXISTS semi-join, correlated via
+      ``Record.activity_id == Activity.id``; written here, NOT via
+      ``active_record_filter`` — that helper is pinned to a literal
+      record/activity id and is not portable to the list query). A
+      session WITH an active record takes place and stays visible up to
+      and including its start (zero-visit records count — the criterion
+      is the record row, not seats). The predicate rides the SAME
+      statement before pagination: ``total`` and pages count the
+      filtered set, and ``?id=`` narrowing inherits it automatically.
     """
-    # Default window: from today when date_from is absent (UTC canon —
-    # stored ``start`` values are naive UTC, ``src/util/utc.py``).
+    # Default window: from today when date_from is absent (the stored
+    # ``start`` canon is naive business wall time, ``src/util/business_time.py``).
     date_from = params.date_from
     if date_from is None:
         date_from = datetime.now(UTC).date()
@@ -633,6 +652,23 @@ async def list_public_activities_view(
         stmt = stmt.where(Activity.start >= from_dt)
     if to_dt is not None:
         stmt = stmt.where(Activity.start <= to_dt)
+
+    # GH #765: one clock read per request; hide started/past forever and
+    # empty sessions inside the booking lead window (see docstring).
+    now = business_now()
+    lead_cutoff = now + timedelta(minutes=settings.SITE_BOOKING_LEAD_MINUTES)
+    active_record_exists = (
+        select(Record.id)
+        .where(
+            Record.activity_id == Activity.id,
+            Record.status.in_(ACTIVE_RECORD_STATUSES),
+        )
+        .exists()
+    )
+    stmt = stmt.where(
+        Activity.start >= now,
+        or_(active_record_exists, Activity.start >= lead_cutoff),
+    )
 
     items_orm, total = await get_base_repository().list_entity(
         db_session,

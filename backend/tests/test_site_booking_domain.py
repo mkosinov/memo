@@ -1,4 +1,8 @@
-"""GH #761 — pure time rules of the site individual booking (spec §1)."""
+"""GH #761 — pure time rules of the site individual booking (spec §1).
+
+GH #765 — the lead-window number phrase of the group booking lives in
+the same pure module.
+"""
 
 from datetime import datetime, time, timedelta
 
@@ -8,6 +12,7 @@ from src.domain.site_booking import (
     SITE_BOOKING_SLOT_MINUTES,
     fits_working_hours,
     is_on_grid,
+    lead_window_phrase,
     meets_lead_time,
     overlaps,
     slot_times,
@@ -87,3 +92,37 @@ class TestOverlaps:
     def test_partial_and_nested_do_overlap(self) -> None:
         assert overlaps(_dt(10, 0), 120, _dt(11, 0), 120)
         assert overlaps(_dt(10, 0), 300, _dt(11, 0), 60)
+
+
+class TestLeadWindowPhrase:
+    """GH #765 — the number phrase of the group-booking lead window.
+
+    The refusal composes «До начала занятия осталось менее {phrase}»,
+    so the helper returns the bare «N» + genitive unit — never the
+    sentence frame.
+    """
+
+    @pytest.mark.parametrize(
+        ("minutes", "phrase"),
+        [
+            (60, "1 часа"),      # whole hour, last digit 1 → «часа»
+            (90, "90 минут"),    # not a whole hour → minutes
+            (120, "2 часов"),    # default lead (SITE_BOOKING_LEAD_MINUTES)
+            (61, "61 минуты"),   # last digit 1 → «минуты»
+            (660, "11 часов"),   # teens (…11) → «часов», not «часа»
+            (1260, "21 часа"),   # 21 % 100 != 11 → «часа»
+            (1, "1 минуты"),     # the smallest non-hour lead
+            (1440, "24 часов"),  # a full day in hours
+        ],
+    )
+    def test_number_form(self, minutes: int, phrase: str) -> None:
+        assert lead_window_phrase(minutes) == phrase
+
+    def test_bool_is_rejected(self) -> None:
+        # bool is an int subclass — still not a number of minutes.
+        with pytest.raises(AssertionError):
+            lead_window_phrase(True)  # type: ignore[arg-type]
+
+    def test_float_is_rejected(self) -> None:
+        with pytest.raises(AssertionError):
+            lead_window_phrase(90.0)  # type: ignore[arg-type]

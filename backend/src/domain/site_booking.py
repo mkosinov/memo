@@ -59,6 +59,28 @@ def meets_lead_time(start: datetime, now: datetime, lead_minutes: int) -> bool:
     return start >= now + timedelta(minutes=lead_minutes)
 
 
+def lead_window_phrase(minutes: int) -> str:
+    """Russian number phrase of the group-booking lead window (GH #765).
+
+    Returns the bare «N часа/часов» or «N минуты/минут» — the caller
+    composes the sentence frame («До начала занятия осталось менее
+    {phrase}»). Whole hours (``minutes % 60 == 0``) are spoken in hours,
+    everything else in minutes; teens (…11) take the plural form.
+
+    Assumption: только генитивная форма „менее N“ — nominative forms
+    («2 часа», «90 минут») are out of scope, as are non-integer leads.
+    """
+    assert isinstance(minutes, int) and not isinstance(minutes, bool), (
+        "lead minutes must be an integer, not bool/float"
+    )
+    if minutes % 60 == 0:
+        number, singular, plural = minutes // 60, "часа", "часов"
+    else:
+        number, singular, plural = minutes, "минуты", "минут"
+    genitive_singular = number % 10 == 1 and number % 100 != 11
+    return f"{number} {singular if genitive_singular else plural}"
+
+
 def overlaps(
     start_a: datetime, duration_a: int, start_b: datetime, duration_b: int
 ) -> bool:

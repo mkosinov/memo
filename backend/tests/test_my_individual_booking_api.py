@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from src.auth import service as service_module
 from src.core.config import settings
-from src.errors import ErrorCode
+from src.errors import ERROR_MESSAGES, ErrorCode
 from src.schemas.activity import ActivityCreate
 from src.util.utc import utc_now
 from tests.conftest import insert_user, query_db, query_db_params
@@ -326,9 +326,14 @@ class TestRefusals:
 
     def test_start_inside_the_lead(self, api_client, bookable, owner) -> None:
         start = (NOW + timedelta(minutes=90)).isoformat()  # 13:30 — on the grid
-        assert _refusal(api_client, bookable, start=start) == (
-            422, ErrorCode.BOOKING_TIME_INVALID.value,
-        )
+        resp = api_client.post(URL, json=_payload(bookable, start=start))
+        assert resp.status_code == 422, resp.text
+        detail = resp.json()["detail"]
+        assert detail["code"] == ErrorCode.BOOKING_TIME_INVALID.value
+        # GH #765 regression pin: the individual branch keeps the COMMON
+        # static text — the #765 dynamic lead-window phrase must not leak
+        # into the #761 refusal.
+        assert detail["message"] == ERROR_MESSAGES[ErrorCode.BOOKING_TIME_INVALID]
 
     def test_no_active_master(self, api_client, bookable, owner) -> None:
         query_db_params("UPDATE masters SET is_active = 0")

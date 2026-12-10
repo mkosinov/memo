@@ -182,7 +182,7 @@ describe("BookingActivityOverlay — real tariffs (US-1)", () => {
     expect(kid).toHaveTextContent("1 050 ₽");
   });
 
-  it("tariff row: stepper on the left, description in the middle, line sum on the right (07.12.2026)", () => {
+  it("tariff row: pill stepper on the left, title in the middle, line sum on the right (07.12/09.12)", () => {
     renderOverlay();
 
     const adult = screen.getByTestId("tariff-counter-tariff-adult");
@@ -191,15 +191,15 @@ describe("BookingActivityOverlay — real tariffs (US-1)", () => {
     expect(within(stepper).getByRole("button", { name: /decrease/i })).toBeInTheDocument();
     expect(within(stepper).getByRole("button", { name: /increase/i })).toBeInTheDocument();
     // Название и описание — в центре; крайний правый блок — сумма по этой
-    // строке (0 мест → «0 ₽») и мелко цена за место (toLocaleString даёт
+    // строке (0 мест → «0 ₽») и мелко цена за человека (toLocaleString даёт
     // неразрывные пробелы — сравнение через \s).
     expect(adult).toHaveTextContent("Разовое посещение группы");
     const right = adult.lastElementChild as HTMLElement;
     expect(right.textContent).toMatch(/0\s₽/);
-    expect(right.textContent).toMatch(/1\s500\s₽\s\/\sместо/);
+    expect(right.textContent).toMatch(/1\s500\s₽\s\/\sчел\./);
     // У тарифа без описания строки описания нет.
     const kid = screen.getByTestId("tariff-counter-tariff-kid");
-    expect(kid).toHaveTextContent("1 050 ₽ / место");
+    expect(kid).toHaveTextContent("1 050 ₽ / чел.");
   });
 
   it("line sum follows the counter: 2 adults → 3 000 ₽ on the row (07.12.2026)", () => {

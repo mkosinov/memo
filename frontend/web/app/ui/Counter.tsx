@@ -5,7 +5,9 @@ export interface CounterStepperProps {
   max?: number;
 }
 
-/** «− значение +»: пара круглых кнопок и число между ними. Общий блок
+/** «− значение +» одним блоком: светлая подложка-«таблетка», кнопки без
+ * собственных границ (решение владельца 09.12.2026 по #799: компактный
+ * степпер 92 px вместо пары круглых кнопок с зазорами). Общий блок
  * Counter и тарифной строки формы записи (решение владельца 07.12.2026:
  * степпер слева, название с описанием в центре, цена справа). */
 export function CounterStepper({ value, onChange, min = 0, max = 99 }: CounterStepperProps) {
@@ -13,32 +15,32 @@ export function CounterStepper({ value, onChange, min = 0, max = 99 }: CounterSt
   const atMax = value >= max;
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="inline-flex items-center h-9 rounded-full bg-[#F5F5F5] flex-shrink-0">
       <button
         type="button"
         aria-label="Decrease"
         disabled={atMin}
         onClick={() => onChange(value - 1)}
         className={[
-          "w-8 h-8 rounded-full border border-[#E0E0E1] flex items-center justify-center",
-          "text-[#1a1a1a] transition",
-          atMin && "opacity-50 cursor-not-allowed",
+          "w-9 h-9 rounded-full flex items-center justify-center",
+          "text-[#1a1a1a] transition active:bg-[#E8E8E8]",
+          atMin && "opacity-40 cursor-not-allowed",
         ]
           .filter(Boolean)
           .join(" ")}
       >
         −
       </button>
-      <span className="text-base font-medium w-8 text-center">{value}</span>
+      <span className="min-w-[20px] text-center text-sm font-semibold tabular-nums">{value}</span>
       <button
         type="button"
         aria-label="Increase"
         disabled={atMax}
         onClick={() => onChange(value + 1)}
         className={[
-          "w-8 h-8 rounded-full border border-[#E0E0E1] flex items-center justify-center",
-          "text-[#1a1a1a] transition",
-          atMax && "opacity-50 cursor-not-allowed",
+          "w-9 h-9 rounded-full flex items-center justify-center",
+          "text-[#1a1a1a] transition active:bg-[#E8E8E8]",
+          atMax && "opacity-40 cursor-not-allowed",
         ]
           .filter(Boolean)
           .join(" ")}

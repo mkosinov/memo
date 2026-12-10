@@ -184,9 +184,15 @@ fi
 log "statics: unpack statics.tar.gz → mirror into the mounted dir"
 rm -rf -- "$SCRIPT_DIR/statics.incoming"
 mkdir -p -- "$SCRIPT_DIR/statics.incoming"
-if ! tar -xzf "$SCRIPT_DIR/statics.tar.gz" -C "$SCRIPT_DIR/statics.incoming"; then
+# --strip-components=1: `docker cp` archives the served tree under its
+# basename (`html/…`) — the mirror contract expects the archive ROOT to BE
+# the statics root. The assert below is the loud version of the deploy #5
+# lesson (missing strip → statics/html/… → SPA fallback loop → 500).
+if ! tar -xzf "$SCRIPT_DIR/statics.tar.gz" --strip-components=1 -C "$SCRIPT_DIR/statics.incoming"; then
   die 6 "statics.tar.gz unpack failed — archive corrupt or not a gzip tar"
 fi
+[ -f "$SCRIPT_DIR/statics.incoming/index.html" ] \
+  || die 6 "statics.incoming has no index.html at its root — archive layout diverged from the docker cp contract"
 if ! python3 - "$SCRIPT_DIR/statics.incoming" /opt/memo-stage/statics <<'PY'
 import shutil, sys
 from pathlib import Path

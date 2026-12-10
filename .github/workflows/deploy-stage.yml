@@ -97,12 +97,16 @@ jobs:
               exit 1
             fi
             # stage-YYYYMMDD[a-z]: today (UTC) + first free letter among the
-            # existing tags of the day — a tag must always exist for the
-            # images/statics it produced (rollback = previous stage tag).
+            # day's IMAGE tags in GHCR (deploy #5 lesson: stage deploys do
+            # NOT create git tags, so ls-remote always returned "free" and
+            # every deploy of the day overwrote the same image tag — the
+            # same-day rollback path needs the letters to actually advance).
+            # The package is private-ish but GITHUB_TOKEN with packages:read
+            # (the build job already holds packages:write) reads it.
             d=$(date -u +%Y%m%d)
-            used=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/stage-$d" \
-                     --jq '.[].ref' \
-                   | sed 's|^refs/tags/||; s|\^\{\}$||' | sort -u)
+            used=$(gh api "/user/packages/container/memo%2Fbackend/versions" \
+                     --jq '.[].metadata.container.tags[]' 2>/dev/null \
+                   | grep -E "^stage-${d}[a-z]$" | sort -u)
             letter=""
             for c in a b c d e f g h i j k l m n o p q r s t u v w x y z; do
               if ! printf '%s\n' "$used" | grep -qx "stage-${d}${c}"; then letter=$c; break; fi

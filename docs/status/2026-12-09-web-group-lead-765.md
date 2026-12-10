@@ -134,6 +134,33 @@ upgrade/downgrade + миграционный тест) и тот же индек
 | Visual compliance gate | **exit 0** — секция Visual Compliance Checks спеки N/A (новых видимых элементов нет; визуальное поведение держат e2e US-1/US-3/US-6) ✅ |
 | CI на PR (обе e2e-джобы и шарды) | **pending** — стартует после открытия PR; гейт мержа |
 
+### CI fix round (10.12.2026)
+
+Доказательства на свежих стендах, HEAD `4963633a`, рецепты CI дословно:
+
+| Проверка | Результат |
+| --- | --- |
+| Админ e2e — все 4 шарда последовательно, каждый на своём свежем стеке (`scripts/e2e-shard-start.sh`, порты CI 3002–3005/8001–8004) | страж `[#152]` пройден на каждом; шарды 1–4: **140 / 134 (+6 skipped) / 140 / 139 passed**, failed 0, flaky 0 (flake-гейт exit 0 на каждом); 13.6 / 9.1 / 10.6 / 12.7 мин ✅ |
+| Notification-стек (`NOTIFICATION_E2E_ENABLED=1`, ephemeral redis) | страж пройден; `notification-s1-enabled-stack.spec.ts` — **1 passed**, flake-гейт exit 0 ✅ |
+| Сайт — сквозные целиком на свежем стеке (`bash frontend/web/scripts/test-e2e.sh`) | **93 passed**, flaky 0, flake-гейт exit 0; `group-lead-window.spec.ts` — 3/3; `contact-channels.spec.ts` — 4/4 без повтора (флейка в этом прогоне не было) ✅ |
+| Type-check админки и сайта / линт-бюджет backend (`backend/scripts/lint_budget.py`) | чистый / зелёный ✅ |
+
+Примечание: в первом CI-прогоне `web-e2e-tests` пал только из-за
+флейка `contact-channels.spec.ts:36 US-2` (ширина 43.9999 при ≥44,
+зелёный на повторе; к #765 не относится, не трогали).
+
+Аудит веб-спеков с замороженными часами (пункт 2 решения владельца) —
+изменений ноль (подтверждён независимой статической проверкой): под
+`frontend/web/e2e` нет ни одного `page.clock.install`;
+`calendar-clock.spec.ts` замораживает часы на реальном «сейчас»
+(+3 дня / реальные сутки) и проверяет только параметры запроса;
+`location-link.spec.ts`, `activity-tag-filter.spec.ts` и
+`group-lead-window.spec.ts` подменяют публичный список через
+`route.fulfill`; `mk-card-location.spec.ts` читает окно
+«сегодня..+14»; кабинетные спеки публичный список не читают; остальные
+читают только будущие слоты. Ни один спек не читает публичный список
+прошлой опорной недели с реального сервера.
+
 ## Приёмка — сценарии спеки
 
 1. **US-1 — пустое занятие скрыто** (посадка от реального «сейчас»
@@ -180,6 +207,23 @@ upgrade/downgrade + миграционный тест) и тот же индек
    pytest (ограничение песочницы ревьювера); страховка — сюиты задачи 3
    зелёные в качественном прогоне задачи 4 и в полных прогонах
    задачи 6.
+3. **CI fix round (10.12.2026, решение владельца) — страж `[#152]`
+   переведён на staff-маршрут** (`4963633a`, единственный файл
+   `frontend/admin/e2e/globalSetup.ts`, +60/−34): первый CI-прогон
+   PR #800 (run 48352553803) был красным в 6 из 15 проверок — страж
+   проверял сид-канон опорной недели (2026-06-01..07) через
+   публичный `GET /api/v1/public/activities` и обрывался на пустом
+   списке, а правило #765 корректно скрывает начавшиеся/прошедшие
+   занятия навсегда; классификация владельца — пробел задачи 4 плана
+   (перебор фикстур не покрыл канон-стражи e2e). Проверка канона
+   переведена на staff-маршрут
+   `GET /api/v1/activities?date_from=2026-06-01&date_to=2026-06-07`
+   через админ-сессию (`adminApiContext()` из
+   `fixtures/admin-context.ts`, вход выполняется раньше проверки —
+   успешный вход доказывает готовность backend); смысл стража
+   («backend поднят И сид-канон опорной недели на месте»), проверка
+   объёма по БД, тег `[#152]` и retry 5×1 с сохранены. Поведение
+   продукта не менялось — правился только тестовый канон.
 
 ## Behavioral Delta
 
@@ -211,10 +255,11 @@ upgrade/downgrade + миграционный тест) и тот же индек
 
 ## PR-заметки
 
-- PR на момент статуса не создан — открывается из этой ветки сразу
-  после docser-коммита; закрывающая ссылка `Closes #765` — только в
-  описании PR (канон репо), в коммиты не пишется. Ветка
-  `765-web-group-lead`.
+- PR #800 открыт — https://github.com/mkosinov/memo/pull/800 (head
+  после fix-round — см. `git log`); первый CI-прогон был красным по
+  стражу `[#152]`, исправлен коммитом `4963633a`. Закрывающая ссылка
+  `Closes #765` — только в описании PR (канон репо), в коммиты не
+  пишется. Ветка `765-web-group-lead`.
 - Описание PR несёт два дословных блока: аудит публичной поверхности
   (источник: `/tmp/opencode/765/pr-public-surface-audit.md` — вывод:
   предикат ровно в 2 точках, утечек нет) и план запроса с решением по
@@ -226,7 +271,7 @@ upgrade/downgrade + миграционный тест) и тот же индек
   доску не трогает).
 - Полная регрессия — локальный прогон на ветке; арбитр — CI на PR.
 
-## Тронутые файлы — 25 (`git diff 5c23d73b..fa5a8714 --name-only`), +1958/−83, группировка
+## Тронутые файлы — 26 веткой (диапазон `5c23d73b..4963633a`, +2317/−127; ещё 6 файлов диапазона — мета-доки docser и merge `5f1c3954`, см. ниже), группировка
 
 ```
 backend src (8): alembic-миграция d1e3f5a7c9e1 (индекс records (activity_id, status)),
@@ -239,10 +284,20 @@ backend tests (11): test_migration_records_activity_id_status_index.py (новы
   test_my_records_api.py, test_site_booking_domain.py, test_site_booking_settings.py,
   test_errors.py (реестр 53 → 54), test_seed.py (зеркало сида), test_api_records.py,
   test_my_individual_booking_api.py (регресс индивидуальной), test_my_records_read_api.py
+admin e2e (1): globalSetup.ts — страж [#152] переведён со публичного маршрута
+  на staff-маршрут (test infra, fix-round `4963633a`)
 web e2e (6): group-lead-window.spec.ts (новый, US-1/US-3/US-6), fixtures
   admin-activity.ts (новый), studio-clock.ts (новый, weekSlot), visibility-pair.ts,
   location-visibility-pair.ts, service-visibility-pair.ts
 ```
+
+Ещё 6 файлов диапазона — вне работы ветки: мета-доки docser
+`docs/status/2026-12-09-web-group-lead-765.md` и `CHANGELOG.md`
+(последний ещё несёт дельту #798), плюс 4 файла merge-коммита
+`5f1c3954` (origin/main `b12661ae`, PR #798 — только `deploy-stage`
+и доки #769; конфликтов нет): `.github/workflows/deploy-stage.yml`,
+`deploy/deploy-stage.sh`, `docs/plans/2026-12-08-stage-server-769-plan.md`,
+`docs/specs/2026-12-08-stage-server-769-design.md`.
 
 ## References
 

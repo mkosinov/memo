@@ -20,11 +20,19 @@
  * service direction is a dictionary reference (GH #599): find-or-create
  * «живопись» → ``specialty_id`` (ensureSpecialtyId).
  *
- * Slot: tomorrow 12:00 UTC when it still lies inside THIS ISO week
- * (Mon..Sun), else today 23:30 — always future-or-today and inside the
- * current week, so the default window (date_from = today, whole-day
- * bound) shows the pair. The CalendarLine tab label to reach the day
- * rides on the result («Завтра»/«Сегодня»).
+ * Slot: tomorrow 12:00 UTC, ALWAYS (GH #708/#765 time-proof rule). The
+ * former shape — tomorrow 12:00 while inside THIS ISO week, else today
+ * 23:30 — was a wall-clock bomb: at a late run the Sunday fallback
+ * landed INSIDE the booking lead window (an EMPTY session within
+ * SITE_BOOKING_LEAD_MINUTES of the studio «сейчас» is hidden from the
+ * public list — the visible twin vanished) and an hour from starting.
+ * Tomorrow 12:00 is ≥ 12 h ahead of «сейчас» at ANY run hour — never
+ * started, never inside any plausible lead window — and stays reachable
+ * (the strip's «Завтра» tab always exists; the public list window is
+ * date_from = today, open-ended). No time-proof slot exists on a Sunday
+ * (even «now + lead + margin» spills past the week), so the current-week
+ * constraint dies deliberately: it was never load-bearing. The Calendar
+ * tab label is always «Завтра».
  *
  * IMPORT-TIME RULE (seed-ids donor): never call at module scope —
  * resolve inside test bodies only.
@@ -74,25 +82,17 @@ export function ensureSpecialtyId(title: string): string {
 }
 
 /**
- * The current-week future slot: tomorrow at 12:00 UTC while tomorrow is
- * still within this week, else today at 23:30 (the week's last day).
- * #601: exported for location-visibility-pair.ts (the location edition
- * of this fixture) — one slot rule, two fixtures.
+ * The time-proof future slot: ALWAYS tomorrow at 12:00 UTC (GH #708/#765
+ * — see the header: ≥ 12 h ahead of «сейчас» at any run hour, never
+ * started, never inside the lead window). #601: exported for
+ * location-visibility-pair.ts (the location edition of this fixture) —
+ * one slot rule, two fixtures.
  */
 export function weekSlot(): { date: string; time: string; tab: 'Завтра' | 'Сегодня' } {
-  const now = new Date();
-  const today = now.toISOString().slice(0, 10);
-  const tomorrow = new Date(now.getTime() + 24 * 3600 * 1000)
+  const tomorrow = new Date(Date.now() + 24 * 3600 * 1000)
     .toISOString()
     .slice(0, 10);
-  // ISO weekday (Mon=1..Sun=7): Sunday of THIS week = today + (7 - iso).
-  const iso = now.getUTCDay() === 0 ? 7 : now.getUTCDay();
-  const sunday = new Date(now.getTime() + (7 - iso) * 24 * 3600 * 1000)
-    .toISOString()
-    .slice(0, 10);
-  // ISO dates compare lexicographically — tomorrow inside the week wins.
-  if (tomorrow <= sunday) return { date: tomorrow, time: '12:00', tab: 'Завтра' };
-  return { date: today, time: '23:30', tab: 'Сегодня' };
+  return { date: tomorrow, time: '12:00', tab: 'Завтра' };
 }
 
 /** Insert the pair into the run's test DB; loud on a missing template row. */

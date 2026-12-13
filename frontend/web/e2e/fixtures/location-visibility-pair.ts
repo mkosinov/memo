@@ -8,8 +8,9 @@
  * from an existing activity row. Each location of the pair gets a
  * dedicated service with an unmistakable title (activities carry no
  * title — the schedule card heading is the service title) and ONE
- * activity at the shared current-week slot (weekSlot, re-exported from
- * the #600 fixture — one slot rule, two fixtures). The service
+ * activity at the shared time-proof future slot (weekSlot, re-exported
+ * from the #600 fixture — one slot rule, two fixtures; GH #708/#765:
+ * tomorrow 12:00, never inside the booking lead window). The service
  * direction is a dictionary reference (GH #599): find-or-create
  * «живопись» → ``specialty_id`` (ensureSpecialtyId):
  *   «601-E2E-Скрытая»    → is_public = 0 (absent from the site filter

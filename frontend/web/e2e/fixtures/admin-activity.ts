@@ -467,6 +467,123 @@ export async function createTwoTariffService(): Promise<TestServiceWithTariffs> 
   }
 }
 
+// ── GH #765: the lead-window service + staff-record helpers ────────────────
+
+/** Unmistakable title — the #765 spec's cards carry it as the heading. */
+export const LEAD_WINDOW_SERVICE_TITLE = '765-E2E-ОКНО-ЗАПИСИ';
+export const LEAD_WINDOW_TARIFF_TITLE = '765-E2E-ТАРИФ БАЗОВЫЙ';
+export const LEAD_WINDOW_TARIFF_PRICE = 3000;
+
+/**
+ * Create a PUBLIC paid service dedicated to the #765 lead-window spec
+ * (one group tariff — the activity cards render the title as the
+ * heading; activities carry no title of their own). Mirrors
+ * `createTwoTariffService`'s admin-API drill with a single tariff.
+ */
+export async function createLeadWindowService(): Promise<TestServiceWithTariffs> {
+  const ctx = await adminContext();
+  try {
+    const specialties = await firstItems(ctx, '/api/v1/specialties/all');
+    if (specialties.length === 0) {
+      throw new Error('[admin-activity] seed specialties are empty');
+    }
+    const resp = await ctx.post('/api/v1/services', {
+      data: {
+        specialty_id: specialties[0].id,
+        title: LEAD_WINDOW_SERVICE_TITLE,
+        description: 'E2E #765: услуга окна записи групповых занятий',
+        image_url: '/images/card-watercolor.jpg',
+        min_age: 6,
+        duration: 90,
+        record_info: '',
+        tariffs: [
+          { title: LEAD_WINDOW_TARIFF_TITLE, price: LEAD_WINDOW_TARIFF_PRICE, tariff_type: 'group' },
+        ],
+      },
+    });
+    if (!resp.ok()) {
+      throw new Error(
+        `[admin-activity] lead-window service create failed: HTTP ${resp.status()} ` +
+          (await resp.text()).slice(0, 200),
+      );
+    }
+    const created = (await resp.json()) as {
+      id: string;
+      title: string;
+      tariffs: TestTariff[];
+    };
+    return {
+      id: created.id,
+      title: created.title,
+      tariffs: created.tariffs.map((t) => ({
+        id: t.id,
+        title: t.title,
+        price: t.price,
+      })),
+    };
+  } finally {
+    await ctx.dispose();
+  }
+}
+
+/** A staff-created record, as the #765 spec consumes it. */
+export interface StaffRecord {
+  id: string;
+  activity_id: string;
+  status: string;
+  seats: number;
+}
+
+/**
+ * Create ONE record on an activity through the STAFF API
+ * (`POST /api/v1/records`, permission `records:write` — the seed admin
+ * session this fixture logs in, the `adminContext` pattern). Phone-based
+ * mode: the server find-or-creates the client; the visit's `name`
+ * find-or-creates its visitor (the admin donor's createTestRecord shape
+ * — `price` is REQUIRED on the staff wire, unlike the client one where
+ * the server computes it). Clean the client-side rows with
+ * `cleanupCallcheckData(phone)`; the activity delete cascades the record
+ * itself. GH #765 US-6: an active record (status `waiting`) on an
+ * in-lead-window session makes it visible in the public list again.
+ */
+export async function createStaffRecord(
+  activityId: string,
+  options?: { phone?: string; visitorName?: string; price?: number; comment?: string },
+): Promise<StaffRecord> {
+  const ctx = await adminContext();
+  try {
+    const resp = await ctx.post('/api/v1/records', {
+      data: {
+        activity_id: activityId,
+        phone: options?.phone,
+        comment: options?.comment,
+        notify: false,
+        visits: [
+          {
+            name: options?.visitorName ?? 'Тест Гость',
+            price: options?.price ?? 0,
+          },
+        ],
+      },
+    });
+    if (!resp.ok()) {
+      throw new Error(
+        `[admin-activity] staff record create failed: HTTP ${resp.status()} ` +
+          (await resp.text()).slice(0, 200),
+      );
+    }
+    const created = (await resp.json()) as Record<string, unknown>;
+    return {
+      id: String(created.id),
+      activity_id: String(created.activity_id),
+      status: String(created.status),
+      seats: Number(created.seats),
+    };
+  } finally {
+    await ctx.dispose();
+  }
+}
+
 /**
  * Delete a factory service — `deleteTestActivity`'s deferred-delete
  * drill against `DELETE /api/v1/services/{id}` (dry-run preview → real

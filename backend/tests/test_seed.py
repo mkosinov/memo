@@ -1,6 +1,6 @@
 """Tests for the seed data script."""
 
-from datetime import UTC
+from datetime import UTC, datetime, time, timedelta
 
 import pytest
 from sqlalchemy import text
@@ -351,13 +351,46 @@ async def test_seed_populates_activities(db_manager: DBManager) -> None:
         assert result.scalar() == 64
 
 
-async def _public_locations_with_activities(db_manager: DBManager, where: str) -> list:
+def _public_visibility_clause(now: datetime) -> str:
+    """Raw-SQL text of the GH #765 clock predicates of
+    ``GET /api/v1/public/activities`` (services/activity.py): started/past
+    activities are hidden FOREVER (``start < now`` — regardless of
+    records) and recordless activities inside the booking lead window
+    (``start < now + SITE_BOOKING_LEAD_MINUTES`` with no record in
+    ACTIVE_RECORD_STATUSES = waiting/visited, domain/visit_status.py)
+    are hidden. ``now`` is the naive business wall clock — the same
+    frame as the stored ``activity.start``. Shared by both mirror
+    helpers so there is exactly ONE raw-SQL definition of the clause.
+    """
+    from src.core.config import settings
+    from src.domain.visit_status import ACTIVE_RECORD_STATUSES
+
+    lead_cutoff = now + timedelta(minutes=settings.SITE_BOOKING_LEAD_MINUTES)
+    statuses = ", ".join(f"'{status}'" for status in ACTIVE_RECORD_STATUSES)
+    return (
+        f"a.start >= '{now.isoformat(sep=' ')}'"
+        f" AND (a.start >= '{lead_cutoff.isoformat(sep=' ')}'"
+        f"     OR EXISTS (SELECT 1 FROM records r"
+        f"             WHERE r.activity_id = a.id AND r.status IN ({statuses})))"
+    )
+
+
+async def _public_locations_with_activities(
+    db_manager: DBManager, where: str, *, now: datetime | None = None
+) -> list:
     """Grouped (location title, activity count) behind the public-list WHERE.
 
     Mirrors the visibility filter of ``GET /api/v1/public/activities``
     (services/activity.py): non-private activity, active+public location,
-    active+public service — plus the caller's date predicate.
+    active+public service, the GH #765 clock predicates (see
+    ``_public_visibility_clause``) — plus the caller's date predicate.
+    ``now`` pins the business clock (defaults to the real
+    ``business_now()``, read at call time like production).
     """
+    from src.util.business_time import business_now
+
+    if now is None:
+        now = business_now()
     query = (
         "SELECT l.title, COUNT(*) AS n"
         " FROM activities a"
@@ -366,12 +399,48 @@ async def _public_locations_with_activities(db_manager: DBManager, where: str) -
         " WHERE a.is_private = 0"
         "   AND l.is_active = 1 AND l.is_public = 1"
         "   AND s.is_active = 1 AND s.is_public = 1"
+        f"  AND {_public_visibility_clause(now)}"
         f"  AND {where}"
         " GROUP BY l.title ORDER BY l.title"
     )
     async with db_manager.async_session() as session:
         result = await session.execute(text(query))
         return list(result.all())
+
+
+async def _public_activity_keys(
+    db_manager: DBManager, where: str, *, now: datetime | None = None
+) -> list:
+    """Ungrouped variant of the mirror: (id, location title, start) of every
+    publicly visible activity — the present/absent comparison basis for
+    ``test_seed_public_list_mirror_matches_endpoint``.
+    """
+    from src.util.business_time import business_now
+
+    if now is None:
+        now = business_now()
+    query = (
+        "SELECT a.id, l.title, a.start"
+        " FROM activities a"
+        " JOIN locations l ON a.location_id = l.id"
+        " JOIN services s ON a.service_id = s.id"
+        " WHERE a.is_private = 0"
+        "   AND l.is_active = 1 AND l.is_public = 1"
+        "   AND s.is_active = 1 AND s.is_public = 1"
+        f"  AND {_public_visibility_clause(now)}"
+        f"  AND {where}"
+    )
+    async with db_manager.async_session() as session:
+        result = await session.execute(text(query))
+        rows = list(result.all())
+    return [
+        (
+            row.id,
+            row.title,
+            datetime.fromisoformat(row.start) if isinstance(row.start, str) else row.start,
+        )
+        for row in rows
+    ]
 
 
 async def test_seed_web_stand_clears_days_zero_to_five(db_manager: DBManager) -> None:
@@ -384,8 +453,6 @@ async def test_seed_web_stand_clears_days_zero_to_five(db_manager: DBManager) ->
     parks on days 6..11: nothing dated today..today+5, and every activity
     from today onward lies within [today+6, today+11].
     """
-    from datetime import datetime, time, timedelta
-
     from src.seed.seed import seed_data
 
     await seed_data(db_manager)
@@ -427,8 +494,6 @@ async def test_seed_web_stand_window_in_two_public_locations(db_manager: DBManag
     The web carousel fetches date_from=today .. date_to=today+14; the seed
     stand block must populate that whole window, not only the first day.
     """
-    from datetime import datetime, time, timedelta
-
     from src.seed.seed import seed_data
 
     await seed_data(db_manager)
@@ -443,6 +508,165 @@ async def test_seed_web_stand_window_in_two_public_locations(db_manager: DBManag
     assert len(rows) >= 2, (
         f"expected activities of >=2 public locations in {today}..+14d, got: {rows}"
     )
+
+
+async def test_seed_public_list_mirror_matches_endpoint(
+    db_manager: DBManager,
+    freeze_business_now,
+) -> None:
+    """GH #765: the raw-SQL mirror agrees with the public endpoint.
+
+    On the same seeded data under the SAME frozen business clock, the
+    mirror(s) and the view behind ``GET /api/v1/public/activities``
+    answer identically in terms of «empty / non-empty»: the same
+    locations come out non-empty (same per-location counts) and the same
+    activities are present/absent.
+
+    The clock is pinned INSIDE the stand block (stand day 0 at 11:00 —
+    after the 10:00 session started, within the 120-minute booking lead
+    of the recordless 12:00 session) so the #765 predicates discriminate:
+    started sessions are hidden forever, recordless sessions inside the
+    lead window are hidden. A mirror without the #765 clause still
+    counts them — this test fails against such a stale mirror (RED
+    proven before the clause was added).
+    """
+    from collections import Counter
+
+    from src.schemas.activity import PublicActivityListParams
+    from src.seed.seed import (
+        WEB_STAND_FIRST_DAY_OFFSET,
+        WEB_STAND_WEEK_START,
+        seed_data,
+    )
+    from src.services import activity as activity_service
+
+    await seed_data(db_manager)
+
+    stand_day = WEB_STAND_WEEK_START + timedelta(days=WEB_STAND_FIRST_DAY_OFFSET)
+    frozen = stand_day + timedelta(hours=11)
+    freeze_business_now("src.services.activity", frozen)
+
+    window_from = stand_day.date()
+    window_to = (stand_day + timedelta(days=2)).date()
+    params = PublicActivityListParams(date_from=window_from, date_to=window_to)
+    async with db_manager.async_session() as session:
+        items, total = await activity_service.list_public_activities_view(session, params)
+
+    async with db_manager.async_session() as session:
+        loc_rows = (await session.execute(text("SELECT id, title FROM locations"))).all()
+    titles = {row.id: row.title for row in loc_rows}
+
+    lo = datetime.combine(window_from, time.min).isoformat(sep=" ")
+    hi = datetime.combine(window_to, time.max).isoformat(sep=" ")
+    where = f"a.start >= '{lo}' AND a.start <= '{hi}'"
+
+    mirror_rows = await _public_locations_with_activities(db_manager, where, now=frozen)
+    mirror_counts = {row.title: row.n for row in mirror_rows}
+    mirror_keys = await _public_activity_keys(db_manager, where, now=frozen)
+
+    endpoint_counts = dict(Counter(titles[item.location_id] for item in items))
+    endpoint_keys = sorted((item.id, titles[item.location_id], item.start) for item in items)
+
+    assert mirror_counts == endpoint_counts, (
+        f"mirror disagrees with the public endpoint about non-empty locations "
+        f"(frozen now={frozen}): mirror={mirror_counts} endpoint={endpoint_counts}"
+    )
+    assert total == sum(endpoint_counts.values())
+    assert sorted(mirror_keys) == endpoint_keys
+
+
+@pytest.mark.parametrize(("hour", "minute"), [(0, 30), (9, 0), (12, 0), (16, 30), (23, 30)])
+async def test_seed_time_proof_at_any_day_zero_run_hour(
+    db_manager: DBManager,
+    freeze_business_now,
+    hour: int,
+    minute: int,
+) -> None:
+    """GH #765 audit pin: the seed is time-proof at ANY run hour of day 0.
+
+    Lesson of GH #708 (the #765 public-list clock): a seed planting dated
+    «today» at fixed hours is a time bomb — depending on the wall-clock
+    hour of the run it is already started (hidden forever by #765) or
+    recordless inside the booking lead window (hidden as well), so a
+    freshly seeded DB would show a different public schedule in the
+    morning, at 16:30 and in the evening. The seed therefore plants
+    nothing inside the web-e2e factory zone (days 0..5 — the GH #691
+    contract, ``WEB_STAND_FIRST_DAY_OFFSET = 6``). Pinned here at several
+    simulated run hours:
+
+    - the public schedule for «today» is EMPTY, and the mirror under the
+      same frozen clock agrees (empty == empty);
+    - no seeded activity is recordless inside the lead window
+      (``[now, now + SITE_BOOKING_LEAD_MINUTES]``);
+    - nothing planted in the forward zone (day 0 00:00 onward) is
+      already started (``start < now``).
+    """
+
+    from src.core.config import settings
+    from src.schemas.activity import PublicActivityListParams
+    from src.seed.seed import WEB_STAND_WEEK_START, seed_data
+    from src.services import activity as activity_service
+
+    await seed_data(db_manager)
+
+    day0 = WEB_STAND_WEEK_START
+    frozen = datetime.combine(day0.date(), time(hour, minute))
+    freeze_business_now("src.services.activity", frozen)
+    lead_cutoff = frozen + timedelta(minutes=settings.SITE_BOOKING_LEAD_MINUTES)
+
+    params = PublicActivityListParams(date_from=day0.date(), date_to=day0.date())
+    async with db_manager.async_session() as session:
+        items, total = await activity_service.list_public_activities_view(session, params)
+    assert items == []
+    assert total == 0
+
+    lo = day0.isoformat(sep=" ")
+    hi = (day0 + timedelta(days=1)).isoformat(sep=" ")
+    rows = await _public_locations_with_activities(
+        db_manager,
+        f"a.start >= '{lo}' AND a.start < '{hi}'",
+        now=frozen,
+    )
+    assert rows == [], f"mirror sees day-0 activities the endpoint must hide: {rows}"
+
+    async with db_manager.async_session() as session:
+        # Recordless sessions inside the lead window are hidden by #765 —
+        # a seeded one would make the fresh-DB schedule hour-dependent.
+        # Status literals ON PURPOSE (guard-test canon): a drift in
+        # ACTIVE_RECORD_STATUSES must fail this pin loudly.
+        in_lead = (
+            await session.execute(
+                text(
+                    "SELECT COUNT(*) FROM activities a"
+                    " WHERE a.start >= :now AND a.start < :cutoff"
+                    "   AND NOT EXISTS (SELECT 1 FROM records r"
+                    "           WHERE r.activity_id = a.id"
+                    "             AND r.status IN ('waiting', 'visited'))"
+                ),
+                {
+                    "now": frozen.isoformat(sep=" "),
+                    "cutoff": lead_cutoff.isoformat(sep=" "),
+                },
+            )
+        ).scalar()
+        assert in_lead == 0, (
+            f"at run hour {frozen.time()} a recordless seeded activity sits "
+            f"inside the booking lead window ({frozen}..{lead_cutoff}) — a "
+            "time bomb (GH #708)"
+        )
+        # Nothing planted in the forward zone may already be in the past —
+        # started seed rows are hidden forever (#765).
+        started_forward = (
+            await session.execute(
+                text("SELECT COUNT(*) FROM activities WHERE start >= :day0 AND start < :now"),
+                {"day0": lo, "now": frozen.isoformat(sep=" ")},
+            )
+        ).scalar()
+        assert started_forward == 0, (
+            f"at run hour {frozen.time()} a seed activity planted in the "
+            "forward zone (day 0 00:00 onward) is already started — hidden "
+            "forever by #765"
+        )
 
 
 async def test_seed_populates_clients(db_manager: DBManager) -> None:
@@ -541,8 +765,6 @@ async def test_seed_creates_fixed_week_activities(db_manager: DBManager) -> None
 
 async def test_seed_fixed_week_dates_in_range(db_manager: DBManager) -> None:
     """All fixed-week activities fall within 2026-06-15 to 2026-06-21 (Mon-Sun)."""
-    from datetime import datetime as _dt
-
     from src.seed.seed import seed_data
 
     await seed_data(db_manager)
@@ -559,7 +781,7 @@ async def test_seed_fixed_week_dates_in_range(db_manager: DBManager) -> None:
         assert len(rows) == 10
         for row in rows:
             # SQLite stores datetime as ISO string; parse it.
-            start = _dt.fromisoformat(row.start) if isinstance(row.start, str) else row.start
+            start = datetime.fromisoformat(row.start) if isinstance(row.start, str) else row.start
             assert start.year == 2026, f"{start}: expected year 2026"
             assert start.month == 6, f"{start}: expected month 6"
             assert 15 <= start.day <= 21, f"{start}: expected day 15-21"
@@ -618,22 +840,20 @@ async def test_seed_photos_fixed_dates(db_manager: DBManager) -> None:
     here instead of silently passing. Rising dates are the determinism
     contract behind DESC ordering of the photos feed.
     """
-    from datetime import datetime as _dt
-
     from src.seed.seed import seed_data
 
     await seed_data(db_manager)
 
-    expected: list[_dt] = [
-        _dt(2026, 6, 15, 12, 0, 0),
-        _dt(2026, 6, 16, 12, 0, 0),
-        _dt(2026, 6, 17, 12, 0, 0),
-        _dt(2026, 6, 18, 12, 0, 0),
-        _dt(2026, 6, 19, 12, 0, 0),
-        _dt(2026, 6, 20, 12, 0, 0),
-        _dt(2026, 6, 21, 12, 0, 0),
-        _dt(2026, 6, 22, 12, 0, 0),
-        _dt(2026, 6, 23, 12, 0, 0),
+    expected: list[datetime] = [
+        datetime(2026, 6, 15, 12, 0, 0),
+        datetime(2026, 6, 16, 12, 0, 0),
+        datetime(2026, 6, 17, 12, 0, 0),
+        datetime(2026, 6, 18, 12, 0, 0),
+        datetime(2026, 6, 19, 12, 0, 0),
+        datetime(2026, 6, 20, 12, 0, 0),
+        datetime(2026, 6, 21, 12, 0, 0),
+        datetime(2026, 6, 22, 12, 0, 0),
+        datetime(2026, 6, 23, 12, 0, 0),
     ]
 
     async with db_manager.async_session() as session:
@@ -641,11 +861,11 @@ async def test_seed_photos_fixed_dates(db_manager: DBManager) -> None:
         rows = result.all()
         assert len(rows) == 9
 
-        dates: list[_dt] = []
+        dates: list[datetime] = []
         for row in rows:
             # SQLite stores datetime as ISO string; parse it.
             created_at = (
-                _dt.fromisoformat(row.created_at)
+                datetime.fromisoformat(row.created_at)
                 if isinstance(row.created_at, str)
                 else row.created_at
             )
@@ -739,8 +959,6 @@ async def test_seed_records_match_original_master_service(db_manager: DBManager)
       r5 → Середа/Морской пейзаж Thu   (client Ольга Новикова)
       r6 → Середа/Морской пейзаж Sat   (client Дмитрий Козлов)
     """
-    from datetime import datetime as _dt
-
     from src.seed.seed import seed_data
 
     await seed_data(db_manager)
@@ -759,9 +977,9 @@ async def test_seed_records_match_original_master_service(db_manager: DBManager)
         )
         rows = result.all()
 
-        def _parse_dt(val: object) -> _dt:
+        def _parsedatetime(val: object) -> datetime:
             """Parse ISO string from SQLite into datetime."""
-            return _dt.fromisoformat(val) if isinstance(val, str) else val
+            return datetime.fromisoformat(val) if isinstance(val, str) else val
 
         expected: set[tuple[str, str, str, int]] = {
             ("Анна Иванова", "Морской пейзаж", "Середа", 0),  # r1
@@ -772,7 +990,7 @@ async def test_seed_records_match_original_master_service(db_manager: DBManager)
             ("Дмитрий Козлов", "Морской пейзаж", "Середа", 5),  # r6
         }
         actual = {
-            (r.client_name, r.service_title, r.master_last_name, _parse_dt(r.start).weekday())
+            (r.client_name, r.service_title, r.master_last_name, _parsedatetime(r.start).weekday())
             for r in rows
         }
         assert actual == expected
@@ -788,7 +1006,6 @@ async def test_seed_handles_month_boundary_overflow(db_manager: DBManager) -> No
     Triggered by: WEEK3_START computing to 2026-06-29 (a Monday), so day=2
     (Wednesday) gives day=31 which is invalid for June.
     """
-    from datetime import datetime
 
     from src.seed import seed as seed_module
     from src.seed.seed import seed_data

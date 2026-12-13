@@ -31,17 +31,31 @@ session-based branch), docs/domain-rules/auth.md («Клиентская
 from __future__ import annotations
 
 import secrets
+from datetime import datetime, timedelta
 
 import pytest
 
-from src.errors import ErrorCode
+from src.core.config import settings
+from src.errors import ERROR_MESSAGES, ErrorCode
 from src.util.utc import utc_now
-from tests.conftest import insert_user, query_db, query_db_params
+from tests.conftest import (
+    ADMIN_PASSWORD,
+    ADMIN_PHONE,
+    FROZEN_BUSINESS_NOW,
+    insert_user,
+    query_db,
+    query_db_params,
+)
 
 pytestmark = pytest.mark.api
 
 CLIENT_PHONE = "+79995557701"
 MY_RECORDS_URL = "/api/v1/my/client/records"
+PUBLIC_ACTIVITIES_URL = "/api/v1/public/activities"
+#: Explicit date window covering the frozen day (the public route's
+#: default ``date_from`` — real «today» — has nothing to do with the
+#: frozen 2030 clock; the Task 1 suite's ``_WINDOW`` pattern).
+_PUBLIC_WINDOW = {"date_from": "2030-06-15", "date_to": "2030-06-15"}
 
 
 # ─── helpers (conftest direct-SQL pattern, test_client_session_api) ────────────
@@ -482,6 +496,289 @@ class TestScenarioChecks:
         assert resp.status_code == 409
         assert resp.json()["detail"]["code"] == ErrorCode.ACTIVITY_AT_CAPACITY.value
         assert query_db("SELECT COUNT(*) AS n FROM records")[0]["n"] == 0
+
+
+# ─── GH #765: отказ групповой записи в окне запаса (сторона записи) ────────────
+
+#: Default ``SITE_BOOKING_LEAD_MINUTES`` (settings; .env.test doesn't
+#: override it) — the window every case below is measured against.
+LEAD_MINUTES = 120
+
+
+class TestLeadWindowRefusal:
+    """GH #765: пустое групповое занятие внутри окна запаса закрыто для
+    онлайн-записи; начавшееся не записывается никогда (даже с записями);
+    занятие с активной записью записывается вплоть до момента старта.
+
+    «Сейчас» сценария заморожено общей фикстурой задачи 1 — целевой
+    модуль ``src.usecases.my_booking`` (туда ``business_now``
+    импортирован). Порядок проверок сценария: 404-проба → временные
+    отказы → тарифы → вместимость. Все start'ы — наивные времена ТОГО ЖЕ
+    циферблата, что и замороженное «сейчас» (канон ``activity.start``).
+    """
+
+    @pytest.fixture
+    def frozen(self, freeze_business_now) -> datetime:
+        """Замороженное «сейчас» сценария записи (один вызов на запрос)."""
+        return freeze_business_now("src.usecases.my_booking", FROZEN_BUSINESS_NOW)
+
+    @staticmethod
+    def _at(minutes: int) -> datetime:
+        """Наивный start через ``minutes`` от замороженного «сейчас»."""
+        return FROZEN_BUSINESS_NOW + timedelta(minutes=minutes)
+
+    @staticmethod
+    def _book(api_client, activity: dict):
+        """Минимальная запись на тарифно-свободное занятие (visits [{}])."""
+        return api_client.post(MY_RECORDS_URL, json={
+            "activity_id": activity["id"],
+            "phone": CLIENT_PHONE,
+            "visits": [{}],
+        })
+
+    def test_empty_in_window_422_dynamic_body(
+        self, api_client, create_activity, frozen,
+    ) -> None:
+        """Пустое занятие в окне → 422 BOOKING_TOO_LATE. Тело отказа —
+        фактический контракт (из него выводится e2e-мок задачи 5):
+        конверт ``detail`` {code, message}, код BOOKING_TOO_LATE,
+        динамический текст из настроенного запаса («...менее 2 часов»
+        при запасе 120) — не статичная заглушка словаря."""
+        soon_empty = create_activity(start=self._at(90))
+        _owner(api_client)
+
+        resp = self._book(api_client, soon_empty)
+
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"] == {
+            "code": ErrorCode.BOOKING_TOO_LATE.value,
+            "message": "До начала занятия осталось менее 2 часов",
+        }
+        assert query_db("SELECT COUNT(*) AS n FROM records")[0]["n"] == 0
+
+    def test_started_422_booking_time_invalid_even_with_records(
+        self, api_client, create_activity, create_record, frozen,
+    ) -> None:
+        """Начавшееся (start < сейчас) не записывается даже с активной
+        записью («навсегда после начала»): 422 BOOKING_TIME_INVALID с
+        общим статичным текстом — не динамической фразой окна."""
+        past_booked = create_activity(start=self._at(-5))
+        create_record(activity_id=past_booked["id"])
+        _owner(api_client)
+        before = query_db("SELECT COUNT(*) AS n FROM records")[0]["n"]
+
+        resp = self._book(api_client, past_booked)
+
+        assert resp.status_code == 422, resp.text
+        detail = resp.json()["detail"]
+        assert detail["code"] == ErrorCode.BOOKING_TIME_INVALID.value
+        assert detail["message"] == ERROR_MESSAGES[ErrorCode.BOOKING_TIME_INVALID]
+        assert query_db("SELECT COUNT(*) AS n FROM records")[0]["n"] == before
+
+    def test_start_moment_empty_422_booking_too_late(
+        self, api_client, create_activity, frozen,
+    ) -> None:
+        """Момент старта (start == сейчас) пустого занятия — ещё не
+        началось, но окно: 422 BOOKING_TOO_LATE."""
+        at_start = create_activity(start=self._at(0))
+        _owner(api_client)
+
+        resp = self._book(api_client, at_start)
+
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.BOOKING_TOO_LATE.value
+
+    def test_start_moment_with_active_record_201(
+        self, api_client, create_activity, create_record, frozen,
+    ) -> None:
+        """Момент старта занятия С активной записью — записывается
+        («можно записывать вплоть до начала» включительно)."""
+        at_start = create_activity(start=self._at(0))
+        create_record(activity_id=at_start["id"])
+        _owner(api_client)
+
+        resp = self._book(api_client, at_start)
+
+        assert resp.status_code == 201, resp.text
+
+    def test_in_window_with_active_record_201(
+        self, api_client, create_activity, create_record, frozen,
+    ) -> None:
+        """Занятие с активной записью в окне записывается — оно
+        состоится."""
+        soon = create_activity(start=self._at(90))
+        create_record(activity_id=soon["id"])
+        _owner(api_client)
+
+        resp = self._book(api_client, soon)
+
+        assert resp.status_code == 201, resp.text
+
+    def test_in_window_with_active_record_at_capacity_409(
+        self, api_client, create_activity, create_record, frozen,
+    ) -> None:
+        """Занятие с активной записью в окне при заполненной
+        вместимости → прежний отказ вместимости 409 (без изменений)."""
+        soon = create_activity(start=self._at(90), capacity=1)
+        create_record(activity_id=soon["id"])  # единственное место занято
+        _owner(api_client)
+
+        resp = self._book(api_client, soon)
+
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.ACTIVITY_AT_CAPACITY.value
+
+    def test_boundary_start_now_plus_lead_201(
+        self, api_client, create_activity, frozen,
+    ) -> None:
+        """Каноническая граница стороны записи: start == сейчас + запас
+        (120-я минута) — записывается (граница включена, как в #761)."""
+        boundary = create_activity(start=self._at(LEAD_MINUTES))
+        _owner(api_client)
+
+        resp = self._book(api_client, boundary)
+
+        assert resp.status_code == 201, resp.text
+
+    def test_us6_revival_cycle_booking_side(
+        self, api_client, create_activity, frozen, login_as,
+    ) -> None:
+        """US-6, сторона записи: пустое в окне → 422 → запись админа
+        возрождает занятие → 201 → все записи отменены → снова 422."""
+        soon = create_activity(start=self._at(90))
+        _owner(api_client)
+
+        first = self._book(api_client, soon)
+        assert first.status_code == 422, first.text
+        assert first.json()["detail"]["code"] == ErrorCode.BOOKING_TOO_LATE.value
+
+        # запись админа (админский путь вне правила #765) возрождает
+        admin = login_as(ADMIN_PHONE, ADMIN_PASSWORD)
+        revived = admin.post("/api/v1/records", json={
+            "activity_id": soon["id"],
+            "phone": "+79990001199",
+            "visits": [{"name": "Гость", "price": 3500, "status": "waiting"}],
+        })
+        assert revived.status_code == 201, revived.text
+        record_id = revived.json()["id"]
+
+        second = self._book(api_client, soon)
+        assert second.status_code == 201, second.text
+        client_record_id = second.json()["id"]
+
+        # ВСЕ записи отменены — и админская, и собственная запись
+        # клиента из шага 201 → активных не осталось → пустое → отказ
+        for rid in (record_id, client_record_id):
+            cancelled = admin.patch(
+                f"/api/v1/records/{rid}",
+                json={"visits": [{"name": "Гость", "price": 3500, "status": "cancelled"}]},
+            )
+            assert cancelled.status_code == 200, cancelled.text
+
+        third = self._book(api_client, soon)
+        assert third.status_code == 422, third.text
+        assert third.json()["detail"]["code"] == ErrorCode.BOOKING_TOO_LATE.value
+
+    def test_cross_side_single_emptiness_criterion(
+        self, api_client, create_activity, create_record,
+        freeze_business_now, frozen,
+    ) -> None:
+        """Согласованность сторон (именованный тест): ОДИН критерий
+        пустоты. Занятие, скрытое списком (пустое в окне), отвергается
+        записью с BOOKING_TOO_LATE; видимое (с активной записью в окне)
+        — записывается 201. Обе стороны — через публичный API."""
+        freeze_business_now("src.services.activity", FROZEN_BUSINESS_NOW)
+        hidden = create_activity(start=self._at(90))
+        visible = create_activity(start=self._at(90))
+        create_record(activity_id=visible["id"])
+        _owner(api_client)
+
+        listed_hidden = api_client.get(PUBLIC_ACTIVITIES_URL, params={
+            **_PUBLIC_WINDOW, "id": hidden["id"],
+        })
+        assert listed_hidden.status_code == 200, listed_hidden.text
+        assert listed_hidden.json()["items"] == [], "empty in-window must be hidden"
+
+        refused = self._book(api_client, hidden)
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"]["code"] == ErrorCode.BOOKING_TOO_LATE.value
+
+        listed_visible = api_client.get(PUBLIC_ACTIVITIES_URL, params={
+            **_PUBLIC_WINDOW, "id": visible["id"],
+        })
+        assert [a["id"] for a in listed_visible.json()["items"]] == [visible["id"]]
+
+        booked = self._book(api_client, visible)
+        assert booked.status_code == 201, booked.text
+
+
+class TestLeadZeroOffSwitchBooking:
+    """GH #765: запас 0 — сторона записи. Окно пусто, ветка отказа
+    BOOKING_TOO_LATE недостижима: пустое будущее занятие записывается
+    (и через 30 минут, и в сам момент старта), начавшееся отвергается
+    прежним BOOKING_TIME_INVALID. Спец-обработка логики не требует."""
+
+    @pytest.fixture
+    def lead_zero_frozen(self, freeze_business_now, monkeypatch) -> datetime:
+        """Запас = 0 (патч синглтона ``settings`` — юзкейс читает его
+        на каждый запрос) + замороженное «сейчас» сценария записи."""
+        monkeypatch.setattr(settings, "SITE_BOOKING_LEAD_MINUTES", 0)
+        return freeze_business_now("src.usecases.my_booking", FROZEN_BUSINESS_NOW)
+
+    @staticmethod
+    def _at(minutes: int) -> datetime:
+        """Наивный start через ``minutes`` от замороженного «сейчас»."""
+        return FROZEN_BUSINESS_NOW + timedelta(minutes=minutes)
+
+    @staticmethod
+    def _book(api_client, activity: dict):
+        """Минимальная запись на тарифно-свободное занятие (visits [{}])."""
+        return api_client.post(MY_RECORDS_URL, json={
+            "activity_id": activity["id"],
+            "phone": CLIENT_PHONE,
+            "visits": [{}],
+        })
+
+    def test_empty_near_future_201_at_lead_zero(
+        self, api_client, create_activity, lead_zero_frozen
+    ) -> None:
+        """Пустое занятие через 30 минут (при запасе 120 — 422 TOO_LATE)
+        при запасе 0 записывается: 201, строка записи в БД."""
+        soon_empty = create_activity(start=self._at(30))
+        _owner(api_client)
+
+        resp = self._book(api_client, soon_empty)
+
+        assert resp.status_code == 201, resp.text
+        assert query_db("SELECT COUNT(*) AS n FROM records")[0]["n"] == 1
+
+    def test_started_still_422_booking_time_invalid_at_lead_zero(
+        self, api_client, create_activity, lead_zero_frozen
+    ) -> None:
+        """Начавшееся (start < сейчас) не записывается и при запасе 0:
+        422 BOOKING_TIME_INVALID («навсегда после начала» — вне окна)."""
+        past_empty = create_activity(start=self._at(-5))
+        _owner(api_client)
+
+        resp = self._book(api_client, past_empty)
+
+        assert resp.status_code == 422, resp.text
+        detail = resp.json()["detail"]
+        assert detail["code"] == ErrorCode.BOOKING_TIME_INVALID.value
+        assert query_db("SELECT COUNT(*) AS n FROM records")[0]["n"] == 0
+
+    def test_start_moment_empty_201_at_lead_zero(
+        self, api_client, create_activity, lead_zero_frozen
+    ) -> None:
+        """Сам момент старта (start == сейчас) пустого занятия
+        записывается: 201 («вплоть до начала включительно»; при запасе
+        0 ограничений окна нет вовсе)."""
+        at_start = create_activity(start=self._at(0))
+        _owner(api_client)
+
+        resp = self._book(api_client, at_start)
+
+        assert resp.status_code == 201, resp.text
 
 
 # ─── GH #600: a private activity id books exactly like a missing one ───────────

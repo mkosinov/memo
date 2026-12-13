@@ -20,6 +20,9 @@ from datetime import UTC, datetime, time, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from src.core.config import settings
+from tests.conftest import FROZEN_BUSINESS_NOW
+
 pytestmark = pytest.mark.api
 
 URL = "/api/v1/public/activities"
@@ -98,7 +101,10 @@ class TestPublicActivitiesList:
         self, anon_client, schedule_fixture
     ) -> None:
         """Парный посев + позитивный контроль: в окне, покрывающем всю
-        неделю, обычные близнецы присутствуют, приватные — нет."""
+        неделю, обычные близнецы присутствуют, приватные — нет. GH #765:
+        пара прошлого дня скрыта ЦЕЛИКОМ — начавшееся/прошедшее не
+        возвращается никогда, даже с записями (приватный близнец дня −2
+        и подавно)."""
         fx = schedule_fixture
         resp = anon_client.get(
             URL, params={"date_from": (fx["today"] - timedelta(days=3)).isoformat()}
@@ -106,13 +112,16 @@ class TestPublicActivitiesList:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         ids = [a["id"] for a in body["items"]]
-        # positive control: every regular twin is here
-        for key in ("past_regular", "d1_regular", "d2_regular", "tie_a", "tie_b"):
+        # positive control: every FUTURE regular twin is here
+        for key in ("d1_regular", "d2_regular", "tie_a", "tie_b"):
             assert fx[key]["id"] in ids, f"{key} missing from the public list"
         # the private twins are not (same days, same week)
         for key in ("past_private", "d1_private", "d2_private"):
             assert fx[key]["id"] not in ids, f"{key} leaked into the public list"
-        assert body["total"] == 5
+        # GH #765: the past REGULAR twin is hidden too — started/past rows
+        # are gone forever, records or not
+        assert fx["past_regular"]["id"] not in ids, "started activity leaked (#765)"
+        assert body["total"] == 4
 
     def test_default_window_starts_today(
         self, anon_client, schedule_fixture
@@ -345,3 +354,255 @@ class TestServiceVisibilityExclusion:
         assert resp.status_code == 200, resp.text
         assert resp.json()["items"] == []
         assert resp.json()["total"] == 0
+
+
+# ─── GH #765: lead-window / started hiding in the public list ──────────────────
+
+#: Lead window of the default settings (``SITE_BOOKING_LEAD_MINUTES = 120``).
+LEAD_MINUTES = 120
+
+#: Explicit date window covering the frozen day — the public route's
+#: default ``date_from`` (real «today») has nothing to do with the
+#: frozen 2030 clock, so every request pins the window explicitly.
+_WINDOW = {"date_from": "2030-06-15", "date_to": "2030-06-15"}
+
+
+class TestLeadWindowVisibility:
+    """GH #765: пустые групповые занятия ближе запаса записи скрыты из
+    публичного расписания; начавшиеся/прошедшие скрыты навсегда; занятие
+    с активной записью видно вплоть до начала. «Сейчас» сервиса
+    заморожено (общая фикстура ``freeze_business_now``); все start'ы —
+    наивные времена ТОГО ЖЕ циферблата, что и замороженное «сейчас»."""
+
+    @pytest.fixture
+    def frozen(self, freeze_business_now) -> datetime:
+        """Замороженное «сейчас» сервиса — один вызов на запрос."""
+        return freeze_business_now("src.services.activity", FROZEN_BUSINESS_NOW)
+
+    @staticmethod
+    def _at(minutes: int) -> datetime:
+        """Наивный start через ``minutes`` от замороженного «сейчас»."""
+        return FROZEN_BUSINESS_NOW + timedelta(minutes=minutes)
+
+    def _list(self, anon_client: TestClient, **extra: object) -> dict:
+        """GET расписания в замороженном окне (200, тело-конверт)."""
+        resp = anon_client.get(URL, params={**_WINDOW, **extra})
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    def test_started_hidden_with_and_without_record(
+        self, anon_client, create_activity, create_record, frozen
+    ) -> None:
+        """Начавшееся (start < сейчас) скрыто — и без записей, и С
+        активной записью («навсегда после начала»); позитивный контроль:
+        далёкое будущее занятие в выдаче."""
+        past_empty = create_activity(start=self._at(-5))
+        past_booked = create_activity(start=self._at(-3))
+        create_record(activity_id=past_booked["id"])
+        control = create_activity(start=self._at(LEAD_MINUTES * 2))
+
+        body = self._list(anon_client)
+        ids = [a["id"] for a in body["items"]]
+        assert control["id"] in ids, "future control missing from the list"
+        assert past_empty["id"] not in ids, "past empty activity leaked"
+        assert past_booked["id"] not in ids, "past activity with a record leaked"
+        assert body["total"] == 1
+
+    def test_empty_inside_lead_window_hidden(self, anon_client, create_activity, frozen) -> None:
+        """Пустое занятие внутри окна запаса (start < сейчас + 120 мин,
+        активных записей нет) скрыто; контроль за окном — в выдаче."""
+        soon_empty = create_activity(start=self._at(60))
+        control = create_activity(start=self._at(LEAD_MINUTES * 2))
+
+        body = self._list(anon_client)
+        ids = [a["id"] for a in body["items"]]
+        assert soon_empty["id"] not in ids, "empty in-window activity leaked"
+        assert control["id"] in ids
+        assert body["total"] == 1
+
+    def test_active_record_inside_window_visible(
+        self, anon_client, create_activity, create_record, frozen
+    ) -> None:
+        """Занятие с активной записью внутри окна запаса видно («если
+        есть записи, оно состоится»); occupied — та же запись."""
+        soon = create_activity(start=self._at(60))
+        create_record(activity_id=soon["id"])
+
+        body = self._list(anon_client)
+        assert [a["id"] for a in body["items"]] == [soon["id"]]
+        assert body["items"][0]["occupied"] == 1
+        assert body["total"] == 1
+
+    def test_boundary_start_exactly_now_plus_lead_visible(
+        self, anon_client, create_activity, frozen
+    ) -> None:
+        """Граница окна: ``start == сейчас + запас`` у пустого занятия —
+        ВИДНО (окно полуоткрытое: строго меньше запаса скрывается)."""
+        boundary = create_activity(start=self._at(LEAD_MINUTES))
+        create_activity(start=self._at(LEAD_MINUTES - 1))  # внутри окна — скрыто
+
+        body = self._list(anon_client)
+        assert [a["id"] for a in body["items"]] == [boundary["id"]]
+        assert body["total"] == 1
+
+    def test_id_narrowing_hidden_activity_empty_page(
+        self, anon_client, create_activity, frozen
+    ) -> None:
+        """``?id=`` по скрытому занятию — пустая страница (сужение
+        наследует предикат); сужение по видимому — ряд на месте."""
+        hidden = create_activity(start=self._at(60))
+        visible = create_activity(start=self._at(LEAD_MINUTES * 2))
+
+        body = self._list(anon_client, id=hidden["id"])
+        assert body["items"] == []
+        assert body["total"] == 0
+
+        body = self._list(anon_client, id=visible["id"])
+        assert [a["id"] for a in body["items"]] == [visible["id"]]
+
+    def test_pagination_total_and_pages_exclude_hidden(
+        self, anon_client, create_activity, frozen
+    ) -> None:
+        """Набор из скрытых и видимых: ``total`` и страницы считаются по
+        отфильтрованному набору — скрытые не занимают слоты страниц."""
+        visible = [create_activity(start=self._at(LEAD_MINUTES * 2 + m)) for m in (0, 1, 2)]
+        create_activity(start=self._at(30))  # скрытое: пустое, внутри окна
+        create_activity(start=self._at(90))  # скрытое: пустое, внутри окна
+
+        page1 = self._list(anon_client, per_page=2, page=1)
+        assert page1["total"] == 3
+        assert [a["id"] for a in page1["items"]] == [v["id"] for v in visible[:2]]
+
+        page2 = self._list(anon_client, per_page=2, page=2)
+        assert page2["total"] == 3
+        assert [a["id"] for a in page2["items"]] == [visible[2]["id"]]
+
+    def test_record_without_visits_counts_as_not_empty(
+        self, anon_client, create_activity, create_record, frozen
+    ) -> None:
+        """Запись БЕЗ посещений (0 мест) — всё равно запись: занятие внутри
+        окна НЕ пустое и остаётся видимым (activities.md, #765)."""
+        soon = create_activity(start=self._at(60))
+        create_record(activity_id=soon["id"], visits=[])
+
+        body = self._list(anon_client)
+        assert [a["id"] for a in body["items"]] == [soon["id"]]
+        assert body["items"][0]["occupied"] == 0
+
+    def test_us5_record_survives_clock_shift_beyond_lead_mark(
+        self,
+        anon_client,
+        api_client,
+        create_activity,
+        create_record,
+        freeze_business_now,
+    ) -> None:
+        """US-5 живучесть: запись создана при замороженном «сейчас»,
+        часы сдвинуты за отметку запаса — запись на месте, занятие с ней
+        видно, а пустой близнец того же start скрыт."""
+        booked = create_activity(start=self._at(LEAD_MINUTES * 2))
+        create_activity(start=self._at(LEAD_MINUTES * 2))  # пустой близнец
+        record = create_record(activity_id=booked["id"])
+
+        # часы сдвинуты за отметку запаса: «сейчас» + запас + 1 минута
+        shifted = FROZEN_BUSINESS_NOW + timedelta(minutes=LEAD_MINUTES + 1)
+        freeze_business_now("src.services.activity", shifted)
+
+        body = self._list(anon_client)
+        assert [a["id"] for a in body["items"]] == [booked["id"]], (
+            "booked activity must stay visible after the clock shift"
+        )
+        assert body["items"][0]["occupied"] == 1, "record must survive the shift"
+
+        # и запись сама по себе на месте (admin view)
+        got = api_client.get(f"/api/v1/records/{record['id']}")
+        assert got.status_code == 200, got.text
+
+    def test_us6_revival_cycle_record_cancel_rehides(
+        self, anon_client, api_client, create_activity, create_record, frozen
+    ) -> None:
+        """US-6, сторона списка: скрытое пустое → запись админа → видно;
+        все записи отменены → снова скрыто (замороженные часы не трогают)."""
+        soon = create_activity(start=self._at(60))
+        assert self._list(anon_client)["items"] == [], "empty must start hidden"
+
+        record = create_record(activity_id=soon["id"])
+        body = self._list(anon_client)
+        assert [a["id"] for a in body["items"]] == [soon["id"]], "record must revive"
+        assert body["total"] == 1
+
+        # все записи отменены → активных не осталось → пустое → скрыто
+        cancelled = api_client.patch(
+            f"/api/v1/records/{record['id']}",
+            json={"visits": [{"name": "Гость", "price": 3500, "status": "cancelled"}]},
+        )
+        assert cancelled.status_code == 200, cancelled.text
+
+        body = self._list(anon_client)
+        assert body["items"] == [], "all-cancelled activity must re-hide"
+        assert body["total"] == 0
+
+
+class TestLeadZeroOffSwitch:
+    """GH #765: запас 0 — «выключатель» окна. Окно пусто, поэтому
+    пустое ещё не начавшееся занятие ВИДНО (и через 30 минут, и в сам
+    момент старта — «начавшееся» это строго ``start < now``), начавшееся
+    скрыто как и прежде. Спец-обработка логики окна не требуется."""
+
+    @pytest.fixture
+    def lead_zero_frozen(self, freeze_business_now, monkeypatch) -> datetime:
+        """Запас = 0 (патч синглтона ``settings`` — сервис читает его
+        на каждый запрос) + замороженное «сейчас» списка."""
+        monkeypatch.setattr(settings, "SITE_BOOKING_LEAD_MINUTES", 0)
+        return freeze_business_now("src.services.activity", FROZEN_BUSINESS_NOW)
+
+    @staticmethod
+    def _at(minutes: int) -> datetime:
+        """Наивный start через ``minutes`` от замороженного «сейчас»."""
+        return FROZEN_BUSINESS_NOW + timedelta(minutes=minutes)
+
+    def _list(self, anon_client: TestClient, **extra: object) -> dict:
+        """GET расписания в замороженном окне (200, тело-конверт)."""
+        resp = anon_client.get(URL, params={**_WINDOW, **extra})
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    def test_empty_near_future_visible_at_lead_zero(
+        self, anon_client, create_activity, lead_zero_frozen
+    ) -> None:
+        """Пустое занятие через 30 минут (при запасе 120 скрылось бы)
+        при запасе 0 ВИДНО; начавшееся остаётся скрытым."""
+        soon_empty = create_activity(start=self._at(30))
+        create_activity(start=self._at(-5))  # начавшееся — скрыто
+
+        body = self._list(anon_client)
+        assert [a["id"] for a in body["items"]] == [soon_empty["id"]], (
+            "empty not-yet-started activity must be visible at lead 0"
+        )
+        assert body["total"] == 1
+
+    def test_start_moment_empty_visible_at_lead_zero(
+        self, anon_client, create_activity, lead_zero_frozen
+    ) -> None:
+        """Сам момент старта (start == сейчас) пустого занятия — ВИДНО:
+        «начавшееся» — строго ``start < now`` (при запасе 120 скрылось бы)."""
+        at_start = create_activity(start=self._at(0))
+
+        body = self._list(anon_client)
+        assert [a["id"] for a in body["items"]] == [at_start["id"]], (
+            "the start instant is not 'started' — must stay visible at lead 0"
+        )
+        assert body["total"] == 1
+
+    def test_started_with_record_still_hidden_at_lead_zero(
+        self, anon_client, create_activity, create_record, lead_zero_frozen
+    ) -> None:
+        """Начавшееся скрыто и С активной записью («навсегда после
+        начала») — правило не зависит от запаса."""
+        create_activity(start=self._at(-3))
+        past_booked = create_activity(start=self._at(-2))
+        create_record(activity_id=past_booked["id"])
+
+        body = self._list(anon_client)
+        assert body["items"] == [], "started activities must stay hidden at lead 0"
+        assert body["total"] == 0

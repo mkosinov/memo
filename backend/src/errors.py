@@ -95,6 +95,9 @@ class ErrorCode(str, Enum):
     BOOKING_TIME_INVALID = "BOOKING_TIME_INVALID"
     MASTER_UNAVAILABLE = "MASTER_UNAVAILABLE"
 
+    # 422 — the site group booking inside the lead window (GH #765)
+    BOOKING_TOO_LATE = "BOOKING_TOO_LATE"
+
     # 422 — validation / integrity
     VALIDATION_ERROR = "VALIDATION_ERROR"
     INTEGRITY_VIOLATION = "INTEGRITY_VIOLATION"
@@ -174,6 +177,12 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.LOCATION_NOT_BOOKABLE: "Эта студия не принимает запись",
     ErrorCode.BOOKING_TIME_INVALID: "Это время недоступно для записи",
     ErrorCode.MASTER_UNAVAILABLE: "Запись временно недоступна",
+    # GH #765 — non-authoritative stub with the default-lead text
+    # (SITE_BOOKING_LEAD_MINUTES = 120); the refusal always substitutes
+    # the dynamic phrase built by domain.site_booking.lead_window_phrase.
+    ErrorCode.BOOKING_TOO_LATE: (
+        "До начала занятия осталось менее 2 часов"
+    ),
     ErrorCode.INTEGRITY_VIOLATION: "Нарушение целостности данных",
     ErrorCode.EXPECTED_STATE_REQUIRED: (
         "Не указано ожидаемое состояние зависимостей"

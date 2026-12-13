@@ -27,14 +27,17 @@ import { request as standaloneRequest, type APIRequestContext } from '@playwrigh
 import { resolveAuthStatePath } from './auth-state';
 import { resolveBackendUrl } from '../lib/backend-url';
 
-// GH #387: single resolver — no silent :8001 default (bare runs used to
-// piggyback a foreign shard stack).
-const BACKEND = resolveBackendUrl();
-
 export async function adminApiContext(): Promise<APIRequestContext> {
+  // GH #387: single resolver — no silent :8001 default (bare runs used to
+  // piggyback a foreign shard stack). Resolved PER CALL, not at module
+  // scope, so this module stays importable without the e2e env:
+  // e2e/globalSetup.ts statically imports this helper, and
+  // __tests__/globalSetup.diagnostic.test.ts imports globalSetup under
+  // plain vitest with no BACKEND_URL/NEXT_PUBLIC_API_URL set.
+  const backend = resolveBackendUrl();
   return standaloneRequest.newContext({
-    baseURL: BACKEND,
+    baseURL: backend,
     storageState: resolveAuthStatePath(),
-    extraHTTPHeaders: { Origin: BACKEND, 'Sec-Fetch-Site': 'same-origin' },
+    extraHTTPHeaders: { Origin: backend, 'Sec-Fetch-Site': 'same-origin' },
   });
 }

@@ -8,15 +8,24 @@ vi.mock('../e2e/fixtures/sqlite-exec', () => ({
   sqliteExecWithRetry: vi.fn(),
 }));
 vi.mock('../e2e/fixtures/warmup-routes', () => ({ WARMUP_ROUTES: [] }));
-// GH #247 T14: globalSetup now logs the seeded admin in via Playwright's
+// GH #247 T14: globalSetup logs the seeded admin in via Playwright's
 // request API after the diagnostics. Stub the request context so the
 // happy-path tests can complete without a live backend.
 // GH #263 T8: a SECOND login (the demo master, +79990000002) was added —
 // the stub is role-aware per the phone in the POST body, otherwise the
 // master login's role assertion aborts the run.
+// GH #765: the REAL adminApiContext() (fixtures/admin-context.ts) runs
+// under vitest here — its backend URL resolves per call (no import-time
+// env needed) and its `standaloneRequest.newContext` lands on this mock,
+// so the #152 staff probe rides it via `staff.get(...)`. The `get` handle
+// is exposed through vi.hoisted so each test programs its own response.
+const { staffGetMock } = vi.hoisted(() => ({
+  staffGetMock: vi.fn(),
+}));
 vi.mock('@playwright/test', () => ({
   request: {
     newContext: vi.fn(async () => ({
+      get: staffGetMock,
       post: vi.fn(async (_url: string, opts?: { data?: { phone?: string } }) => {
         const role = opts?.data?.phone === '+79990000002' ? 'master' : 'admin';
         return {
@@ -49,6 +58,7 @@ describe('globalSetup #152 diagnostics', () => {
 
   beforeEach(() => {
     vi.mocked(sqliteExecWithRetry).mockReset();
+    staffGetMock.mockReset();
     // Avoid polluting env between tests; a TEST_DB_PATH (no SHARD_ID) keeps
     // the canon path inside our temp dir instead of <repo>/backend.
     vi.stubEnv('SHARD_PORT', '3003');
@@ -99,13 +109,15 @@ describe('globalSetup #152 diagnostics', () => {
       .mockReturnValueOnce('')
       .mockReturnValueOnce('activities\nrecords')
       .mockReturnValueOnce('[{"activities":55,"records":6,"visits":10,"payments":6}]'); // seeded volume present
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-      ok: true,
+    // #765: the probe rides the mocked staff request context (`staff.get`),
+    // not globalThis.fetch.
+    staffGetMock.mockResolvedValueOnce({
+      ok: () => true,
       json: async () => [],
-    } as any);
+    });
 
-    await expect(globalSetupFunc()).rejects.toThrow(/No activities for the seed reference week/);
-    expect(fetchMock).toHaveBeenCalled();
+    await expect(globalSetupFunc()).rejects.toThrow(/no activities for the seed reference week/i);
+    expect(staffGetMock).toHaveBeenCalled();
   });
 
   it('passes when seed rows present and activities API non-empty', async () => {
@@ -113,10 +125,10 @@ describe('globalSetup #152 diagnostics', () => {
       .mockReturnValueOnce('')
       .mockReturnValueOnce('activities\nrecords')
       .mockReturnValueOnce('[{"activities":55,"records":6,"visits":10,"payments":6}]');
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-      ok: true,
+    staffGetMock.mockResolvedValueOnce({
+      ok: () => true,
       json: async () => [{ id: 'ev_0' }],
-    } as any);
+    });
 
     await expect(globalSetupFunc()).resolves.toBeUndefined();
   });
@@ -130,15 +142,15 @@ describe('globalSetup #152 diagnostics', () => {
       .mockReturnValueOnce('')
       .mockReturnValueOnce('activities\nrecords')
       .mockReturnValueOnce('[{"activities":55,"records":6,"visits":10,"payments":6}]');
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-      ok: true,
+    staffGetMock.mockResolvedValueOnce({
+      ok: () => true,
       json: async () => [{ id: 'ev_0' }],
-    } as any);
+    });
 
     await globalSetupFunc();
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const calledUrl = fetchMock.mock.calls[0][0];
+    expect(staffGetMock).toHaveBeenCalledTimes(1);
+    const calledUrl = staffGetMock.mock.calls[0][0];
     // Must point at BACKEND_URL (backend 8002), NOT SHARD_PORT (frontend 3003)
     expect(String(calledUrl)).toContain('8002');
     expect(String(calledUrl)).not.toContain('3003');

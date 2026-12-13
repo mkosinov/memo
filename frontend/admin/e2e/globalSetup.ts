@@ -24,6 +24,10 @@ import { masterAuthStatePath, resolveAuthStatePath } from './fixtures/auth-state
 import { resetToSeed, resolveSeedCanonPath, wipeAvatarsDir } from './fixtures/seed-reset';
 import { sqliteExecWithRetry } from './fixtures/sqlite-exec';
 import { SEED_WEEK_MONDAY, SEED_WEEK_SUNDAY } from './fixtures/seed-week';
+// adminApiContext resolves the backend URL per call (not at module scope),
+// so this static import is safe under vitest without the e2e env — and it
+// must stay STATIC: a runtime import() of a .ts sibling escapes Playwright's
+// transform in this CommonJS package ("Cannot use import statement outside a module").
 import { adminApiContext } from './fixtures/admin-context';
 import { WARMUP_ROUTES } from './fixtures/warmup-routes';
 
@@ -285,7 +289,15 @@ export default async function globalSetup() {
   // authenticated context master-role specs use for admin-scoped API
   // calls): baseURL = backend, storageState = the file saved just above.
   const staff = await adminApiContext();
-  const activitiesUrl = `/api/v1/activities?date_from=${SEED_WEEK_MONDAY}&date_to=${SEED_WEEK_SUNDAY}`;
+  // The probe URL is ABSOLUTE, built from the per-run backendBase resolved
+  // above — never left relative: the URL passed to staff.get must carry
+  // THIS run's backend (in the diagnostic suite the mocked request context
+  // ignores a baseURL option, so a relative path would carry no port at
+  // all). In a real run it equals adminApiContext's own baseURL (same
+  // resolver, same env). `new URL(path, base)` cannot yield a double
+  // slash (the path starts with '/').
+  const activitiesPath = `/api/v1/activities?date_from=${SEED_WEEK_MONDAY}&date_to=${SEED_WEEK_SUNDAY}`;
+  const activitiesUrl = new URL(activitiesPath, backendBase).toString();
 
   let activitiesJson: any = null;
   let lastErr: any = null;
@@ -308,7 +320,7 @@ export default async function globalSetup() {
   }
 
   if (!activitiesJson) {
-    throw new Error(`[#152] Backend staff route /api/v1/activities not responding at ${backendBase}${activitiesUrl} after 5 retries. Last error: ${lastErr?.message || 'unknown'}. Backend not started? Run \`bash scripts/test-all.sh\` to start the full stack.`);
+    throw new Error(`[#152] Backend staff route /api/v1/activities not responding at ${activitiesUrl} after 5 retries. Last error: ${lastErr?.message || 'unknown'}. Backend not started? Run \`bash scripts/test-all.sh\` to start the full stack.`);
   }
   // #182: activities list is paginated ({items,total,page,per_page}) — unwrap envelope
   const activitiesList: any[] = activitiesJson.items || activitiesJson;

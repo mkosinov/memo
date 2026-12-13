@@ -147,7 +147,8 @@ upgrade/downgrade + миграционный тест) и тот же индек
 
 Примечание: в первом CI-прогоне `web-e2e-tests` пал только из-за
 флейка `contact-channels.spec.ts:36 US-2` (ширина 43.9999 при ≥44,
-зелёный на повторе; к #765 не относится, не трогали).
+зелёный на повторе; к #765 не относится, не трогали). Флейк повторился
+и во втором CI-прогоне — 2 из 2 прогонов (follow-up #805).
 
 Аудит веб-спеков с замороженными часами (пункт 2 решения владельца) —
 изменений ноль (подтверждён независимой статической проверкой): под
@@ -160,6 +161,56 @@ upgrade/downgrade + миграционный тест) и тот же индек
 «сегодня..+14»; кабинетные спеки публичный список не читают; остальные
 читают только будущие слоты. Ни один спек не читает публичный список
 прошлой опорной недели с реального сервера.
+
+### CI fix round 2 (13.12.2026)
+
+Второй CI-прогон PR #800 (run 48493785694, head `d878de97`): 13 из 15
+проверок зелёные; красные — `frontend-tests` и `web-e2e-tests`.
+Причина регресса `frontend-tests` — три поломки, первая маскировала
+две другие: `4963633a` добавил в `globalSetup.ts` статический импорт
+`./fixtures/admin-context`, у фикстуры `resolveBackendUrl()` оставался
+на уровне модуля — диагностический сюит
+`globalSetup.diagnostic.test.ts` импортирует `globalSetup` под обычным
+vitest без e2e-переменных, и страж #387/#463 падал на загрузке модуля
+(до раунда 1 резолв жил внутри тела `globalSetup()`); при этом проба
+уже ходила через `adminApiContext().get()`, а сюит стабил только
+`globalThis.fetch` без `get`, и раунд 1 понизил регистр сообщения
+пустого списка — старый regex перестал совпадать. Локальная проверка
+раунда 1 гоняла только e2e-стенды и не гоняла admin vitest (= CI-джоба
+`frontend-tests`) — регресс поймал CI, а не локальный прогон.
+`web-e2e-tests` — тот же известный флейк `contact-channels` (см.
+примечание выше), к #765 не относится. Исправление — `5ea7b1f9`
+(3 файла, +49/−22; только тестовый канон: ничего под `backend/` и
+`frontend/web/`, спека/план/домен-правила не тронуты): `resolveBackendUrl()`
+убран с уровня модуля — URL резолвится внутри `adminApiContext()` на
+вызов (сигнатура и опции `newContext` идентичны, `e2e/lib/backend-url.ts`
+не тронут); проба в `globalSetup` строит абсолютный URL из per-run
+`backendBase`, retry 5×1 с и `dispose()` как были (динамический
+`import()` сознательно не применяется — комментарий в коде: попытка с
+ним проходит vitest, но ломает реальный e2e — `import` выпадает из
+transform Playwright в CommonJS-пакете; попытка не пушлась, amended);
+все 5 тестов сюита сохранены без ослабления, стабы пробы переехали на
+замоканный request context, один regex следует новой формулировке и
+по-прежнему не матчит сообщение «not responding after 5 retries».
+
+Доказательства на свежих стендах, HEAD `5ea7b1f9`, рецепты CI дословно
+(последовательно, под heavy-tests lock; все стенды снесены после):
+
+| Проверка | Результат |
+| --- | --- |
+| Admin vitest — полный, дословно как CI-джоба `frontend-tests` (`env -u BACKEND_URL -u NEXT_PUBLIC_API_URL NODE_OPTIONS=--max-old-space-size=4096 npx vitest run` в `frontend/admin`) | `Test Files 191 passed (191)`, `Tests 3158 passed (3158)`; диагностический сюит 5/5 ✅ |
+| Admin e2e — шард 1 на свежем стеке (`scripts/e2e-shard-start.sh`, порты CI 3002/8001) | **140 passed / 0 failed / 0 flaky / 0 skipped**; сид-строка staff-маршрута видна дословно ✅ |
+| Notification-стек (`NOTIFICATION_E2E_ENABLED=1`, ephemeral redis) + `notification-s1-enabled-stack.spec.ts` | **1 passed** ✅ |
+| Type-check / линт админки (`pnpm run type-check` / `pnpm run lint`) | exit 0 / exit 0 ✅ |
+| Линт-бюджет backend (`backend/scripts/lint_budget.py`) | зелёный — ruff 104/104, mypy 0 ✅ |
+
+Не перегонялись: web e2e, backend-сюиты, workspace-пакеты (зелёные на
+`d878de97`; дифф до них не достаёт) и админ-шарды 2–4 (помощник
+работает под реальным лоадером через `globalSetup` в обоих стек-прогонах
+выше; шарды покрывает CI). Доказательства: `/tmp/opencode/765/fix2/pass2/`
+(vitest-full.log, admin-shard1.log, notification-s1.log). CI на
+`5ea7b1f9` (Tests run 49101068592, Web checks run 49101068651, старт
+от события PR) — **pending** на момент написания; гейт мержа.
 
 ## Приёмка — сценарии спеки
 
@@ -224,6 +275,18 @@ upgrade/downgrade + миграционный тест) и тот же индек
    («backend поднят И сид-канон опорной недели на месте»), проверка
    объёма по БД, тег `[#152]` и retry 5×1 с сохранены. Поведение
    продукта не менялось — правился только тестовый канон.
+4. **CI fix round 2 (13.12.2026) — раунд 1 не гонял admin vitest**
+   (`5ea7b1f9`, 3 файла, +49/−22): второй CI-прогон PR #800 поймал
+   регресс в `frontend-tests` — раунд 1 проверял только e2e-стенды
+   (шарды, notification, web) и пропустил юнит-сюит, импортирующий
+   правленый файл: диагностический сюит импортирует `globalSetup` под
+   обычным vitest, статический импорт фикстуры с модульным
+   `resolveBackendUrl()` уронил загрузку (страж #387/#463). Правило
+   дальше: правка чего-либо под `e2e/`, что импортируют юнит-тесты
+   (`globalSetup`, фикстуры), обязана перегонять импортирующие
+   юнит-сюиты — полный admin vitest, дословно как его гоняет CI-джоба
+   `frontend-tests`. Поведение продукта не менялось — правился только
+   тестовый канон.
 
 ## Behavioral Delta
 
@@ -257,9 +320,11 @@ upgrade/downgrade + миграционный тест) и тот же индек
 
 - PR #800 открыт — https://github.com/mkosinov/memo/pull/800 (head
   после fix-round — см. `git log`); первый CI-прогон был красным по
-  стражу `[#152]`, исправлен коммитом `4963633a`. Закрывающая ссылка
-  `Closes #765` — только в описании PR (канон репо), в коммиты не
-  пишется. Ветка `765-web-group-lead`.
+  стражу `[#152]`, исправлен коммитом `4963633a`; второй — регрессом
+  `frontend-tests` (раунд 1) и флейком `web-e2e-tests`, исправлен
+  коммитом `5ea7b1f9`; CI на `5ea7b1f9` — **pending** (гейт мержа).
+  Закрывающая ссылка `Closes #765` — только в описании PR (канон
+  репо), в коммиты не пишется. Ветка `765-web-group-lead`.
 - Описание PR несёт два дословных блока: аудит публичной поверхности
   (источник: `/tmp/opencode/765/pr-public-surface-audit.md` — вывод:
   предикат ровно в 2 точках, утечек нет) и план запроса с решением по
@@ -271,7 +336,7 @@ upgrade/downgrade + миграционный тест) и тот же индек
   доску не трогает).
 - Полная регрессия — локальный прогон на ветке; арбитр — CI на PR.
 
-## Тронутые файлы — 26 веткой (диапазон `5c23d73b..4963633a`, +2317/−127; ещё 6 файлов диапазона — мета-доки docser и merge `5f1c3954`, см. ниже), группировка
+## Тронутые файлы — 28 веткой (диапазон `5c23d73b..5ea7b1f9`, +2604/−281; ещё 11 файлов диапазона — мета-доки docser и merge-коммиты `5f1c3954`/`d878de97`, см. ниже), группировка
 
 ```
 backend src (8): alembic-миграция d1e3f5a7c9e1 (индекс records (activity_id, status)),
@@ -284,20 +349,34 @@ backend tests (11): test_migration_records_activity_id_status_index.py (новы
   test_my_records_api.py, test_site_booking_domain.py, test_site_booking_settings.py,
   test_errors.py (реестр 53 → 54), test_seed.py (зеркало сида), test_api_records.py,
   test_my_individual_booking_api.py (регресс индивидуальной), test_my_records_read_api.py
-admin e2e (1): globalSetup.ts — страж [#152] переведён со публичного маршрута
-  на staff-маршрут (test infra, fix-round `4963633a`)
+admin e2e (2): globalSetup.ts — страж [#152] переведён со публичного маршрута
+  на staff-маршрут (test infra, fix-round `4963633a`); в fix-round-2
+  `5ea7b1f9` проба строит абсолютный URL из per-run `backendBase`,
+  статический импорт фикстуры сохранён (динамический `import()` не
+  применяется — transform Playwright в CommonJS-пакете);
+  fixtures/admin-context.ts — resolveBackendUrl() убран с уровня модуля,
+  URL резолвится внутри adminApiContext() на вызов (fix-round-2
+  `5ea7b1f9`)
+admin tests (1): globalSetup.diagnostic.test.ts — сюит следует за пробой
+  staff-маршрута (стабы пробы на request context), 5/5 тестов сохранены
+  (fix-round-2 `5ea7b1f9`)
 web e2e (6): group-lead-window.spec.ts (новый, US-1/US-3/US-6), fixtures
   admin-activity.ts (новый), studio-clock.ts (новый, weekSlot), visibility-pair.ts,
   location-visibility-pair.ts, service-visibility-pair.ts
 ```
 
-Ещё 6 файлов диапазона — вне работы ветки: мета-доки docser
+Ещё 11 файлов диапазона — вне работы ветки: мета-доки docser
 `docs/status/2026-12-09-web-group-lead-765.md` и `CHANGELOG.md`
 (последний ещё несёт дельту #798), плюс 4 файла merge-коммита
 `5f1c3954` (origin/main `b12661ae`, PR #798 — только `deploy-stage`
 и доки #769; конфликтов нет): `.github/workflows/deploy-stage.yml`,
 `deploy/deploy-stage.sh`, `docs/plans/2026-12-08-stage-server-769-plan.md`,
-`docs/specs/2026-12-08-stage-server-769-design.md`.
+`docs/specs/2026-12-08-stage-server-769-design.md`; плюс 5 файлов
+merge-коммита `d878de97` (origin/main; конфликтов нет): PR #804 —
+`scripts/release.sh`, PR #803 — полировка web
+`frontend/web/app/ui/BookingActivityOverlay.tsx`, `Counter.tsx`,
+`__tests__/BookingOverlay.test.tsx`, снапшот
+`free-slots-visual.spec.ts-snapshots/form-sum-cap-visual-linux.png`.
 
 ## References
 

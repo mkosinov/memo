@@ -612,6 +612,75 @@ describe('ActivityCard delete mode (#286 deferred flow)', () => {
   });
 });
 
+// ─── #808: hideLocationRow (mobile Week view) ─────────────────────────────
+// The mobile «Неделя» hides the location row on every card (one location is
+// chosen by the week chip filter) while the REST of the composition stays
+// 1:1 with desktop — including the capacity label, which on compact cards
+// lives in the same row as the pin and must survive the hiding.
+
+describe('ActivityCard hideLocationRow (#808 mobile week)', () => {
+  it('default keeps the location row (pin + short name)', () => {
+    render(
+      <ActivityCard activity={mockActivity} master={mockMaster} locations={[mockLocation]} />,
+    );
+    expect(screen.getByText('Гранд')).toBeInTheDocument();
+  });
+
+  it('hideLocationRow removes the location short name from the card', () => {
+    render(
+      <ActivityCard
+        activity={mockActivity}
+        master={mockMaster}
+        locations={[mockLocation]}
+        hideLocationRow
+      />,
+    );
+    expect(screen.queryByText('Гранд')).not.toBeInTheDocument();
+  });
+
+  it('hideLocationRow keeps the rest of the composition (time, title, capacity footer)', () => {
+    render(
+      <ActivityCard
+        activity={mockActivity}
+        master={mockMaster}
+        locations={[mockLocation]}
+        hideLocationRow
+      />,
+    );
+    expect(screen.getByText(/10:00/)).toBeInTheDocument();
+    expect(screen.getByText('Картина маслом')).toBeInTheDocument();
+    expect(screen.getByText('3/8')).toBeInTheDocument();
+    expect(screen.getByTestId('btn-quick-add')).toBeInTheDocument();
+  });
+
+  it('compact card: capacity label survives hiding the shared row (compact-capacity testid)', () => {
+    const compactActivity = { ...mockActivity, durationMinutes: 60 };
+    render(
+      <ActivityCard
+        activity={compactActivity}
+        master={mockMaster}
+        locations={[mockLocation]}
+        hideLocationRow
+      />,
+    );
+    expect(screen.queryByText('Гранд')).not.toBeInTheDocument();
+    expect(screen.getByTestId('compact-capacity')).toHaveTextContent('3/8');
+  });
+
+  it('without the prop a compact card renders capacity inside the location row (unchanged desktop)', () => {
+    const compactActivity = { ...mockActivity, durationMinutes: 60 };
+    render(
+      <ActivityCard
+        activity={compactActivity}
+        master={mockMaster}
+        locations={[mockLocation]}
+      />,
+    );
+    expect(screen.getByText('Гранд')).toBeInTheDocument();
+    expect(screen.getByTestId('compact-capacity')).toHaveTextContent('3/8');
+  });
+});
+
 /** #286: 409 dry-run dependency tree shape for an activity with one record
  *  (→ visit + payment) and an auto node without items (mirrors the fixture
  *  in ScheduleDataContext.test.tsx). */

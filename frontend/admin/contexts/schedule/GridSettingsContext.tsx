@@ -5,7 +5,7 @@ import { usePersistedState } from '@/hooks/usePersistedState';
 import { CELL_HEIGHT_OPTIONS, GRID_FREQUENCY_DEFAULT, GRID_FREQUENCY_OPTIONS } from '@/lib/utils';
 
 // Cell height (px per half-hour slot)
-const CELL_HEIGHT_DEFAULT = 50;
+export const CELL_HEIGHT_DEFAULT = 50;
 const CELL_HEIGHT_STORAGE_KEY = 'memo-cell-height';
 const VALID_CELL_HEIGHTS = new Set(CELL_HEIGHT_OPTIONS.map((o) => o.value)) as Set<number>;
 // Grid frequency (minutes per slot)
@@ -45,7 +45,11 @@ export interface GridSettingsContextType {
   setWorkingHoursEnd: (h: number) => void;
 }
 
+// #808: exported so the mobile Week view can re-provide a subtree-scoped
+// value (compact default cell height) — consumption API (useGridSettings)
+// is unchanged.
 const GridSettingsContext = createContext<GridSettingsContextType | null>(null);
+export { GridSettingsContext };
 
 export function GridSettingsProvider({ children }: { children: React.ReactNode }) {
   const [cellHeight, setCellHeightPersisted] = usePersistedState<number>(

@@ -21,9 +21,16 @@ interface ActivityCardProps {
   isDragCopy?: boolean;
   /** Grid start in minutes from midnight (GH #142). */
   gridStart?: number;
+  /**
+   * #808 mobile Week view: hide the location pin row — the week shows ONE
+   * location, chosen by the chip filter, so repeating it per card is noise.
+   * Everything else stays 1:1 with desktop; compact cards keep their
+   * capacity label (it moves to its own right-aligned row without the pin).
+   */
+  hideLocationRow?: boolean;
 }
 
-export function ActivityCard({ activity, master, locations = [], style, onEdit, onQuickAdd, isDragging, isDragCopy, gridStart = 540 }: ActivityCardProps) {
+export function ActivityCard({ activity, master, locations = [], style, onEdit, onQuickAdd, isDragging, isDragCopy, gridStart = 540, hideLocationRow = false }: ActivityCardProps) {
   const { deleteMode, showToast } = useUI();
   const { deleteActivityDeferred, setPendingActivityConfirm } = useScheduleData();
   const { cellHeight = 60 } = useGridSettings();
@@ -208,7 +215,7 @@ export function ActivityCard({ activity, master, locations = [], style, onEdit, 
           {showMaster && <div className="flex-1" />}
 
           {/* 4. LOCATION (Compact and Standard) + capacity right (Compact only) */}
-          {locationShortName && (
+          {!hideLocationRow && locationShortName && (
             <div className="flex items-center gap-1 px-2 pb-1 text-[13px] text-black">
               <svg
                 className="w-3 h-3 flex-shrink-0"
@@ -228,6 +235,16 @@ export function ActivityCard({ activity, master, locations = [], style, onEdit, 
                   {capacityLabel}
                 </span>
               )}
+            </div>
+          )}
+
+          {/* #808 hideLocationRow: compact cards keep the capacity label on a
+              right-aligned row of its own (the shared row above is gone). */}
+          {hideLocationRow && !isStandard && (
+            <div className="flex justify-end px-2 pb-1 text-[13px] text-black">
+              <span className="flex-shrink-0" data-testid="compact-capacity">
+                {capacityLabel}
+              </span>
             </div>
           )}
 

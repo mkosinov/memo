@@ -7,6 +7,7 @@
 import type { Master, Service, Location, ScheduleAdminDTO } from '@memo/domain';
 import type {
   RecordResponse,
+  RecordView,
   ClientResponse,
   ClientWithStats,
   VisitorResponse,
@@ -173,6 +174,49 @@ export const mockPayment: PaymentResponse = {
   created_at: '',
   updated_at: '',
 };
+
+/**
+ * Factory for RecordView fixtures — the denormalized GET /records/view row
+ * (#808 Task 6: canonical fixture for the records mobile card tests; values
+ * mirror the per-column fixture in recordsColumns.test.tsx so the mobile
+ * card and the desktop table cells render the exact same strings).
+ */
+export function createMockRecordView(overrides: Partial<RecordView> = {}): RecordView {
+  return {
+    id: 'rec-1',
+    activity_id: 'act-1',
+    client_id: 'client-1',
+    status: 'waiting',
+    seats: 1,
+    comment: null,
+    custom_price: null,
+    source: 'staff',
+    created_at: '2026-06-15T10:00:00',
+    updated_at: '2026-06-15T10:00:00',
+    visits: [
+      {
+        id: 'vis-1',
+        record_id: 'rec-1',
+        visitor_id: 'v-1',
+        price: 2500,
+        custom_price: null,
+        status: 'waiting',
+        created_at: '2026-06-15T10:00:00',
+        updated_at: '2026-06-15T10:00:00',
+      },
+    ],
+    // View display fields (GH #213 §4)
+    client_name: 'Анна Смирнова',
+    activity_start: '2026-06-15T10:00:00Z',
+    service_title: 'Рисование акварелью',
+    master_name: 'Иванова Мария',
+    location_name: 'Студия на Арбате',
+    master_color: '#E74C3C',
+    is_private: false,
+    paid: 0,
+    ...overrides,
+  };
+}
 
 // ─── Tariffs (used by SettingsTab, NewRecordTab, ClientTab) ───────────────
 

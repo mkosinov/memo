@@ -13,14 +13,24 @@ import { DataTable } from '@/app/components/shared/DataTable';
 import { DeleteDialog } from '@/app/components/DeleteDialog';
 import { DiamondIcon } from '@/app/components/shared/DiamondIcon';
 import { ClientQuickCard } from './ClientQuickCard';
+import { RecordCard } from './RecordCard';
 import { recordColumns, recordsActions, formatPrice, formatDateRu } from './recordColumns';
 import { StatusBadge } from '@/app/components/shared/StatusBadge';
 import { safeStatus } from '@/app/lib/status-utils';
+import { useIsMobile } from '@/hooks/useIsMobile';
 
 export function RecordsTable({ toolbarLead }: { toolbarLead?: React.ReactNode }) {
   const recordsCtx = useRecords();
   const { records } = recordsCtx;
   const { showToast } = useUI();
+
+  // #808 (spec «Точка перелома»): below Tailwind md the records content
+  // branches in JS on the one shared matchMedia hook — the card list replaces
+  // the table and the two markups never coexist in the DOM. SSR/first frame
+  // (!isReady) renders the DESKTOP path — same gating pattern as the
+  // schedule page; nothing renders null.
+  const { isMobile, isReady } = useIsMobile();
+  const mobileContent = isMobile && isReady;
 
   const [selectedRecord, setSelectedRecord] = useState<RecordView | null>(null);
   const [clientModalId, setClientModalId] = useState<string | null>(null);
@@ -71,6 +81,15 @@ export function RecordsTable({ toolbarLead }: { toolbarLead?: React.ReactNode })
     [handleDelete],
   );
 
+  // ─── Selection (row click = card tap, one path) ─────────────────────────
+  // The toggle is the table's selection contract: on desktop DataTable's
+  // row click opens the 360px panel; below md the RecordCard tap calls the
+  // SAME handler (part 1b renders the fullscreen details from this state —
+  // the panel itself is not rendered below md, spec «Записи (/records)»).
+  const handleSelectToggle = useCallback((r: RecordView) => {
+    setSelectedRecord((sel) => (sel?.id === r.id ? null : r));
+  }, []);
+
   // ─── Detail panel helpers ───────────────────────────────────────────────
 
   // Per-record payments for the detail panel come from useRecordData
@@ -87,42 +106,67 @@ export function RecordsTable({ toolbarLead }: { toolbarLead?: React.ReactNode })
 
   return (
     <div className="flex">
-      {/* Table — shared DataTable (spec §6.6 thin wrapper; the toolbar/pager/
+      {/* #808: below md the table is replaced by the RecordCard list (the
+          desktop table markup is NOT rendered below md); at/above md — the
+          shared DataTable (spec §6.6 thin wrapper; the toolbar/pager/
           ColumnPicker/ErrorState/empty state live inside DataTable). The
           wrapper keeps the pre-#139 `overflow-x-auto` (Addendum 11 wrapper
           parity): without it the flex item's automatic min-width resolves to
           the table's min-content and pushes the 360px detail panel past the
           page card's overflow-hidden right edge on wide rows. */}
       <div className="flex-1 overflow-x-auto">
-        <DataTable<RecordView>
-          storageKey="records-columns"
-          columns={columns}
-          tableState={recordsCtx}
-          actions={actions}
-          // #412 US-1: the page's filter panel rides in the toolbar's left
-          // group (the slot the dict *Filters bars use) — the external
-          // filter card above the table is retired.
-          toolbarLead={toolbarLead}
-          onRowClick={(r) =>
-            setSelectedRecord((sel) => (sel?.id === r.id ? null : r))
-          }
-          // Selected row carries the surface token (per the locked plan
-          // wiring — replaces the pre-#139 inline backgroundColor).
-          rowClassName={(r) => (selectedRecord?.id === r.id ? 'bg-surface' : undefined)}
-          rowKey={(r) => r.id}
-          // NO rowTestId (Addendum 6): the pre-#139 records table had none
-          // — grep-verified (visual spec: "No row testids"); the prop exists
-          // only to preserve EXISTING prefixes.
-          // NO emptyLabel (Addendum 12): unified «Нет записей» default.
-        />
+        {mobileContent ? (
+          records.length === 0 ? (
+            // Unified empty list below md — the same copy/style as the
+            // DataTable empty row (Addendum 12).
+            <div
+              data-testid="records-mobile-empty"
+              role="status"
+              aria-live="polite"
+              className="px-4 py-12 text-center text-sm"
+              style={{ color: 'var(--ink-light)' }}
+            >
+              Нет записей
+            </div>
+          ) : (
+            <div className="space-y-2 p-3">
+              {records.map((r) => (
+                <RecordCard key={r.id} record={r} onSelect={handleSelectToggle} />
+              ))}
+            </div>
+          )
+        ) : (
+          <DataTable<RecordView>
+            storageKey="records-columns"
+            columns={columns}
+            tableState={recordsCtx}
+            actions={actions}
+            // #412 US-1: the page's filter panel rides in the toolbar's left
+            // group (the slot the dict *Filters bars use) — the external
+            // filter card above the table is retired.
+            toolbarLead={toolbarLead}
+            onRowClick={handleSelectToggle}
+            // Selected row carries the surface token (per the locked plan
+            // wiring — replaces the pre-#139 inline backgroundColor).
+            rowClassName={(r) => (selectedRecord?.id === r.id ? 'bg-surface' : undefined)}
+            rowKey={(r) => r.id}
+            // NO rowTestId (Addendum 6): the pre-#139 records table had none
+            // — grep-verified (visual spec: "No row testids"); the prop exists
+            // only to preserve EXISTING prefixes.
+            // NO emptyLabel (Addendum 12): unified «Нет записей» default.
+          />
+        )}
       </div>
 
       {/* Detail Panel — GH #213 Task 7 (§6.3): every display field reads the
           selected RecordView row (client_name/service_title/master_name/
           location_name); the DiamondIcon is ADDED here for the §11-mandated
           "table + detail panel" diamond coverage. Payments stay on
-          useRecordData. */}
-      {selectedRecord && (
+          useRecordData.
+          #808 (spec «Записи (/records)»): below md the sidebar panel next to
+          the list is NOT rendered — the card tap selection opens the details
+          fullscreen instead (part 1b, same Modal the schedule uses). */}
+      {selectedRecord && !mobileContent && (
         <div className="w-[360px] border-l overflow-auto p-4 space-y-4" style={{ borderColor: 'var(--line)', backgroundColor: 'var(--surface)' }}>
           <div className="flex justify-between items-start">
             <h3 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>Детали записи</h3>

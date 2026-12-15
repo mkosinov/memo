@@ -545,6 +545,25 @@ jobs:
         if: always()
         run: node scripts/e2e-report-summary.mjs frontend/admin/results.json
 
+      # GH #808: mobile project (Chromium 390×844) rides shard 1 — its stack
+      # (e2e-shard-start.sh, backgrounded above) is still alive after the
+      # desktop run, so the mobile suite reuses the SAME env pins with no
+      # extra stack. Guarded to shard 1 (the suite would otherwise run 4×).
+      # AFTER Flake summary on purpose: the flake gate must read the desktop
+      # shard's results.json, and a mobile run would overwrite it; on mobile
+      # failure the upload step below picks up the mobile run's report.
+      - name: Run Playwright tests (mobile project)
+        if: matrix.shard == 1 && success()
+        run: pnpm exec playwright test --project=mobile --workers=1
+        working-directory: frontend/admin
+        env:
+          SHARD_ID: ${{ matrix.shard }}
+          SHARD_PORT: ${{ matrix.shard-port }}
+          BACKEND_PORT: ${{ matrix.backend-port }}
+          TEST_DB_PATH: ${{ github.workspace }}/backend/test_memo_shard${{ matrix.shard }}.db
+          BACKEND_URL: http://127.0.0.1:${{ matrix.backend-port }}
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:${{ matrix.backend-port }}
+
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4

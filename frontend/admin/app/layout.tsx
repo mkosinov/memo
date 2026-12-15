@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { Providers } from './providers';
@@ -12,6 +12,18 @@ const inter = Inter({
 export const metadata: Metadata = {
   title: "Memo — ColourMountains Studio Manager",
   description: "Studio management system for Colour Mountains art studio",
+};
+
+// #808 (mobile admin PWA): device-width + scale 1 keeps the page honest on
+// phones; viewportFit: 'cover' is what makes env(safe-area-inset-*) non-zero
+// on iOS notch devices in PWA fullscreen (mobile header / drawer safe-area
+// padding depends on it). Zoom is deliberately NOT disabled (user-scalable=no
+// is an anti-pattern). themeColor paints the browser UI in the brand colour.
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: '#004D56',
 };
 
 // #262 §5.4: apply the persisted theme BEFORE React hydrates so a dark-theme

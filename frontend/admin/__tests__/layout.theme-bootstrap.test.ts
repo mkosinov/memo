@@ -37,3 +37,21 @@ describe('app/layout.tsx theme bootstrap (#262 §5.4)', () => {
     expect(layoutSource).toMatch(/localStorage/);
   });
 });
+
+// #808 (mobile admin PWA): the root layout must export the Next.js `viewport`
+// — device-width + scale 1 + viewportFit cover so env(safe-area-inset-*) is
+// non-zero on iOS notch devices, and the brand themeColor for the browser UI.
+// Source-string assertions per the file's convention: a static export cannot
+// be rendered through the Next metadata pipeline in jsdom.
+describe('app/layout.tsx mobile viewport export (#808)', () => {
+  it('exports a Next.js viewport: device-width, initialScale 1, viewportFit cover', () => {
+    expect(layoutSource).toMatch(/export const viewport:\s*Viewport\b/);
+    expect(layoutSource).toMatch(/width:\s*'device-width'/);
+    expect(layoutSource).toMatch(/initialScale:\s*1\b/);
+    expect(layoutSource).toMatch(/viewportFit:\s*'cover'/);
+  });
+
+  it('carries the brand theme color #004D56', () => {
+    expect(layoutSource).toMatch(/themeColor:\s*'#004D56'/);
+  });
+});

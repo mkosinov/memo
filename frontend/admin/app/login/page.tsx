@@ -151,8 +151,10 @@ function LoginForm() {
           </p>
         )}
 
+        {/* #808 VC machine check: the submit button carries data-testid="login-submit". */}
         <button
           type="submit"
+          data-testid="login-submit"
           disabled={submitting}
           className="rounded-lg py-2 text-sm font-medium text-white transition-colors disabled:opacity-60"
           style={{ backgroundColor: 'var(--brand)' }}

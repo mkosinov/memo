@@ -11,7 +11,9 @@ import type { ScheduleView } from '../../hooks/useScheduleView';
 // the two filter lists as local state. NavigationContext is NOT involved.
 
 // The hook module is mocked wholesale: these tests assert the proxy wiring,
-// not URL parsing (that's hooks/useScheduleView.test.ts).
+// not URL parsing (that's hooks/useScheduleView.test.ts). One describe at the
+// bottom renders the provider against the REAL hook (next/navigation mocked)
+// to prove new URL fields flow through end-to-end (#808).
 const hookResult = createMockUseScheduleView();
 
 vi.mock('../../hooks/useScheduleView', async (importOriginal) => {
@@ -21,6 +23,16 @@ vi.mock('../../hooks/useScheduleView', async (importOriginal) => {
     useScheduleView: vi.fn(() => hookResult),
   };
 });
+
+// For the real-hook describe: the URL hook reads/writes via next/navigation.
+const mockPush = vi.fn();
+const mockReplace = vi.fn();
+let mockSearchParams = new URLSearchParams();
+
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => mockSearchParams,
+  useRouter: () => ({ push: mockPush, replace: mockReplace }),
+}));
 
 // ─── Test component that consumes the view context ───────────────────────────
 
@@ -36,6 +48,8 @@ function ViewConsumer() {
     goToToday,
     prevPeriod,
     nextPeriod,
+    weekLocationId,
+    setWeekLocationId,
     stamp,
     setStamp,
     filterMasterIds,
@@ -49,6 +63,7 @@ function ViewConsumer() {
       <span data-testid="view-mode">{viewMode}</span>
       <span data-testid="selected-day">{selectedDay.toISOString()}</span>
       <span data-testid="column-mode">{columnMode}</span>
+      <span data-testid="week-location">{weekLocationId ?? ''}</span>
       <span data-testid="week-start">{currentWeek.toISOString()}</span>
       <span data-testid="stamp-ready">{stamp.ready.toString()}</span>
       <span data-testid="filter-masters">{filterMasterIds.join(',')}</span>
@@ -60,6 +75,7 @@ function ViewConsumer() {
       <button data-testid="go-to-today" onClick={goToToday} />
       <button data-testid="prev-period" onClick={prevPeriod} />
       <button data-testid="next-period" onClick={nextPeriod} />
+      <button data-testid="set-week-location" onClick={() => setWeekLocationId('alpika')} />
       <button data-testid="set-stamp" onClick={() => setStamp({ ...stamp, ready: true })} />
       <button data-testid="set-filter-masters" onClick={() => setFilterMasterIds(['m1', 'm2'])} />
       <button data-testid="set-filter-locations" onClick={() => setFilterLocationIds(['alpika'])} />
@@ -82,6 +98,7 @@ import * as hookModule from '../../hooks/useScheduleView';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockSearchParams = new URLSearchParams();
 });
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
@@ -137,6 +154,20 @@ describe('ScheduleViewProvider (proxy contract, #138)', () => {
     expect(hook.goToToday).toHaveBeenCalledTimes(1);
     expect(hook.prevPeriod).toHaveBeenCalledTimes(1);
     expect(hook.nextPeriod).toHaveBeenCalledTimes(1);
+  });
+
+  // ─── week location is a URL field (#808): proxied like the rest ───────────
+
+  it('exposes weekLocationId from the hook (null = all locations)', () => {
+    renderWithViewContext(createMockUseScheduleView({ weekLocationId: 'alpika' }));
+    expect(screen.getByTestId('week-location').textContent).toBe('alpika');
+  });
+
+  it('exposes setWeekLocationId BY IDENTITY — the context adds no layer', () => {
+    const hook = createMockUseScheduleView();
+    renderWithViewContext(hook);
+    act(() => screen.getByTestId('set-week-location').click());
+    expect(hook.setWeekLocationId).toHaveBeenCalledWith('alpika');
   });
 
   // ─── stamp stays LOCAL state (not part of the URL contract) ───────────────
@@ -206,5 +237,40 @@ describe('ScheduleViewProvider (proxy contract, #138)', () => {
 
     document.removeEventListener('__memo-view-mode-changed', viewHandler);
     document.removeEventListener('__memo-selected-day-changed', dayHandler);
+  });
+});
+
+describe('ScheduleViewProvider — real URL hook flows through (#808)', () => {
+  // Swap the wholesale mock for the real implementation: this proves the
+  // provider passes NEW URL-hook fields (weekLocationId) through untouched.
+  async function useRealHook() {
+    const actual = await vi.importActual<
+      typeof import('../../hooks/useScheduleView')
+    >('../../hooks/useScheduleView');
+    vi.mocked(hookModule.useScheduleView).mockImplementation(() => actual.useScheduleView());
+  }
+
+  it('exposes weekLocationId parsed from ?location= by the real hook', async () => {
+    await useRealHook();
+    mockSearchParams = new URLSearchParams('?view=week&location=alpika');
+    render(
+      <ScheduleViewProvider>
+        <ViewConsumer />
+      </ScheduleViewProvider>,
+    );
+    expect(screen.getByTestId('week-location').textContent).toBe('alpika');
+  });
+
+  it('setWeekLocationId writes ?location= through the real hook (replace)', async () => {
+    await useRealHook();
+    mockSearchParams = new URLSearchParams('?view=week');
+    render(
+      <ScheduleViewProvider>
+        <ViewConsumer />
+      </ScheduleViewProvider>,
+    );
+    act(() => screen.getByTestId('set-week-location').click());
+    expect(mockReplace).toHaveBeenCalledWith('/schedule?view=week&location=alpika');
+    expect(mockPush).not.toHaveBeenCalled();
   });
 });

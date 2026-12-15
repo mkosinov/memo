@@ -9,9 +9,24 @@ const inter = Inter({
   display: "swap",
 });
 
+// #808 PWA: explicit manifest link with the base path. Next 14 does NOT
+// prefix the auto-generated <link rel="manifest"> from app/manifest.ts with
+// basePath (bug vercel/next.js#56687, fixed only in 15.2.1) — in prod the
+// link would point at /manifest.webmanifest → 404 → install impossible,
+// while dev looks fine. Upgrading Next is out of scope.
+const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+
 export const metadata: Metadata = {
   title: "Memo — ColourMountains Studio Manager",
   description: "Studio management system for Colour Mountains art studio",
+  manifest: `${basePath}/manifest.webmanifest`,
+  // Installability on iOS: home-screen label matches the manifest short_name,
+  // 'black-translucent' pairs with viewportFit: 'cover' (safe-area insets).
+  appleWebApp: {
+    capable: true,
+    title: "Memo",
+    statusBarStyle: "black-translucent",
+  },
 };
 
 // #808 (mobile admin PWA): device-width + scale 1 keeps the page honest on

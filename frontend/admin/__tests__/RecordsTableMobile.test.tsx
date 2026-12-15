@@ -12,10 +12,11 @@
  * untouched RecordsTable.test.tsx.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import type { RecordsContextType } from '../contexts/RecordsContext';
-import type { PaymentResponse } from '@memo/api-client';
+import type { PaymentResponse, DependencyNode } from '@memo/api-client';
+import { ApiError } from '@memo/api-client';
 import { mockPayment, createMockRecordView } from './helpers/mockData';
 import { createMockRecordsContext } from './helpers/mockContexts';
 
@@ -56,11 +57,15 @@ vi.mock('@/hooks/useRecordData', () => ({
   }),
 }));
 
+// Mutable delete-hook seam (canon: RecordsTable.test.tsx) — removeRecord
+// defaults to the clean 204 path; the conflict test swaps in a 409 dry-run.
+const mockDeleteHook = {
+  removeRecord: vi.fn().mockResolvedValue(undefined),
+  removeRecordResolved: vi.fn().mockResolvedValue(undefined),
+};
+
 vi.mock('@/hooks/useDeleteRecord', () => ({
-  useDeleteRecord: () => ({
-    removeRecord: vi.fn().mockResolvedValue(undefined),
-    removeRecordResolved: vi.fn().mockResolvedValue(undefined),
-  }),
+  useDeleteRecord: () => mockDeleteHook,
 }));
 
 vi.mock('@/contexts/UIContext', () => ({
@@ -275,5 +280,100 @@ describe('RecordsTable at/above md — desktop unchanged (#808 «Точка пе
     fireEvent.click(screen.getByText('Анна Смирнова').closest('tr')!);
     expect(screen.getByRole('heading', { level: 3, name: 'Детали записи' })).toBeInTheDocument();
     expect(screen.queryByTestId('record-details-modal')).not.toBeInTheDocument();
+  });
+});
+
+// ─── Delete entry in the mobile fullscreen details (#808 architect addition) ─
+// The desktop ⋯ menu's delete item (recordsActions) sets NO hidden(row)
+// predicate — it renders for every row unconditionally (RowAction.hidden is
+// the only visibility mechanism DataTable applies; recordsActions never uses
+// it). The mobile entry therefore mirrors that same predicate: unconditional.
+// Nothing to extract — an always-visible predicate has no shared logic; the
+// equivalence is pinned by the wording + unconditional-presence assertions.
+
+// Records delete dry-run dependency tree (mirrors backend FK_MATRIX Record
+// root — Addendum 13; same fixture as RecordsTable.test.tsx).
+const DEPS_RECORD: DependencyNode[] = [
+  { entity: 'visits', auto: false, relation: 'Посетитель', count: 1, allowed_actions: ['cascade'], message: null },
+  { entity: 'payments', auto: false, relation: 'Оплата', count: 1, allowed_actions: ['cascade'], message: null },
+  { entity: 'record_tags', auto: true, relation: 'Тег', count: 1, allowed_actions: ['cascade'], message: null },
+];
+
+/** Delete hook whose dry-run rejects with a 409 carrying the records tree. */
+function setupDeleteConflict() {
+  mockDeleteHook.removeRecord = vi
+    .fn()
+    .mockRejectedValue(new ApiError(409, 'has_dependencies', 'has_dependencies', DEPS_RECORD));
+}
+
+describe('RecordsTable below md — delete entry in the fullscreen details (#808)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    mockRecordPayments = [mockPayment];
+    mockDeleteHook.removeRecord = vi.fn().mockResolvedValue(undefined);
+    mockDeleteHook.removeRecordResolved = vi.fn().mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.mocked(useIsMobile).mockReturnValue({ isMobile: false, isReady: false });
+  });
+
+  it('mobile details carry a ≥44px «Удалить» entry with the desktop menu wording', () => {
+    atBreakpoint(true, true);
+    renderTable();
+
+    fireEvent.click(screen.getByTestId('record-card-rec-1'));
+    const btn = within(screen.getByTestId('record-details-modal')).getByTestId('record-details-delete-btn');
+    // Touch target (jsdom has no layout — class-level pin).
+    expect(btn.className).toMatch(/min-h-\[44px\]/);
+    // Same label wording as the desktop ⋯ menu's delete item.
+    expect(btn.textContent).toBe('Удалить');
+  });
+
+  it('delete entry is NOT in the desktop panel (desktop byte-identical)', () => {
+    atBreakpoint(false, true);
+    renderTable();
+
+    fireEvent.click(screen.getByText('Анна Смирнова').closest('tr')!);
+    expect(screen.queryByTestId('record-details-delete-btn')).not.toBeInTheDocument();
+  });
+
+  it('click runs the SAME delete flow — 409 dry-run opens the centered DeleteDialog', async () => {
+    setupDeleteConflict();
+    atBreakpoint(true, true);
+    renderTable();
+
+    fireEvent.click(screen.getByTestId('record-card-rec-1'));
+    fireEvent.click(
+      within(screen.getByTestId('record-details-modal')).getByTestId('record-details-delete-btn'),
+    );
+
+    await waitFor(() => expect(screen.getByTestId('delete-dialog')).toBeInTheDocument());
+    // The dialog is labelled from the same record (formatRecordLabel of
+    // activity_start 2026-06-15T10:00Z → «15 июня · 10:00»).
+    const title = screen.getByTestId('delete-dialog-title').textContent ?? '';
+    expect(title).toContain('записи 15 июня · 10:00');
+  });
+
+  it('cancel closes the dialog and returns to the details (selection kept)', async () => {
+    setupDeleteConflict();
+    atBreakpoint(true, true);
+    renderTable();
+
+    fireEvent.click(screen.getByTestId('record-card-rec-1'));
+    fireEvent.click(
+      within(screen.getByTestId('record-details-modal')).getByTestId('record-details-delete-btn'),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('delete-dialog-cancel-btn')).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByTestId('delete-dialog-cancel-btn'));
+    await waitFor(() =>
+      expect(screen.queryByTestId('delete-dialog')).not.toBeInTheDocument(),
+    );
+    // The record is still selected — the fullscreen details stay open.
+    expect(screen.getByTestId('record-details-modal')).toBeInTheDocument();
   });
 });

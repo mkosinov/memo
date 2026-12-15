@@ -194,7 +194,14 @@ export function RecordsTable({ toolbarLead }: { toolbarLead?: React.ReactNode })
           via the same setSelectedRecord(null) path. z-tier: --z-popover —
           the same existing var ClientQuickCard uses; being the EARLIER
           sibling in the DOM, the details sit under the quick card (modal
-          over modal), so closing the quick card returns to the details. */}
+          over modal), so closing the quick card returns to the details.
+          Delete entry (architect addition): below md the ⋯ actions menu is
+          desktop-only (it lives in DataTable), so the phone's delete path
+          lives here — the SAME handleDelete flow the menu item wires (spec:
+          DeleteDialog unchanged, centered; 390px fit is asserted by e2e).
+          The desktop menu item sets NO hidden(row) predicate (recordsActions
+          renders delete for every row), so the entry is unconditional too —
+          outside RecordDetailsBody to keep the desktop panel byte-identical. */}
       {selectedRecord && mobileContent && (
         <div
           className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center"
@@ -208,6 +215,17 @@ export function RecordsTable({ toolbarLead }: { toolbarLead?: React.ReactNode })
               onClose={() => setSelectedRecord(null)}
               fullScreenOnMobile
               testId="record-details-modal-container"
+              footer={
+                <button
+                  type="button"
+                  data-testid="record-details-delete-btn"
+                  onClick={() => void handleDelete(selectedRecord)}
+                  className="w-full min-h-[44px] rounded-lg border text-sm font-medium transition-colors hover:bg-surface"
+                  style={{ borderColor: 'var(--danger)', color: 'var(--danger)', backgroundColor: 'var(--white)' }}
+                >
+                  Удалить
+                </button>
+              }
             >
               <div className="flex-1 overflow-y-auto p-4 space-y-4">
                 <RecordDetailsBody

@@ -12,7 +12,7 @@
  * untouched RecordsTable.test.tsx.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import React from 'react';
 import type { RecordsContextType } from '../contexts/RecordsContext';
 import type { PaymentResponse } from '@memo/api-client';
@@ -67,6 +67,34 @@ vi.mock('@/contexts/UIContext', () => ({
   useUI: () => ({ showToast: vi.fn() }),
 }));
 
+// ─── ClientQuickCard seams (part 1b: the quick card opens over the mobile ───
+// fullscreen details; the card owns these hooks directly, no QueryClientProvider
+// in this suite — static shapes, empty history is enough for layering tests).
+
+vi.mock('@/hooks/useClient', () => ({
+  useClient: () => ({
+    data: { id: 'client-1', name: 'Анна Смирнова', phone: '+79991234567' },
+    isPending: false,
+  }),
+  useClientRecords: () => ({ data: [] }),
+}));
+
+vi.mock('@/hooks/useServices', () => ({
+  useServices: () => ({ data: [] }),
+}));
+
+vi.mock('@/hooks/useLocations', () => ({
+  useLocations: () => ({ data: [] }),
+}));
+
+vi.mock('@/hooks/useActivities', () => ({
+  useActivitiesForRecords: () => ({ data: [] }),
+}));
+
+vi.mock('@/hooks/usePayments', () => ({
+  usePaymentTotals: () => ({ data: {} }),
+}));
+
 import { RecordsTable } from '../app/(main)/records/components/RecordsTable';
 import { useIsMobile } from '@/hooks/useIsMobile';
 
@@ -113,14 +141,91 @@ describe('RecordsTable below md — cards list (#808 spec «Записи (/recor
     expect(document.querySelector('table')).toBeNull();
   });
 
-  it('card tap toggles the selection WITHOUT rendering the 360px detail panel below md', () => {
+  it('card tap opens the fullscreen details Modal — the 360px panel stays desktop-only', () => {
     atBreakpoint(true, true);
     renderTable();
 
     fireEvent.click(screen.getByTestId('record-card-rec-1'));
-    // Spec: below md the sidebar panel next to the list is not rendered —
-    // part 1b opens the fullscreen details from the same selection state.
-    expect(screen.queryByText('Детали записи')).not.toBeInTheDocument();
+    // Part 1b: the same selection state opens the fullscreen details modal.
+    expect(screen.getByTestId('record-details-modal')).toBeInTheDocument();
+    // The desktop sidebar panel (h3 «Детали записи» in a w-[360px] wrapper)
+    // is NOT rendered below md — the Modal's h2 title serves the stage.
+    expect(screen.queryByRole('heading', { level: 3, name: 'Детали записи' })).not.toBeInTheDocument();
+  });
+});
+
+describe('RecordsTable below md — fullscreen record details (#808 part 1b)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    mockRecordPayments = [mockPayment];
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.mocked(useIsMobile).mockReturnValue({ isMobile: false, isReady: false });
+  });
+
+  it('details modal is the opted-in fullscreen Modal primitive with the SAME details body', () => {
+    atBreakpoint(true, true);
+    renderTable();
+
+    fireEvent.click(screen.getByTestId('record-card-rec-1'));
+
+    const overlay = screen.getByTestId('record-details-modal');
+    // Fullscreen stage on the shared Modal primitive (opt-in below md).
+    const shell = within(overlay).getByTestId('record-details-modal-container');
+    expect(shell.className).toMatch(/(?:^|\s)max-md:h-\[100dvh\]/);
+    expect(shell.className).toMatch(/(?:^|\s)max-md:max-w-none/);
+    // The SAME details body the desktop panel renders (no duplicated markup):
+    expect(within(overlay).getByText('Детали записи')).toBeInTheDocument();
+    expect(within(overlay).getByText('Посетители и цены')).toBeInTheDocument();
+    expect(within(overlay).getByText('Оплата')).toBeInTheDocument();
+    expect(within(overlay).getByText('Карта')).toBeInTheDocument();
+  });
+
+  it('modal close clears the selection — tapping the same card reopens', () => {
+    atBreakpoint(true, true);
+    renderTable();
+
+    fireEvent.click(screen.getByTestId('record-card-rec-1'));
+    expect(screen.getByTestId('record-details-modal')).toBeInTheDocument();
+
+    fireEvent.click(
+      within(screen.getByTestId('record-details-modal')).getByTestId('modal-close-btn'),
+    );
+    expect(screen.queryByTestId('record-details-modal')).not.toBeInTheDocument();
+
+    // Selection was cleared (toggle state reset): the same card reopens.
+    fireEvent.click(screen.getByTestId('record-card-rec-1'));
+    expect(screen.getByTestId('record-details-modal')).toBeInTheDocument();
+  });
+
+  it('backdrop click closes the fullscreen details', () => {
+    atBreakpoint(true, true);
+    renderTable();
+
+    fireEvent.click(screen.getByTestId('record-card-rec-1'));
+    fireEvent.click(screen.getByTestId('record-details-modal'));
+    expect(screen.queryByTestId('record-details-modal')).not.toBeInTheDocument();
+  });
+
+  it('ClientQuickCard opens ABOVE the details; its close returns to the details (selection kept)', () => {
+    atBreakpoint(true, true);
+    renderTable();
+
+    fireEvent.click(screen.getByTestId('record-card-rec-1'));
+    fireEvent.click(within(screen.getByTestId('record-details-modal')).getByText('Анна Смирнова'));
+
+    const quick = screen.getByTestId('client-quick-card');
+    const details = screen.getByTestId('record-details-modal');
+    // Modal over modal: the quick card overlay paints above the details
+    // (same z tier, later sibling — both reuse the existing --z-popover var).
+    expect(details.compareDocumentPosition(quick) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(within(quick).getByTestId('modal-close-btn'));
+    expect(screen.queryByTestId('client-quick-card')).not.toBeInTheDocument();
+    // The record is still selected — the details stage is still open.
+    expect(screen.getByTestId('record-details-modal')).toBeInTheDocument();
   });
 });
 
@@ -161,5 +266,14 @@ describe('RecordsTable at/above md — desktop unchanged (#808 «Точка пе
     expect(document.querySelector('table')).not.toBeNull();
     expect(screen.queryByTestId(/^record-card-/)).not.toBeInTheDocument();
     expect(screen.queryByText('Нет записей')).not.toBeInTheDocument();
+  });
+
+  it('desktop row click opens the side panel — NO fullscreen details modal at/above md', () => {
+    atBreakpoint(false, true);
+    renderTable();
+
+    fireEvent.click(screen.getByText('Анна Смирнова').closest('tr')!);
+    expect(screen.getByRole('heading', { level: 3, name: 'Детали записи' })).toBeInTheDocument();
+    expect(screen.queryByTestId('record-details-modal')).not.toBeInTheDocument();
   });
 });

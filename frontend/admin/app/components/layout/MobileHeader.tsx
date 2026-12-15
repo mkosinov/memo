@@ -1,0 +1,159 @@
+'use client';
+
+import { useMemo, useState, type ReactNode } from 'react';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { Menu, type LucideIcon } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
+import { getMenuItems, getSectionTitle, PHOTO_ITEM, AUDIT_ITEM } from './Menubar';
+import { Drawer } from '../shared/drawer/Drawer';
+
+/**
+ * #808: mobile shell header for the whole `(main)` group — hamburger + current
+ * section title, rendered on every page BELOW the Tailwind `md` breakpoint
+ * (`md:hidden` on the header; the desktop tree stays untouched — the shell
+ * switches by CSS classes only, both markups live in the DOM).
+ *
+ * The hamburger opens the shared Drawer whose items are the SAME lists the
+ * desktop sidebar renders (Menubar exports are the single source; GH #263
+ * role filtering preserved). Selecting an item closes the drawer and
+ * navigates via the same next/link targets as the sidebar.
+ *
+ * Safe areas: inner paddings respect `env(safe-area-inset-top/left/right)`
+ * (works together with `viewportFit: 'cover'` from the PWA design).
+ */
+
+export interface MobileHeaderProps {
+  /**
+   * Optional right-side action slot — Task 5 (#808) wires the record-creation
+   * «+» button here. When omitted NOTHING renders in the slot position:
+   * this task ships the header without creation wiring by design.
+   */
+  action?: ReactNode;
+}
+
+/** Drawer row — same visual grammar as the sidebar links. */
+function DrawerLink({
+  href,
+  label,
+  icon: Icon,
+  active,
+}: {
+  href: string;
+  label: string;
+  icon?: LucideIcon;
+  active: boolean;
+}) {
+  return (
+    <Link
+      href={href}
+      aria-label={label}
+      className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors duration-150
+        ${active ? 'bg-brand text-white font-medium' : 'text-white/70 hover:bg-white/5 hover:text-white'}`}
+    >
+      {Icon && (
+        <Icon size={18} strokeWidth={2} className={active ? 'text-white' : 'text-white/60'} />
+      )}
+      <span>{label}</span>
+    </Link>
+  );
+}
+
+export function MobileHeader({ action }: MobileHeaderProps) {
+  const pathname = usePathname();
+  const { user } = useAuth();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const isAdmin = user?.role === 'admin';
+  const { nav, directories } = useMemo(() => getMenuItems(isAdmin), [isAdmin]);
+  const title = getSectionTitle(pathname);
+
+  // Same active rule as the desktop sidebar (Menubar.isActive).
+  const isActive = (href: string) => {
+    if (href === '/') return pathname === '/';
+    return pathname.startsWith(href);
+  };
+
+  const closeDrawer = () => setDrawerOpen(false);
+
+  return (
+    <header
+      data-testid="mobile-header"
+      className="sticky top-0 z-[var(--z-topbar)] flex items-center gap-2 text-white md:hidden"
+      style={{
+        backgroundColor: 'var(--sidebar-bg)',
+        paddingTop: 'env(safe-area-inset-top, 0px)',
+        paddingLeft: 'env(safe-area-inset-left, 0px)',
+        paddingRight: 'env(safe-area-inset-right, 0px)',
+      }}
+    >
+      <button
+        type="button"
+        data-testid="mobile-menu-btn"
+        onClick={() => setDrawerOpen(true)}
+        aria-label="Открыть меню"
+        aria-expanded={drawerOpen}
+        className="flex h-11 w-11 flex-shrink-0 items-center justify-center text-white/90 hover:text-white transition-colors"
+      >
+        <Menu size={22} strokeWidth={2} />
+      </button>
+
+      <div data-testid="mobile-header-title" className="min-w-0 flex-1 truncate text-sm font-semibold">
+        {title}
+      </div>
+
+      {action}
+
+      {/* Inside the header on purpose: `md:hidden` on the header removes the
+          drawer from the desktop tree by construction. */}
+      <Drawer open={drawerOpen} onClose={closeDrawer} ariaLabel="Навигация">
+        <nav aria-label="Разделы" className="px-3 py-3">
+          {nav.map((item) => (
+            <DrawerLink
+              key={item.label}
+              href={item.href}
+              label={item.label}
+              icon={item.Icon}
+              active={isActive(item.href)}
+            />
+          ))}
+        </nav>
+
+        <div className="border-t border-white/10 mx-3" />
+
+        <div className="px-3 py-3">
+          <div className="px-3 py-1 text-[10px] uppercase tracking-wide text-white/40">
+            Справочники
+          </div>
+          {directories.map((item) => (
+            <DrawerLink
+              key={item.label}
+              href={item.href}
+              label={item.label}
+              active={isActive(item.href)}
+            />
+          ))}
+        </div>
+
+        <div className="border-t border-white/10 mx-3" />
+
+        <nav aria-label="Ещё" className="px-3 py-3">
+          {isAdmin && (
+            <DrawerLink
+              href={AUDIT_ITEM.href}
+              label={AUDIT_ITEM.label}
+              icon={AUDIT_ITEM.Icon}
+              active={isActive(AUDIT_ITEM.href)}
+            />
+          )}
+          <DrawerLink
+            href={PHOTO_ITEM.href}
+            label={PHOTO_ITEM.label}
+            icon={PHOTO_ITEM.Icon}
+            active={isActive(PHOTO_ITEM.href)}
+          />
+        </nav>
+      </Drawer>
+    </header>
+  );
+}

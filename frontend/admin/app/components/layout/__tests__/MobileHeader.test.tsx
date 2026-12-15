@@ -1,0 +1,213 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, fireEvent, act } from '@testing-library/react';
+import React from 'react';
+
+// The single source of the drawer items (GH #808): Menubar exports the lists
+// it renders, plus role-filtered access and the route→title lookup.
+import {
+  NAV_ITEMS,
+  DIRECTORY_ITEMS,
+  PHOTO_ITEM,
+  AUDIT_ITEM,
+  getMenuItems,
+  getSectionTitle,
+} from '../Menubar';
+import { MobileHeader } from '../MobileHeader';
+
+// The nav mock tracks pathname (Menubar.test pattern) — MobileHeader derives
+// the section title from it.
+vi.mock('next/navigation', async () => await import('../../../../__tests__/helpers/nextNavigationMock'));
+import { __resetNavigation, __setPathname } from '../../../../__tests__/helpers/nextNavigationMock';
+
+// GH #247 §4.5 repo pattern: mock the context module, not the provider.
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: vi.fn(),
+}));
+
+vi.mock('@memo/api-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@memo/api-client')>();
+  return {
+    ...actual,
+    login: vi.fn(),
+    logout: vi.fn(),
+    setUnauthorizedHandler: vi.fn(),
+  };
+});
+
+import { useAuth } from '@/contexts/AuthContext';
+
+const mockUseAuth = vi.mocked(useAuth);
+
+/** Matches AuthContextType minus the fields MobileHeader doesn't read. */
+function mockAuthState(role: string) {
+  return {
+    user: { id: 'u-1', phone: '+79990000001', role, master_id: null, email: null },
+    permissions: ['*'],
+    master: null,
+    status: 'authenticated',
+    login: vi.fn(),
+    logout: vi.fn(),
+    can: vi.fn(() => true),
+  } as unknown as ReturnType<typeof useAuth>;
+}
+
+// jsdom cannot navigate documents — cancel anchor navigation at the capture
+// phase so link taps stay silent (Drawer.test precedent) while propagation
+// (Drawer's close-on-item-click) is untouched.
+let swallowNav: ((e: MouseEvent) => void) | null = null;
+
+beforeEach(() => {
+  swallowNav = (e: MouseEvent) => {
+    if ((e.target as HTMLElement).closest('a')) e.preventDefault();
+  };
+  document.addEventListener('click', swallowNav, true);
+});
+
+afterEach(() => {
+  if (swallowNav) document.removeEventListener('click', swallowNav, true);
+  swallowNav = null;
+  vi.clearAllMocks();
+});
+
+// ─── Menubar menu-item exports (GH #808) ──────────────────────────────────
+// The desktop sidebar and the mobile drawer must render from the SAME arrays —
+// no duplicated item definitions, GH #263 role filtering preserved.
+
+describe('Menubar menu-item exports (GH #808)', () => {
+  it('exports the nav and directory lists with labels and hrefs', () => {
+    expect(NAV_ITEMS.map((i) => [i.label, i.href])).toEqual([
+      ['Расписание', '/schedule'],
+      ['Записи', '/records'],
+      ['Клиенты', '/clients'],
+    ]);
+    expect(DIRECTORY_ITEMS.map((i) => [i.label, i.href])).toEqual([
+      ['Сотрудники', '/staff'],
+      ['Услуги', '/services'],
+      ['Локации', '/locations'],
+      ['Теги', '/tags'],
+      ['Должности', '/positions'],
+    ]);
+    expect(PHOTO_ITEM).toMatchObject({ label: 'Фото', href: '/photos' });
+    expect(AUDIT_ITEM).toMatchObject({ label: 'Журнал', href: '/audit' });
+  });
+
+  it('getMenuItems(true) returns the full admin lists', () => {
+    const { nav, directories } = getMenuItems(true);
+    expect(nav.map((i) => i.label)).toEqual(['Расписание', 'Записи', 'Клиенты']);
+    expect(directories.map((i) => i.label)).toEqual([
+      'Сотрудники', 'Услуги', 'Локации', 'Теги', 'Должности',
+    ]);
+  });
+
+  it('getMenuItems(false) drops admin-only destinations for masters (GH #263)', () => {
+    const { nav, directories } = getMenuItems(false);
+    expect(nav.map((i) => i.label)).toEqual(['Расписание', 'Записи']);
+    expect(directories.map((i) => i.label)).toEqual(['Услуги']);
+  });
+
+  it('getSectionTitle resolves the route to the section label (longest match wins)', () => {
+    expect(getSectionTitle('/schedule')).toBe('Расписание');
+    expect(getSectionTitle('/clients')).toBe('Клиенты');
+    expect(getSectionTitle('/clients/123')).toBe('Клиенты');
+    expect(getSectionTitle('/staff')).toBe('Сотрудники');
+    expect(getSectionTitle('/positions')).toBe('Должности');
+    expect(getSectionTitle('/photos')).toBe('Фото');
+    expect(getSectionTitle('/audit')).toBe('Журнал');
+    expect(getSectionTitle('/settings')).toBe('');
+    expect(getSectionTitle(null)).toBe('');
+  });
+});
+
+// ─── MobileHeader (GH #808) ────────────────────────────────────────────────
+
+function renderHeader(props?: { action?: React.ReactNode }) {
+  return render(<MobileHeader {...props} />);
+}
+
+// NOTE (GH #808): the header's `env(safe-area-inset-*)` paddings are NOT unit-
+// asserted — jsdom's cssstyle parser silently drops `env()` declarations from
+// the inline style, so there is nothing observable to assert (same scope as
+// the Drawer tests). The paddings are verified by the visual-compliance pass.
+
+describe('MobileHeader', () => {
+  beforeEach(() => {
+    mockUseAuth.mockReturnValue(mockAuthState('admin'));
+    __resetNavigation('', '/schedule');
+  });
+
+  it('renders the shell header hidden from desktop via md:hidden, with the hamburger button', () => {
+    renderHeader();
+    const header = screen.getByTestId('mobile-header');
+    expect(header).toHaveClass('md:hidden');
+    const burger = screen.getByTestId('mobile-menu-btn');
+    expect(burger).toHaveAttribute('aria-label', 'Открыть меню');
+    expect(burger).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('shows the section title of the current route and follows navigation', () => {
+    renderHeader();
+    expect(screen.getByTestId('mobile-header-title')).toHaveTextContent('Расписание');
+    act(() => {
+      __setPathname('/clients');
+    });
+    expect(screen.getByTestId('mobile-header-title')).toHaveTextContent('Клиенты');
+  });
+
+  it('opens the drawer on hamburger tap', () => {
+    renderHeader();
+    expect(screen.queryByTestId('mobile-drawer')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('mobile-menu-btn'));
+    const panel = screen.getByTestId('mobile-drawer');
+    expect(panel).toHaveAttribute('role', 'dialog');
+    expect(panel).toHaveAttribute('aria-modal', 'true');
+    expect(screen.getByTestId('mobile-menu-btn')).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('drawer lists the Menubar items: nav, directories, Фото, Журнал (admin)', () => {
+    renderHeader();
+    fireEvent.click(screen.getByTestId('mobile-menu-btn'));
+    const expectLink = (label: string, href: string) => {
+      expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href);
+    };
+    expectLink('Расписание', '/schedule');
+    expectLink('Записи', '/records');
+    expectLink('Клиенты', '/clients');
+    expectLink('Сотрудники', '/staff');
+    expectLink('Услуги', '/services');
+    expectLink('Локации', '/locations');
+    expectLink('Теги', '/tags');
+    expectLink('Должности', '/positions');
+    expectLink('Фото', '/photos');
+    expectLink('Журнал', '/audit');
+  });
+
+  it('drawer items respect the master role filter (GH #263 preserved)', () => {
+    mockUseAuth.mockReturnValue(mockAuthState('master'));
+    renderHeader();
+    fireEvent.click(screen.getByTestId('mobile-menu-btn'));
+    expect(screen.getByRole('link', { name: 'Расписание' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Услуги' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Фото' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Клиенты' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Сотрудники' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Журнал' })).not.toBeInTheDocument();
+  });
+
+  it('closes the drawer when an item is selected', () => {
+    renderHeader();
+    fireEvent.click(screen.getByTestId('mobile-menu-btn'));
+    expect(screen.getByTestId('mobile-drawer')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: 'Расписание' }));
+    expect(screen.queryByTestId('mobile-drawer')).not.toBeInTheDocument();
+  });
+
+  it('renders the provided action slot (Task 5 wiring point)', () => {
+    renderHeader({ action: <button type="button" data-testid="header-action">+</button> });
+    expect(screen.getByTestId('header-action')).toBeInTheDocument();
+  });
+
+  it('renders nothing in the slot position when no action is provided', () => {
+    renderHeader();
+    expect(screen.queryByTestId('header-action')).not.toBeInTheDocument();
+  });
+});

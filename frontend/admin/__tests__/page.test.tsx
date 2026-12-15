@@ -51,6 +51,15 @@ import { getRecordsView, getPaymentTotals } from '@memo/api-client';
 vi.mock('next/navigation', async () => await import('./helpers/nextNavigationMock'));
 import { __resetNavigation } from './helpers/nextNavigationMock';
 
+// #808: the md-breakpoint hook is mocked with the DESKTOP default so every
+// existing (desktop) test keeps rendering the untouched desktop path; the
+// mobile tests below flip it per-test.
+vi.mock('@/hooks/useIsMobile', () => ({
+  MOBILE_QUERY: '(min-width: 768px)',
+  useIsMobile: vi.fn(() => ({ isMobile: false, isReady: false })),
+}));
+import { useIsMobile } from '@/hooks/useIsMobile';
+
 function renderPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -71,6 +80,7 @@ function renderPage() {
 describe('Schedule Page', () => {
   beforeEach(() => {
     __resetNavigation();
+    vi.mocked(useIsMobile).mockReturnValue({ isMobile: false, isReady: false });
     vi.mocked(getRecordsView).mockClear();
     vi.mocked(getPaymentTotals).mockClear();
   });
@@ -87,5 +97,58 @@ describe('Schedule Page', () => {
     expect(await screen.findByTestId('schedule-empty-hint')).toBeInTheDocument();
     expect(getRecordsView).not.toHaveBeenCalled();
     expect(getPaymentTotals).not.toHaveBeenCalled();
+  });
+
+  // ── #808: below-md content branching (JS per spec — both markups must
+  //    NEVER coexist in the DOM) ───────────────────────────────────────────
+  describe('mobile branching (#808)', () => {
+    it('mobile + ready renders MobileWeekView INSTEAD of the desktop week grid', async () => {
+      __resetNavigation('?view=week');
+      vi.mocked(useIsMobile).mockReturnValue({ isMobile: true, isReady: true });
+      renderPage();
+      // Settle on the TERMINAL state first: the mobile view renders with the
+      // same testid in its loading state, and the node is replaced when the
+      // week query resolves — a bare findByTestId can return a detached node.
+      expect(await screen.findByTestId('schedule-empty-hint')).toHaveTextContent(
+        'Нет занятий на эту неделю',
+      );
+      expect(screen.getByTestId('mobile-week-view')).toBeInTheDocument();
+      // JS branch: the desktop grid is absent, not merely hidden.
+      expect(screen.queryByTestId('day-column-0')).not.toBeInTheDocument();
+    });
+
+    it('mobile + ready hides the desktop chrome (view selector, date arrows, stamp)', async () => {
+      __resetNavigation('?view=week');
+      vi.mocked(useIsMobile).mockReturnValue({ isMobile: true, isReady: true });
+      renderPage();
+      expect(await screen.findByTestId('schedule-empty-hint')).toBeInTheDocument();
+      expect(screen.getByTestId('mobile-week-view')).toBeInTheDocument();
+      expect(screen.queryByTestId('view-selector')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('date-nav-prev')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('date-nav-next')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('stamp-toggle')).not.toBeInTheDocument();
+      // The calendar popover trigger STAYS in the mobile header (spec: days
+      // are picked by the calendar popover below md).
+      expect(screen.getByTestId('date-nav-text')).toBeInTheDocument();
+    });
+
+    it('mobile but NOT ready renders the desktop path (SSR/first-frame default)', async () => {
+      __resetNavigation('?view=week');
+      vi.mocked(useIsMobile).mockReturnValue({ isMobile: true, isReady: false });
+      renderPage();
+      expect(await screen.findByTestId('schedule-empty-hint')).toBeInTheDocument();
+      expect(screen.getByTestId('day-column-0')).toBeInTheDocument();
+      expect(screen.queryByTestId('mobile-week-view')).not.toBeInTheDocument();
+    });
+
+    it('mobile + ready on the day tab still renders the desktop day view (Task 5 replaces it)', async () => {
+      __resetNavigation('?view=day');
+      vi.mocked(useIsMobile).mockReturnValue({ isMobile: true, isReady: true });
+      renderPage();
+      expect(await screen.findByTestId('schedule-empty-hint')).toBeInTheDocument();
+      // Desktop DayView remains the day-tab markup until Task 5 ships
+      // MobileDayView — the week/mobile-branch must not swallow the day tab.
+      expect(screen.queryByTestId('mobile-week-view')).not.toBeInTheDocument();
+    });
   });
 });

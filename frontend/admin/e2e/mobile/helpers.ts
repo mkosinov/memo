@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { SEED_WEEK_MONDAY } from '../fixtures/seed-week';
 
 /**
  * Shared helpers for the mobile e2e project (#808, spec «Тесты» §E2E project
@@ -38,4 +39,17 @@ export async function openMobileDrawer(page: Page): Promise<Locator> {
  */
 export async function expectDesktopOnlyAbsent(locator: Locator): Promise<void> {
   await expect(locator).toBeHidden();
+}
+
+/**
+ * #808 Task 4: deep-link the MOBILE week view of the given date. The
+ * schedule content branches in JS (spec line 51 — the two markups never
+ * coexist), so the mobile view itself is the landing marker; the desktop
+ * grid (`day-column-*`) must not render below md. Cards rely on locator
+ * auto-waiting, like the desktop gotoScheduleWeek.
+ */
+export async function gotoMobileScheduleWeek(page: Page, date: string = SEED_WEEK_MONDAY): Promise<void> {
+  await page.goto(`/schedule?view=week&date=${date}`);
+  await page.waitForSelector('[data-testid="mobile-week-view"]', { timeout: 10_000 });
+  await page.waitForSelector('[data-testid="mobile-week-scroll"]', { timeout: 10_000 });
 }

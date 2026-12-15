@@ -106,6 +106,14 @@ vi.mock('@/contexts/schedule/GridSettingsContext', () => ({
   useGridSettings: vi.fn(() => createMockGridSettings()),
 }));
 
+// #808: md-breakpoint hook — DESKTOP default keeps every existing (desktop)
+// test rendering the untouched topbar; mobile tests below flip it per-test.
+vi.mock('@/hooks/useIsMobile', () => ({
+  MOBILE_QUERY: '(min-width: 768px)',
+  useIsMobile: vi.fn(() => ({ isMobile: false, isReady: false })),
+}));
+import { useIsMobile } from '@/hooks/useIsMobile';
+
 import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
 import { useScheduleView as useViewContext } from '@/contexts/schedule/ScheduleViewContext';
 import { useGridSettings } from '@/contexts/schedule/GridSettingsContext';
@@ -710,6 +718,49 @@ describe('Topbar', () => {
       vi.mocked(useMutationState).mockReturnValue([]);
       rerender(providersElement());
       expect(removeSpy).toHaveBeenCalledWith('beforeunload', expect.any(Function));
+    });
+  });
+
+  // ── #808: below-md the topbar keeps ONLY the calendar popover; the
+  //    desktop view selector, the date arrows and the stamp toggle are
+  //    branch-removed (JS condition — spec line 51: content branching is a
+  //    JS condition, the two markups never coexist). ──────────────────────
+  describe('mobile topbar (#808)', () => {
+    function renderMobileTopbar(ready: boolean) {
+      vi.mocked(useIsMobile).mockReturnValue({ isMobile: true, isReady: ready });
+      return renderTopbar();
+    }
+
+    it('mobile + ready removes the desktop view selector', () => {
+      renderMobileTopbar(true);
+      expect(screen.queryByTestId('view-selector')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('topbar-view-area')).not.toBeInTheDocument();
+    });
+
+    it('mobile + ready removes the date arrows but keeps the calendar popover trigger', () => {
+      renderMobileTopbar(true);
+      expect(screen.queryByTestId('date-nav-prev')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('date-nav-next')).not.toBeInTheDocument();
+      expect(screen.getByTestId('date-nav-text')).toBeInTheDocument();
+    });
+
+    it('mobile + ready removes the stamp toggle', () => {
+      renderMobileTopbar(true);
+      expect(screen.queryByTestId('stamp-toggle')).not.toBeInTheDocument();
+    });
+
+    it('mobile + ready keeps the filters and zoom controls (not in the hide list)', () => {
+      renderMobileTopbar(true);
+      expect(screen.getByTestId('topbar-filters-area')).toBeInTheDocument();
+      expect(screen.getByTestId('zoom-button')).toBeInTheDocument();
+    });
+
+    it('mobile but NOT ready renders the full desktop topbar (first-frame default)', () => {
+      renderMobileTopbar(false);
+      expect(screen.getByTestId('view-selector')).toBeInTheDocument();
+      expect(screen.getByTestId('date-nav-prev')).toBeInTheDocument();
+      expect(screen.getByTestId('date-nav-next')).toBeInTheDocument();
+      expect(screen.getByTestId('stamp-toggle')).toBeInTheDocument();
     });
   });
 });

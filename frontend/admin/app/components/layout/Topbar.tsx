@@ -8,6 +8,7 @@ import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { useGridSettings } from '@/contexts/schedule/GridSettingsContext';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 import { useSavingToast } from '@/hooks/useSavingToast';
+import { useIsMobile } from '@/hooks/useIsMobile';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
 import { useUI } from '@/contexts/UIContext';
 import { CELL_HEIGHT_OPTIONS, GRID_FREQUENCY_OPTIONS, formatWeekRange, formatDayLabel } from '@/lib/utils';
@@ -66,6 +67,14 @@ export function Topbar() {
     setWorkingHoursEnd,
   } = useGridSettings();
   const { settings, updateSettings } = useUserSettings();
+
+  // #808 (spec «Точка перелома» + line 70): below md the topbar keeps ONLY
+  // the calendar popover — the desktop view selector, the date arrows (days
+  // are swiped in the week view) and the stamp toggle are branch-REMOVED,
+  // not CSS-hidden: they are content, and the two markups never coexist
+  // (spec line 51). SSR/first frame (!isReady) renders the desktop topbar.
+  const { isMobile, isReady } = useIsMobile();
+  const desktopOnly = !(isMobile && isReady);
 
   // Beforeunload guard while any schedule mutation is in flight (spec §5).
   // The visible «Сохраняем…» indicator moved into the toast stack (see useSavingToast).
@@ -161,17 +170,19 @@ export function Topbar() {
         className="flex items-center mr-auto"
         data-testid="date-nav"
       >
-        <button
-          onClick={prevPeriod}
-          data-testid="date-nav-prev"
-          className="flex items-center justify-center w-7 h-7 rounded-l-md text-xs font-medium transition-colors hover:bg-surface"
-          style={{ color: 'var(--ink-mid)', border: '1px solid var(--line)', borderRight: 'none' }}
-          aria-label="Предыдущий период"
-        >
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-            <path d="M8 2L4 6L8 10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
-        </button>
+        {desktopOnly && (
+          <button
+            onClick={prevPeriod}
+            data-testid="date-nav-prev"
+            className="flex items-center justify-center w-7 h-7 rounded-l-md text-xs font-medium transition-colors hover:bg-surface"
+            style={{ color: 'var(--ink-mid)', border: '1px solid var(--line)', borderRight: 'none' }}
+            aria-label="Предыдущий период"
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+              <path d="M8 2L4 6L8 10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          </button>
+        )}
         <div className="relative" ref={calendarRef}>
           <button
             onClick={() => setCalendarOpen(prev => !prev)}
@@ -195,17 +206,19 @@ export function Topbar() {
             selectedDate={viewMode === 'week' ? currentWeek : selectedDay}
           />
         </div>
-        <button
-          onClick={nextPeriod}
-          data-testid="date-nav-next"
-          className="flex items-center justify-center w-7 h-7 rounded-r-md text-xs font-medium transition-colors hover:bg-surface"
-          style={{ color: 'var(--ink-mid)', border: '1px solid var(--line)', borderLeft: 'none' }}
-          aria-label="Следующий период"
-        >
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-            <path d="M4 2L8 6L4 10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
-        </button>
+        {desktopOnly && (
+          <button
+            onClick={nextPeriod}
+            data-testid="date-nav-next"
+            className="flex items-center justify-center w-7 h-7 rounded-r-md text-xs font-medium transition-colors hover:bg-surface"
+            style={{ color: 'var(--ink-mid)', border: '1px solid var(--line)', borderLeft: 'none' }}
+            aria-label="Следующий период"
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+              <path d="M4 2L8 6L4 10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          </button>
+        )}
       </div>
 
       {/* ── Area: Filters (masters + locations) ── */}
@@ -252,7 +265,10 @@ export function Topbar() {
         />
       </TopbarArea>
 
-      {/* ── Area: View — single dropdown selector (day by masters / day by locations / week) ── */}
+      {/* ── Area: View — single dropdown selector (day by masters / day by locations / week).
+          #808: desktop-only — below md the view is switched inside the mobile
+          views themselves (tabs / day-header taps). ── */}
+      {desktopOnly && (
       <TopbarArea label="Вид" data-testid="topbar-view-area">
         <div className="relative" ref={viewMenuRef}>
           <button
@@ -312,6 +328,7 @@ export function Topbar() {
           )}
         </div>
       </TopbarArea>
+      )}
 
       {/* ── Zoom icon + popup ── */}
       <div className="relative" ref={zoomRef}>
@@ -437,34 +454,37 @@ export function Topbar() {
 
       {/* ── Tools panel toggle (stamp) — lives in the topbar, right of the
           zoom; the bottom floating button was removed. Same aria contract as
-          the old StampFab («Открыть/Закрыть панель инструментов»). ── */}
-      <button
-        onClick={toggleRightPanel}
-        data-testid="stamp-toggle"
-        className="flex items-center justify-center w-7 h-7 rounded-md transition-colors hover:bg-surface shrink-0"
-        style={{
-          color: rightPanelCollapsed ? 'var(--ink-mid)' : 'var(--brand)',
-          border: `1px solid ${rightPanelCollapsed ? 'var(--line)' : 'var(--brand)'}`,
-        }}
-        aria-label={rightPanelCollapsed ? 'Открыть панель инструментов' : 'Закрыть панель инструментов'}
-        title={rightPanelCollapsed ? 'Инструменты' : 'Закрыть инструменты'}
-      >
-        <svg
-          className="w-4 h-4"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+          the old StampFab («Открыть/Закрыть панель инструментов»). #808:
+          desktop-only — the stamp mechanism is hidden below md (spec). ── */}
+      {desktopOnly && (
+        <button
+          onClick={toggleRightPanel}
+          data-testid="stamp-toggle"
+          className="flex items-center justify-center w-7 h-7 rounded-md transition-colors hover:bg-surface shrink-0"
+          style={{
+            color: rightPanelCollapsed ? 'var(--ink-mid)' : 'var(--brand)',
+            border: `1px solid ${rightPanelCollapsed ? 'var(--line)' : 'var(--brand)'}`,
+          }}
+          aria-label={rightPanelCollapsed ? 'Открыть панель инструментов' : 'Закрыть панель инструментов'}
+          title={rightPanelCollapsed ? 'Инструменты' : 'Закрыть инструменты'}
         >
-          <path d="M5 21h14" />
-          <path d="M5 18h14v3H5z" />
-          <path d="M9 18V9l3-6 3 6v9" />
-          <path d="M7 18h10" />
-          <circle cx="12" cy="11" r="1" fill="currentColor" />
-        </svg>
-      </button>
+          <svg
+            className="w-4 h-4"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M5 21h14" />
+            <path d="M5 18h14v3H5z" />
+            <path d="M9 18V9l3-6 3 6v9" />
+            <path d="M7 18h10" />
+            <circle cx="12" cy="11" r="1" fill="currentColor" />
+          </svg>
+        </button>
+      )}
     </div>
   );
 }

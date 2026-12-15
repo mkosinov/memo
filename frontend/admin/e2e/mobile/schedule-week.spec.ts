@@ -114,7 +114,11 @@ test.describe('#808 scenario 1 — вид «Неделя»', () => {
     await chip.tap();
 
     // URL is the source of truth (?location=<id>, written with replace).
-    expect(new URL(page.url()).searchParams.get('location')).toBe(location.id);
+    // router.replace updates the address bar ASYNCronously — a bare
+    // page.url() read races it; poll until the param lands.
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get('location'), { timeout: 5_000 })
+      .toBe(location.id);
 
     // The chip is marked active; every rendered card belongs to the chosen
     // location; the other location's card is gone (auto-retrying asserts).
@@ -124,9 +128,11 @@ test.describe('#808 scenario 1 — вид «Неделя»', () => {
     await expect(page.getByTestId(`activity-${otherId}`)).toHaveCount(0);
 
     // Tapping the active chip clears the filter — the full week returns and
-    // the URL loses the param.
+    // the URL loses the param (same async-replace race → poll).
     await chip.tap();
-    expect(new URL(page.url()).searchParams.get('location')).toBeNull();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get('location'), { timeout: 5_000 })
+      .toBeNull();
     await expect(page.locator('[data-testid^="activity-"]').first()).toBeVisible();
     await expect(page.getByTestId(`activity-${otherId}`)).toBeVisible();
   });

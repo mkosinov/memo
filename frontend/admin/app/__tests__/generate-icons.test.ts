@@ -23,7 +23,7 @@ function pngHeaderSize(file: string): { width: number; height: number } {
 }
 
 describe('scripts/generate-icons.mjs — icon contract', () => {
-  it('produces exactly the icon set app/manifest.ts declares (paths, sizes, purpose)', () => {
+  it('produces exactly the icon set the manifest builder declares (app/lib/manifest.ts: paths, sizes, purpose)', () => {
     expect(ICONS).toEqual([
       { size: 192, path: 'app/icon.png', purpose: 'any', markScale: expect.any(Number) },
       { size: 180, path: 'app/apple-icon.png', purpose: 'any', markScale: expect.any(Number) },

@@ -7,7 +7,7 @@
 //
 //   app/icon.png                  192x192  purpose any      (Next file convention → <link rel="icon">)
 //   app/apple-icon.png            180x180  purpose any      (Next file convention → <link rel="apple-touch-icon">)
-//   public/icons/icon-maskable.png 512x512 purpose maskable (plain public/ asset referenced by app/manifest.ts)
+//   public/icons/icon-maskable.png 512x512 purpose maskable (plain public/ asset referenced by app/lib/manifest.ts)
 //
 // The PNGs are COMMITTED assets: re-run only when the brand mark changes.
 //

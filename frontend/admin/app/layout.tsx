@@ -9,11 +9,13 @@ const inter = Inter({
   display: "swap",
 });
 
-// #808 PWA: explicit manifest link with the base path. Next 14 does NOT
-// prefix the auto-generated <link rel="manifest"> from app/manifest.ts with
-// basePath (bug vercel/next.js#56687, fixed only in 15.2.1) — in prod the
-// link would point at /manifest.webmanifest → 404 → install impossible,
-// while dev looks fine. Upgrading Next is out of scope.
+// #808 PWA: explicit manifest link with the base path. NO file convention is
+// used: a Next 14 app/manifest.ts would override this explicit value with an
+// UNPREFIXED link (bug vercel/next.js#56687, fixed only in 15.2.1) — in prod
+// that link would point at /manifest.webmanifest → 404 → install impossible,
+// while dev looks fine. This explicit value is the sole source of the <link>;
+// the manifest CONTENT is served by app/manifest.webmanifest/route.ts built
+// from app/lib/manifest.ts. Upgrading Next is out of scope.
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
 export const metadata: Metadata = {

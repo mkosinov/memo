@@ -53,3 +53,34 @@ export async function gotoMobileScheduleWeek(page: Page, date: string = SEED_WEE
   await page.waitForSelector('[data-testid="mobile-week-view"]', { timeout: 10_000 });
   await page.waitForSelector('[data-testid="mobile-week-scroll"]', { timeout: 10_000 });
 }
+
+/**
+ * #808 Task 5: deep-link the MOBILE day view of the given date — the Day
+ * twin of {@link gotoMobileScheduleWeek}. The schedule content branches in
+ * JS (both markups never coexist), so `mobile-day-view` is the landing
+ * marker; `mobile-day-scroll` (the location columns canvas) proves the
+ * loading state has cleared — columns may legitimately be zero on an empty
+ * day, so the scroll container is the last always-present anchor.
+ */
+export async function gotoMobileScheduleDay(page: Page, date: string = SEED_WEEK_MONDAY): Promise<void> {
+  await page.goto(`/schedule?view=day&date=${date}`);
+  await page.waitForSelector('[data-testid="mobile-day-view"]', { timeout: 10_000 });
+  await page.waitForSelector('[data-testid="mobile-day-scroll"]', { timeout: 10_000 });
+}
+
+/**
+ * #808 Task 4/5: assert the desktop schedule chrome is ABSENT below md.
+ * The schedule page's chrome (Topbar) branches in JS on the same
+ * `useIsMobile` hook as the content (Topbar's `desktopOnly` guard), so the
+ * controls are NOT in the DOM — absence = toHaveCount(0), not toBeHidden
+ * (the general shell rule in this module's header does NOT apply to the
+ * schedule chrome; see Topbar.tsx line ~77). `date-nav-text` STAYS — the
+ * date label lives in the mobile header too (spec line 70).
+ */
+export async function expectDesktopChromeAbsent(page: Page): Promise<void> {
+  await expect(page.getByTestId('view-selector')).toHaveCount(0);
+  await expect(page.getByTestId('date-nav-prev')).toHaveCount(0);
+  await expect(page.getByTestId('date-nav-next')).toHaveCount(0);
+  await expect(page.getByTestId('stamp-toggle')).toHaveCount(0);
+  await expect(page.getByTestId('date-nav-text')).toBeVisible();
+}

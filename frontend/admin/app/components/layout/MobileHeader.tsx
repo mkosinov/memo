@@ -7,6 +7,7 @@ import { Menu, type LucideIcon } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { getMenuItems, getSectionTitle, PHOTO_ITEM, AUDIT_ITEM } from './Menubar';
 import { Drawer } from '../shared/drawer/Drawer';
+import { MobileCreateButton } from '../schedule/MobileCreateButton';
 
 /**
  * #808: mobile shell header for the whole `(main)` group — hamburger + current
@@ -25,9 +26,9 @@ import { Drawer } from '../shared/drawer/Drawer';
 
 export interface MobileHeaderProps {
   /**
-   * Optional right-side action slot — Task 5 (#808) wires the record-creation
-   * «+» button here. When omitted NOTHING renders in the slot position:
-   * this task ships the header without creation wiring by design.
+   * Optional right-side action override. By default the slot self-fills with
+   * the schedule page's record-creation «+» button (GH #808 Task 5) —
+   * MobileCreateButton is route-gated and renders nothing off /schedule.
    */
   action?: ReactNode;
 }
@@ -102,7 +103,10 @@ export function MobileHeader({ action }: MobileHeaderProps) {
         {title}
       </div>
 
-      {action}
+      {/* GH #808 Task 5: the slot self-fills with the schedule «+» entry
+          (route-gated inside MobileCreateButton — null off /schedule); an
+          explicit `action` still wins. */}
+      {action ?? <MobileCreateButton />}
 
       {/* Inside the header on purpose: `md:hidden` on the header removes the
           drawer from the desktop tree by construction. */}

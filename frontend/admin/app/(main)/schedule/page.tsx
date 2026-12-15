@@ -6,6 +6,7 @@ import { Toolbar } from '../../components/layout/Toolbar';
 import { WeekView } from '../../components/schedule/WeekView';
 import { DayView } from '../../components/schedule/DayView';
 import { MobileWeekView } from './components/mobile/MobileWeekView';
+import { MobileDayView } from './components/mobile/MobileDayView';
 import { useUI } from '@/contexts/UIContext';
 import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { ScheduleProvider } from '@/contexts/schedule/ScheduleProvider';
@@ -21,6 +22,7 @@ function ScheduleView() {
   const { isMobile, isReady } = useIsMobile();
   const mobileContent = isMobile && isReady;
   const mobileWeek = mobileContent && viewMode === 'week';
+  const mobileDay = mobileContent && viewMode === 'day';
 
   return (
     <>
@@ -29,14 +31,15 @@ function ScheduleView() {
           topbar and the grid — nothing hides underneath it. The panel is
           toggled by the stamp button in the Topbar (right of the zoom).
           #808: the stamp panel is a desktop mechanism — below md it never
-          mounts (mobile week renders its own view; the mobile day view
-          lands with Task 5). */}
+          mounts (mobile week and day views render instead of the grid). */}
       <div className="flex-1 flex overflow-hidden min-h-0">
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
           <Topbar />
           <div className="flex-1 overflow-auto">
             {mobileWeek ? (
               <MobileWeekView />
+            ) : mobileDay ? (
+              <MobileDayView />
             ) : viewMode === 'day' ? (
               <DayView />
             ) : (

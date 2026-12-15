@@ -43,7 +43,7 @@ vi.mock('../contexts/AuthContext', () => ({
   })),
 }));
 
-import { getRecordsView, getPaymentTotals } from '@memo/api-client';
+import { getRecordsView, getPaymentTotals, getAllMasters } from '@memo/api-client';
 
 // #138 Task 2: ScheduleViewProvider reads the URL via useScheduleView, so the
 // page tree needs App Router APIs — reactive stand-in (push/replace update
@@ -141,14 +141,38 @@ describe('Schedule Page', () => {
       expect(screen.queryByTestId('mobile-week-view')).not.toBeInTheDocument();
     });
 
-    it('mobile + ready on the day tab still renders the desktop day view (Task 5 replaces it)', async () => {
+    it('mobile + ready renders MobileDayView INSTEAD of the desktop day view (Task 5)', async () => {
       __resetNavigation('?view=day');
       vi.mocked(useIsMobile).mockReturnValue({ isMobile: true, isReady: true });
       renderPage();
-      expect(await screen.findByTestId('schedule-empty-hint')).toBeInTheDocument();
-      // Desktop DayView remains the day-tab markup until Task 5 ships
-      // MobileDayView — the week/mobile-branch must not swallow the day tab.
+      // The mobile day view owns the shared empty-hint testid for the DAY
+      // text — the wording discriminates it from the desktop week grid.
+      expect(await screen.findByTestId('schedule-empty-hint')).toHaveTextContent(
+        'Нет занятий на этот день',
+      );
+      expect(screen.getByTestId('mobile-day-view')).toBeInTheDocument();
+      // JS branch: the desktop day grid is absent, not merely hidden.
+      expect(screen.queryByTestId('day-column-0')).not.toBeInTheDocument();
+      // The week/mobile branch must not swallow the day tab either.
       expect(screen.queryByTestId('mobile-week-view')).not.toBeInTheDocument();
+    });
+
+    it('desktop (≥md) keeps the desktop day view on the day tab', async () => {
+      // One master ⇒ the desktop DayView renders its (master) column — the
+      // mobile branch must not swallow it.
+      vi.mocked(getAllMasters).mockResolvedValue([
+        {
+          id: 'm1', first_name: 'Ольга', last_name: 'Петрова', color: '#5B8C7A',
+          archived: false, specialty: 'Художник', created_at: '2026-01-01T00:00:00',
+          updated_at: '2026-01-01T00:00:00', avatar_url: null, sort_order: 0,
+        },
+      ]);
+      __resetNavigation('?view=day');
+      vi.mocked(useIsMobile).mockReturnValue({ isMobile: false, isReady: true });
+      renderPage();
+      expect(await screen.findByTestId('schedule-empty-hint')).toBeInTheDocument();
+      expect(screen.getByTestId('day-view-column-m1')).toBeInTheDocument();
+      expect(screen.queryByTestId('mobile-day-view')).not.toBeInTheDocument();
     });
   });
 });

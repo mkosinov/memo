@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
 
 // The single source of the drawer items (GH #808): Menubar exports the lists
@@ -31,8 +32,32 @@ vi.mock('@memo/api-client', async (importOriginal) => {
     login: vi.fn(),
     logout: vi.fn(),
     setUnauthorizedHandler: vi.fn(),
+    // GH #808 Task 5: the «+» button's island mounts ScheduleProvider on
+    // open — the schedule + user-settings queries must resolve locally
+    // (no network in jsdom), same mocks as page.test.
+    getAllMasters: vi.fn().mockResolvedValue([]),
+    getAllLocations: vi.fn().mockResolvedValue([
+      { id: 'loc_x', title: 'Шале', short_title: 'Шале', capacity: 8, archived: false },
+    ]),
+    getAllServices: vi.fn().mockResolvedValue([]),
+    getActivities: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, per_page: 100 }),
+    getUserSettings: vi.fn().mockResolvedValue({
+      user_id: 'u1', theme: 'light', language: 'ru',
+      column_order_staff: [], column_order_locations: [],
+      show_archived_masters: true, show_archived_locations: false,
+    }),
+    patchUserSettings: vi.fn().mockResolvedValue({}),
   };
 });
+
+// GH #808 Task 5: the «+» create button is gated on the one mobile hook
+// (page.test pattern) — the DESKTOP default keeps every existing header test
+// rendering exactly what it rendered before; the new tests flip it per-test.
+vi.mock('@/hooks/useIsMobile', () => ({
+  MOBILE_QUERY: '(min-width: 768px)',
+  useIsMobile: vi.fn(() => ({ isMobile: false, isReady: false })),
+}));
+import { useIsMobile } from '@/hooks/useIsMobile';
 
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -209,5 +234,83 @@ describe('MobileHeader', () => {
   it('renders nothing in the slot position when no action is provided', () => {
     renderHeader();
     expect(screen.queryByTestId('header-action')).not.toBeInTheDocument();
+  });
+});
+
+// ─── MobileHeader «+» create button (GH #808 Task 5) ───────────────────────
+// The action slot self-fills on /schedule below md: MobileHeader renders the
+// MobileCreateButton (record-creation entry). It must not appear on other
+// pages, not at/above md, and tapping it opens the SAME create form the
+// schedule views open — WITHOUT location substitution.
+
+import { UIProvider } from '@/contexts/UIContext';
+import { UserSettingsProvider } from '@/contexts/UserSettingsContext';
+import { PendingActionsProvider } from '@/contexts/PendingActionsContext';
+
+/** Full provider env: the create island mounts ScheduleProvider itself, but
+ * the data/UI/settings/pending roots normally come from app/providers.tsx. */
+function renderHeaderWithProviders(props?: { action?: React.ReactNode }) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <UIProvider>
+        <UserSettingsProvider>
+          <PendingActionsProvider>
+            <MobileHeader {...props} />
+          </PendingActionsProvider>
+        </UserSettingsProvider>
+      </UIProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe('MobileHeader «+» create button (GH #808 Task 5)', () => {
+  beforeEach(() => {
+    mockUseAuth.mockReturnValue(mockAuthState('admin'));
+    vi.mocked(useIsMobile).mockReturnValue({ isMobile: false, isReady: false });
+    __resetNavigation('', '/schedule');
+  });
+
+  it('renders the «+» create button on /schedule below md with a 44px touch target', () => {
+    vi.mocked(useIsMobile).mockReturnValue({ isMobile: true, isReady: true });
+    renderHeader();
+    const btn = screen.getByTestId('mobile-create-btn');
+    // Same 44px metric as the hamburger (h-11 w-11).
+    expect(btn).toHaveClass('h-11', 'w-11');
+    // Closed by default — the create form mounts on tap only.
+    expect(screen.queryByTestId('activity-details-modal')).not.toBeInTheDocument();
+  });
+
+  it('renders no create button on other pages (records)', () => {
+    vi.mocked(useIsMobile).mockReturnValue({ isMobile: true, isReady: true });
+    __resetNavigation('', '/records');
+    renderHeader();
+    expect(screen.queryByTestId('mobile-create-btn')).not.toBeInTheDocument();
+  });
+
+  it('renders no create button at/above md (desktop)', () => {
+    vi.mocked(useIsMobile).mockReturnValue({ isMobile: false, isReady: true });
+    renderHeader();
+    expect(screen.queryByTestId('mobile-create-btn')).not.toBeInTheDocument();
+  });
+
+  it('tapping «+» opens the create form WITHOUT location substitution', async () => {
+    vi.mocked(useIsMobile).mockReturnValue({ isMobile: true, isReady: true });
+    // Selected day comes from the URL (?date=) — the desktop create entries
+    // preselect the selected date, «+» follows; no slot minutes, no location.
+    __resetNavigation('?view=day&date=2026-06-01', '/schedule');
+    renderHeaderWithProviders();
+    fireEvent.click(screen.getByTestId('mobile-create-btn'));
+    await screen.findByTestId('activity-details-modal');
+    // The create form renders the location checkbox group with the directory
+    // loaded — and NOTHING pre-checked (substitution-free entry).
+    expect(screen.getByTestId('create-location')).toBeInTheDocument();
+    const checks = screen.getAllByTestId('create-location-check');
+    expect(checks.length).toBeGreaterThan(0);
+    for (const check of checks) expect(check).not.toBeChecked();
+    // Date prefilled from the selected day; «+» carries no slot minutes.
+    expect(screen.getByTestId('create-datetime')).toHaveValue('2026-06-01T00:00');
   });
 });

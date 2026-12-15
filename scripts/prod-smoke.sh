@@ -46,7 +46,8 @@
 #     the rev.6 privacy boundary is the MOUNT level, exercised below).
 #   - checks: ALL through edge, plain http (nginx.smoke.conf has no TLS):
 #     /api/v1/health proves the nginx→backend→DB chain, / the static SPA,
-#     /admin the admin shell, anonymous /api/v1/my must be 401, and the
+#     /admin the admin shell (incl. the GH #808 PWA manifest link with the
+#     /admin prefix), anonymous /api/v1/my must be 401, and the
 #     /images/public/ alias must serve the media volume byte-exact while
 #     a sentinel planted OUTSIDE the public subtree stays unreachable.
 #
@@ -150,7 +151,8 @@
 #   2  migrations failed (compose run alembic upgrade head)
 #   3  compose up -d failed (incl. host port already allocated)
 #   4  HTTP/media/WAL contract broken — health timeout, anonymous API not
-#      401, SPA/admin not served, /images/public alias wrong bytes,
+#      401, SPA/admin not served, PWA manifest route/link broken (#808),
+#      /images/public alias wrong bytes,
 #      non-public media leaked, WAL files absent, memo.db recreated during
 #      rollback
 #   5  --no-secrets assertion failed — backend did NOT refuse to start
@@ -192,9 +194,10 @@ Usage:
                                        rendered by render-env.sh to the
                                        canonical /opt/memo/env/production.env
                                        → migrations → up -d → checks THROUGH
-                                       EDGE (health, /, /admin, 401
-                                       anonymous, /images/public alias) →
-                                       WAL on the volume → teardown
+                                       EDGE (health, /, /admin + PWA
+                                       manifest, 401 anonymous, /images/
+                                       public alias) → WAL on the volume →
+                                       teardown
   scripts/prod-smoke.sh --rollback     + scenario 2: second deploy with the
                                        previous tag on the SAME volumes;
                                        health green via edge, memo.db not
@@ -644,6 +647,18 @@ assert_http_contract() {
   printf '%s' "$body" | grep -qiE '<!doctype html|<html' \
     || die 4 '/admin answered 2xx but the body has no HTML shell marker'
   log 'admin shell served through edge (HTML shell; data stays behind the 401)'
+
+  # GH #808 PWA: the manifest route must answer through edge, and the admin
+  # shell must LINK it with the baked basePath prefix (metadata.manifest =
+  # "${NEXT_PUBLIC_BASE_PATH ?? ''}/manifest.webmanifest"; Next 14 does not
+  # prefix the auto-link, hence the explicit metadata — vercel/next.js#56687).
+  http_code /admin/manifest.webmanifest
+  code=$PROBE_CODE
+  [ "$code" = 200 ] \
+    || die 4 "GET /admin/manifest.webmanifest: want 200, got $code (PWA manifest route broken)"
+  printf '%s' "$body" | grep -qF '<link rel="manifest" href="/admin/manifest.webmanifest"' \
+    || die 4 '/admin HTML does not link the manifest with the /admin prefix (<link rel="manifest" href="/admin/manifest.webmanifest") — PWA install would 404'
+  log 'PWA manifest through edge: /admin/manifest.webmanifest → 200, admin shell links it with the /admin prefix'
 
   # /images/public/ alias (rev.6): the public subtree of the single media
   # volume, byte-exact through the edge ro-mount.

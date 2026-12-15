@@ -226,6 +226,89 @@ describe('MobileWeekView (#808)', () => {
     });
   });
 
+  describe('initial scroll positioning («сегодня + завтра»)', () => {
+    it('scrolls to today when the scroller mounts AFTER the loading state (cold load)', () => {
+      // The cold-load sequence: loading=true renders the loading branch —
+      // with NO scroller in the tree — so the mount effect fires with
+      // scrollRef.current === null. When data arrives and the container
+      // mounts, the positioning must still happen (the first screen is
+      // «сегодня + завтра», spec line 72, not Monday). Pin «today» to the
+      // reference Wednesday (2026-06-03) so initialDay = 2 regardless of
+      // the runner's calendar.
+      vi.useFakeTimers({ now: new Date(2026, 5, 3, 12, 0, 0), shouldAdvanceTime: true });
+      // jsdom has no layout: clientWidth is a 0-returning prototype getter,
+      // which would trip the view's own `clientWidth <= 0` guard. Pin the
+      // scroller geometry at the prototype level for this test. scrollLeft
+      // itself is a REAL stored accessor in jsdom — the assertion reads back
+      // exactly what the component wrote.
+      const clientWidthDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth');
+      Object.defineProperty(Element.prototype, 'clientWidth', {
+        configurable: true,
+        get: () => 390,
+      });
+      const monday = new Date(2026, 5, 1); // Monday of the faked «today» week
+      try {
+        vi.mocked(useScheduleData).mockReturnValue(createMockScheduleData({ loading: true }));
+        vi.mocked(useScheduleView).mockReturnValue(createMockScheduleView({ currentWeek: monday }));
+        const gridSettings = createMockGridSettings();
+        const tree = () =>
+          React.createElement(
+            GridSettingsContext.Provider,
+            { value: gridSettings },
+            React.createElement(MobileWeekView),
+          );
+        const { rerender } = render(tree());
+
+        // 1) Cold load: the loading branch has no scroller.
+        expect(screen.getByText('Загрузка...')).toBeInTheDocument();
+        expect(screen.queryByTestId('mobile-week-scroll')).not.toBeInTheDocument();
+
+        // 2) Data arrives — the scroller mounts for the FIRST time.
+        vi.mocked(useScheduleData).mockReturnValue(
+          createMockScheduleData({
+            activities: WEEK_ACTIVITIES,
+            scheduleIndex: scheduleIndexFor(WEEK_ACTIVITIES),
+            loading: false,
+          }),
+        );
+        rerender(tree());
+
+        expect(screen.getByTestId('mobile-week-view')).toHaveAttribute('data-initial-day', '2');
+        // initialDay 2, two columns on screen (each 390/2 wide): today's
+        // column flush left — scrollLeft = 2 * 390 / 2 = 390.
+        expect(screen.getByTestId('mobile-week-scroll').scrollLeft).toBe(390);
+
+        // 3) One-time positioning: a later refetch-style loading flip must
+        //    NOT re-position (the container remounts fresh — no re-write
+        //    may land on it, the user may be mid-swipe).
+        vi.mocked(useScheduleData).mockReturnValue(
+          createMockScheduleData({
+            activities: WEEK_ACTIVITIES,
+            scheduleIndex: scheduleIndexFor(WEEK_ACTIVITIES),
+            loading: true,
+          }),
+        );
+        rerender(tree());
+        vi.mocked(useScheduleData).mockReturnValue(
+          createMockScheduleData({
+            activities: WEEK_ACTIVITIES,
+            scheduleIndex: scheduleIndexFor(WEEK_ACTIVITIES),
+            loading: false,
+          }),
+        );
+        rerender(tree());
+        expect(screen.getByTestId('mobile-week-scroll').scrollLeft).toBe(0);
+      } finally {
+        if (clientWidthDesc) {
+          Object.defineProperty(Element.prototype, 'clientWidth', clientWidthDesc);
+        } else {
+          delete (Element.prototype as unknown as { clientWidth?: unknown }).clientWidth;
+        }
+        vi.useRealTimers();
+      }
+    });
+  });
+
   describe('location chips', () => {
     it('renders chips for the locations present in the viewed week, in locations order', () => {
       renderMobileWeekView({

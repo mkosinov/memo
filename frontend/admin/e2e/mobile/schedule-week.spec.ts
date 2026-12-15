@@ -2,7 +2,7 @@ import { test, expect } from '../fixtures/test';
 import type { Page } from '@playwright/test';
 import { installReferenceWeekClock, clickActivityCard, closeModal } from '../fixtures/helpers';
 import { queryDBRow, queryDBRows } from '../fixtures/db-query';
-import { SEED_WEEK_MONDAY, SEED_WEEK_SUNDAY } from '../fixtures/seed-week';
+import { SEED_WEEK_MONDAY, SEED_WEEK_SUNDAY, addDaysIso } from '../fixtures/seed-week';
 import { gotoMobileScheduleWeek } from './helpers';
 
 /**
@@ -188,5 +188,28 @@ test.describe('#808 scenario 1 — вид «Неделя»', () => {
 
     await closeModal(page);
     await expect(page.getByTestId('activity-details-modal')).toHaveCount(0);
+  });
+});
+
+test.describe('#808 — cold load on a mid-week «today» (initial scroll)', () => {
+  test('a cold load with today mid-week opens on «сегодня + завтра», not Monday', async ({ page }) => {
+    // Pin «today» to the seed week's WEDNESDAY (install-before-goto, same
+    // rule as installReferenceWeekClock). The Monday clock of the other
+    // tests would take the initialDay <= 0 no-op path — only a mid-week
+    // today exercises the initial positioning. 10:00Z is past the 09:00
+    // grid start and the browser TZ is pinned to UTC (playwright.config).
+    const referenceWednesday = addDaysIso(SEED_WEEK_MONDAY, 2);
+    await page.clock.install({ time: `${referenceWednesday}T10:00:00Z` });
+
+    await gotoMobileScheduleWeek(page);
+
+    // The view knows today is Wednesday (column index 2)…
+    await expect(page.getByTestId('mobile-week-view')).toHaveAttribute('data-initial-day', '2');
+
+    // …and the first screen is «сегодня + завтра»: the cold load mounts the
+    // scroller only after the loading state clears, and it must position on
+    // today's column — Monday's column scrolled out of the viewport.
+    await expect(page.getByTestId('mobile-week-day-2')).toBeInViewport();
+    await expect(page.getByTestId('mobile-week-day-0')).not.toBeInViewport();
   });
 });

@@ -84,14 +84,17 @@ export function MobileWeekView() {
   }, []);
 
   const monday = getMonday(currentWeek);
+  // Stable primitive memo key: `monday` is a fresh Date every render (which
+  // would recompute the columns — and every memo keyed on `days` — each time).
+  const mondayTime = monday.getTime();
   const days = useMemo(
     () =>
       Array.from({ length: 7 }, (_, i) => {
-        const d = new Date(monday);
+        const d = new Date(mondayTime);
         d.setDate(d.getDate() + i);
         return d;
       }),
-    [monday],
+    [mondayTime],
   );
 
   // Chip row reflects the locations actually present in the viewed week
@@ -136,11 +139,25 @@ export function MobileWeekView() {
   );
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  // One-time «сегодня + завтра» positioning. The scroller mounts only AFTER
+  // the loading state clears (the loading branch has no container), so the
+  // mount-time run sees scrollRef.current === null — `initialDay` alone as
+  // the dep would never re-trigger when the real container appears (#808
+  // cold-load fix: today mid-week opened on Monday). The didInitialScroll
+  // guard keeps it one-time: later renders (refetch loading flips, chip
+  // filters) must never fight a user swipe.
+  const didInitialScroll = useRef(false);
   useEffect(() => {
+    if (didInitialScroll.current) return;
     const el = scrollRef.current;
-    if (!el || initialDay <= 0 || el.clientWidth <= 0) return;
+    if (!el || loading || initialDay <= 0 || el.clientWidth <= 0) return;
     el.scrollLeft = (initialDay * el.clientWidth) / VISIBLE_COLUMNS;
-  }, [initialDay]);
+    didInitialScroll.current = true;
+  }, [initialDay, loading]);
+
+  // Same master lookup shape as the desktop DayColumn: a prebuilt id map
+  // instead of a per-card find over the masters array.
+  const masterMap = useMemo(() => new Map(masters.map((m) => [m.id, m])), [masters]);
 
   const gridHeightPx = ((gridEndMinutes - gridStartMinutes) * weekCellHeight) / 30;
 
@@ -242,8 +259,7 @@ export function MobileWeekView() {
               <div className="min-h-0 flex-1 overflow-y-auto">
                 <div className="relative" style={{ height: gridHeightPx }}>
                   {cardsByDay[i].map((activity) => {
-                    const master =
-                      masters.find((m) => m.id === activity.masterId) ?? masters[0];
+                    const master = masterMap.get(activity.masterId) ?? masters[0];
                     if (!master) return null;
                     return (
                       <ActivityCard

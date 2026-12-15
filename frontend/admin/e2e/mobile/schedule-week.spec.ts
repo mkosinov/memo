@@ -32,13 +32,13 @@ const IN_SEED_WEEK = `substr(a.start, 1, 10) BETWEEN '${SEED_WEEK_MONDAY}' AND '
 
 /** A location that has activities in the seeded week (chip-filter target). */
 function resolveWeekLocation(): { id: string; chip_label: string; title: string; short_title: string | null } {
-  const row = queryDBRow(
+    const row = queryDBRow(
     `SELECT l.id, l.title, l.short_title,
             COALESCE(NULLIF(trim(l.short_title), ''), l.title) AS chip_label
      FROM locations l
      WHERE EXISTS (
        SELECT 1 FROM activities a
-       WHERE a.location_id = l.id AND a.is_active = 1 AND ${IN_SEED_WEEK}
+       WHERE a.location_id = l.id AND ${IN_SEED_WEEK}
      )
      LIMIT 1`,
   );
@@ -47,9 +47,11 @@ function resolveWeekLocation(): { id: string; chip_label: string; title: string;
 }
 
 function weekActivityIds(locationId?: string): string[] {
+  // NB: activities have NO soft-delete column (models/activity.py — plain
+  // AbstractModel, deletion is hard/deferred) — every row is a live activity.
   const rows = queryDBRows(
     `SELECT a.id FROM activities a
-     WHERE a.is_active = 1 AND ${IN_SEED_WEEK}
+     WHERE ${IN_SEED_WEEK}
      ${locationId ? `AND a.location_id = '${locationId}'` : ''}
      ORDER BY a.start, a.id`,
   );
@@ -60,7 +62,12 @@ async function expectOnMobileWeek(page: Page): Promise<void> {
   await expectDesktopChromeAbsent(page);
   // Two day columns fit the viewport («сегодня + завтра» рядом); seven exist.
   await expect(page.getByTestId('mobile-week-scroll')).toBeVisible();
-  await expect(page.locator('[data-testid^="mobile-week-day-"]')).toHaveCount(7);
+  // Exact column testids only — the header buttons share the
+  // `mobile-week-day-` prefix (`mobile-week-day-header-<i>`), so the bare
+  // prefix match counts 14, not 7.
+  await expect(
+    page.locator('[data-testid^="mobile-week-day-"]:not([data-testid^="mobile-week-day-header-"])'),
+  ).toHaveCount(7);
 }
 
 /** Below md the desktop chrome is branch-REMOVED (JS), not CSS-hidden. */

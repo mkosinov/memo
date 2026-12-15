@@ -16,24 +16,30 @@ configure({ asyncUtilTimeout: 5000 });
 // fire from jsdom. Tests that exercise breakpoint flips override
 // window.matchMedia with a controllable stub locally
 // (see hooks/useIsMobile.test.ts).
-Object.defineProperty(window, 'matchMedia', {
-  configurable: true,
-  writable: true,
-  value: (query: string): MediaQueryList => {
-    let matches = false;
-    const minWidth = query.match(/^\(min-width:\s*(\d+)px\)$/);
-    const maxWidth = query.match(/^\(max-width:\s*(\d+)px\)$/);
-    if (minWidth) matches = window.innerWidth >= Number(minWidth[1]);
-    else if (maxWidth) matches = window.innerWidth <= Number(maxWidth[1]);
-    return {
-      matches,
-      media: query,
-      onchange: null,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      addListener: () => {},
-      removeListener: () => {},
-      dispatchEvent: () => false,
-    } as MediaQueryList;
-  },
-});
+//
+// Guard: part of the suite runs in the NODE environment
+// (globalSetup.diagnostic / sqlite-exec / warmup-routes) where `window` does
+// not exist — an unguarded defineProperty killed those files at collection.
+if (typeof window !== 'undefined') {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: (query: string): MediaQueryList => {
+      let matches = false;
+      const minWidth = query.match(/^\(min-width:\s*(\d+)px\)$/);
+      const maxWidth = query.match(/^\(max-width:\s*(\d+)px\)$/);
+      if (minWidth) matches = window.innerWidth >= Number(minWidth[1]);
+      else if (maxWidth) matches = window.innerWidth <= Number(maxWidth[1]);
+      return {
+        matches,
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      } as MediaQueryList;
+    },
+  });
+}

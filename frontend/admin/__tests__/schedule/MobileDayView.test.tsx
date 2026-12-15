@@ -1,0 +1,342 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import React from 'react';
+import {
+  createMockScheduleData,
+  createMockScheduleView,
+  createMockGridSettings,
+} from '../helpers/mockContexts';
+import { splitScheduleOverrides, type ScheduleOverrides } from '../helpers/splitScheduleOverrides';
+import type { ScheduleAdminDTO } from '@memo/domain';
+
+// ─── Module mocks ──────────────────────────────────────────────────────────
+
+vi.mock('@/contexts/schedule/ScheduleDataContext', () => ({
+  useScheduleData: vi.fn(),
+}));
+
+vi.mock('@/contexts/schedule/ScheduleViewContext', () => ({
+  useScheduleView: vi.fn(),
+}));
+
+// The mobile Day view consumes the grid settings AS-IS (the desktop DayView
+// pattern — the compact default is a Week-view-only decision), so a plain
+// hook mock is enough here; the component does not re-provide the context.
+vi.mock('@/contexts/schedule/GridSettingsContext', () => ({
+  useGridSettings: vi.fn(),
+}));
+
+// Card stub — forwards interactions to the view's callbacks and EXPOSES the
+// received props (composition asserts: gridStart, hideLocationRow, column
+// placement).
+const { activityCardSpy } = vi.hoisted(() => ({ activityCardSpy: vi.fn() }));
+
+vi.mock('@/app/components/schedule/ActivityCard', () => ({
+  ActivityCard: (props: {
+    activity: { id: string };
+    onEdit?: (a: unknown) => void;
+    onQuickAdd?: (a: unknown) => void;
+    gridStart?: number;
+    hideLocationRow?: boolean;
+  }) => {
+    activityCardSpy(props);
+    return React.createElement(
+      'button',
+      {
+        'data-testid': `activity-${props.activity.id}`,
+        'data-grid-start': props.gridStart,
+        'data-hide-location-row': String(!!props.hideLocationRow),
+        onClick: () => props.onEdit?.(props.activity),
+      },
+      React.createElement(
+        'span',
+        {
+          'data-testid': `quick-add-${props.activity.id}`,
+          onClick: (e: React.MouseEvent) => {
+            e.stopPropagation();
+            props.onQuickAdd?.(props.activity);
+          },
+        },
+      ),
+    );
+  },
+}));
+
+// Modal stub — exposes mode, activity presence and the create prefill
+// (createDefaults) so the slot-tap substitution is asserted end-to-end.
+vi.mock('@/app/components/modal/ActivityDetailsModal', () => ({
+  ActivityDetailsModal: (props: {
+    isOpen: boolean;
+    mode?: string;
+    activity?: unknown;
+    createDefaults?: unknown;
+  }) =>
+    props.isOpen
+      ? React.createElement('div', {
+          'data-testid': 'activity-details-modal',
+          'data-mode': props.mode,
+          'data-has-activity': String(!!props.activity),
+          'data-create-defaults': props.createDefaults
+            ? JSON.stringify(props.createDefaults)
+            : undefined,
+        })
+      : null,
+}));
+
+vi.mock('@/app/components/schedule/ActivityDeleteConfirmDialog', () => ({
+  ActivityDeleteConfirmDialog: () => null,
+}));
+
+import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
+import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
+import { useGridSettings } from '@/contexts/schedule/GridSettingsContext';
+import { MobileDayView } from '../../app/(main)/schedule/components/mobile/MobileDayView';
+
+// ─── Fixtures ──────────────────────────────────────────────────────────────
+
+const SELECTED_DAY = new Date(2026, 5, 1); // Monday 2026-06-01
+const SELECTED_DAY_ISO = '2026-06-01';
+
+const LOC_A = { id: 'loc_a', title: 'Альпика', shortTitle: 'Альпика' };
+const LOC_B = { id: 'loc_b', title: 'Гранд Отель Поляна', shortTitle: 'Гранд' };
+const LOC_C = { id: 'loc_c', title: 'Шале', shortTitle: 'Шале' }; // no activities on the day
+const MASTER_A = { id: 'm_a', name: 'Ольга Петрова', shortName: 'Ольга', color: '#5B8C7A' };
+
+function makeActivity(overrides: Partial<ScheduleAdminDTO> & { id: string }): ScheduleAdminDTO {
+  return {
+    day: 0,
+    masterId: 'm_a',
+    serviceId: 'svc_1',
+    locationId: 'loc_a',
+    masterName: 'Ольга Петрова',
+    masterColor: '#5B8C7A',
+    serviceTitle: 'Картина маслом',
+    date: SELECTED_DAY_ISO,
+    time: '10:00',
+    startMinutes: 600,
+    durationMinutes: 120,
+    locationName: 'Альпика',
+    minAge: '6',
+    occupied: 3,
+    capacity: 8,
+    isPrivate: false,
+    comment: '',
+    priceMin: 0,
+    priceMax: 0,
+    ...overrides,
+  };
+}
+
+/** Two locations busy on the selected day (2026-06-01); Шале stays empty. */
+const DAY_ACTIVITIES: ScheduleAdminDTO[] = [
+  makeActivity({ id: 'a1', locationId: 'loc_a' }), // 10:00–12:00
+  makeActivity({
+    id: 'a2',
+    locationId: 'loc_b',
+    startMinutes: 780, // 13:00–14:30
+    durationMinutes: 90,
+    serviceTitle: 'Гончарный круг',
+  }),
+];
+
+function scheduleIndexFor(activities: ScheduleAdminDTO[]) {
+  // Domain shape (schedule-index.ts): byDate holds activity IDS; byId holds
+  // the full DTOs that resolveById maps them back to.
+  const byDate = new Map<string, string[]>();
+  const byId = new Map<string, ScheduleAdminDTO>();
+  const byMasterId = new Map<string, string[]>();
+  const byLocation = {
+    all: { byDate: new Map<string, string[]>(), byServiceId: new Map<string, string[]>() },
+  };
+  for (const activity of activities) {
+    byId.set(activity.id, activity);
+    const bucket = byDate.get(activity.date) ?? [];
+    bucket.push(activity.id);
+    byDate.set(activity.date, bucket);
+    const masterBucket = byMasterId.get(activity.masterId) ?? [];
+    masterBucket.push(activity.id);
+    byMasterId.set(activity.masterId, masterBucket);
+    const locBucket = byLocation.all.byDate.get(activity.date) ?? [];
+    locBucket.push(activity.id);
+    byLocation.all.byDate.set(activity.date, locBucket);
+  }
+  return { byDate, byId, byMasterId, byLocation };
+}
+
+function renderMobileDayView(contextOverrides?: ScheduleOverrides) {
+  const { data, view } = splitScheduleOverrides(contextOverrides);
+  // The view reads cards through scheduleIndex (like the desktop DayView) —
+  // build the index from the fixture activities unless a test provides one.
+  const activities = data.activities ?? [];
+  vi.mocked(useScheduleData).mockReturnValue(
+    createMockScheduleData({ scheduleIndex: scheduleIndexFor(activities), ...data }),
+  );
+  vi.mocked(useScheduleView).mockReturnValue(
+    createMockScheduleView({ selectedDay: SELECTED_DAY, ...view }),
+  );
+  vi.mocked(useGridSettings).mockReturnValue(createMockGridSettings());
+  return render(React.createElement(MobileDayView));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe('MobileDayView (#808)', () => {
+  describe('busy-location columns', () => {
+    it('renders columns ONLY for the locations with activities on the selected day', () => {
+      renderMobileDayView({
+        activities: DAY_ACTIVITIES,
+        locations: [LOC_A, LOC_B, LOC_C],
+      });
+      expect(screen.getByTestId('mobile-day-location-loc_a')).toBeInTheDocument();
+      expect(screen.getByTestId('mobile-day-location-loc_b')).toBeInTheDocument();
+      // Owner decision 15.12: empty locations get no column.
+      expect(screen.queryByTestId('mobile-day-location-loc_c')).not.toBeInTheDocument();
+    });
+
+    it('column headers carry the location names', () => {
+      renderMobileDayView({
+        activities: DAY_ACTIVITIES,
+        locations: [LOC_A, LOC_B, LOC_C],
+      });
+      expect(screen.getByTestId('mobile-day-location-header-loc_a')).toHaveTextContent('Альпика');
+      expect(screen.getByTestId('mobile-day-location-header-loc_b')).toHaveTextContent('Гранд');
+    });
+
+    it('a single busy location takes the full width', () => {
+      renderMobileDayView({
+        activities: [DAY_ACTIVITIES[0]],
+        locations: [LOC_A, LOC_B, LOC_C],
+      });
+      expect(screen.getByTestId('mobile-day-location-loc_a')).toHaveStyle({ width: '100%' });
+    });
+
+    it('two or more columns scroll horizontally with snap, half width each', () => {
+      renderMobileDayView({
+        activities: DAY_ACTIVITIES,
+        locations: [LOC_A, LOC_B, LOC_C],
+      });
+      const scroller = screen.getByTestId('mobile-day-scroll');
+      expect(scroller.className).toContain('snap-x');
+      expect(scroller.className).toContain('snap-mandatory');
+      expect(screen.getByTestId('mobile-day-location-loc_a')).toHaveStyle({ width: '50%' });
+      expect(screen.getByTestId('mobile-day-location-loc_b')).toHaveStyle({ width: '50%' });
+    });
+
+    it('places each activity card in its location column', () => {
+      renderMobileDayView({
+        activities: DAY_ACTIVITIES,
+        locations: [LOC_A, LOC_B, LOC_C],
+      });
+      const colA = screen.getByTestId('mobile-day-location-loc_a');
+      const colB = screen.getByTestId('mobile-day-location-loc_b');
+      expect(colA.querySelector('[data-testid="activity-a1"]')).not.toBeNull();
+      expect(colB.querySelector('[data-testid="activity-a2"]')).not.toBeNull();
+    });
+  });
+
+  describe('card composition (1:1 with the desktop Day view)', () => {
+    it('renders cards through ActivityCard with the desktop gridStart and the location row visible', () => {
+      renderMobileDayView({
+        activities: DAY_ACTIVITIES,
+        locations: [LOC_A, LOC_B, LOC_C],
+      });
+      // gridStart is the context's gridStartMinutes (desktop DayColumn mechanic).
+      expect(screen.getByTestId('activity-a1')).toHaveAttribute('data-grid-start', '540');
+      // The location row is NOT hidden in the Day view (unlike the Week view).
+      for (const call of activityCardSpy.mock.calls) {
+        expect((call[0] as { hideLocationRow?: boolean }).hideLocationRow).toBeFalsy();
+      }
+    });
+  });
+
+  describe('slot geometry (desktop DayColumn mechanics)', () => {
+    it('renders slots at the context cell height; occupied slots let clicks pass to cards', () => {
+      renderMobileDayView({
+        activities: DAY_ACTIVITIES,
+        locations: [LOC_A, LOC_B, LOC_C],
+      });
+      // cellHeight 50, gridFrequency 30 → slot height 50.
+      const freeSlot = screen.getByTestId('mobile-day-slot-loc_a-6'); // 12:00 — free
+      expect(freeSlot).toHaveStyle({ height: '50px' });
+      // a1 occupies 10:00–12:00 → slots 2–5 are pointer-events-none (cards stay clickable).
+      const occupiedSlot = screen.getByTestId('mobile-day-slot-loc_a-2'); // 10:00
+      expect(occupiedSlot.className).toContain('pointer-events-none');
+      expect(freeSlot.className).not.toContain('pointer-events-none');
+    });
+  });
+
+  describe('create entry (slot tap → форма с подстановкой локации)', () => {
+    it('tapping an empty slot opens the create modal with the column location + selected day', () => {
+      renderMobileDayView({
+        activities: DAY_ACTIVITIES,
+        locations: [LOC_A, LOC_B, LOC_C],
+      });
+      expect(screen.queryByTestId('activity-details-modal')).not.toBeInTheDocument();
+      // Slot 4 of loc_b = 540 + 4*30 = 660 (11:00) — free.
+      fireEvent.click(screen.getByTestId('mobile-day-slot-loc_b-4'));
+      const modal = screen.getByTestId('activity-details-modal');
+      expect(modal).toHaveAttribute('data-mode', 'create');
+      expect(JSON.parse(modal.getAttribute('data-create-defaults')!)).toEqual({
+        date: SELECTED_DAY_ISO,
+        startMinutes: 660,
+        locationId: 'loc_b',
+      });
+    });
+
+    it('a slot tap in the other column substitutes THAT column location', () => {
+      renderMobileDayView({
+        activities: DAY_ACTIVITIES,
+        locations: [LOC_A, LOC_B, LOC_C],
+      });
+      fireEvent.click(screen.getByTestId('mobile-day-slot-loc_a-6')); // 12:00 — free
+      const modal = screen.getByTestId('activity-details-modal');
+      expect(JSON.parse(modal.getAttribute('data-create-defaults')!)).toMatchObject({
+        locationId: 'loc_a',
+      });
+    });
+  });
+
+  describe('card tap → booking modal (same composition as the mobile week view)', () => {
+    it('tapping a card opens the booking modal in edit mode with the tapped activity', () => {
+      renderMobileDayView({
+        activities: DAY_ACTIVITIES,
+        locations: [LOC_A, LOC_B, LOC_C],
+      });
+      fireEvent.click(screen.getByTestId('activity-a1'));
+      const modal = screen.getByTestId('activity-details-modal');
+      expect(modal).toHaveAttribute('data-mode', 'edit');
+      expect(modal).toHaveAttribute('data-has-activity', 'true');
+    });
+
+    it('the card quick-add button opens the modal in quickAdd mode', () => {
+      renderMobileDayView({
+        activities: DAY_ACTIVITIES,
+        locations: [LOC_A, LOC_B, LOC_C],
+      });
+      fireEvent.click(screen.getByTestId('quick-add-a2'));
+      expect(screen.getByTestId('activity-details-modal')).toHaveAttribute('data-mode', 'quickAdd');
+    });
+  });
+
+  describe('states', () => {
+    it('shows the loading state', () => {
+      renderMobileDayView({ loading: true });
+      expect(screen.getByText('Загрузка...')).toBeInTheDocument();
+      expect(screen.queryByTestId('mobile-day-scroll')).not.toBeInTheDocument();
+    });
+
+    it('shows the error state', () => {
+      renderMobileDayView({ error: new Error('Network failure') });
+      expect(screen.getByText(/Ошибка загрузки/)).toBeInTheDocument();
+    });
+
+    it('shows the empty-day hint when the selected day has no activities', () => {
+      renderMobileDayView({ activities: [] });
+      expect(screen.getByTestId('schedule-empty-hint')).toHaveTextContent(
+        'Нет занятий на этот день',
+      );
+    });
+  });
+});

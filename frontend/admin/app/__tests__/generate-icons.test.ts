@@ -6,7 +6,8 @@ import { BRAND, ICONS } from '../../scripts/generate-icons.mjs';
 
 // #808 PWA (scenario 5, machine part — generator subtask): the icon generator
 // is a one-shot script, but its CONFIG is a contract with two consumers:
-//   1. app/manifest.ts — icon srcs/sizes/purpose must match exactly (the
+//   1. app/lib/manifest.ts (served by app/manifest.webmanifest/route.ts) —
+//      icon srcs/sizes/purpose must match exactly (the
 //      manifest unit test pins the manifest side; this pins the generator side).
 //   2. Task-3 e2e — asserts HTTP 200 on the icon URLs, so the COMMITTED files
 //      must exist with the exact PNG dimensions the manifest declares.

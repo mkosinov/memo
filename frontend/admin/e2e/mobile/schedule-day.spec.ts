@@ -138,13 +138,17 @@ function locationCheckbox(page: Page, title: string) {
  * Busy MASTERS of the seed day (the masters-mode twin of resolveDayLocations,
  * mirroring MobileDayView's busyColumns in masters mode: masters.filter(id ∈
  * dayActivities), dictionary order — the API serves sort-ordered masters).
+ * Schema truth (GH #266): masters has NO id/name of its own — the master id
+ * IS staff.id (activities.master_id = staff.id) and the display name is the
+ * frontend's displayMasterName = last_name + ' ' + first_name («Середа
+ * Ольга»), which the column header renders.
  */
 function resolveDayMasters(): Array<{ id: string; name: string }> {
   const rows = queryDBRows(
-    `SELECT DISTINCT m.id AS id, m.name AS name
-     FROM activities a JOIN masters m ON m.id = a.master_id
+    `SELECT DISTINCT s.id AS id, s.last_name || ' ' || s.first_name AS name
+     FROM activities a JOIN staff s ON s.id = a.master_id
      WHERE ${ON_SEED_DAY}
-     ORDER BY m.name`,
+     ORDER BY name`,
   );
   if (rows.length === 0) throw new Error('mobile day spec: the seed day has no busy masters');
   return rows as Array<{ id: string; name: string }>;
@@ -207,7 +211,10 @@ test.describe('#808 scenario 1 — вид «День» (часть сценар�
 
   test('day columns are ONLY the busy locations, headers show location names', async ({ page }) => {
     const { busy, idle } = resolveDayLocations();
-    await gotoMobileScheduleDay(page, SEED_DAY);
+    // col is pinned EXPLICITLY: the URL hook defaults ?view=day to col=masters
+    // (the desktop #138 default the mobile day view follows since the
+    // acceptance commit) — the locations mode must not lean on that default.
+    await gotoMobileScheduleDay(page, SEED_DAY, 'locations');
 
     await expectDesktopChromeAbsent(page);
 
@@ -258,7 +265,9 @@ test.describe('#808 — входы создания (сценарии 2–3): о
     if (!target) throw new Error('mobile day spec: no busy location with the 09:00 slot free');
     const others = [...busy.filter((l) => l.id !== target.id), ...idle];
 
-    await gotoMobileScheduleDay(page, SEED_DAY);
+    // Locations mode pinned (the URL default is col=masters — see the twin
+    // test above); the substitution under test is locationId → column entity.
+    await gotoMobileScheduleDay(page, SEED_DAY, 'locations');
 
     // Tap the empty slot (project has hasTouch — tap, like every mobile spec).
     const slot = page.getByTestId(`mobile-day-slot-${target.id}-0`);

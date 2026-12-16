@@ -202,7 +202,10 @@ test.describe('#808 сценарии 2–3 — создание, перенос 
       );
     const sameStartBefore = createdQuery(`location_id='${target.id}'`).length;
 
-    await gotoMobileScheduleDay(page, SEED_DAY);
+    // Locations mode pinned — the URL hook defaults ?view=day to col=masters
+    // (the desktop #138 default the mobile day view follows), and every
+    // location-column locator below depends on it.
+    await gotoMobileScheduleDay(page, SEED_DAY, 'locations');
 
     let createdId: string | undefined;
     try {
@@ -265,7 +268,7 @@ test.describe('#808 сценарии 2–3 — создание, перенос 
     if (!target) throw new Error('record spec: no idle location with a default capacity');
     const directorySize = Number(queryDBRow('SELECT COUNT(*) AS c FROM locations')!.c);
 
-    await gotoMobileScheduleDay(page, SEED_DAY);
+    await gotoMobileScheduleDay(page, SEED_DAY, 'locations');
 
     let createdId: string | undefined;
     try {
@@ -346,7 +349,7 @@ test.describe('#808 сценарии 2–3 — создание, перенос 
     const MOVE_TO = `${TUESDAY}T14:00`;
 
     try {
-      await gotoMobileScheduleDay(page, SEED_DAY);
+      await gotoMobileScheduleDay(page, SEED_DAY, 'locations');
       const column = page.getByTestId(`mobile-day-location-${locationId}`);
       const card = column.getByTestId(`activity-${activity.id}`);
       await expect(card).toBeVisible();
@@ -407,7 +410,7 @@ test.describe('#808 сценарии 2–3 — создание, перенос 
     );
 
     try {
-      await gotoMobileScheduleDay(page, SEED_DAY);
+      await gotoMobileScheduleDay(page, SEED_DAY, 'locations');
       const card = page
         .getByTestId(`mobile-day-location-${locationId}`)
         .getByTestId(`activity-${activity.id}`);

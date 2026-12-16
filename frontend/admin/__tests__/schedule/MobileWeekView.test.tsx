@@ -278,9 +278,13 @@ describe('MobileWeekView (#808)', () => {
         // column flush left — scrollLeft = 2 * 390 / 2 = 390.
         expect(screen.getByTestId('mobile-week-scroll').scrollLeft).toBe(390);
 
-        // 3) One-time positioning: a later refetch-style loading flip must
-        //    NOT re-position (the container remounts fresh — no re-write
-        //    may land on it, the user may be mid-swipe).
+        // 3) Restore-proof positioning (#808 acceptance 16.12): a later
+        //    refetch-style loading flip remounts the scroller fresh, and —
+        //    with no user gesture recorded (touchstart/wheel listeners not
+        //    fired) — the 1.5 s correction window re-positions it onto
+        //    today's column again (observed live: the browser's session
+        //    scroll restoration used to drift the grid back to Monday over
+        //    «сегодня»).
         vi.mocked(useScheduleData).mockReturnValue(
           createMockScheduleData({
             activities: WEEK_ACTIVITIES,
@@ -297,7 +301,9 @@ describe('MobileWeekView (#808)', () => {
           }),
         );
         rerender(tree());
-        expect(screen.getByTestId('mobile-week-scroll').scrollLeft).toBe(0);
+        // The effect's synchronous assert() corrects the fresh container
+        // onto today's column: scrollLeft = 2 * (390 / 2) = 390 again.
+        expect(screen.getByTestId('mobile-week-scroll').scrollLeft).toBe(390);
       } finally {
         if (clientWidthDesc) {
           Object.defineProperty(Element.prototype, 'clientWidth', clientWidthDesc);
@@ -309,78 +315,13 @@ describe('MobileWeekView (#808)', () => {
     });
   });
 
-  describe('location chips', () => {
-    it('renders chips for the locations present in the viewed week, in locations order', () => {
-      renderMobileWeekView({
-        activities: WEEK_ACTIVITIES,
-        locations: [LOC_A, LOC_B, LOC_C],
-      });
-      const chips = screen.getAllByTestId('mobile-week-location-chip');
-      expect(chips).toHaveLength(2);
-      expect(chips[0]).toHaveTextContent('Альпика');
-      expect(chips[1]).toHaveTextContent('Гранд');
-    });
-
-    it('a location without activities in the week gets no chip', () => {
-      renderMobileWeekView({
-        activities: WEEK_ACTIVITIES,
-        locations: [LOC_A, LOC_B, LOC_C],
-      });
-      expect(screen.queryByText('Шале')).not.toBeInTheDocument();
-    });
-
-    it('tapping a chip selects that location (setWeekLocationId)', () => {
-      const setWeekLocationId = vi.fn();
-      renderMobileWeekView({
-        activities: WEEK_ACTIVITIES,
-        locations: [LOC_A, LOC_B],
-        setWeekLocationId,
-      });
-      fireEvent.click(screen.getAllByTestId('mobile-week-location-chip')[0]);
-      expect(setWeekLocationId).toHaveBeenCalledWith('loc_a');
-    });
-
-    it('tapping the active chip clears the selection (setWeekLocationId(null))', () => {
-      const setWeekLocationId = vi.fn();
-      renderMobileWeekView({
-        activities: WEEK_ACTIVITIES,
-        locations: [LOC_A, LOC_B],
-        setWeekLocationId,
-        weekLocationId: 'loc_a',
-      });
-      const chip = screen
-        .getAllByTestId('mobile-week-location-chip')
-        .find((el) => el.getAttribute('aria-pressed') === 'true');
-      expect(chip).toBeDefined();
-      fireEvent.click(chip!);
-      expect(setWeekLocationId).toHaveBeenCalledWith(null);
-    });
-
-    it('marks the active chip with aria-pressed', () => {
-      renderMobileWeekView({
-        activities: WEEK_ACTIVITIES,
-        locations: [LOC_A, LOC_B],
-        weekLocationId: 'loc_b',
-      });
-      const chips = screen.getAllByTestId('mobile-week-location-chip');
-      expect(chips[0]).toHaveAttribute('aria-pressed', 'false');
-      expect(chips[1]).toHaveAttribute('aria-pressed', 'true');
-    });
-  });
-
   describe('week filtering', () => {
-    it('renders cards only for the selected location', () => {
-      renderMobileWeekView({
-        activities: WEEK_ACTIVITIES,
-        weekLocationId: 'loc_a',
-      });
-      const renderedIds = activityCardSpy.mock.calls.map(
-        (call) => (call[0] as { activity: { id: string } }).activity.id,
-      );
-      expect(renderedIds).toEqual(['a1', 'a3']);
-    });
-
-    it('without a chip selection all week activities render as cards', () => {
+    // The dedicated chip row is REMOVED (acceptance 16.12 — the topbar
+    // «Локации» filter is the single location filter, and the filtering
+    // itself happens in ScheduleDataContext BEFORE the view's data arrives).
+    // The card narrowing is covered by the mobile e2e filter test; the unit
+    // layer keeps only the render contract: what arrives, renders.
+    it('renders all week activities as cards', () => {
       renderMobileWeekView({ activities: WEEK_ACTIVITIES });
       const renderedIds = activityCardSpy.mock.calls.map(
         (call) => (call[0] as { activity: { id: string } }).activity.id,
@@ -388,10 +329,12 @@ describe('MobileWeekView (#808)', () => {
       expect(renderedIds).toEqual(['a1', 'a2', 'a3']);
     });
 
-    it('passes hideLocationRow to every card', () => {
+    it('week cards render the location row and start-only time (acceptance 16.12)', () => {
       renderMobileWeekView({ activities: WEEK_ACTIVITIES });
       for (const call of activityCardSpy.mock.calls) {
-        expect((call[0] as { hideLocationRow?: boolean }).hideLocationRow).toBe(true);
+        const props = call[0] as { hideLocationRow?: boolean; hideEndTime?: boolean };
+        expect(props.hideLocationRow).toBeUndefined(); // the row is BACK (no chips → the row informs)
+        expect(props.hideEndTime).toBe(true); // «00:00» start-only on the phone
       }
     });
   });
@@ -448,11 +391,8 @@ describe('MobileWeekView (#808)', () => {
       );
     });
 
-    it('shows the filtered hint when the selected location has no activities', () => {
-      renderMobileWeekView({ activities: [], weekLocationId: 'loc_b' });
-      expect(screen.getByTestId('schedule-empty-hint')).toHaveTextContent(
-        'Нет занятий в выбранной локации',
-      );
-    });
+    // The filtered-hint variant («Нет занятий в выбранной локации») is gone
+    // with the chips (acceptance 16.12): the context pre-filters the data,
+    // so an empty render is just the unified empty-week hint — covered above.
   });
 });

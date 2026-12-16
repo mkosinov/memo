@@ -52,6 +52,14 @@ function resolveWeekLocation(): { id: string; card_label: string; title: string;
   return row as { id: string; card_label: string; title: string; short_title: string | null };
 }
 
+/** The FULL location dictionary — the filter starts ALL-selected, so
+    narrowing to one location means unchecking every OTHER row. */
+function resolveAllLocations(): Array<{ id: string; title: string }> {
+  const rows = queryDBRows('SELECT id, title FROM locations ORDER BY title');
+  if (rows.length < 2) throw new Error('mobile week spec: the location dictionary must span ≥2 rows');
+  return rows as Array<{ id: string; title: string }>;
+}
+
 function weekActivityIds(locationId?: string): string[] {
   // NB: activities have NO soft-delete column (models/activity.py — plain
   // AbstractModel, deletion is hard/deferred) — every row is a live activity.
@@ -119,15 +127,19 @@ test.describe('#808 scenario 1 — вид «Неделя»', () => {
     await expect(trigger).toBeVisible();
     await trigger.tap();
 
-    // The dropdown carries one option per dictionary row (id-addressed —
-    // the option button toggles its own checkbox on tap).
-    const option = page.getByTestId(`multiselect-option-${location.id}`);
-    await expect(option).toBeVisible();
-    await option.tap();
+    // The filter initializes ALL-SELECTED (ScheduleDataContext seeds it with
+    // the full dictionary once loaded — the desktop semantic «unchecked =
+    // hidden»; a fresh state shows NO badge because count === total).
+    // Narrowing to ONE location = unchecking every OTHER row.
+    for (const other of resolveAllLocations()) {
+      if (other.id === location.id) continue;
+      const otherOption = page.getByTestId(`multiselect-option-${other.id}`);
+      await expect(otherOption).toBeVisible();
+      await otherOption.tap();
+    }
 
     // The filter state is SESSION-ONLY (ScheduleViewContext useState) —
-    // no URL write anymore (the removed chips were the URL writers). The
-    // trigger reflects the narrowed selection with its count badge.
+    // no URL write. The narrowed selection shows in the trigger's badge.
     await expect(trigger).toContainText('1/');
     // Every rendered card belongs to the chosen location; the other
     // location's card is gone (auto-retrying asserts).
@@ -135,8 +147,12 @@ test.describe('#808 scenario 1 — вид «Неделя»', () => {
     await expect(page.getByTestId(`activity-${locationIds[0]}`)).toBeVisible();
     await expect(page.getByTestId(`activity-${otherId}`)).toHaveCount(0);
 
-    // Unchecking the option clears the filter — the full week returns.
-    await option.tap();
+    // Re-checking the unchecked rows restores the full selection — the
+    // badge disappears (count === total again) and the whole week returns.
+    for (const other of resolveAllLocations()) {
+      if (other.id === location.id) continue;
+      await page.getByTestId(`multiselect-option-${other.id}`).tap();
+    }
     await expect(trigger).not.toContainText('1/');
     await expect(page.locator('[data-testid^="activity-"]').first()).toBeVisible();
     await expect(page.getByTestId(`activity-${otherId}`)).toBeVisible();

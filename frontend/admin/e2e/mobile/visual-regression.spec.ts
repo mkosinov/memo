@@ -70,7 +70,9 @@ test.describe('#808 mobile visual regression', () => {
 
   test('mobile day view — busy location columns, seed cards', async ({ page }) => {
     await installReferenceWeekClock(page);
-    await gotoMobileScheduleDay(page, SEED_WEEK_MONDAY);
+    // The SPEC-NAMED day surface is the locations mode; pinned explicitly —
+    // the URL hook defaults ?view=day to col=masters (desktop #138 default).
+    await gotoMobileScheduleDay(page, SEED_WEEK_MONDAY, 'locations');
 
     await expect(page.locator('[data-testid^="activity-"]').first()).toBeVisible();
 

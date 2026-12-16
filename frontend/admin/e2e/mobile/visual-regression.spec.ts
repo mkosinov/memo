@@ -16,10 +16,13 @@ import { gotoMobileScheduleWeek, gotoMobileScheduleDay } from './helpers';
  * Determinism contract (mirrors the desktop spec):
  *   - the auto seedReset fixture restores the canonical seed before every
  *     test, so every surface shows seed data only;
- *   - the clock is pinned to the seed's reference Monday (10:00Z, browser
- *     TZ is UTC per playwright.config) BEFORE goto — the week's initial
- *     scroll, the today highlight and the current-time line (drawn from the
- *     faked Date) are all deterministic;
+ *   - the clock is pinned BEFORE goto (10:00Z, browser TZ is UTC per
+ *     playwright.config) to the week the surface's seed data lives on: the
+ *     schedule tests pin the reference Monday 2026-06-01 (schedule
+ *     activities' functional week — the week's initial scroll, today
+ *     highlight and current-time line all become deterministic), the records
+ *     test pins 2026-06-15 (WEEK_FIXED_START — where the records seed
+ *     r1..r6 lives, the desktop visual spec's pin);
  *   - the Next.js dev overlay is hidden declaratively via
  *     expect.toHaveScreenshot.stylePath (playwright.config.ts).
  *
@@ -42,15 +45,15 @@ async function gotoMobileRecords(page: import('@playwright/test').Page, query = 
   );
 }
 
-test.beforeEach(async ({ page }) => {
-  // Pin «today» to the seed's reference Monday (install-before-goto): the
-  // week starts unscrolled on «сегодня + завтра», the today highlight lands
-  // on the first column, and the current-time line sits at 10:00.
-  await installReferenceWeekClock(page);
-});
-
 test.describe('#808 mobile visual regression', () => {
+  // Clock pins per test (install BEFORE goto — clock.install injects an init
+  // script): the schedule surfaces pin «today» to the seed's reference Monday
+  // 2026-06-01 (the schedule activities' functional week), the records test
+  // pins 2026-06-15 (WEEK_FIXED_START — the records seed r1..r6's week, the
+  // desktop visual spec's pin).
+
   test('mobile week view — «сегодня + завтра», ruler, seed cards', async ({ page }) => {
+    await installReferenceWeekClock(page);
     await gotoMobileScheduleWeek(page);
 
     // The initial position is the deterministic anchor: today's column is
@@ -66,6 +69,7 @@ test.describe('#808 mobile visual regression', () => {
   });
 
   test('mobile day view — busy location columns, seed cards', async ({ page }) => {
+    await installReferenceWeekClock(page);
     await gotoMobileScheduleDay(page, SEED_WEEK_MONDAY);
 
     await expect(page.locator('[data-testid^="activity-"]').first()).toBeVisible();
@@ -77,6 +81,11 @@ test.describe('#808 mobile visual regression', () => {
   });
 
   test('mobile records — record cards list (seed data)', async ({ page }) => {
+    // The records seed (r1..r6) lives on WEEK_FIXED_START = 2026-06-15 — pin
+    // «today» there so the default period covers it (the desktop visual
+    // spec's pin; the schedule beforeEach above pinned 2026-06-01 — a per-
+    // test override is the only way to serve both seeds in one file).
+    await page.clock.install({ time: '2026-06-15T10:00:00Z' });
     await gotoMobileRecords(page);
 
     // Guard: the seed carries records on the reference week — never let this
@@ -91,6 +100,7 @@ test.describe('#808 mobile visual regression', () => {
   });
 
   test('mobile create modal — fullscreen stage from the header «+»', async ({ page }) => {
+    await installReferenceWeekClock(page);
     await gotoMobileScheduleWeek(page);
 
     // The header «+» opens the create form with NO substitution (the day

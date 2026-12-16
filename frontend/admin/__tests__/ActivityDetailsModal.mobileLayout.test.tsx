@@ -436,6 +436,19 @@ describe('#808: footer stays outside the scrolling body (always reachable)', () 
     expect(body.contains(screen.getByTestId('btn-delete-activity'))).toBe(false);
   });
 
+  it.each(['create', 'edit'] as const)(
+    '%s mode: scroll body carries the mobile footer clearance (last row scrolls clear of the footer)',
+    (mode) => {
+      // GH #808 QA: rows were cut mid-row flush at the footer edge with no
+      // clearance. 44px (= one min-h-11 form row) of bottom padding below md:
+      // at end-of-scroll the last row sits fully above the footer edge.
+      // max-md variant only — desktop scroll body is byte-identical.
+      renderActivityModal(mode);
+      const body = screen.getByTestId('activity-details-modal-scroll-body');
+      expect(body.className).toMatch(/(?:^|\s)max-md:pb-11(?:\s|$)/);
+    },
+  );
+
   it('create mode: footer «Создать» button is a ≥44px target below md', () => {
     renderActivityModal('create');
     const btn = screen.getByTestId('btn-create-activity');

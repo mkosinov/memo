@@ -108,8 +108,11 @@ export function MobileHeader({ action }: MobileHeaderProps) {
           explicit `action` still wins. */}
       {action ?? <MobileCreateButton />}
 
-      {/* Inside the header on purpose: `md:hidden` on the header removes the
-          drawer from the desktop tree by construction. */}
+      {/* The Drawer portals itself to document.body when open (modal-tier
+          z-index must win from the root stacking context — a page-level
+          sticky bar would paint across an in-header overlay). Desktop is
+          still untouched by construction: the only trigger (hamburger) lives
+          in this `md:hidden` header, so the drawer can never open at md+. */}
       <Drawer open={drawerOpen} onClose={closeDrawer} ariaLabel="Навигация">
         <nav aria-label="Разделы" className="px-3 py-3">
           {nav.map((item) => (

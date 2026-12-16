@@ -139,7 +139,7 @@ function CreateActivityPanel({
         />
         <div
           data-testid="activity-details-modal-scroll-body"
-          className="flex-1 flex flex-col overflow-y-auto min-h-0 overscroll-contain"
+          className="flex-1 flex flex-col overflow-y-auto min-h-0 overscroll-contain max-md:pb-11"
           style={{ backgroundColor: 'var(--white)' }}
         >
           <CreateActivityTab
@@ -410,7 +410,7 @@ function ExistingActivityContent({
         />
         <div
           data-testid="activity-details-modal-scroll-body"
-          className="flex-1 flex flex-col overflow-y-auto min-h-0 overscroll-contain"
+          className="flex-1 flex flex-col overflow-y-auto min-h-0 overscroll-contain max-md:pb-11"
           style={{ backgroundColor: 'var(--white)' }}
         >
           {renderContent()}

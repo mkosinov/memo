@@ -3,16 +3,25 @@
 import {
   useEffect,
   useRef,
+  useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 
 /**
  * #808: mobile navigation drawer — a left slide-in panel over a darkened
  * backdrop (the mobile counterpart of the desktop Menubar). Purely a
  * below-md surface: it renders only while `open`, so desktop (≥md) is
  * untouched by construction.
+ *
+ * The overlay is portaled to `document.body` with the modal-tier z-index
+ * (`--z-modal`, the same tier the shared dialog overlays use): a z-tier only
+ * wins from the ROOT stacking context, and the drawer's natural home inside
+ * the sticky mobile header (its own `--z-topbar` context) would let page-level
+ * sticky bars paint ACROSS the panel. Portal only after mount (SSR-safe);
+ * nothing renders while closed.
  *
  * Behavior: `role="dialog"` + `aria-modal`, focus trapped inside the panel,
  * focus returned to the trigger on close, background scroll locked, closes
@@ -53,6 +62,10 @@ export function Drawer({
 }: DrawerProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+  // SSR-safe portal gate: createPortal needs `document`, which does not exist
+  // during SSR — the overlay mounts only after the first client commit.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
   // Fresh handler for the document-level listeners without resubscribing.
   const onCloseRef = useRef(onClose);
   useEffect(() => {
@@ -61,8 +74,9 @@ export function Drawer({
 
   // Open lifecycle: lock background scroll, remember the trigger, move focus
   // into the panel; on close/unmount — restore scroll and the trigger focus.
+  // Gated on `mounted` so it runs once the portal (and the panel ref) exist.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !mounted) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     prevFocusRef.current = (document.activeElement as HTMLElement) ?? null;
@@ -75,7 +89,7 @@ export function Drawer({
       prevFocusRef.current?.focus();
       prevFocusRef.current = null;
     };
-  }, [open]);
+  }, [open, mounted]);
 
   // Escape closes — document-level so it works wherever focus sits.
   useEffect(() => {
@@ -87,7 +101,7 @@ export function Drawer({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [open]);
 
-  if (!open) return null;
+  if (!open || !mounted) return null;
 
   // Item selection closes the drawer: any click on an interactive element
   // inside the panel (the nav lists render <a>/<button> items).
@@ -114,7 +128,9 @@ export function Drawer({
     }
   };
 
-  return (
+  // Portaled to body (see header comment): the modal tier wins only from the
+  // root stacking context.
+  return createPortal(
     <div className="fixed inset-0 z-[var(--z-modal)]">
       <div
         data-testid={`${testId}-backdrop`}
@@ -142,6 +158,7 @@ export function Drawer({
       >
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

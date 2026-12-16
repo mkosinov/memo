@@ -248,9 +248,16 @@ export function ActivityCard({ activity, master, locations = [], style, onEdit, 
             </div>
           )}
 
-          {/* 5. FOOTER — full-width progress bar (Standard only) */}
+          {/* 5. FOOTER — full-width progress bar (Standard only). GH #808 QA:
+              the clip lives on an INNER fill container, not the wrapper — the
+              quick-add button's ≥44px mobile hit-area pseudo must not be
+              clipped by the footer (an overflow-hidden ancestor caps
+              hit-testing at its padding box, 40px here). Desktop rendering is
+              identical: the inner container reproduces the wrapper clip for
+              the rounded fill exactly. */}
           {isStandard && (
-            <div className="mx-0 mb-0 rounded-xl overflow-hidden relative" style={{ border: '1px solid rgba(0,0,0,0.15)' }}>
+            <div className="mx-0 mb-0 rounded-xl relative" style={{ border: '1px solid rgba(0,0,0,0.15)' }}>
+            <div className="absolute inset-0 overflow-hidden rounded-xl">
             {/* Filled portion */}
             <div
               className="absolute inset-0 transition-all duration-300"
@@ -261,6 +268,7 @@ export function ActivityCard({ activity, master, locations = [], style, onEdit, 
               className="absolute inset-0"
               style={{ left: `${fillPct * 100}%`, backgroundColor: 'rgba(0,0,0,0.06)' }}
             />
+            </div>
             {/* Content */}
             <div className="relative z-[var(--z-base)] flex items-center justify-between px-2 py-1.5 text-[13px] text-black">
               <div className="flex items-center gap-1">
@@ -276,7 +284,7 @@ export function ActivityCard({ activity, master, locations = [], style, onEdit, 
               </div>
               <button
                 onClick={handleQuickAction}
-                className="flex items-center justify-center w-7 h-7 rounded-full border transition-colors hover:bg-white/40"
+                className="relative flex items-center justify-center w-7 h-7 rounded-full border transition-colors hover:bg-white/40 max-md:before:absolute max-md:before:-inset-2.5 max-md:before:content-['']"
                 style={{ borderColor: 'rgba(0,0,0,0.3)', color: 'rgba(0,0,0,0.6)' }}
                 aria-label={activity.isPrivate ? 'Редактировать' : 'Добавить гостя'}
                 data-testid="btn-quick-add"

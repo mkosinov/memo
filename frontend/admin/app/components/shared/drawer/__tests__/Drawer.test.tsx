@@ -44,6 +44,19 @@ describe('Drawer', () => {
     expect(screen.getByTestId('mobile-drawer-backdrop')).toBeInTheDocument();
   });
 
+  it('portals the overlay to document.body with the modal-tier z-index', () => {
+    // GH #808 QA: the drawer must overlay every page-level sticky/fixed bar
+    // (e.g. the /schedule filter bar). A z-tier only wins from the ROOT
+    // stacking context — the overlay is a direct child of body, escaped from
+    // any ancestor (the mobile header's --z-topbar context would trap it).
+    render(<Drawer open onClose={() => {}}>x</Drawer>);
+    const overlay = screen.getByTestId('mobile-drawer-backdrop').parentElement as HTMLElement;
+    expect(overlay.parentElement).toBe(document.body);
+    // Modal tier from the project z-scale (--z-modal: 150) — the same tier
+    // DeleteDialog / ArchiveStaffDialog overlays use.
+    expect(overlay.className).toContain('z-[var(--z-modal)]');
+  });
+
   it('exposes the accessible name via aria-label', () => {
     render(<Drawer open onClose={() => {}} ariaLabel="Навигация">x</Drawer>);
     expect(screen.getByTestId('mobile-drawer')).toHaveAttribute('aria-label', 'Навигация');

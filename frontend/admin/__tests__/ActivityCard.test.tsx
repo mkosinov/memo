@@ -204,6 +204,23 @@ describe('ActivityCard', () => {
     expect(onQuickAdd).toHaveBeenCalledWith(mockActivity);
   });
 
+  it('quick-add «+» button carries the ≥44px mobile hit area (invisible pseudo), desktop size unchanged', () => {
+    // GH #808 QA: the 28px circle is below a comfortable touch target. Below
+    // md an invisible ::before grows the tap area without moving the visual
+    // circle; desktop keeps the bare 28px button (no pseudo classes).
+    render(<ActivityCard activity={mockActivity} master={mockMaster} onQuickAdd={vi.fn()} />);
+    const btn = screen.getByTestId('btn-quick-add');
+    // positioning context + invisible ≥44px tap-area pseudo below md
+    expect(btn.className).toMatch(/(?:^|\s)relative(?:\s|$)/);
+    expect(btn.className).toMatch(/(?:^|\s)max-md:before:absolute(?:\s|$)/);
+    expect(btn.className).toMatch(/(?:^|\s)max-md:before:-inset-2\.5(?:\s|$)/);
+    expect(btn.className).toMatch(/max-md:before:content-\[''\]/);
+    // desktop pinned: visual size unchanged, no pseudo growth at md+
+    expect(btn.className).toMatch(/(?:^|\s)w-7(?:\s|$)/);
+    expect(btn.className).toMatch(/(?:^|\s)h-7(?:\s|$)/);
+    expect(btn.className).not.toMatch(/(?:^|\s)before:-inset/);
+  });
+
   it('calls onQuickAdd for private activity with correct activity', () => {
     const onQuickAdd = vi.fn();
     const privateActivity = { ...mockActivity, isPrivate: true };

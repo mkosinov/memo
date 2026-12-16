@@ -87,3 +87,55 @@ describe('Modal shell — opt-in fixed height via heightClass (GH #598)', () => 
     expect(shell.className).toContain('max-h-[85vh]');
   });
 });
+
+describe('Modal shell — opt-in mobile fullscreen stage (#808, spec «Записи (/records)»)', () => {
+  // jsdom has no layout — the stage is asserted as CSS-driven class names:
+  // every below-md behaviour is a `max-md:` variant on the container, so
+  // at/above md the modal is unchanged by construction.
+
+  it('opted-in modal carries the fullscreen stage classes below md', () => {
+    renderModal({ fullScreenOnMobile: true });
+    const shell = screen.getByTestId('modal-container');
+    // Full height below md — the same dvh mechanics heightClass uses (GH #598).
+    expect(shell.className).toMatch(/(?:^|\s)max-md:h-\[100dvh\]/);
+    // The base max-h cap is lifted below md so the stage really fills.
+    expect(shell.className).toMatch(/(?:^|\s)max-md:max-h-none/);
+    // max-w removed, side margins removed, corners squared below md.
+    expect(shell.className).toMatch(/(?:^|\s)max-md:max-w-none/);
+    expect(shell.className).toMatch(/(?:^|\s)max-md:mx-0/);
+    expect(shell.className).toMatch(/(?:^|\s)max-md:rounded-none/);
+  });
+
+  it('opted-in modal applies safe-area paddings below md (env() with 0px fallbacks)', () => {
+    renderModal({ fullScreenOnMobile: true });
+    const shell = screen.getByTestId('modal-container');
+    expect(shell.className).toMatch(/max-md:pt-\[env\(safe-area-inset-top,0px\)\]/);
+    expect(shell.className).toMatch(/max-md:pb-\[env\(safe-area-inset-bottom,0px\)\]/);
+    expect(shell.className).toMatch(/max-md:pl-\[env\(safe-area-inset-left,0px\)\]/);
+    expect(shell.className).toMatch(/max-md:pr-\[env\(safe-area-inset-right,0px\)\]/);
+  });
+
+  it('at/above md the opted-in modal keeps every desktop class unchanged', () => {
+    renderModal({ fullScreenOnMobile: true });
+    const shell = screen.getByTestId('modal-container');
+    expect(shell.className).toContain('max-w-2xl');
+    expect(shell.className).toContain('max-h-[85vh]');
+    expect(shell.className).toContain('rounded-xl');
+    expect(shell.className).toContain('mx-4');
+  });
+
+  it('the heightClass mechanics are reused, not replaced (pinned height + mobile stage)', () => {
+    renderModal({ fullScreenOnMobile: true, heightClass: 'h-[85dvh]' });
+    const shell = screen.getByTestId('modal-container');
+    // Desktop keeps the caller-pinned height…
+    expect(shell.className).toMatch(/(?:^|\s)h-\[85dvh\]/);
+    // …and below md the fullscreen stage takes over.
+    expect(shell.className).toMatch(/(?:^|\s)max-md:h-\[100dvh\]/);
+  });
+
+  it('default modal (opt-out) renders no mobile-stage classes at all', () => {
+    renderModal();
+    const shell = screen.getByTestId('modal-container');
+    expect(shell.className).not.toContain('max-md:');
+  });
+});

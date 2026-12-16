@@ -1287,13 +1287,15 @@ describe('NewRecordTab — picked client (GH #221)', () => {
     vi.useRealTimers();
   });
 
-  it('freezes phone + name read-only after pick; × restores both fields', async () => {
+  it('freezes phone (bare national number) + name read-only after pick; × restores both fields', async () => {
     await typeAndPick();
 
-    // Phone field shows the picked client and is read-only with a clear ×.
+    // Phone field freezes read-only to the bare national number (#808
+    // acceptance 16.12: no «+7» prefix, no name) with a clear ×; the binding
+    // to the picked client is proven by the submit test below.
     const phoneInput = screen.getByTestId('input-phone') as HTMLInputElement;
     expect(phoneInput).toHaveAttribute('readonly');
-    expect(phoneInput.value).toContain('Анна Иванова');
+    expect(phoneInput.value).toBe('900 123-45-67');
     expect(screen.getByRole('button', { name: /clear/i })).toBeInTheDocument();
 
     // Name field shows the stored client name and is read-only (decision 10:

@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 import path from 'path';
 import { resolveAuthStatePath } from './e2e/fixtures/auth-state';
 import { resolveBackendUrl } from './e2e/lib/backend-url';
+import { MOBILE_VIEWPORT } from './e2e/mobile/helpers';
 
 // ── Per-shard environment variables ────────────────────────────────────────
 // When run via test-all.sh, each shard sets:
@@ -64,6 +65,10 @@ const AUTH_STORAGE_STATE = resolveAuthStatePath();
 // deliberate local investigation.
 const RUN_VISUAL = process.env.CI === 'true' || process.env.E2E_VISUAL === '1';
 const VISUAL_SPECS = /(^|\/)(visual-regression|week-view|wave6-status-snapshots)\.spec\.ts$/;
+// #808: mobile specs live in their own directory (e2e/mobile/). The two-way
+// project filter below is the spec contract: desktop never runs mobile specs
+// and vice versa — without it every run would execute the whole desktop set
+// a second time at 390×844.
 
 export default defineConfig({
   testDir: './e2e',
@@ -134,10 +139,10 @@ export default defineConfig({
     },
   }),
 
-  // GH #415: ONE project — sharding is native, via the --shard=i/N run flag
-  // (Playwright splits spec files across shards deterministically); the
-  // project name no longer encodes test composition. Default testMatch
-  // catches every .spec.ts file (no .test.ts exists under e2e/).
+  // GH #415: the desktop project + the #808 mobile project. Sharding is
+  // native, via the --shard=i/N run flag (Playwright splits spec files
+  // across shards deterministically). Default testMatch catches every
+  // .spec.ts file (no .test.ts exists under e2e/).
   // Locally still 2 shards instead of 5 to avoid CPU contention on
   // 4-core machines (5 parallel Next.js dev servers caused 30s+ page
   // loads) — see scripts/test-all.sh.
@@ -145,6 +150,31 @@ export default defineConfig({
     {
       name: 'e2e',
       use: { ...devices['Desktop Chrome'], storageState: AUTH_STORAGE_STATE },
+      // #808 two-way filter, desktop half: never run e2e/mobile/**. A
+      // project-level testIgnore OVERRIDES the top-level one inherited
+      // by projects, so the visual gate (RUN_VISUAL) is re-applied here
+      // explicitly — dropping it would run visual specs outside CI.
+      testIgnore: RUN_VISUAL ? ['e2e/mobile/**'] : [VISUAL_SPECS, 'e2e/mobile/**'],
+    },
+    {
+      name: 'mobile',
+      testMatch: ['e2e/mobile/**/*.spec.ts'],
+      // Same visual-gate semantics as desktop (the project-level
+      // testIgnore above would otherwise drop VISUAL_SPECS for this
+      // project, and a future mobile visual spec would silently create
+      // baselines locally in Playwright's default `missing` mode).
+      testIgnore: RUN_VISUAL ? [] : [VISUAL_SPECS],
+      // #808 spec: Chromium 390×844 (full-screen phone size, as the PWA
+      // standalone shell renders), with mobile emulation + touch. The
+      // SAME globalSetup storageState as desktop — without it the
+      // project silently starts unauthenticated.
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: MOBILE_VIEWPORT,
+        isMobile: true,
+        hasTouch: true,
+        storageState: AUTH_STORAGE_STATE,
+      },
     },
   ],
 });

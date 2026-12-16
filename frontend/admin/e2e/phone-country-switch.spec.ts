@@ -79,11 +79,13 @@ test.describe('Phone field country selector — record form (GH #414 scenario 4)
       const row = page.getByRole('option', { name: /Белорус E2E-414/ });
       await expect(row).toBeVisible({ timeout: 10_000 });
 
-      // Pick → the field freezes «Имя · телефон» with the grouped phone and
-      // the country selector goes inert.
+      // Pick → the field freezes read-only to the bare BY national number
+      // (#808 acceptance 16.12: no «+375» prefix, no name) and the country
+      // selector goes inert. BY renders UNGROUPED (the package's min
+      // metadata — the same ungrouped display the typed remainder had).
       await row.click();
       await expect(phoneInput).toHaveAttribute('readonly');
-      await expect(phoneInput).toHaveValue('Белорус E2E-414 · +375 29 123 45 67');
+      await expect(phoneInput).toHaveValue('291234567');
       await expect(selector).toBeDisabled();
     } finally {
       // CLEANUP — no records were created (no save clicked).

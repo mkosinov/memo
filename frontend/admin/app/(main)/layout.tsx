@@ -3,6 +3,7 @@
 import React from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { Menubar, ADMIN_ONLY_SECTIONS } from '../components/layout/Menubar';
+import { MobileHeader } from '../components/layout/MobileHeader';
 import { useUI } from '@/contexts/UIContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { ErrorBoundary, NoAccessScreen } from '../components/error';
@@ -72,13 +73,17 @@ function MainShell({ children }: { children: React.ReactNode }) {
       <Menubar />
       <div
         data-testid="center-content"
-        className="flex-1 flex flex-col min-w-0 transition-all duration-300"
+        className="flex-1 flex flex-col min-w-0 transition-all duration-300 max-md:!ml-0"
         style={{
           marginLeft: sidebarCollapsed
             ? 'var(--sidebar-collapsed-w)'
             : 'var(--sidebar-w)',
         }}
       >
+        {/* GH #808: mobile shell header — `md:hidden` keeps the desktop tree
+            pixel-identical; below md it replaces the hidden sidebar, and the
+            `max-md:!ml-0` class zeroes the inline sidebar offset. */}
+        <MobileHeader />
         {children}
       </div>
     </div>

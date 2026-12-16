@@ -63,30 +63,45 @@ jobs:
         working-directory: frontend/admin
 
       # CI guard (mirror of #209 in update-snapshots.yml): fail EARLY if the
-      # three named spec files resolve to zero tests (project-name typo,
-      # file renames, testMatch/testIgnore regression) — before the stack
-      # starts. Catches filter breakage, NOT list drift between the config
-      # regex and this invocation (a new visual file not listed here is
-      # caught by its local redness instead — see spec #278 "Издержки").
+      # named spec files resolve to zero tests (project-name typo, file
+      # renames, testMatch/testIgnore regression) — before the stack starts.
+      # Catches filter breakage, NOT list drift between the config regex and
+      # this invocation (a new visual file not listed here is caught by its
+      # local redness instead — see spec #278 "Издержки"). GH #808: the
+      # mobile visual spec is guarded against the `mobile` project.
       - name: Spec-file guard (visual specs)
         run: |
           list_output=$(mktemp)
           if ! pnpm exec playwright test --project=e2e \
               visual-regression.spec.ts week-view.spec.ts wave6-status-snapshots.spec.ts \
               --list > "$list_output"; then
-            echo "ERROR: playwright --list failed for the visual spec set."
+            echo "ERROR: playwright --list failed for the desktop visual spec set."
             rm -f "$list_output"
             exit 1
           fi
           spec_count=$(grep -c '\.spec\.ts' "$list_output" || true)
           rm -f "$list_output"
           if [ "$spec_count" -eq 0 ]; then
-            echo "ERROR: the visual spec set resolved 0 tests."
+            echo "ERROR: the desktop visual spec set resolved 0 tests."
             echo "Likely cause: file rename or testIgnore/testMatch regression"
             echo "(frontend/admin/playwright.config.ts)."
             exit 1
           fi
-          echo "Spec-file guard OK: ${spec_count} visual tests resolved."
+          if ! pnpm exec playwright test --project=mobile \
+              e2e/mobile/visual-regression.spec.ts --list > "$list_output"; then
+            echo "ERROR: playwright --list failed for the mobile visual spec."
+            rm -f "$list_output"
+            exit 1
+          fi
+          mobile_count=$(grep -c '\.spec\.ts' "$list_output" || true)
+          rm -f "$list_output"
+          if [ "$mobile_count" -eq 0 ]; then
+            echo "ERROR: the mobile visual spec resolved 0 tests."
+            echo "Likely cause: file rename or testIgnore/testMatch regression"
+            echo "(frontend/admin/playwright.config.ts)."
+            exit 1
+          fi
+          echo "Spec-file guard OK: ${spec_count} desktop + ${mobile_count} mobile visual tests resolved."
         working-directory: frontend/admin
         env:
           SHARD_ID: 2
@@ -127,6 +142,19 @@ jobs:
       # writes (default "missing" mode would create absent baselines).
       - name: Run visual specs (check-only)
         run: pnpm exec playwright test --project=e2e visual-regression.spec.ts week-view.spec.ts wave6-status-snapshots.spec.ts --workers=1 --update-snapshots=none
+        working-directory: frontend/admin
+        env:
+          SHARD_ID: 2
+          SHARD_PORT: 3003
+          BACKEND_PORT: 8002
+          TEST_DB_PATH: ${{ github.workspace }}/backend/test_memo_shard2.db
+          BACKEND_URL: http://127.0.0.1:8002
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:8002
+
+      # GH #808: the mobile visual spec on the SAME live stack (check-only,
+      # same =none rule).
+      - name: Run visual specs (check-only, mobile)
+        run: pnpm exec playwright test --project=mobile e2e/mobile/visual-regression.spec.ts --workers=1 --update-snapshots=none
         working-directory: frontend/admin
         env:
           SHARD_ID: 2

@@ -226,3 +226,48 @@ describe('useScheduleView — day-anchor on week→day switch', () => {
     expect(lastWrite(mockPush)).toBe('/schedule?view=week&date=2026-03-10');
   });
 });
+
+describe('useScheduleView — week location (?location=, #808)', () => {
+  it.each([
+    ['absent param', ''],
+    ['empty value counts as absent', '?location='],
+  ])('%s → weekLocationId null (all locations)', (_name, query) => {
+    const { result } = renderWithParams(query);
+    expect(result.current.weekLocationId).toBeNull();
+  });
+
+  it('reads ?location=<id> as weekLocationId alongside the other params', () => {
+    const { result } = renderWithParams('?view=week&date=2026-09-16&location=alpika');
+    expect(result.current.weekLocationId).toBe('alpika');
+    expect(result.current.viewMode).toBe('week');
+    expect(toISODate(result.current.selectedDay)).toBe('2026-09-16');
+  });
+
+  it('setWeekLocationId replaces (display filter, no history step) and preserves the other params', () => {
+    const { result } = renderWithParams('?view=week&date=2026-09-16&col=masters');
+    act(() => result.current.setWeekLocationId('alpika'));
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(lastWrite(mockReplace)).toBe(
+      '/schedule?view=week&date=2026-09-16&col=masters&location=alpika',
+    );
+  });
+
+  it('setWeekLocationId(null) clears the param, preserves the others', () => {
+    const { result } = renderWithParams('?view=week&date=2026-09-16&location=alpika');
+    act(() => result.current.setWeekLocationId(null));
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(lastWrite(mockReplace)).toBe('/schedule?view=week&date=2026-09-16');
+  });
+
+  it('composes with sequential writes (setWeekLocationId + setViewMode in one tick)', () => {
+    const { result } = renderWithParams('?view=week&date=2026-01-05');
+    act(() => {
+      result.current.setWeekLocationId('alpika');
+      result.current.setViewMode('day');
+    });
+    // setViewMode pushes last → its URL must carry location from the first write
+    expect(lastWrite(mockPush)).toBe('/schedule?view=day&date=2026-01-05&location=alpika');
+  });
+});

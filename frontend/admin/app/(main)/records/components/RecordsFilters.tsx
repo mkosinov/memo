@@ -119,98 +119,140 @@ export function RecordsFilters({
     setPeriod('', '');
   };
 
+  // #808 (spec «Записи (/records)»): below Tailwind md the bar collapses into
+  // a disclosure section, COLLAPSED by default. The collapsedness is
+  // SESSION-ONLY useState — never written to the URL or any storage (a
+  // reload starts collapsed again); the applied filter VALUES keep flowing
+  // through the URL adapter exactly as before. Mechanism = CSS scoping, not
+  // a useIsMobile branch: the toggle is `md:hidden`, the collapsed panel is
+  // `max-md:hidden` (inert at md+ — the desktop toolbar tree stays
+  // visually identical) and a phone paints the collapsed section from the
+  // first CSS paint, before/independent of hydration (no desktop-bar flash).
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  // The count the component already knows: the five filter props + the URL
+  // period (either explicit side counts the period as ONE applied filter).
+  const appliedCount =
+    [locationId, serviceId, masterId, status, search].filter((v) => v !== '').length +
+    (explicitFrom || explicitTo ? 1 : 0);
+
+  // Desktop: the same flex-wrap bar the toolbar row hosted before #808
+  // (class moved verbatim from the former root). Below md: hidden while
+  // collapsed, plain when open.
+  const panelClasses = mobileOpen
+    ? 'flex flex-wrap items-end gap-3'
+    : 'flex flex-wrap items-end gap-3 max-md:hidden';
+
   return (
-    <div data-testid="records-filters" className="flex flex-wrap items-end gap-3">
-      <div className="flex flex-col gap-1">
-        <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>Поиск</label>
-        <input
-          type="text"
-          value={draft}
-          onChange={(e) => handleSearchChange(e.target.value)}
-          placeholder="Клиент или услуга..."
-          className="rounded-lg border px-2 py-1.5 text-xs"
-          style={{ borderColor: 'var(--line)', color: 'var(--ink-mid)', backgroundColor: 'var(--white)' }}
-          aria-label="Поиск по клиенту или услуге"
-        />
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>Дата от</label>
-        <input
-          type="date"
-          value={dateFrom}
-          onChange={(e) => setPeriod(e.target.value, explicitTo ?? '')}
-          className="rounded-lg border px-2 py-1.5 text-xs"
-          style={{ borderColor: 'var(--line)', color: 'var(--ink-mid)', backgroundColor: 'var(--white)' }}
-          aria-label="Фильтр по дате от"
-        />
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>Дата до</label>
-        <input
-          type="date"
-          value={dateTo}
-          onChange={(e) => setPeriod(explicitFrom ?? '', e.target.value)}
-          className="rounded-lg border px-2 py-1.5 text-xs"
-          style={{ borderColor: 'var(--line)', color: 'var(--ink-mid)', backgroundColor: 'var(--white)' }}
-          aria-label="Фильтр по дате до"
-        />
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>Локация</label>
-        <Combobox
-          clearLabel="Все локации"
-          value={locationId}
-          options={locationOptions}
-          onChange={(v) => onLocationChange(v)}
-          className="rounded-lg border px-2 py-1.5 text-xs"
-          ariaLabel="Фильтр по локации"
-        />
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>Услуга</label>
-        <Combobox
-          clearLabel="Все услуги"
-          value={serviceId}
-          options={serviceOptions}
-          onChange={(v) => onServiceChange(v)}
-          className="rounded-lg border px-2 py-1.5 text-xs"
-          ariaLabel="Фильтр по услуге"
-        />
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>Мастер</label>
-        <Combobox
-          clearLabel="Все мастера"
-          value={masterId}
-          options={masterOptions}
-          onChange={(v) => onMasterChange(v)}
-          className="rounded-lg border px-2 py-1.5 text-xs"
-          ariaLabel="Фильтр по мастеру"
-        />
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>Статус</label>
-        <StatusFiltersPicker
-          value={status === '' ? null : status}
-          onChange={(v) => onStatusChange(v ?? '')}
-          size="md"
-          testIdPrefix="records-filters-status"
-        />
-      </div>
-
+    <div data-testid="records-filters" className="flex flex-col gap-2">
       <button
-        onClick={handleReset}
-        className="px-3 py-1.5 text-xs font-medium transition-colors rounded-lg"
-        style={{ color: 'var(--brand)', border: '1px solid var(--brand)' }}
+        type="button"
+        data-testid="records-filters-toggle"
+        onClick={() => setMobileOpen((open) => !open)}
+        aria-expanded={mobileOpen}
+        aria-controls="records-filters-panel"
+        className="inline-flex min-h-[44px] items-center justify-center rounded-lg border px-4 text-sm font-medium transition-colors md:hidden"
+        style={{ color: 'var(--brand)', borderColor: 'var(--brand)', backgroundColor: 'var(--white)' }}
       >
-        Сбросить
+        {appliedCount > 0 ? `Фильтры · ${appliedCount}` : 'Фильтры'}
       </button>
+
+      <div
+        id="records-filters-panel"
+        data-testid="records-filters-panel"
+        className={panelClasses}
+      >
+          <div className="flex flex-col gap-1">
+          <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>Поиск</label>
+          <input
+            type="text"
+            value={draft}
+            onChange={(e) => handleSearchChange(e.target.value)}
+            placeholder="Клиент или услуга..."
+            className="rounded-lg border px-2 py-1.5 text-xs"
+            style={{ borderColor: 'var(--line)', color: 'var(--ink-mid)', backgroundColor: 'var(--white)' }}
+            aria-label="Поиск по клиенту или услуге"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>Дата от</label>
+          <input
+            type="date"
+            value={dateFrom}
+            onChange={(e) => setPeriod(e.target.value, explicitTo ?? '')}
+            className="rounded-lg border px-2 py-1.5 text-xs"
+            style={{ borderColor: 'var(--line)', color: 'var(--ink-mid)', backgroundColor: 'var(--white)' }}
+            aria-label="Фильтр по дате от"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>Дата до</label>
+          <input
+            type="date"
+            value={dateTo}
+            onChange={(e) => setPeriod(explicitFrom ?? '', e.target.value)}
+            className="rounded-lg border px-2 py-1.5 text-xs"
+            style={{ borderColor: 'var(--line)', color: 'var(--ink-mid)', backgroundColor: 'var(--white)' }}
+            aria-label="Фильтр по дате до"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>Локация</label>
+          <Combobox
+            clearLabel="Все локации"
+            value={locationId}
+            options={locationOptions}
+            onChange={(v) => onLocationChange(v)}
+            className="rounded-lg border px-2 py-1.5 text-xs"
+            ariaLabel="Фильтр по локации"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>Услуга</label>
+          <Combobox
+            clearLabel="Все услуги"
+            value={serviceId}
+            options={serviceOptions}
+            onChange={(v) => onServiceChange(v)}
+            className="rounded-lg border px-2 py-1.5 text-xs"
+            ariaLabel="Фильтр по услуге"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>Мастер</label>
+          <Combobox
+            clearLabel="Все мастера"
+            value={masterId}
+            options={masterOptions}
+            onChange={(v) => onMasterChange(v)}
+            className="rounded-lg border px-2 py-1.5 text-xs"
+            ariaLabel="Фильтр по мастеру"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>Статус</label>
+          <StatusFiltersPicker
+            value={status === '' ? null : status}
+            onChange={(v) => onStatusChange(v ?? '')}
+            size="md"
+            testIdPrefix="records-filters-status"
+          />
+        </div>
+
+        <button
+          onClick={handleReset}
+          className="px-3 py-1.5 text-xs font-medium transition-colors rounded-lg"
+          style={{ color: 'var(--brand)', border: '1px solid var(--brand)' }}
+        >
+          Сбросить
+        </button>
+      </div>
     </div>
   );
 }

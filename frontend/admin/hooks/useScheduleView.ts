@@ -6,8 +6,12 @@ import { getMonday, toISODate, shiftDateKey } from '@/lib/datetime';
 
 // #138: URL as source of truth for /schedule (?view=&date=&col=).
 // Spec: docs/specs/2026-07-17-schedule-view-url-state-138-design.md §2.1.
-// Single writer of the schedule URL fields: nav steps (view/date/prev/next/
-// today) push; the column display toggle replaces (no history steps).
+// #808 adds ?location=<id>: the location selected by the Week-view chips
+// (mobile week overview); absent/empty = all locations (matches the
+// desktop filter semantics of filterLocationIds=[]).
+// Single writer of the schedule URL fields: nav steps (view/date/prev/
+// next/today) push; the column display toggle and the week-location chip
+// replace (no history steps).
 
 export type ScheduleViewMode = 'week' | 'day';
 export type ScheduleColumnMode = 'masters' | 'locations';
@@ -31,6 +35,11 @@ function parseEnumParam<T extends string>(raw: string | null, allowed: readonly 
   return raw !== null && allowed.includes(raw) ? (raw as T) : null;
 }
 
+/** Non-empty opaque id, or null (= param absent / cleared → "all"). */
+function parseIdParam(raw: string | null): string | null {
+  return raw ? raw : null;
+}
+
 /** Today's local midnight. */
 function today(): Date {
   const now = new Date();
@@ -43,9 +52,19 @@ export interface ScheduleView {
   columnMode: ScheduleColumnMode;
   /** Derived: the Monday (local) of the week containing `?date`. */
   currentWeek: Date;
+  /**
+   * The location selected by the Week-view chips (`?location=<id>`).
+   * null = all locations (param absent).
+   */
+  weekLocationId: string | null;
   setViewMode(mode: ScheduleViewMode): void;
   setSelectedDay(date: Date): void;
   setColumnMode(mode: ScheduleColumnMode): void;
+  /**
+   * Week-view location chip: sets or clears `?location=`. Writes replace
+   * (display filter, no history step), like setColumnMode.
+   */
+  setWeekLocationId(id: string | null): void;
   /**
    * Week→day drill-down (date click in the week header): opens an exact
    * date in day view with the given column mode — one push, so Back
@@ -70,6 +89,7 @@ export function useScheduleView(): ScheduleView {
   const selectedDay = parseDateParam(searchParams.get('date')) ?? today();
   const columnMode =
     parseEnumParam<ScheduleColumnMode>(searchParams.get('col'), COLUMN_MODES) ?? 'masters';
+  const weekLocationId = parseIdParam(searchParams.get('location'));
   const currentWeek = getMonday(selectedDay);
 
   /**
@@ -83,17 +103,21 @@ export function useScheduleView(): ScheduleView {
 
   /**
    * One serialized writer: apply param updates on top of the latest params,
-   * preserve the others, write the URL once.
+   * preserve the others, write the URL once. A null update clears its param.
    */
   const updateParams = useCallback(
     (
-      updates: Partial<Record<'view' | 'date' | 'col', string>>,
+      updates: Partial<Record<'view' | 'date' | 'col' | 'location', string | null>>,
       history: 'push' | 'replace',
     ) => {
       const base = latestParamsRef.current ?? searchParams.toString();
       const params = new URLSearchParams(base);
       for (const [key, value] of Object.entries(updates)) {
-        params.set(key, value);
+        if (value === null) {
+          params.delete(key);
+        } else {
+          params.set(key, value);
+        }
       }
       latestParamsRef.current = params.toString();
       const url = `/schedule?${params.toString()}`;
@@ -144,6 +168,12 @@ export function useScheduleView(): ScheduleView {
     [updateParams],
   );
 
+  // Week-view location chip (#808): a display filter like col → replace.
+  const setWeekLocationId = useCallback(
+    (id: string | null) => updateParams({ location: id }, 'replace'),
+    [updateParams],
+  );
+
   const openDayView = useCallback(
     (date: Date, mode: ScheduleColumnMode) => {
       updateParams({ view: 'day', date: toISODate(date), col: mode }, 'push');
@@ -173,9 +203,11 @@ export function useScheduleView(): ScheduleView {
     selectedDay,
     columnMode,
     currentWeek,
+    weekLocationId,
     setViewMode,
     setSelectedDay,
     setColumnMode,
+    setWeekLocationId,
     openDayView,
     goToToday,
     prevPeriod,

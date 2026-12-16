@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
 import { useUI } from '@/contexts/UIContext';
 import type { ScheduleAdminDTO } from '@memo/domain';
@@ -39,7 +40,11 @@ export function ActivityDetailsModal({ isOpen, onClose, activity, mode, createDe
 
   if (!isOpen) return null;
 
-  return (
+  // #808 acceptance: portal to body. The mobile create entry mounts inside the
+  // dark MobileHeader — inline rendering inherits its white text (invisible on
+  // the white panel) and keeps the dialog in the header's stacking context.
+  // Same mechanics as Drawer (portal to body, modal tier).
+  return createPortal(
     <div
       className="fixed inset-0 z-[var(--z-modal-details)] flex items-center justify-center"
       role="dialog"
@@ -50,7 +55,7 @@ export function ActivityDetailsModal({ isOpen, onClose, activity, mode, createDe
       {/* Backdrop — inert while a save is in flight (spec §2.1.7). */}
       <div
         data-testid="details-modal-backdrop"
-        className="absolute inset-0 bg-black/30 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/30 backdrop-blur-sm max-md:backdrop-blur-none"
         onClick={() => {
           if (!saving) onClose();
         }}
@@ -71,7 +76,8 @@ export function ActivityDetailsModal({ isOpen, onClose, activity, mode, createDe
           onClose={onClose}
         />
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -110,13 +116,15 @@ function CreateActivityPanel({
       titleId="activity-modal-title"
       onClose={saving ? undefined : onClose}
       heightClass="h-[85dvh]"
+      // #808: below md the modal is a fullscreen surface (spec «Модалка записи»).
+      fullScreenOnMobile
       footer={
         <button
           type="button"
           data-testid="btn-create-activity"
           onClick={() => submitRef.current?.()}
           disabled={!canSave || saving}
-          className="w-full rounded-lg px-3 py-2 text-sm font-medium text-white disabled:opacity-50 disabled:cursor-not-allowed"
+          className="w-full rounded-lg px-3 py-2 text-sm font-medium text-white disabled:opacity-50 disabled:cursor-not-allowed max-md:min-h-11 max-md:flex max-md:items-center max-md:justify-center"
           style={{ backgroundColor: 'var(--brand)' }}
         >
           Создать
@@ -124,23 +132,31 @@ function CreateActivityPanel({
       }
       testId="activity-details-modal-container"
     >
-      <TabNav
-        tabs={[{ id: 'create', label: 'Создание занятия' }]}
-        activeTab="create"
-        onTabChange={() => {}}
-      />
+      {/* #808: below md the tabs strip stacks on top of the panel (single
+          column); at md+ the desktop side-by-side layout is unchanged. */}
       <div
-        data-testid="activity-details-modal-scroll-body"
-        className="flex-1 flex flex-col overflow-y-auto min-h-0 overscroll-contain"
-        style={{ backgroundColor: 'var(--white)' }}
+        data-testid="activity-modal-layout"
+        className="flex flex-col md:flex-row flex-1 min-h-0"
       >
-        <CreateActivityTab
-          defaults={defaults}
-          onSavingChange={onSavingChange}
-          onSaved={onClose}
-          onCanSaveChange={setCanSave}
-          onSubmitRegister={handleSubmitRegister}
+        <TabNav
+          tabs={[{ id: 'create', label: 'Создание занятия' }]}
+          activeTab="create"
+          onTabChange={() => {}}
+          className="max-md:hidden"
         />
+        <div
+          data-testid="activity-details-modal-scroll-body"
+          className="flex-1 flex flex-col overflow-y-auto min-h-0 overscroll-contain max-md:pb-11"
+          style={{ backgroundColor: 'var(--white)' }}
+        >
+          <CreateActivityTab
+            defaults={defaults}
+            onSavingChange={onSavingChange}
+            onSaved={onClose}
+            onCanSaveChange={setCanSave}
+            onSubmitRegister={handleSubmitRegister}
+          />
+        </div>
       </div>
     </Modal>
   );
@@ -372,11 +388,13 @@ function ExistingActivityContent({
       context={contextLabel}
       onClose={onClose}
       heightClass="h-[85dvh]"
+      // #808: below md the modal is a fullscreen surface (spec «Модалка записи»).
+      fullScreenOnMobile
       footer={
         <div data-testid="modal-footer">
           <button
             onClick={handleDeleteActivity}
-            className="text-red-500 hover:text-red-600 transition-colors text-sm"
+            className="text-red-500 hover:text-red-600 transition-colors text-sm max-md:min-h-11 max-md:flex max-md:items-center"
             data-testid="btn-delete-activity"
           >
             Удалить активность
@@ -385,18 +403,25 @@ function ExistingActivityContent({
       }
       testId="activity-details-modal-container"
     >
-      <TabNav
-        tabs={tabs}
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        onAddClick={handleAddClick}
-      />
+      {/* #808: below md the tabs strip stacks on top of the panel (single
+          column); at md+ the desktop side-by-side layout is unchanged. */}
       <div
-        data-testid="activity-details-modal-scroll-body"
-        className="flex-1 flex flex-col overflow-y-auto min-h-0 overscroll-contain"
-        style={{ backgroundColor: 'var(--white)' }}
+        data-testid="activity-modal-layout"
+        className="flex flex-col md:flex-row flex-1 min-h-0"
       >
-        {renderContent()}
+        <TabNav
+          tabs={tabs}
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          onAddClick={handleAddClick}
+        />
+        <div
+          data-testid="activity-details-modal-scroll-body"
+          className="flex-1 flex flex-col overflow-y-auto min-h-0 overscroll-contain max-md:pb-11"
+          style={{ backgroundColor: 'var(--white)' }}
+        >
+          {renderContent()}
+        </div>
       </div>
     </Modal>
   );

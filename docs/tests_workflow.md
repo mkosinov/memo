@@ -267,10 +267,27 @@ Visual regression tests use Playwright's `toHaveScreenshot` with committed PNG b
 - `frontend/admin/e2e/week-view.spec.ts-snapshots/`
 - `frontend/admin/e2e/visual-regression.spec.ts-snapshots/`
 - `frontend/admin/e2e/wave6-status-snapshots.spec.ts-snapshots/`
+- `frontend/admin/e2e/mobile/visual-regression.spec.ts-snapshots/` (GH #808, project `mobile`)
+
+**Two e2e projects (GH #808).** `frontend/admin/playwright.config.ts` declares
+two projects with a two-way filter — desktop never runs mobile specs and vice
+versa (without it every run would execute the whole desktop set a second time
+at 390×844):
+
+| Project | Match | Viewport | CI leg |
+|---|---|---|---|
+| `e2e` (desktop) | everything except `e2e/mobile/**` | 1280×720 | `--shard=i/4` matrix |
+| `mobile` | `e2e/mobile/**/*.spec.ts` only | 390×844, isMobile/hasTouch | rides shard 1 (same stack, after the desktop run) |
+
+Both share the same globalSetup storageState (authenticated start) and the
+same `VISUAL_SPECS` env gate (`CI=true` / `E2E_VISUAL=1`) — a mobile visual
+spec is excluded locally and collected in CI exactly like a desktop one.
 
 **Update baselines when UI intentionally changes:**
-- `cd frontend/admin && pnpm run test:e2e:update`
-- Then commit the new PNG files
+- `gh workflow run update-snapshots.yml --ref <branch>` (CI-only — see the
+  provenance note and [Known caveats](#known-caveats); `scope=admin` covers
+  the desktop AND the mobile legs)
+- Then commit the new PNG files (the workflow commits them itself)
 
 > **Note on baseline provenance:** All screenshot baselines in this repo
 > (the snapshot directories listed above) are recorded in the CI environment
@@ -279,8 +296,8 @@ Visual regression tests use Playwright's `toHaveScreenshot` with committed PNG b
 > described under [Known caveats](#known-caveats) below.
 
 **Date stability:**
-- The 8 visual tests in `week-view.spec.ts` and `visual-regression.spec.ts` use `page.clock.install()` in `test.beforeEach` to mock browser time
-- Combined with `WEEK_FIXED_START = datetime(2026, 6, 15)` in `seed.py`, this produces date-stable screenshots
+- The desktop visual tests (`week-view.spec.ts`, `visual-regression.spec.ts`) use `page.clock.install()` in `test.beforeEach` to mock browser time; combined with `WEEK_FIXED_START = datetime(2026, 6, 15)` in `seed.py`, this produces date-stable screenshots
+- The mobile visual tests (`e2e/mobile/visual-regression.spec.ts`, GH #808) pin the clock to the seed's reference Monday `2026-06-01` (`e2e/fixtures/seed-week.ts` → `seed.py` `FUNC_WEEK_START`) with the browser TZ pinned to UTC — the week's initial scroll, today highlight and current-time line are all deterministic
 - Baselines only need re-recording when the seed or UI intentionally changes, not when "today" rolls forward
 
 ## E2E test patterns
@@ -399,9 +416,10 @@ In CI:
 
 ### Screenshot e2e: pixel comparison runs in CI only (#278)
 
-Screenshot e2e (the visual specs — `visual-regression.spec.ts`,
-`week-view.spec.ts`, `wave6-status-snapshots.spec.ts`) compares page
-snapshots against PNG baselines recorded **inside the CI runner** via
+Screenshot e2e (the visual specs — desktop `visual-regression.spec.ts`,
+`week-view.spec.ts`, `wave6-status-snapshots.spec.ts`, and since GH #808 the
+mobile `e2e/mobile/visual-regression.spec.ts`) compares page snapshots
+against PNG baselines recorded **inside the CI runner** via
 [`.github/workflows/update-snapshots.yml`](../.github/workflows/update-snapshots.yml).
 Rendering depends on the distro's font stack, and the local container
 (Debian 12: fontconfig 2.14 / freetype 2.12) differs from the runner
@@ -412,17 +430,21 @@ with ~1% pixel drift on every text and shifted label widths. Local pixel
 comparison is therefore pure environment noise, and it is disabled:
 
 - **Local runs do not collect visual specs at all.** `playwright.config.ts`
-  skips the three visual spec files unless `CI=true` (GitHub) or
-  `E2E_VISUAL=1` is set. Naming an ignored spec directly returns
-  Playwright's "No tests found" — that is expected; set `E2E_VISUAL=1`.
-- **`E2E_VISUAL=1` (or `pnpm run test:e2e:visual`) opts back in for
-  investigation** — to eyeball diffs and tell font drift from a genuinely
-  broken layout. Red local visual runs under the opt-in are expected
-  environment noise, not regressions.
+  skips the visual spec files (`VISUAL_SPECS`) unless `CI=true` (GitHub) or
+  `E2E_VISUAL=1` is set — in BOTH projects (GH #808: the desktop project and
+  the mobile project each re-apply the gate, so a mobile visual spec cannot
+  silently create baselines locally either). Naming an ignored spec directly
+  returns Playwright's "No tests found" — that is expected; set
+  `E2E_VISUAL=1`.
+- **`E2E_VISUAL=1` (or `pnpm run test:e2e:visual`, which now spans both
+  projects) opts back in for investigation** — to eyeball diffs and tell
+  font drift from a genuinely broken layout. Red local visual runs under
+  the opt-in are expected environment noise, not regressions.
 - **CI is the source of truth for screenshot e2e.** The `e2e-tests` matrix of
-  `.github/workflows/test.yml` (project `e2e`, `--shard=i/4`) runs all visual
-  specs on every PR — the deterministic spec-file split spreads them across
-  the 4 shards.
+  `.github/workflows/test.yml` (project `e2e`, `--shard=i/4`) runs all
+  desktop visual specs on every PR — the deterministic spec-file split
+  spreads them across the 4 shards; the mobile project rides shard 1 after
+  the desktop run (GH #808), so its visual spec is compared there.
 - **Manual visual verdict on a branch:** run the narrow check-only workflow
   (available after its file lands on `main`, on branches that contain it):
   `gh workflow run visual-check.yml --ref <branch>` (~10 min, diffs
@@ -433,14 +455,18 @@ comparison is therefore pure environment noise, and it is disabled:
   PNGs. Locally `test:e2e:update` can no longer touch visual baselines at
   all (the specs are not collected). The workflow input `scope`
   (`admin` | `web` | `both`, default `admin`; GH #691) selects the leg:
-  `update-snapshots-web` re-records the 4 `free-slots-visual` baselines
-  of `frontend/web` in CI — web visual specs are collected
+  the admin job re-records the DESKTOP baselines and — since GH #808 — the
+  mobile `e2e/mobile/visual-regression.spec.ts-snapshots` on the same shard-2
+  stack; `update-snapshots-web` re-records the 4 `free-slots-visual`
+  baselines of `frontend/web` in CI — web visual specs are collected
   unconditionally (`E2E_VISUAL` is admin-only).
 
 Precedent: 2026-07-29 (IMPL #182) — 6 visual e2e failures in a local
 worktree run while CI was green, classified as environment drift (before
 the local skip existed). 2026-10-07 (#278) — the measurement above led to
-the CI-only policy.
+the CI-only policy. 2026-12-16 (GH #808) — 19 local desktop visual
+mismatches on a pre-#808 `main` commit proved environmental by A/B (same
+red set on `main` and on the branch), reinforcing the CI-only verdict.
 
 ### Проверка YAML workflow-файлов (2026-12-04)
 

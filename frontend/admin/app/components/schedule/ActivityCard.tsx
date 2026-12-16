@@ -21,9 +21,22 @@ interface ActivityCardProps {
   isDragCopy?: boolean;
   /** Grid start in minutes from midnight (GH #142). */
   gridStart?: number;
+  /**
+   * #808 mobile Week view: hide the location pin row — the week shows ONE
+   * location, chosen by the chip filter, so repeating it per card is noise.
+   * Everything else stays 1:1 with desktop; compact cards keep their
+   * capacity label (it moves to its own right-aligned row without the pin).
+   */
+  hideLocationRow?: boolean;
+  /**
+   * #808 acceptance (owner request 16.12): on phones the time pill shows
+   * ONLY the start time — «00:00» instead of «00:00–02:00». Desktop keeps
+   * the full range (default).
+   */
+  hideEndTime?: boolean;
 }
 
-export function ActivityCard({ activity, master, locations = [], style, onEdit, onQuickAdd, isDragging, isDragCopy, gridStart = 540 }: ActivityCardProps) {
+export function ActivityCard({ activity, master, locations = [], style, onEdit, onQuickAdd, isDragging, isDragCopy, gridStart = 540, hideLocationRow = false, hideEndTime = false }: ActivityCardProps) {
   const { deleteMode, showToast } = useUI();
   const { deleteActivityDeferred, setPendingActivityConfirm } = useScheduleData();
   const { cellHeight = 60 } = useGridSettings();
@@ -155,7 +168,8 @@ export function ActivityCard({ activity, master, locations = [], style, onEdit, 
           className="inline-block px-2 py-1 rounded-br-lg text-[12px] font-semibold text-white"
           style={{ backgroundColor: 'rgba(0,0,0,0.25)' }}
         >
-          {formatTime(activity.startMinutes)}–{formatTime(activity.startMinutes + activity.durationMinutes)}
+          {formatTime(activity.startMinutes)}
+          {!hideEndTime && <>–{formatTime(activity.startMinutes + activity.durationMinutes)}</>}
         </span>
         {activity.isPrivate && (
           // GH #600 US-4: stable selector for the private diamond —
@@ -208,7 +222,7 @@ export function ActivityCard({ activity, master, locations = [], style, onEdit, 
           {showMaster && <div className="flex-1" />}
 
           {/* 4. LOCATION (Compact and Standard) + capacity right (Compact only) */}
-          {locationShortName && (
+          {!hideLocationRow && locationShortName && (
             <div className="flex items-center gap-1 px-2 pb-1 text-[13px] text-black">
               <svg
                 className="w-3 h-3 flex-shrink-0"
@@ -231,9 +245,26 @@ export function ActivityCard({ activity, master, locations = [], style, onEdit, 
             </div>
           )}
 
-          {/* 5. FOOTER — full-width progress bar (Standard only) */}
+          {/* #808 hideLocationRow: compact cards keep the capacity label on a
+              right-aligned row of its own (the shared row above is gone). */}
+          {hideLocationRow && !isStandard && (
+            <div className="flex justify-end px-2 pb-1 text-[13px] text-black">
+              <span className="flex-shrink-0" data-testid="compact-capacity">
+                {capacityLabel}
+              </span>
+            </div>
+          )}
+
+          {/* 5. FOOTER — full-width progress bar (Standard only). GH #808 QA:
+              the clip lives on an INNER fill container, not the wrapper — the
+              quick-add button's ≥44px mobile hit-area pseudo must not be
+              clipped by the footer (an overflow-hidden ancestor caps
+              hit-testing at its padding box, 40px here). Desktop rendering is
+              identical: the inner container reproduces the wrapper clip for
+              the rounded fill exactly. */}
           {isStandard && (
-            <div className="mx-0 mb-0 rounded-xl overflow-hidden relative" style={{ border: '1px solid rgba(0,0,0,0.15)' }}>
+            <div className="mx-0 mb-0 rounded-xl relative" style={{ border: '1px solid rgba(0,0,0,0.15)' }}>
+            <div className="absolute inset-0 overflow-hidden rounded-xl">
             {/* Filled portion */}
             <div
               className="absolute inset-0 transition-all duration-300"
@@ -244,6 +275,7 @@ export function ActivityCard({ activity, master, locations = [], style, onEdit, 
               className="absolute inset-0"
               style={{ left: `${fillPct * 100}%`, backgroundColor: 'rgba(0,0,0,0.06)' }}
             />
+            </div>
             {/* Content */}
             <div className="relative z-[var(--z-base)] flex items-center justify-between px-2 py-1.5 text-[13px] text-black">
               <div className="flex items-center gap-1">
@@ -259,7 +291,7 @@ export function ActivityCard({ activity, master, locations = [], style, onEdit, 
               </div>
               <button
                 onClick={handleQuickAction}
-                className="flex items-center justify-center w-7 h-7 rounded-full border transition-colors hover:bg-white/40"
+                className="relative flex items-center justify-center w-7 h-7 rounded-full border transition-colors hover:bg-white/40 max-md:before:absolute max-md:before:-inset-2.5 max-md:before:content-['']"
                 style={{ borderColor: 'rgba(0,0,0,0.3)', color: 'rgba(0,0,0,0.6)' }}
                 aria-label={activity.isPrivate ? 'Редактировать' : 'Добавить гостя'}
                 data-testid="btn-quick-add"

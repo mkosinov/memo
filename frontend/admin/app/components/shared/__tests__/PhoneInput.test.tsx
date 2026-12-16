@@ -9,8 +9,9 @@ import RemoteSearchSelect from '@/app/components/shared/RemoteSearchSelect';
 // piece); formatting, the 4-NATIONAL-digit threshold and `?phone=` params key
 // off the SELECTED country; onInputValueChange lifts the compact
 // «+<код><национальные>» (replaces #221's visible-string WYSIWYG). Read-only
-// after pick shows «Имя · телефон» (display formatter) with ×; the selector
-// is inert there. The input-phone anchor stays on the remainder input.
+// after pick shows the bare national number (#808 acceptance 16.12) with ×;
+// the selector is inert there. The input-phone anchor stays on the remainder
+// input.
 
 const mockSearch = vi.fn();
 
@@ -283,7 +284,7 @@ describe('PhoneInput — no-country-with-digits lift (GH #414 fix)', () => {
 });
 
 describe('PhoneInput — read-only pick state (GH #221 × #414)', () => {
-  it('suggestion rows show «Имя · телефон» via the display formatter; pick freezes the field and the selector; × restores', async () => {
+  it('suggestion rows show «Имя · телефон» via the display formatter; pick freezes the BARE national number (#808 acceptance 16.12) and the selector; × restores', async () => {
     const onPick = vi.fn();
     mockSearch.mockResolvedValue([
       { id: 'c1', name: 'Анна Иванова', phone: '+79991234567' },
@@ -308,7 +309,9 @@ describe('PhoneInput — read-only pick state (GH #221 × #414)', () => {
 
     const input = screen.getByTestId('input-phone') as HTMLInputElement;
     expect(input).toHaveAttribute('readonly');
-    expect(input.value).toBe('Анна Иванова · +7 999 123 45 67');
+    // The frozen field shows the bare national number — no «+7» prefix, no
+    // name (suggestions keep «Имя · номер»).
+    expect(input.value).toBe('999 123-45-67');
     // The country selector is inert while frozen.
     expect(screen.getByTestId('phone-country-select')).toBeDisabled();
     expect(screen.getByRole('button', { name: /clear/i })).toBeInTheDocument();

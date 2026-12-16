@@ -44,7 +44,11 @@ function ChevronIcon({ className, expanded }: { className?: string; expanded: bo
 
 // ─── Navigation Items ─────────────────────────────────────────────────────
 
-const NAV_ITEMS = [
+/**
+ * GH #808: the nav list is EXPORTED — the mobile drawer (MobileHeader) renders
+ * the same items from this single source; no duplicated item arrays.
+ */
+export const NAV_ITEMS = [
   { label: 'Расписание', Icon: Calendar, href: '/schedule' },
   { label: 'Записи', Icon: Clipboard, href: '/records' },
   { label: 'Клиенты', Icon: Users, href: '/clients' },
@@ -68,7 +72,8 @@ export const ADMIN_ONLY_SECTIONS = [
   '/audit',
 ] as const;
 
-const DIRECTORY_ITEMS = [
+/** GH #808: exported for the mobile drawer — single source, see NAV_ITEMS. */
+export const DIRECTORY_ITEMS = [
   // GH #266: «Сотрудники» — the staff directory screen (/staff). Placed in
   // «Справочники» per the user's 2026-09-10 decision. NOTE: this is NOT the
   // «Мастера» legend below — that one (colored dots, non-link) is the schedule
@@ -87,12 +92,46 @@ const isAdminOnly = (href: string): boolean =>
     (section) => href === section || href.startsWith(`${section}/`),
   );
 
-const PHOTO_ITEM = { label: 'Фото', Icon: ImageIcon, href: '/photos' } as const;
+/**
+ * GH #808: role-filtered menu lists — the ONE implementation shared by the
+ * desktop sidebar (below) and the mobile drawer (MobileHeader). GH #263 T9
+ * filter preserved: masters lose every admin-only destination.
+ */
+export function getMenuItems(isAdmin: boolean) {
+  return {
+    nav: isAdmin ? NAV_ITEMS : NAV_ITEMS.filter((i) => !isAdminOnly(i.href)),
+    directories: isAdmin
+      ? DIRECTORY_ITEMS
+      : DIRECTORY_ITEMS.filter((i) => !isAdminOnly(i.href)),
+  };
+}
+
+/** GH #808: exported for the mobile drawer — single source, see NAV_ITEMS. */
+export const PHOTO_ITEM = { label: 'Фото', Icon: ImageIcon, href: '/photos' } as const;
 
 // GH #344 §7: «Журнал» — standalone admin-only item placed AFTER the
 // «Справочники» collapsible. Like PHOTO_ITEM it is a const single link;
 // the isAdminOnly('/audit') filter below drops it for masters.
-const AUDIT_ITEM = { label: 'Журнал', Icon: History, href: '/audit' } as const;
+/** GH #808: exported for the mobile drawer — single source, see NAV_ITEMS. */
+export const AUDIT_ITEM = { label: 'Журнал', Icon: History, href: '/audit' } as const;
+
+/**
+ * GH #808: mobile header section title — resolve the current route against
+ * EVERY sidebar destination (nav, directories, standalone items). Longest
+ * matching href wins, so /clients/123 → «Клиенты». Unknown route → ''
+ * (the header keeps its hamburger; only the label is empty).
+ */
+export function getSectionTitle(pathname: string | null): string {
+  if (!pathname) return '';
+  const items = [...NAV_ITEMS, ...DIRECTORY_ITEMS, PHOTO_ITEM, AUDIT_ITEM];
+  let best: (typeof items)[number] | null = null;
+  for (const item of items) {
+    if (pathname === item.href || pathname.startsWith(`${item.href}/`)) {
+      if (!best || item.href.length > best.href.length) best = item;
+    }
+  }
+  return best?.label ?? '';
+}
 
 // ─── MiniCalendar ─────────────────────────────────────────────────────────
 // #138 T4 (spec §2.3): the calendar is a NAVIGATOR + period indicator, not an
@@ -438,16 +477,10 @@ export function Menubar() {
 
   // GH #263 T9: masters lose the admin-only destinations (nav + directories)
   // and the «Мастера» collapsible; admins see everything (no diff).
+  // GH #808: the filter lives in getMenuItems — shared with the mobile drawer.
   const isAdmin = user?.role === 'admin';
-  const navItems = useMemo(
-    () => (isAdmin ? NAV_ITEMS : NAV_ITEMS.filter((i) => !isAdminOnly(i.href))),
-    [isAdmin],
-  );
-  const directoryItems = useMemo(
-    () =>
-      isAdmin
-        ? DIRECTORY_ITEMS
-        : DIRECTORY_ITEMS.filter((i) => !isAdminOnly(i.href)),
+  const { nav: navItems, directories: directoryItems } = useMemo(
+    () => getMenuItems(isAdmin),
     [isAdmin],
   );
 
@@ -467,7 +500,7 @@ export function Menubar() {
   return (
     <aside
       data-testid="menubar"
-      className={`fixed left-0 top-0 h-full bg-sidebar z-[var(--z-sidebar)] transition-all duration-200 flex flex-col`}
+      className={`fixed left-0 top-0 h-full bg-sidebar z-[var(--z-sidebar)] transition-all duration-200 flex flex-col max-md:hidden`}
       style={{
         width: sidebarCollapsed ? 'var(--sidebar-collapsed-w)' : 'var(--sidebar-w)',
         backgroundColor: 'var(--sidebar-bg)',

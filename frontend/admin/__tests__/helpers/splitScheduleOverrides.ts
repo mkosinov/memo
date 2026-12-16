@@ -47,6 +47,10 @@ const VIEW_KEYS = [
   'setSelectedDay',
   'columnMode',
   'setColumnMode',
+  // #808: week-view location chip (?location=) + week→day drill-down.
+  'weekLocationId',
+  'setWeekLocationId',
+  'openDayView',
   'filterMasterIds',
   'filterLocationIds',
   'setFilterMasterIds',

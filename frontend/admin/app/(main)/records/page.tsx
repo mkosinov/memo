@@ -5,9 +5,40 @@ import { RecordsProvider, useRecords } from '@/contexts/RecordsContext';
 import { useRecordsUrlState } from './useRecordsUrlState';
 import { RecordsFilters } from './components/RecordsFilters';
 import { RecordsTable } from './components/RecordsTable';
+import { useIsMobile } from '@/hooks/useIsMobile';
 
 function RecordsPageContent() {
   const { filters, setFilters, resetFilters } = useRecords();
+
+  // #808 (spec «Записи (/records)»): below md the collapsible filter section
+  // mounts above the card list — RecordsTable drops toolbarLead below md,
+  // so without this mount the filters would not render at all on phones.
+  // Same single-instance gating as the schedule page (JS branch on the
+  // shared hook; the two markups never coexist, SSR/first frame desktop).
+  // The COLLAPSE itself is CSS-scoped inside RecordsFilters (no flash);
+  // only the section MOUNT branches here.
+  const { isMobile, isReady } = useIsMobile();
+  const mobileContent = isMobile && isReady;
+
+  // One element, one mount point at a time: below md the section div renders
+  // it (the table's mobile branch ignores toolbarLead); at/above md it rides
+  // in the DataTable toolbar as before (#412 US-1). Crossing the breakpoint
+  // remounts the bar — collapsedness is session-only, so a reset is fine.
+  const filtersBar = (
+    <RecordsFilters
+      locationId={filters.locationId}
+      serviceId={filters.serviceId}
+      masterId={filters.masterId}
+      status={filters.status}
+      search={filters.search}
+      onLocationChange={(v) => setFilters({ locationId: v })}
+      onServiceChange={(v) => setFilters({ serviceId: v })}
+      onMasterChange={(v) => setFilters({ masterId: v })}
+      onStatusChange={(v) => setFilters({ status: v })}
+      onSearchChange={(v) => setFilters({ search: v })}
+      onReset={resetFilters}
+    />
+  );
 
   return (
     <div className="p-4 space-y-4">
@@ -24,23 +55,16 @@ function RecordsPageContent() {
         className="rounded-xl border overflow-hidden"
         style={{ borderColor: 'var(--line)', backgroundColor: 'var(--white)' }}
       >
-        <RecordsTable
-          toolbarLead={
-            <RecordsFilters
-              locationId={filters.locationId}
-              serviceId={filters.serviceId}
-              masterId={filters.masterId}
-              status={filters.status}
-              search={filters.search}
-              onLocationChange={(v) => setFilters({ locationId: v })}
-              onServiceChange={(v) => setFilters({ serviceId: v })}
-              onMasterChange={(v) => setFilters({ masterId: v })}
-              onStatusChange={(v) => setFilters({ status: v })}
-              onSearchChange={(v) => setFilters({ search: v })}
-              onReset={resetFilters}
-            />
-          }
-        />
+        {mobileContent && (
+          <div
+            data-testid="records-filters-section"
+            className="border-b px-3 py-3"
+            style={{ borderColor: 'var(--line)' }}
+          >
+            {filtersBar}
+          </div>
+        )}
+        <RecordsTable toolbarLead={filtersBar} />
       </div>
     </div>
   );

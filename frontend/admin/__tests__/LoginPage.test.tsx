@@ -121,6 +121,13 @@ describe('LoginPage', () => {
     expect(screen.getByRole('button', { name: 'Войти' })).toBeInTheDocument();
   });
 
+  it('marks the submit button data-testid="login-submit" (#808 VC machine check)', () => {
+    renderLogin();
+    const submit = screen.getByTestId('login-submit');
+    expect(submit).toHaveAttribute('type', 'submit');
+    expect(submit).toBeEnabled();
+  });
+
   it('redirects to / when already authenticated', async () => {
     mockGetMyWhoami.mockResolvedValue(whoamiAdmin);
     mockGetMyStaffProfile.mockResolvedValue(mockMyStaffProfileStaffNoMaster);

@@ -5,28 +5,49 @@ import { Topbar } from '../../components/layout/Topbar';
 import { Toolbar } from '../../components/layout/Toolbar';
 import { WeekView } from '../../components/schedule/WeekView';
 import { DayView } from '../../components/schedule/DayView';
+import { MobileWeekView } from './components/mobile/MobileWeekView';
+import { MobileDayView } from './components/mobile/MobileDayView';
 import { useUI } from '@/contexts/UIContext';
 import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { ScheduleProvider } from '@/contexts/schedule/ScheduleProvider';
+import { useIsMobile } from '@/hooks/useIsMobile';
 
 function ScheduleView() {
   const { rightPanelCollapsed } = useUI();
   const { viewMode } = useScheduleView();
+  // #808 (spec «Точка перелома»): below Tailwind md the schedule CONTENT
+  // branches in JS on the one shared matchMedia hook — the desktop and
+  // mobile markups must never coexist in the DOM. SSR/first frame
+  // (!isReady) renders the DESKTOP path — nothing renders null.
+  const { isMobile, isReady } = useIsMobile();
+  const mobileContent = isMobile && isReady;
+  const mobileWeek = mobileContent && viewMode === 'week';
+  const mobileDay = mobileContent && viewMode === 'day';
 
   return (
     <>
       {/* The Toolbar is an INLINE flex item (not a fixed overlay): the inner
           column wraps Topbar + grid, so the open panel squeezes BOTH the
           topbar and the grid — nothing hides underneath it. The panel is
-          toggled by the stamp button in the Topbar (right of the zoom). */}
+          toggled by the stamp button in the Topbar (right of the zoom).
+          #808: the stamp panel is a desktop mechanism — below md it never
+          mounts (mobile week and day views render instead of the grid). */}
       <div className="flex-1 flex overflow-hidden min-h-0">
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
           <Topbar />
           <div className="flex-1 overflow-auto">
-            {viewMode === 'day' ? <DayView /> : <WeekView />}
+            {mobileWeek ? (
+              <MobileWeekView />
+            ) : mobileDay ? (
+              <MobileDayView />
+            ) : viewMode === 'day' ? (
+              <DayView />
+            ) : (
+              <WeekView />
+            )}
           </div>
         </div>
-        {!rightPanelCollapsed && <Toolbar />}
+        {!rightPanelCollapsed && !mobileContent && <Toolbar />}
       </div>
     </>
   );

@@ -204,6 +204,23 @@ describe('ActivityCard', () => {
     expect(onQuickAdd).toHaveBeenCalledWith(mockActivity);
   });
 
+  it('quick-add «+» button carries the ≥44px mobile hit area (invisible pseudo), desktop size unchanged', () => {
+    // GH #808 QA: the 28px circle is below a comfortable touch target. Below
+    // md an invisible ::before grows the tap area without moving the visual
+    // circle; desktop keeps the bare 28px button (no pseudo classes).
+    render(<ActivityCard activity={mockActivity} master={mockMaster} onQuickAdd={vi.fn()} />);
+    const btn = screen.getByTestId('btn-quick-add');
+    // positioning context + invisible ≥44px tap-area pseudo below md
+    expect(btn.className).toMatch(/(?:^|\s)relative(?:\s|$)/);
+    expect(btn.className).toMatch(/(?:^|\s)max-md:before:absolute(?:\s|$)/);
+    expect(btn.className).toMatch(/(?:^|\s)max-md:before:-inset-2\.5(?:\s|$)/);
+    expect(btn.className).toMatch(/max-md:before:content-\[''\]/);
+    // desktop pinned: visual size unchanged, no pseudo growth at md+
+    expect(btn.className).toMatch(/(?:^|\s)w-7(?:\s|$)/);
+    expect(btn.className).toMatch(/(?:^|\s)h-7(?:\s|$)/);
+    expect(btn.className).not.toMatch(/(?:^|\s)before:-inset/);
+  });
+
   it('calls onQuickAdd for private activity with correct activity', () => {
     const onQuickAdd = vi.fn();
     const privateActivity = { ...mockActivity, isPrivate: true };
@@ -609,6 +626,75 @@ describe('ActivityCard delete mode (#286 deferred flow)', () => {
 
     expect(setPendingActivityConfirm).not.toHaveBeenCalled();
     await waitFor(() => expect(showToast).toHaveBeenCalledWith('Неизвестная ошибка', 'error'));
+  });
+});
+
+// ─── #808: hideLocationRow (mobile Week view) ─────────────────────────────
+// The mobile «Неделя» hides the location row on every card (one location is
+// chosen by the week chip filter) while the REST of the composition stays
+// 1:1 with desktop — including the capacity label, which on compact cards
+// lives in the same row as the pin and must survive the hiding.
+
+describe('ActivityCard hideLocationRow (#808 mobile week)', () => {
+  it('default keeps the location row (pin + short name)', () => {
+    render(
+      <ActivityCard activity={mockActivity} master={mockMaster} locations={[mockLocation]} />,
+    );
+    expect(screen.getByText('Гранд')).toBeInTheDocument();
+  });
+
+  it('hideLocationRow removes the location short name from the card', () => {
+    render(
+      <ActivityCard
+        activity={mockActivity}
+        master={mockMaster}
+        locations={[mockLocation]}
+        hideLocationRow
+      />,
+    );
+    expect(screen.queryByText('Гранд')).not.toBeInTheDocument();
+  });
+
+  it('hideLocationRow keeps the rest of the composition (time, title, capacity footer)', () => {
+    render(
+      <ActivityCard
+        activity={mockActivity}
+        master={mockMaster}
+        locations={[mockLocation]}
+        hideLocationRow
+      />,
+    );
+    expect(screen.getByText(/10:00/)).toBeInTheDocument();
+    expect(screen.getByText('Картина маслом')).toBeInTheDocument();
+    expect(screen.getByText('3/8')).toBeInTheDocument();
+    expect(screen.getByTestId('btn-quick-add')).toBeInTheDocument();
+  });
+
+  it('compact card: capacity label survives hiding the shared row (compact-capacity testid)', () => {
+    const compactActivity = { ...mockActivity, durationMinutes: 60 };
+    render(
+      <ActivityCard
+        activity={compactActivity}
+        master={mockMaster}
+        locations={[mockLocation]}
+        hideLocationRow
+      />,
+    );
+    expect(screen.queryByText('Гранд')).not.toBeInTheDocument();
+    expect(screen.getByTestId('compact-capacity')).toHaveTextContent('3/8');
+  });
+
+  it('without the prop a compact card renders capacity inside the location row (unchanged desktop)', () => {
+    const compactActivity = { ...mockActivity, durationMinutes: 60 };
+    render(
+      <ActivityCard
+        activity={compactActivity}
+        master={mockMaster}
+        locations={[mockLocation]}
+      />,
+    );
+    expect(screen.getByText('Гранд')).toBeInTheDocument();
+    expect(screen.getByTestId('compact-capacity')).toHaveTextContent('3/8');
   });
 });
 

@@ -1,7 +1,13 @@
 'use client';
 
 import { ReactNode } from 'react';
-import { MODAL_CONTAINER_CLASS, MODAL_MAX_WIDTH, MODAL_SMALL_CLASS, MODAL_SMALL_MAX_WIDTH } from './constants';
+import {
+  MODAL_CONTAINER_CLASS,
+  MODAL_MAX_WIDTH,
+  MODAL_MOBILE_FULLSCREEN_CLASS,
+  MODAL_SMALL_CLASS,
+  MODAL_SMALL_MAX_WIDTH,
+} from './constants';
 
 export interface ModalProps {
   /** Modal title shown in header. Pass null/empty for a blank header (still has border + height). */
@@ -34,6 +40,16 @@ export interface ModalProps {
    * up to the cap (GH #262).
    */
   heightClass?: string;
+  /**
+   * #808: opt-in mobile fullscreen stage (spec «Записи (/records)»). Below
+   * Tailwind md the modal fills the viewport (the same dvh mechanics
+   * heightClass uses), max-w is removed and safe-area paddings are applied;
+   * at/above md the modal is unchanged. Default false — every existing
+   * caller keeps the centered-dialog behaviour (small dialogs like
+   * DeleteDialog must stay centered at 390px). CSS-driven (max-md: variants)
+   * — no JS breakpoint in the primitive.
+   */
+  fullScreenOnMobile?: boolean;
 }
 
 export function Modal({
@@ -48,6 +64,7 @@ export function Modal({
   footerBorder = true,
   size = 'default',
   heightClass,
+  fullScreenOnMobile = false,
 }: ModalProps) {
   const containerClass = size === 'small' ? MODAL_SMALL_CLASS : MODAL_CONTAINER_CLASS;
   const defaultMaxWidth = size === 'small' ? MODAL_SMALL_MAX_WIDTH : MODAL_MAX_WIDTH;
@@ -55,7 +72,8 @@ export function Modal({
   return (
     <div
       data-testid={testId}
-      className={`relative bg-white rounded-xl shadow-2xl w-full ${maxWidthClass ?? defaultMaxWidth} mx-4 ${containerClass}${heightClass ? ` ${heightClass}` : ''}`}
+      className={`relative bg-white rounded-xl shadow-2xl w-full ${maxWidthClass ?? defaultMaxWidth} mx-4 ${containerClass}${heightClass ? ` ${heightClass}` : ''}${fullScreenOnMobile ? ` ${MODAL_MOBILE_FULLSCREEN_CLASS}` : ''}`}
+      style={{ color: 'var(--ink)' }}
     >
       {/* Header */}
       <div

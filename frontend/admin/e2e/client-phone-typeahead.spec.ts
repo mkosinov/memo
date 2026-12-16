@@ -109,11 +109,13 @@ test.describe('Client phone typeahead — record form (GH #221)', () => {
       const row = page.getByRole('option', { name: /Иванова E2E-221/ });
       await expect(row).toBeVisible({ timeout: 10_000 });
 
-      // Pick → phone field freezes read-only with the client label.
+      // Pick → phone field freezes read-only to the BARE national number
+      // (#808 acceptance 16.12: no «+7» prefix, no name — the binding to the
+      // picked client is proven by the saved record below).
       await row.click();
       const phoneInput = page.locator('[data-testid="input-phone"]');
       await expect(phoneInput).toHaveAttribute('readonly');
-      await expect(phoneInput).toHaveValue(/Иванова E2E-221/);
+      await expect(phoneInput).toHaveValue('999 123-45-67');
 
       // Save.
       await page.locator('[data-testid="btn-create-record"]').click();

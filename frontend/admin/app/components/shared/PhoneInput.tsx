@@ -248,6 +248,12 @@ export default function PhoneInput({
       formatInput={formatInput}
       displayQuery={displayQuery}
       getDisplayLabel={optionLabel}
+      getSelectedLabel={(item) => {
+        // #808 acceptance: the frozen field shows the bare national number —
+        // no «+7» prefix, no name (suggestions keep «Имя · номер»).
+        const parsed = parseStoredPhone(item.phone ?? '');
+        return phoneVisible({ country: parsed.country, national: parsed.national, pristine: false });
+      }}
       inputTestId="input-phone"
       onInputValueChange={handleLift}
       prefix={(

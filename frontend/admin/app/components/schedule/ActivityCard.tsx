@@ -28,9 +28,15 @@ interface ActivityCardProps {
    * capacity label (it moves to its own right-aligned row without the pin).
    */
   hideLocationRow?: boolean;
+  /**
+   * #808 acceptance (owner request 16.12): on phones the time pill shows
+   * ONLY the start time — «00:00» instead of «00:00–02:00». Desktop keeps
+   * the full range (default).
+   */
+  hideEndTime?: boolean;
 }
 
-export function ActivityCard({ activity, master, locations = [], style, onEdit, onQuickAdd, isDragging, isDragCopy, gridStart = 540, hideLocationRow = false }: ActivityCardProps) {
+export function ActivityCard({ activity, master, locations = [], style, onEdit, onQuickAdd, isDragging, isDragCopy, gridStart = 540, hideLocationRow = false, hideEndTime = false }: ActivityCardProps) {
   const { deleteMode, showToast } = useUI();
   const { deleteActivityDeferred, setPendingActivityConfirm } = useScheduleData();
   const { cellHeight = 60 } = useGridSettings();
@@ -162,7 +168,8 @@ export function ActivityCard({ activity, master, locations = [], style, onEdit, 
           className="inline-block px-2 py-1 rounded-br-lg text-[12px] font-semibold text-white"
           style={{ backgroundColor: 'rgba(0,0,0,0.25)' }}
         >
-          {formatTime(activity.startMinutes)}–{formatTime(activity.startMinutes + activity.durationMinutes)}
+          {formatTime(activity.startMinutes)}
+          {!hideEndTime && <>–{formatTime(activity.startMinutes + activity.durationMinutes)}</>}
         </span>
         {activity.isPrivate && (
           // GH #600 US-4: stable selector for the private diamond —

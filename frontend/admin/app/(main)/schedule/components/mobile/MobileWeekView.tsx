@@ -10,14 +10,18 @@ import { ActivityCard } from '@/app/components/schedule/ActivityCard';
 import { ActivityDeleteConfirmDialog } from '@/app/components/schedule/ActivityDeleteConfirmDialog';
 import { ActivityDetailsModal } from '@/app/components/modal/ActivityDetailsModal';
 import { DAYS, isSameDay } from '@/lib/utils';
-import { getMonday, toISODate } from '@/lib/datetime';
+import { formatTime, generateTimeSlots, getMonday, toISODate } from '@/lib/datetime';
+import { useTouchPanScroll } from '@/hooks/useTouchPanScroll';
 
 // #808 spec «Расписание — вид «Неделя»»: mobile week overview. Columns are
 // the days of the viewed week, two fit on screen («сегодня + завтра»), a
-// swipe snaps one day at a time (CSS scroll-snap, no JS gesture code). The
-// location chip row filters the whole week through ?location= (URL is the
-// source of truth via ScheduleViewContext); the location row on cards is
-// hidden (hideLocationRow) — one location is chosen by the chip.
+// swipe snaps one day at a time (CSS scroll-snap, no JS gesture code).
+// #808 acceptance: a thin pinned time ruler + hourly grid lines (one shared
+// vertical scroller, ruler sticky left like the desktop TimeColumn); the
+// dedicated location chip row is REMOVED — the topbar locations filter is
+// the single location filter (owner decision, 16.12). With the chips gone
+// the card's location row is back (owner request 16.12): a week column
+// mixes locations, so the row carries real information now.
 // DnD and the stamp panel stay desktop-only; a card tap opens the same
 // booking modal the desktop card opens.
 
@@ -31,6 +35,18 @@ const MOBILE_WEEK_COMPACT_CELL_HEIGHT = 40;
 /** Columns visible on screen (spec: «сегодня + завтра» рядом). */
 const VISIBLE_COLUMNS = 2;
 
+/** #808 acceptance: thin time ruler pane left of the day columns (a sibling
+    of the snap scroller, NOT inside it — a sticky ruler inside the scroller
+    kept getting overpainted by the sliding columns' lines). */
+const RULER_WIDTH = 34;
+/** Column width: VISIBLE_COLUMNS fully visible in the horizontal scroller.
+    The header strip uses the same width over the same basis (its inner
+    strip starts after the ruler margin, like the scroller starts after the
+    ruler pane), so cells stay aligned with grid columns. */
+const DAY_COLUMN_WIDTH = `${100 / VISIBLE_COLUMNS}%`;
+/** Long-press duration before the create form opens (ms). */
+const LONG_PRESS_MS = 500;
+
 export function MobileWeekView() {
   const {
     activities,
@@ -42,7 +58,7 @@ export function MobileWeekView() {
     gridStartMinutes,
     gridEndMinutes,
   } = useScheduleData();
-  const { currentWeek, weekLocationId, setWeekLocationId, openDayView } = useScheduleView();
+  const { currentWeek, openDayView } = useScheduleView();
   const gridSettings = useGridSettings();
 
   // Compact default (see constant above) + subtree re-provision so
@@ -61,10 +77,13 @@ export function MobileWeekView() {
   );
 
   // Modal state — the same ActivityDetailsModal composition as the desktop
-  // WeekView (edit from a card tap; quick-add from the card footer button).
+  // WeekView (edit from a card tap; quick-add from the card footer button;
+  // create from a long-press on an empty canvas spot, #808 acceptance).
   const [modalOpen, setModalOpen] = useState(false);
   const [modalActivity, setModalActivity] = useState<ScheduleAdminDTO | null>(null);
-  const [modalMode, setModalMode] = useState<'edit' | 'quickAdd'>('edit');
+  const [modalMode, setModalMode] = useState<'edit' | 'quickAdd' | 'create'>('edit');
+  const [modalCreateDay, setModalCreateDay] = useState<Date | null>(null);
+  const [modalCreateMinutes, setModalCreateMinutes] = useState(0);
 
   const openEditModal = useCallback((activity: ScheduleAdminDTO) => {
     setModalActivity(activity);
@@ -97,37 +116,15 @@ export function MobileWeekView() {
     [mondayTime],
   );
 
-  // Chip row reflects the locations actually present in the viewed week
-  // (unfiltered — chips must stay reachable while a filter is active).
-  const weekLocationIds = useMemo(
-    () => new Set(activities.map((a) => a.locationId)),
-    [activities],
-  );
-  const weekChips = useMemo(
-    () => locations.filter((l) => weekLocationIds.has(l.id)),
-    [locations, weekLocationIds],
-  );
-
-  const handleChipToggle = useCallback(
-    (id: string) => {
-      setWeekLocationId(weekLocationId === id ? null : id);
-    },
-    [weekLocationId, setWeekLocationId],
-  );
-
-  // Per-day cards: the prebuilt week index + the ?location= chip filter.
+  // Per-day cards: the prebuilt week index. Location/master narrowing comes
+  // from the topbar filters alone (#808 acceptance: the dedicated chip row
+  // was a duplicate of the locations filter and is removed).
   const cardsByDay = useMemo(
     () =>
-      days.map((day) => {
-        const dayActivities = resolveById(
-          scheduleIndex.byDate.get(toISODate(day)) ?? [],
-          scheduleIndex.byId,
-        );
-        return weekLocationId
-          ? dayActivities.filter((a) => a.locationId === weekLocationId)
-          : dayActivities;
-      }),
-    [days, scheduleIndex, weekLocationId],
+      days.map((day) =>
+        resolveById(scheduleIndex.byDate.get(toISODate(day)) ?? [], scheduleIndex.byId),
+      ),
+    [days, scheduleIndex],
   );
 
   const today = new Date();
@@ -138,22 +135,118 @@ export function MobileWeekView() {
     days.findIndex((d) => isSameDay(d, today)),
   );
 
-  const scrollRef = useRef<HTMLDivElement>(null);
-  // One-time «сегодня + завтра» positioning. The scroller mounts only AFTER
-  // the loading state clears (the loading branch has no container), so the
-  // mount-time run sees scrollRef.current === null — `initialDay` alone as
-  // the dep would never re-trigger when the real container appears (#808
-  // cold-load fix: today mid-week opened on Monday). The didInitialScroll
-  // guard keeps it one-time: later renders (refetch loading flips, chip
-  // filters) must never fight a user swipe.
-  const didInitialScroll = useRef(false);
+  // #808 acceptance (round 4-ter): ONE scroller with touch-action: none and
+  // a manual pan engine (useTouchPanScroll) — axis-locked, with momentum and
+  // a column snap settle. Native touch panning failed twice: free both-axis
+  // panning drifted the columns on vertical swipes, and per-axis touch-action
+  // routing (nested pan-y/pan-x scrollers) scrolled nothing on Android
+  // Chrome (strict touch-action intersection over the ancestor chain).
+  const panRef = useTouchPanScroll(
+    useCallback(() => (panRef.current ? panRef.current.clientWidth / VISIBLE_COLUMNS : 0), []),
+  );
+  const rowRef = useRef<HTMLDivElement>(null);
+  // Restoration-proof «сегодня + завтра» positioning (#808 acceptance): on a
+  // reload the browser's session scroll restoration lands AFTER mount with
+  // the previous offset and silently wins over a single programmatic set
+  // (observed live: the grid drifted back to Monday over «сегодня»). Until
+  // the first user gesture (or ~1.5 s), every incoming scroll event is
+  // corrected back to the target column. The scroller mounts only AFTER the
+  // loading state clears (the loading branch has no container), so the
+  // effect keys on `loading` too (#808 cold-load fix).
+  const gridTouched = useRef(false);
   useEffect(() => {
-    if (didInitialScroll.current) return;
-    const el = scrollRef.current;
-    if (!el || loading || initialDay <= 0 || el.clientWidth <= 0) return;
-    el.scrollLeft = (initialDay * el.clientWidth) / VISIBLE_COLUMNS;
-    didInitialScroll.current = true;
+    const el = panRef.current;
+    const row = rowRef.current;
+    if (!el || !row || loading || initialDay <= 0 || el.clientWidth <= 0) return;
+    const colWidth = el.clientWidth / VISIBLE_COLUMNS;
+    const target = initialDay * colWidth;
+    const onGesture = () => {
+      gridTouched.current = true;
+    };
+    row.addEventListener('touchstart', onGesture, { passive: true });
+    row.addEventListener('wheel', onGesture, { passive: true });
+    const assert = () => {
+      if (!gridTouched.current && Math.abs(el.scrollLeft - target) > 2) {
+        el.scrollLeft = target;
+      }
+    };
+    assert();
+    const interval = setInterval(assert, 120);
+    const settle = setTimeout(() => clearInterval(interval), 1500);
+    return () => {
+      clearInterval(interval);
+      clearTimeout(settle);
+      row.removeEventListener('touchstart', onGesture);
+      row.removeEventListener('wheel', onGesture);
+    };
   }, [initialDay, loading]);
+
+  // Day headers live in a separate fixed-height row ABOVE the grid (they must
+  // stay visible while the grid scrolls vertically), and the time ruler lives
+  // in its own pane LEFT of the grid — both mirror the scroller's offset
+  // one-way (headers follow scrollLeft, the ruler content translates by
+  // -scrollTop): the pan scroller is the only one the user drives.
+  const headerRowRef = useRef<HTMLDivElement>(null);
+  const rulerInnerRef = useRef<HTMLDivElement>(null);
+  const handlePanScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const { scrollLeft, scrollTop } = e.currentTarget;
+    if (headerRowRef.current) headerRowRef.current.scrollLeft = scrollLeft;
+    if (rulerInnerRef.current) rulerInnerRef.current.style.transform = `translateY(${-scrollTop}px)`;
+  }, []);
+
+  // Hourly ruler labels + hourly grid lines (cellHeight is per-30-min, so an
+  // hour is exactly two cells).
+  const hourSlots = useMemo(
+    () => generateTimeSlots(60, gridStartMinutes, gridEndMinutes),
+    [gridStartMinutes, gridEndMinutes],
+  );
+  const hourLinePx = weekCellHeight * 2;
+
+  // Now-line position in grid px; null when the current time is outside the
+  // grid window (no line). Drawn as a segment per column + one on the ruler:
+  // an absolute full-content-width line inside the snap scroller resolves
+  // against the scroller's client box, not the scrolled content, so it would
+  // cover the ruler strip only (observed live).
+  const nowTop = useMemo(() => {
+    const now = new Date();
+    const minutes = now.getHours() * 60 + now.getMinutes();
+    if (minutes < gridStartMinutes || minutes > gridEndMinutes) return null;
+    return ((minutes - gridStartMinutes) * weekCellHeight) / 30;
+  }, [gridStartMinutes, gridEndMinutes, weekCellHeight]);
+
+  // Long-press on an empty canvas spot opens the create form at that day +
+  // snapped half-hour (#808 acceptance, owner request 16.12). The week column
+  // is a DAY — no location/master substitution here (the day view
+  // substitutes its column entity). A still 500ms press fires; a move over
+  // ~8px (scroll intent) or an early release cancels.
+  const canvasPress = useRef<{ timer: ReturnType<typeof setTimeout> | null; x: number; y: number }>({
+    timer: null,
+    x: 0,
+    y: 0,
+  });
+  const cancelCanvasPress = useCallback(() => {
+    if (canvasPress.current.timer) clearTimeout(canvasPress.current.timer);
+    canvasPress.current.timer = null;
+  }, []);
+  const startCanvasPress = useCallback(
+    (dayIndex: number, e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.target !== e.currentTarget) return; // empty background only
+      cancelCanvasPress();
+      canvasPress.current.x = e.clientX;
+      canvasPress.current.y = e.clientY;
+      const canvasRect = e.currentTarget.getBoundingClientRect();
+      const minutes = gridStartMinutes + ((e.clientY - canvasRect.top) * 30) / weekCellHeight;
+      const snapped = Math.max(gridStartMinutes, Math.floor(minutes / 30) * 30);
+      canvasPress.current.timer = setTimeout(() => {
+        setModalCreateDay(days[dayIndex]);
+        setModalCreateMinutes(snapped);
+        setModalActivity(null);
+        setModalMode('create');
+        setModalOpen(true);
+      }, LONG_PRESS_MS);
+    },
+    [cancelCanvasPress, days, gridStartMinutes, weekCellHeight],
+  );
 
   // Same master lookup shape as the desktop DayColumn: a prebuilt id map
   // instead of a per-card find over the masters array.
@@ -180,36 +273,6 @@ export function MobileWeekView() {
   return (
     <GridSettingsContext.Provider value={weekGridSettings}>
       <div data-testid="mobile-week-view" data-initial-day={initialDay} className="flex h-full min-h-0 flex-col">
-        {/* ── Location chips — the week filter (spec: «чипы локаций в шапке») ── */}
-        {weekChips.length > 0 && (
-          <div
-            className="flex flex-shrink-0 gap-2 overflow-x-auto px-3 py-2"
-            data-testid="mobile-week-location-chips"
-          >
-            {weekChips.map((location) => {
-              const active = weekLocationId === location.id;
-              return (
-                <button
-                  key={location.id}
-                  type="button"
-                  data-testid="mobile-week-location-chip"
-                  data-location-id={location.id}
-                  aria-pressed={active}
-                  onClick={() => handleChipToggle(location.id)}
-                  className="flex-shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition-colors"
-                  style={
-                    active
-                      ? { backgroundColor: 'var(--brand)', borderColor: 'var(--brand)', color: 'var(--white)' }
-                      : { backgroundColor: 'var(--white)', borderColor: 'var(--line)', color: 'var(--ink)' }
-                  }
-                >
-                  {location.shortTitle || location.title}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
         {activities.length === 0 && (
           <div
             data-testid="schedule-empty-hint"
@@ -218,33 +281,36 @@ export function MobileWeekView() {
             className="px-4 py-2 text-sm"
             style={{ color: 'var(--ink-light)' }}
           >
-            {weekLocationId
-              ? 'Нет занятий в выбранной локации на эту неделю'
-              : 'Нет занятий на эту неделю'}
+            Нет занятий на эту неделю
           </div>
         )}
 
-        {/* ── Day columns — horizontal snap scroll, one day per swipe ── */}
+        {/* ── Day header row — stays visible while the grid scrolls
+            vertically; horizontally it mirrors the grid's scrollLeft
+            (one-way sync in handleGridScroll). Tap drills into the day view
+            of this date (same one-push openDayView as the desktop week
+            header). Leading spacer keeps the columns aligned over the
+            pinned ruler strip. ── */}
         <div
-          ref={scrollRef}
-          data-testid="mobile-week-scroll"
-          className="flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden"
+          ref={headerRowRef}
+          data-testid="mobile-week-header-row"
+          className="flex-shrink-0 overflow-x-hidden"
         >
-          {days.map((day, i) => (
-            <div
-              key={i}
-              data-testid={`mobile-week-day-${i}`}
-              className="flex h-full min-w-0 flex-shrink-0 flex-col snap-start border-l border-line first:border-l-0"
-              style={{ width: `${100 / VISIBLE_COLUMNS}%` }}
-            >
-              {/* Day header — tap drills into the day view of this date
-                  (same one-push openDayView as the desktop week header). */}
+          {/* The strip mirrors the grid scroller's box: ruler margin on the
+              left, then cells at DAY_COLUMN_WIDTH over the same basis — so a
+              cell sits exactly over its column at every mirrored position. */}
+          <div className="flex" style={{ marginLeft: RULER_WIDTH }}>
+            {days.map((day, i) => (
               <button
+                key={i}
                 type="button"
                 data-testid={`mobile-week-day-header-${i}`}
                 onClick={() => openDayView(day, 'locations')}
-                className="flex flex-shrink-0 flex-col items-center py-2 text-xs font-medium cursor-pointer transition-colors hover:bg-surface"
-                style={{ color: isSameDay(day, today) ? 'var(--brand)' : 'var(--ink-mid)' }}
+                className="flex h-14 flex-shrink-0 flex-col items-center justify-center text-xs font-medium cursor-pointer transition-colors hover:bg-surface"
+                style={{
+                  width: DAY_COLUMN_WIDTH,
+                  color: isSameDay(day, today) ? 'var(--brand)' : 'var(--ink-mid)',
+                }}
                 aria-label={`Открыть ${DAYS[i]}, ${day.getDate()} — день по локациям`}
               >
                 <div className="uppercase tracking-wide">{DAYS[i]}</div>
@@ -252,32 +318,117 @@ export function MobileWeekView() {
                   {day.getDate()}
                 </div>
               </button>
+            ))}
+          </div>
+        </div>
 
+        {/* ── Grid row: [time ruler pane][pan scroller]. The scroller is
+            touch-action: none — the manual pan engine (useTouchPanScroll)
+            owns every touch: axis-locked panning, momentum, column snap
+            settle. The ruler is a sibling pane and the day headers a
+            separate row: both mirror the scroller one-way. ── */}
+        <div ref={rowRef} className="flex min-h-0 flex-1">
+          <div
+            data-testid="mobile-week-time-ruler"
+            className="flex-shrink-0 overflow-hidden bg-white"
+            style={{ width: RULER_WIDTH }}
+          >
+            <div ref={rulerInnerRef} className="relative will-change-transform" style={{ height: gridHeightPx }}>
+              {hourSlots.map((minutes) => {
+                // Labels center on their hour line; the first line always sits
+                // at the canvas top edge (gridStart) — clamp it into view.
+                const top = ((minutes - gridStartMinutes) * weekCellHeight) / 30;
+                return (
+                  <span
+                    key={minutes}
+                    className="absolute right-1 text-[9px] leading-none"
+                    style={{
+                      top: Math.max(0, top - 5),
+                      color: 'var(--ink-light)',
+                    }}
+                  >
+                    {formatTime(minutes)}
+                  </span>
+                );
+              })}
+              {nowTop != null && (
+                <div
+                  className="pointer-events-none absolute left-0 right-0 z-[var(--z-slot-hover)] h-[1.5px] bg-red-500"
+                  style={{ top: nowTop }}
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Pan scroller — driven by useTouchPanScroll (touch-action none). */}
+          <div
+            ref={panRef}
+            onScroll={handlePanScroll}
+            data-testid="mobile-week-scroll"
+            className="flex flex-1 min-h-0 overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            style={{ touchAction: 'none' }}
+          >
+            {days.map((day, i) => (
+            <div
+              key={i}
+              data-testid={`mobile-week-day-${i}`}
+              className="min-w-0 flex-shrink-0 snap-start"
+              style={{ width: DAY_COLUMN_WIDTH }}
+            >
               {/* Card canvas — same absolute time-geometry as the desktop
                   grid (ActivityCard positions itself from gridStart +
-                  cellHeight), no slot grid and no DnD on mobile. */}
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                <div className="relative" style={{ height: gridHeightPx }}>
-                  {cardsByDay[i].map((activity) => {
-                    const master = masterMap.get(activity.masterId) ?? masters[0];
-                    if (!master) return null;
-                    return (
-                      <ActivityCard
-                        key={activity.id}
-                        activity={activity}
-                        master={master}
-                        locations={locations}
-                        onEdit={openEditModal}
-                        onQuickAdd={openQuickAdd}
-                        hideLocationRow
-                        gridStart={gridStartMinutes}
-                      />
-                    );
-                  })}
-                </div>
+                  cellHeight), no DnD on mobile; hourly grid lines come from
+                  a repeating gradient (cellHeight is per-30-min, an hour is
+                  exactly two cells). overflow-hidden clips the canvas's
+                  absolutely-positioned children at the column edge so
+                  nothing paints over the pinned ruler while columns slide
+                  under it (#808 acceptance leak). Long-press on the empty
+                  background opens the create form for this day + time. */}
+              <div
+                className="relative overflow-hidden"
+                style={{
+                  height: gridHeightPx,
+                  backgroundImage: `repeating-linear-gradient(to bottom, var(--line) 0px, var(--line) 1px, transparent 1px, transparent ${hourLinePx}px)`,
+                }}
+                onPointerDown={(e) => startCanvasPress(i, e)}
+                onPointerMove={(e) => {
+                  if (
+                    Math.abs(e.clientY - canvasPress.current.y) > 8 ||
+                    Math.abs(e.clientX - canvasPress.current.x) > 8
+                  ) {
+                    cancelCanvasPress();
+                  }
+                }}
+                onPointerUp={cancelCanvasPress}
+                onPointerLeave={cancelCanvasPress}
+                onPointerCancel={cancelCanvasPress}
+              >
+                {cardsByDay[i].map((activity) => {
+                  const master = masterMap.get(activity.masterId) ?? masters[0];
+                  if (!master) return null;
+                  return (
+                    <ActivityCard
+                      key={activity.id}
+                      activity={activity}
+                      master={master}
+                      locations={locations}
+                      onEdit={openEditModal}
+                      onQuickAdd={openQuickAdd}
+                      hideEndTime
+                      gridStart={gridStartMinutes}
+                    />
+                  );
+                })}
+                {nowTop != null && (
+                  <div
+                    className="pointer-events-none absolute left-0 right-0 z-[var(--z-slot-hover)] h-[1.5px] bg-red-500"
+                    style={{ top: nowTop }}
+                  />
+                )}
               </div>
             </div>
           ))}
+          </div>
         </div>
       </div>
 
@@ -287,6 +438,11 @@ export function MobileWeekView() {
           onClose={closeModal}
           activity={modalActivity}
           mode={modalMode}
+          createDefaults={
+            modalMode === 'create'
+              ? { date: toISODate(modalCreateDay ?? days[0]), startMinutes: modalCreateMinutes }
+              : undefined
+          }
         />
       )}
 

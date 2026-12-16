@@ -15,14 +15,20 @@ interface TabNavProps {
   onTabChange: (id: string) => void;
   /** Optional — hidden when absent (create mode renders no «+ Запись»). */
   onAddClick?: () => void;
+  /**
+   * Extra classes on the root (#808 acceptance: create mode passes
+   * max-md:hidden — a single-tab strip adds nothing on a phone, the modal
+   * title already says what the tab said).
+   */
+  className?: string;
 }
 
-export function TabNav({ tabs, activeTab, onTabChange, onAddClick }: TabNavProps) {
+export function TabNav({ tabs, activeTab, onTabChange, onAddClick, className }: TabNavProps) {
   return (
     <div
       data-testid="tab-nav"
-      className="flex flex-col w-44 border-r shrink-0
-                 max-md:flex-row max-md:w-full max-md:border-r-0 max-md:border-b"
+      className={`flex flex-col w-44 border-r shrink-0
+                 max-md:flex-row max-md:w-full max-md:border-r-0 max-md:border-b${className ? ` ${className}` : ''}`}
       style={{ borderColor: 'var(--line)', backgroundColor: 'var(--surface)' }}
     >
       <div className="flex flex-col gap-0.5 p-1.5 flex-1 overflow-y-auto max-md:flex-row max-md:overflow-x-auto max-md:overflow-y-hidden max-md:items-stretch">

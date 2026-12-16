@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 
 export interface MultiSelectProps<T> {
   items: T[];
@@ -19,6 +19,13 @@ export interface MultiSelectProps<T> {
    * dropdown container (clicks there do NOT close the dropdown).
    */
   footer?: React.ReactNode;
+  /**
+   * #808 acceptance: icon-only trigger below md — the text label and chevron
+   * hide on phones (compact topbar), the dropdown itself is unchanged. When a
+   * narrowing is applied (count < total) a tiny count badge shows so the
+   * filtered state stays visible. Desktop is untouched.
+   */
+  compactBelowMd?: boolean;
 }
 
 interface GroupedSection<T> {
@@ -58,11 +65,38 @@ export function MultiSelect<T>({
   getGroup,
   renderItemLabel,
   footer,
+  compactBelowMd,
 }: MultiSelectProps<T>) {
   const [isOpen, setIsOpen] = useState(false);
   const [opensUpward, setOpensUpward] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  // #808 acceptance: on phones the right-aligned dropdown can overflow the
+  // viewport's left edge (the masters panel is wider than the room right of
+  // its compact icon trigger). After open, measure the rendered panel and
+  // shift it back inside with 8px side margins. Desktop never shifts (the
+  // room is ample), so visual baselines are untouched.
+  const [alignShiftX, setAlignShiftX] = useState(0);
+
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      setAlignShiftX(0);
+      return;
+    }
+    const panel = dropdownRef.current;
+    const trigger = triggerRef.current;
+    if (!panel || !trigger) return;
+    const panelRect = panel.getBoundingClientRect();
+    const viewportWidth = window.innerWidth;
+    let shift = 0;
+    if (panelRect.left < 8) {
+      shift = 8 - panelRect.left;
+    } else if (panelRect.right > viewportWidth - 8) {
+      shift = viewportWidth - 8 - panelRect.right;
+    }
+    setAlignShiftX(shift);
+  }, [isOpen]);
 
   // Measure vertical space when opening
   useEffect(() => {
@@ -172,7 +206,7 @@ export function MultiSelect<T>({
         ref={triggerRef}
         type="button"
         onClick={handleToggle}
-        className="flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-gray-50"
+        className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-gray-50${compactBelowMd ? ' max-md:px-1.5' : ''}`}
         style={{
           borderColor: 'var(--line)',
           color: count > 0 ? 'var(--brand)' : 'var(--ink-mid)',
@@ -182,11 +216,16 @@ export function MultiSelect<T>({
         aria-expanded={isOpen}
       >
         {icon}
-        <span>
+        <span className={compactBelowMd ? 'max-md:hidden' : undefined}>
           {label} ({count}/{total})
         </span>
+        {compactBelowMd && count < total && (
+          <span className="md:hidden text-[9px] font-semibold tabular-nums">
+            {count}/{total}
+          </span>
+        )}
         <svg
-          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}`}
+          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}${compactBelowMd ? ' max-md:hidden' : ''}`}
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
@@ -198,10 +237,14 @@ export function MultiSelect<T>({
 
       {isOpen && (
         <div
+          ref={dropdownRef}
           className={`absolute z-[var(--z-popover)] right-0 min-w-[200px] max-w-[calc(100vw-16px)] bg-white border rounded-lg shadow-lg ${
             opensUpward ? 'bottom-full mb-1' : 'mt-1 top-full'
           }`}
-          style={{ borderColor: 'var(--line, #e5e7eb)' }}
+          style={{
+            borderColor: 'var(--line, #e5e7eb)',
+            transform: alignShiftX ? `translateX(${alignShiftX}px)` : undefined,
+          }}
           data-testid="multiselect-dropdown"
         >
           {/* Flat mode: single select-all checkbox at top */}

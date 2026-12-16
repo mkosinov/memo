@@ -203,7 +203,14 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
           id="record-name"
           type="text"
           className={inputClass}
-          style={inputStyle}
+          style={{
+            ...inputStyle,
+            // #808 acceptance: a picked client freezes the name — muted text
+            // and no caret, so the read-only state is visible on a phone.
+            ...(pickedClient
+              ? { color: 'var(--ink-light, #9ca3af)', caretColor: 'transparent' }
+              : {}),
+          }}
           value={pickedClient ? pickedClient.name || '' : name}
           onChange={(e) => setName(e.target.value)}
           readOnly={pickedClient !== null}

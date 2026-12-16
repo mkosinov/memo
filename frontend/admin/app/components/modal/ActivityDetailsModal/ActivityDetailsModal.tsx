@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
 import { useUI } from '@/contexts/UIContext';
 import type { ScheduleAdminDTO } from '@memo/domain';
@@ -39,7 +40,11 @@ export function ActivityDetailsModal({ isOpen, onClose, activity, mode, createDe
 
   if (!isOpen) return null;
 
-  return (
+  // #808 acceptance: portal to body. The mobile create entry mounts inside the
+  // dark MobileHeader — inline rendering inherits its white text (invisible on
+  // the white panel) and keeps the dialog in the header's stacking context.
+  // Same mechanics as Drawer (portal to body, modal tier).
+  return createPortal(
     <div
       className="fixed inset-0 z-[var(--z-modal-details)] flex items-center justify-center"
       role="dialog"
@@ -50,7 +55,7 @@ export function ActivityDetailsModal({ isOpen, onClose, activity, mode, createDe
       {/* Backdrop — inert while a save is in flight (spec §2.1.7). */}
       <div
         data-testid="details-modal-backdrop"
-        className="absolute inset-0 bg-black/30 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/30 backdrop-blur-sm max-md:backdrop-blur-none"
         onClick={() => {
           if (!saving) onClose();
         }}
@@ -71,7 +76,8 @@ export function ActivityDetailsModal({ isOpen, onClose, activity, mode, createDe
           onClose={onClose}
         />
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -136,6 +142,7 @@ function CreateActivityPanel({
           tabs={[{ id: 'create', label: 'Создание занятия' }]}
           activeTab="create"
           onTabChange={() => {}}
+          className="max-md:hidden"
         />
         <div
           data-testid="activity-details-modal-scroll-body"

@@ -29,6 +29,8 @@ export interface CreateDefaults {
   date: string;
   startMinutes: number;
   locationId?: string;
+  /** #808 acceptance: slot tap in a day-by-masters column prefills the master. */
+  masterId?: string;
 }
 
 interface Props {
@@ -92,7 +94,7 @@ export function CreateActivityTab({
   const { gridFrequency } = useGridSettings();
   const { showToast } = useUI();
 
-  const [masterId, setMasterId] = useState('');
+  const [masterId, setMasterId] = useState(defaults.masterId ?? '');
   const [serviceId, setServiceId] = useState('');
   const [locationIds, setLocationIds] = useState<string[]>([]);
   const [startDateTime, setStartDateTime] = useState(() =>

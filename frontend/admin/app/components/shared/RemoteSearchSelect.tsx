@@ -43,6 +43,13 @@ export interface RemoteSearchSelectProps<
   /** Renders a dropdown/selected label for an item; defaults to
    *  `${displayField} — ${subtitleField}`. */
   getDisplayLabel?: (item: SearchItem) => string;
+  /**
+   * #808 acceptance: label shown in the FROZEN input after a pick — may
+   * differ from the suggestion label (the phone field shows the bare number
+   * here, while suggestions keep «Имя · номер»). Falls back to
+   * getDisplayLabel / displayField.
+   */
+  getSelectedLabel?: (item: SearchItem) => string;
   /** Lifts the committed input value (post-formatInput) to the consumer on
    *  every change, INCLUDING pick (display label) and ×-clear ('') — it
    *  always mirrors the committed query (GH #221 WYSIWYG). When displayQuery
@@ -139,6 +146,7 @@ export default function RemoteSearchSelect<
   formatInput,
   displayQuery,
   getDisplayLabel,
+  getSelectedLabel,
   onInputValueChange,
   inputTestId,
   inputId,
@@ -215,9 +223,11 @@ export default function RemoteSearchSelect<
 
   const handleSelect = useCallback(
     (item: SearchItem) => {
-      const displayLabel = getDisplayLabel
-        ? getDisplayLabel(item)
-        : getDisplayText(item, displayField, subtitleField);
+      const displayLabel = getSelectedLabel
+        ? getSelectedLabel(item)
+        : getDisplayLabel
+          ? getDisplayLabel(item)
+          : getDisplayText(item, displayField, subtitleField);
       setSelectedLabel(displayLabel);
       setQuery('');
       setIsOpen(false);
@@ -225,7 +235,7 @@ export default function RemoteSearchSelect<
       onChange?.(item.id);
       onSelectItem?.(item);
     },
-    [displayField, subtitleField, getDisplayLabel, onInputValueChange, onChange, onSelectItem],
+    [displayField, subtitleField, getDisplayLabel, getSelectedLabel, onInputValueChange, onChange, onSelectItem],
   );
 
   const handleClear = useCallback(() => {
@@ -265,7 +275,17 @@ export default function RemoteSearchSelect<
       </label>
       <div className="relative">
         {prefix ? (
-          <div className={FRAME_CLASSES} style={INPUT_STYLE}>
+          <div
+            className={FRAME_CLASSES}
+            style={{
+              ...INPUT_STYLE,
+              // #808 acceptance: a frozen (picked) field reads as view-only —
+              // muted text and no caret when tapped on a phone.
+              ...(selectedLabel
+                ? { color: 'var(--ink-light, #9ca3af)', caretColor: 'transparent' }
+                : {}),
+            }}
+          >
             {/* Stop the click at the slot boundary: prefix interactions (e.g.
                 opening the country selector) must not reach the typeahead —
                 in particular, never open the suggestions dropdown. */}
@@ -279,7 +299,16 @@ export default function RemoteSearchSelect<
             <input {...inputProps} className={PREFIXED_INPUT_CLASSES} />
           </div>
         ) : (
-          <input {...inputProps} className={INPUT_CLASSES} style={INPUT_STYLE} />
+          <input
+            {...inputProps}
+            className={INPUT_CLASSES}
+            style={{
+              ...INPUT_STYLE,
+              ...(selectedLabel
+                ? { color: 'var(--ink-light, #9ca3af)', caretColor: 'transparent' }
+                : {}),
+            }}
+          />
         )}
         {selectedLabel && (
           <button

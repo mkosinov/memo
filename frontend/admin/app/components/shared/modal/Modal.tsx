@@ -73,6 +73,7 @@ export function Modal({
     <div
       data-testid={testId}
       className={`relative bg-white rounded-xl shadow-2xl w-full ${maxWidthClass ?? defaultMaxWidth} mx-4 ${containerClass}${heightClass ? ` ${heightClass}` : ''}${fullScreenOnMobile ? ` ${MODAL_MOBILE_FULLSCREEN_CLASS}` : ''}`}
+      style={{ color: 'var(--ink)' }}
     >
       {/* Header */}
       <div

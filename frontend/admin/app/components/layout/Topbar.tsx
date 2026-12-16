@@ -12,6 +12,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
 import { useUI } from '@/contexts/UIContext';
 import { CELL_HEIGHT_OPTIONS, GRID_FREQUENCY_OPTIONS, formatWeekRange, formatDayLabel } from '@/lib/utils';
+import { Users, MapPin } from 'lucide-react';
 import { MultiSelect } from '../shared/MultiSelect';
 import { CalendarPopover } from '../shared/CalendarPopover';
 import type { Master, Location } from '@memo/domain';
@@ -222,12 +223,14 @@ export function Topbar() {
       </div>
 
       {/* ── Area: Filters (masters + locations) ── */}
-      <TopbarArea label="Фильтры" data-testid="topbar-filters-area">
+      <TopbarArea label="Фильтры" data-testid="topbar-filters-area" className="max-md:contents">
         <MultiSelect<Master>
           items={masters}
           selectedIds={filterMasterIds}
           onSelectionChange={setFilterMasterIds}
           label="Мастера"
+          icon={<Users size={14} className="max-md:block md:hidden" />}
+          compactBelowMd
           getId={(m) => m.id}
           getLabel={(m) => m.name}
           getGroup={groupMastersBySpecialty}
@@ -253,6 +256,8 @@ export function Topbar() {
           selectedIds={filterLocationIds}
           onSelectionChange={setFilterLocationIds}
           label="Локации"
+          icon={<MapPin size={14} className="max-md:block md:hidden" />}
+          compactBelowMd
           getId={(l) => l.id}
           getLabel={(l) => l.title}
           footer={
@@ -266,9 +271,9 @@ export function Topbar() {
       </TopbarArea>
 
       {/* ── Area: View — single dropdown selector (day by masters / day by locations / week).
-          #808: desktop-only — below md the view is switched inside the mobile
-          views themselves (tabs / day-header taps). ── */}
-      {desktopOnly && (
+          #808 acceptance: the desktop selector now renders on phones too (owner
+          decision 16.12 — the implicit mobile switching felt inconvenient);
+          day-header taps in the week remain as a bonus drill-down. ── */}
       <TopbarArea label="Вид" data-testid="topbar-view-area">
         <div className="relative" ref={viewMenuRef}>
           <button
@@ -328,7 +333,6 @@ export function Topbar() {
           )}
         </div>
       </TopbarArea>
-      )}
 
       {/* ── Zoom icon + popup ── */}
       <div className="relative" ref={zoomRef}>
@@ -498,23 +502,26 @@ export function Topbar() {
 function TopbarArea({
   label,
   'data-testid': testId,
+  className,
   children,
 }: {
   label: string;
   'data-testid'?: string;
+  /** Extra classes on the area box (#808: mobile wraps filters onto its own full-width row). */
+  className?: string;
   children: React.ReactNode;
 }) {
   return (
     <div
       data-testid={testId}
-      className="flex items-center gap-2 rounded-lg border px-2 py-1 shrink-0"
+      className={`flex items-center gap-2 rounded-lg border px-2 py-1 shrink-0${className ? ` ${className}` : ''}`}
       style={{
         backgroundColor: 'var(--surface)',
         borderColor: 'var(--line)',
       }}
     >
       <span
-        className="text-[10px] font-semibold uppercase tracking-wide select-none"
+        className="text-[10px] font-semibold uppercase tracking-wide select-none max-md:hidden"
         style={{ color: 'var(--ink-light)' }}
       >
         {label}

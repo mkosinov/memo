@@ -173,15 +173,14 @@ export function ActivityForm({
             aria-checked={values.isPrivate}
             onClick={onPrivateToggle}
             disabled={disabled}
-            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors
-                        max-md:h-11 max-md:w-16 ${
+            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
               values.isPrivate ? 'bg-brand' : 'bg-ink-faint'
             }`}
             data-testid={testIds?.privateToggle ?? 'toggle-private'}
           >
             <span
-              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform max-md:h-6 max-md:w-6 ${
-                values.isPrivate ? 'translate-x-4 max-md:translate-x-9' : 'translate-x-0.5 max-md:translate-x-1'
+              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                values.isPrivate ? 'translate-x-6' : 'translate-x-1'
               }`}
             />
           </button>

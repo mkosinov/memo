@@ -721,20 +721,22 @@ describe('Topbar', () => {
     });
   });
 
-  // ── #808: below-md the topbar keeps ONLY the calendar popover; the
-  //    desktop view selector, the date arrows and the stamp toggle are
-  //    branch-removed (JS condition — spec line 51: content branching is a
-  //    JS condition, the two markups never coexist). ──────────────────────
+  // ── #808: below-md the topbar keeps the calendar popover; the date arrows
+  //    and the stamp toggle are branch-removed (JS condition — spec line 51:
+  //    content branching is a JS condition, the two markups never coexist).
+  //    Acceptance 16.12: the view selector RENDERS on phones too (owner
+  //    decision — the implicit switching felt inconvenient), only its area
+  //    label is CSS-hidden below md. ──────────────────────────────────────
   describe('mobile topbar (#808)', () => {
     function renderMobileTopbar(ready: boolean) {
       vi.mocked(useIsMobile).mockReturnValue({ isMobile: true, isReady: ready });
       return renderTopbar();
     }
 
-    it('mobile + ready removes the desktop view selector', () => {
+    it('mobile + ready keeps the view selector (acceptance 16.12)', () => {
       renderMobileTopbar(true);
-      expect(screen.queryByTestId('view-selector')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('topbar-view-area')).not.toBeInTheDocument();
+      expect(screen.getByTestId('view-selector')).toBeInTheDocument();
+      expect(screen.getByTestId('topbar-view-area')).toBeInTheDocument();
     });
 
     it('mobile + ready removes the date arrows but keeps the calendar popover trigger', () => {

@@ -15,7 +15,8 @@ import { useTouchPanScroll } from '@/hooks/useTouchPanScroll';
 
 // #808 spec «Расписание — вид «Неделя»»: mobile week overview. Columns are
 // the days of the viewed week, two fit on screen («сегодня + завтра»), a
-// swipe snaps one day at a time (CSS scroll-snap, no JS gesture code).
+// swipe settles one day at a time (acceptance 16.12: manual pan engine
+// useTouchPanScroll — touch-action none, axis lock, momentum, snap settle).
 // #808 acceptance: a thin pinned time ruler + hourly grid lines (one shared
 // vertical scroller, ruler sticky left like the desktop TimeColumn); the
 // dedicated location chip row is REMOVED — the topbar locations filter is

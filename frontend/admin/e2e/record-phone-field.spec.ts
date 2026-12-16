@@ -135,8 +135,8 @@ test.describe('Record-form phone — create flows (GH #414 scenarios 1–3)', ()
     }
   });
 
-  // ── Scenario 2: выбор из подсказок → «Имя · телефон», × возвращает ввод ──
-  test('2. Pick from suggestions freezes «Имя · телефон»; × restores free input', async ({
+  // ── Scenario 2: выбор из подсказок → замороженный национальный номер, × возвращает ввод ──
+  test('2. Pick from suggestions freezes the bare national number; × restores free input', async ({
     page,
     request,
   }) => {
@@ -156,11 +156,13 @@ test.describe('Record-form phone — create flows (GH #414 scenarios 1–3)', ()
       const row = page.getByRole('option', { name: /Подсказка E2E-414/ });
       await expect(row).toBeVisible({ timeout: 10_000 });
 
-      // Pick → the field freezes read-only «Имя · телефон» (grouped phone),
-      // the country selector goes inert, the name mirrors the stored client.
+      // Pick → the field freezes read-only to the bare national number
+      // (#808 acceptance 16.12: no «+7» prefix, no name — suggestions keep
+      // «Имя · номер»), the country selector goes inert, the name mirrors
+      // the stored client.
       await row.click();
       await expect(phoneInput).toHaveAttribute('readonly');
-      await expect(phoneInput).toHaveValue('Подсказка E2E-414 · +7 999 123 45 67');
+      await expect(phoneInput).toHaveValue('999 123-45-67');
       await expect(selector).toBeDisabled();
       const nameInput = page.locator('[data-testid="input-client-name"]');
       await expect(nameInput).toHaveValue('Подсказка E2E-414');

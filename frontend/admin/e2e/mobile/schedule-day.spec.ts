@@ -17,11 +17,18 @@ import { gotoMobileScheduleDay, gotoMobileScheduleWeek, expectDesktopChromeAbsen
  *     not a bare address-bar read);
  *   - the Day columns are ONLY the locations busy on the selected day —
  *     a location without activities that day is absent, every remaining
- *     column header shows its location NAME (shortTitle || title, the week
- *     chip lexicon), and each column carries its own activity cards;
- *   - the desktop chrome (view selector, date arrows, stamp toggle) and
- *     both desktop grids (week `day-column-*`, day `day-view-column-*`)
- *     are absent below md (JS content branch);
+ *     column header shows its location NAME (shortTitle || title), and each
+ *     column carries its own activity cards;
+ *   - acceptance 16.12: the day view is ALSO available «по мастерам»
+ *     (?col=masters through the view selector) — the columns are the busy
+ *     MASTERS (`mobile-day-master-*`), and a LONG-PRESS (500ms) on an empty
+ *     slot opens the create form with the COLUMN's entity substituted
+ *     (locations mode → locationId pre-checked, masters mode → masterId
+ *     preselected); the simple tap keeps the same substitution;
+ *   - the desktop-only chrome (date arrows, stamp toggle) and both desktop
+ *     grids (week `day-column-*`, day `day-view-column-*`) are absent below
+ *     md (JS content branch); the view selector RENDERS on phones since
+ *     acceptance 16.12;
  *   - scenario 2 entry: tapping an EMPTY slot in a day column opens the
  *     create form (activity-details-modal) with the tapped column's
  *     location pre-checked and the slot's calendar date+time;
@@ -125,6 +132,47 @@ function locationCheckbox(page: Page, title: string) {
     .locator('[data-testid="create-location"] label')
     .filter({ hasText: title })
     .getByTestId('create-location-check');
+}
+
+/**
+ * Busy MASTERS of the seed day (the masters-mode twin of resolveDayLocations,
+ * mirroring MobileDayView's busyColumns in masters mode: masters.filter(id ∈
+ * dayActivities), dictionary order — the API serves sort-ordered masters).
+ */
+function resolveDayMasters(): Array<{ id: string; name: string }> {
+  const rows = queryDBRows(
+    `SELECT DISTINCT m.id AS id, m.name AS name
+     FROM activities a JOIN masters m ON m.id = a.master_id
+     WHERE ${ON_SEED_DAY}
+     ORDER BY m.name`,
+  );
+  if (rows.length === 0) throw new Error('mobile day spec: the seed day has no busy masters');
+  return rows as Array<{ id: string; name: string }>;
+}
+
+/** Starts+durations (minutes from midnight) of the day's activities of a master. */
+function masterActivitySpans(masterId: string): Array<{ start: number; duration: number }> {
+  const rows = queryDBRows(
+    `SELECT a.start AS start, a.duration AS duration
+     FROM activities a
+     WHERE a.master_id = '${masterId}' AND ${ON_SEED_DAY}`,
+  );
+  return rows.map((r) => {
+    const m = / (\d{2}):(\d{2}):/.exec(String(r.start));
+    if (!m) throw new Error(`mobile day spec: unparsable activity start ${r.start}`);
+    return { start: Number(m[1]) * 60 + Number(m[2]), duration: Number(r.duration) };
+  });
+}
+
+/** First grid slot index whose vertical range no activity of the master overlaps. */
+function firstFreeMasterSlotIndex(masterId: string): number {
+  const spans = masterActivitySpans(masterId);
+  for (let i = 0; i < 24; i++) {
+    const slotStart = GRID_START_MINUTES + i * GRID_FREQUENCY_MINUTES;
+    const slotEnd = slotStart + GRID_FREQUENCY_MINUTES;
+    if (!spans.some((s) => s.start < slotEnd && s.start + s.duration > slotStart)) return i;
+  }
+  throw new Error(`mobile day spec: master ${masterId} has no free slot in the default grid`);
 }
 
 test.describe('#808 scenario 1 — вид «День» (часть сценария 1)', () => {
@@ -261,6 +309,122 @@ test.describe('#808 — входы создания (сценарии 2–3): о
 
     // No slot minutes — the selected day at 00:00 (createDefaults.startMinutes=0).
     await expect(page.getByTestId('create-datetime')).toHaveValue(`${SEED_DAY}T00:00`);
+
+    await closeModal(page);
+    await expect(page.getByTestId('activity-details-modal')).toHaveCount(0);
+  });
+});
+
+test.describe('#808 acceptance 16.12 — день по мастерам и долгий тап', () => {
+  test.beforeEach(async ({ page }) => {
+    await installReferenceWeekClock(page);
+  });
+
+  test('col=masters renders ONLY the busy masters as columns, headers show names', async ({ page }) => {
+    const busyMasters = resolveDayMasters();
+    await gotoMobileScheduleDay(page, SEED_DAY, 'masters');
+
+    await expectDesktopChromeAbsent(page);
+    // The desktop selector is IN the mobile topbar now — visible proof of
+    // the acceptance-16.12 owner decision (absence was asserted before it).
+    await expect(page.getByTestId('view-selector')).toBeVisible();
+
+    // JS content branch: neither desktop grid is in the DOM.
+    await expect(page.getByTestId('day-column-0')).toHaveCount(0);
+    await expect(page.locator('[data-testid^="day-view-column-"]')).toHaveCount(0);
+
+    // Masters-mode columns carry their own testid namespace; a master with
+    // no activities that day has no column at all (absent, not hidden).
+    await expect(
+      page.locator('[data-testid^="mobile-day-master-"]:not([data-testid$="-header"])'),
+    ).toHaveCount(busyMasters.length);
+    for (const master of busyMasters) {
+      const column = page.getByTestId(`mobile-day-master-${master.id}`);
+      await expect(column).toBeVisible();
+      await expect(column.getByTestId(`mobile-day-master-${master.id}-header`)).toHaveText(
+        master.name,
+      );
+    }
+
+    // Every day activity card sits in ITS master's column.
+    const dayActivities = queryDBRows(
+      `SELECT a.id AS id, a.master_id AS master_id FROM activities a WHERE ${ON_SEED_DAY}`,
+    );
+    for (const activity of dayActivities) {
+      await expect(
+        page.getByTestId(`mobile-day-master-${activity.master_id}`).getByTestId(`activity-${activity.id}`),
+      ).toBeVisible();
+    }
+  });
+
+  test('LONG-PRESS on an empty slot in masters mode opens create with the column master preselected', async ({ page }) => {
+    const busyMasters = resolveDayMasters();
+    // The column to press: a busy master whose FIRST grid slot is free.
+    const target = busyMasters.find((m) => firstFreeMasterSlotIndex(m.id) === 0);
+    if (!target) throw new Error('mobile day spec: no busy master with the 09:00 slot free');
+
+    await gotoMobileScheduleDay(page, SEED_DAY, 'masters');
+
+    // Press the slot 700ms (LONG_PRESS_MS = 500): a dispatched pointerdown
+    // starts the timer, a real wait passes it, pointerup releases — the
+    // release click is never dispatched, so nothing can swallow it. (Playwright's
+    // tap has no delay option in the installed version's tap types.)
+    const slot = page.getByTestId(`mobile-day-slot-${target.id}-0`);
+    await expect(slot).toBeVisible();
+    await slot.dispatchEvent('pointerdown');
+    await page.waitForTimeout(700);
+    await slot.dispatchEvent('pointerup');
+
+    await expect(page.getByTestId('activity-details-modal')).toBeVisible();
+
+    // Masters-mode substitution: the COLUMN's master is preselected in the
+    // picker (createDefaults.masterId), locations stay UNtouched.
+    const masterTrigger = page.getByTestId('create-master').getByTestId('combobox-trigger');
+    await expect(masterTrigger).toContainText(target.name);
+    const locationChecks = page.locator(
+      '[data-testid="create-location"] [data-testid="create-location-check"]',
+    );
+    const count = await locationChecks.count();
+    for (let i = 0; i < count; i++) {
+      await expect(locationChecks.nth(i)).not.toBeChecked();
+    }
+
+    await closeModal(page);
+    await expect(page.getByTestId('activity-details-modal')).toHaveCount(0);
+  });
+
+  test('LONG-PRESS on the week canvas opens create for that day without entity substitution', async ({ page }) => {
+    await gotoMobileScheduleWeek(page);
+
+    // The card canvas of today's column (the first — the clock is pinned to
+    // the seed Monday): the direct relative div inside the column.
+    const canvas = page.locator('[data-testid="mobile-week-day-0"] > div.relative');
+    await expect(canvas).toBeVisible();
+
+    // Hold 700ms at the canvas top edge (the 09:00 grid start — the seed's
+    // earliest card is 10:00, so the press point is empty background and
+    // hits the canvas element itself, the startCanvasPress guard). The
+    // press is dispatched with real coordinates (startCanvasPress derives
+    // the snapped minutes from clientY); only the DAY is asserted exactly
+    // here, the position-derived time is not.
+    const box = await canvas.boundingBox();
+    expect(box, 'week canvas has a bounding box').not.toBeNull();
+    const press = { clientX: box!.x + 60, clientY: box!.y + 10, isPrimary: true, pointerId: 1 };
+    await canvas.dispatchEvent('pointerdown', press);
+    await page.waitForTimeout(700);
+    await canvas.dispatchEvent('pointerup', press);
+
+    await expect(page.getByTestId('activity-details-modal')).toBeVisible();
+    const locationChecks = page.locator(
+      '[data-testid="create-location"] [data-testid="create-location-check"]',
+    );
+    const count = await locationChecks.count();
+    for (let i = 0; i < count; i++) {
+      await expect(locationChecks.nth(i)).not.toBeChecked();
+    }
+    // The pressed COLUMN's day (today = the seed Monday), the time comes
+    // from the press position (snapped) — assert the date prefix only.
+    await expect(page.getByTestId('create-datetime')).toHaveValue(new RegExp(`^${SEED_DAY}T`));
 
     await closeModal(page);
     await expect(page.getByTestId('activity-details-modal')).toHaveCount(0);

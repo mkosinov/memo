@@ -10,17 +10,23 @@ import { gotoMobileScheduleWeek } from './helpers';
  * «Расписание — вид «Неделя»», plan Task 4 DoD).
  *
  * Covered here:
- *   - the location chip row filters the whole week through ?location=
- *     (URL is the source of truth — the param is asserted, not just the DOM);
+ *   - the topbar «Локации» filter narrows the whole week to the chosen
+ *     location (acceptance 16.12: the dedicated chip row was removed —
+ *     the compact topbar filter is the single location filter; its state is
+ *     session-only React state, so the DOM is asserted, not the URL);
  *   - the week scrolls horizontally with two day columns on screen and
- *     snaps one day per swipe (CSS scroll-snap);
+ *     settles one day per swipe (acceptance 16.12: touch-action none + the
+ *     manual pan engine useTouchPanScroll — axis lock, momentum, column
+ *     snap settle; a programmatic scroll exercises the same scroller);
  *   - a card tap opens the booking modal (the same modal the desktop card
  *     opens);
- *   - the desktop view selector, the date arrows and the stamp toggle are
- *     ABSENT below md (JS content branch — spec line 51: the markups never
- *     coexist, so absence = toHaveCount(0), not toBeHidden);
- *   - the location row is hidden on week cards (one location is chosen by
- *     the chip; the calendar popover trigger stays in the header).
+ *   - the date arrows and the stamp toggle are ABSENT below md (JS content
+ *     branch — spec line 51: the markups never coexist, so absence =
+ *     toHaveCount(0), not toBeHidden); the desktop view selector RENDERS on
+ *     phones since acceptance 16.12 (owner decision);
+ *   - the location row is BACK on week cards (owner request 16.12: with
+ *     the chips gone a week column mixes locations, the row carries real
+ *     information); the calendar popover trigger stays in the header.
  *
  * Data is resolved from the seeded reference week by business keys
  * (GH #491 style: SQL by location/activity rows of the fixed week
@@ -30,11 +36,11 @@ import { gotoMobileScheduleWeek } from './helpers';
 /** Week-window predicate shared by all fixture queries. */
 const IN_SEED_WEEK = `substr(a.start, 1, 10) BETWEEN '${SEED_WEEK_MONDAY}' AND '${SEED_WEEK_SUNDAY}'`;
 
-/** A location that has activities in the seeded week (chip-filter target). */
-function resolveWeekLocation(): { id: string; chip_label: string; title: string; short_title: string | null } {
+/** A location that has activities in the seeded week (filter target). */
+function resolveWeekLocation(): { id: string; card_label: string; title: string; short_title: string | null } {
     const row = queryDBRow(
     `SELECT l.id, l.title, l.short_title,
-            COALESCE(NULLIF(trim(l.short_title), ''), l.title) AS chip_label
+            COALESCE(NULLIF(trim(l.short_title), ''), l.title) AS card_label
      FROM locations l
      WHERE EXISTS (
        SELECT 1 FROM activities a
@@ -43,7 +49,7 @@ function resolveWeekLocation(): { id: string; chip_label: string; title: string;
      LIMIT 1`,
   );
   if (!row) throw new Error('mobile week spec: no seeded location with activities in the reference week');
-  return row as { id: string; chip_label: string; title: string; short_title: string | null };
+  return row as { id: string; card_label: string; title: string; short_title: string | null };
 }
 
 function weekActivityIds(locationId?: string): string[] {
@@ -70,14 +76,15 @@ async function expectOnMobileWeek(page: Page): Promise<void> {
   ).toHaveCount(7);
 }
 
-/** Below md the desktop chrome is branch-REMOVED (JS), not CSS-hidden. */
+/** Below md the desktop-only chrome is branch-REMOVED (JS), not CSS-hidden. */
 async function expectDesktopChromeAbsent(page: Page): Promise<void> {
-  await expect(page.getByTestId('view-selector')).toHaveCount(0);
   await expect(page.getByTestId('date-nav-prev')).toHaveCount(0);
   await expect(page.getByTestId('date-nav-next')).toHaveCount(0);
   await expect(page.getByTestId('stamp-toggle')).toHaveCount(0);
   // The calendar popover STAYS in the header (spec line 70).
   await expect(page.getByTestId('date-nav-text')).toBeVisible();
+  // The view selector stays too since acceptance 16.12 (owner decision) —
+  // its mobile presence is exercised in the day spec, not re-asserted here.
 }
 
 test.describe('#808 scenario 1 — вид «Неделя»', () => {
@@ -97,7 +104,7 @@ test.describe('#808 scenario 1 — вид «Неделя»', () => {
     await expect(page.getByTestId('day-column-0')).toHaveCount(0);
   });
 
-  test('tapping a location chip filters the whole week and writes ?location=', async ({ page }) => {
+  test('the topbar «Локации» filter narrows the week to the chosen location', async ({ page }) => {
     await gotoMobileScheduleWeek(page);
     await expect(page.locator('[data-testid^="activity-"]').first()).toBeVisible();
 
@@ -106,38 +113,36 @@ test.describe('#808 scenario 1 — вид «Неделя»', () => {
     const otherId = weekActivityIds().find((id) => !locationIds.includes(id));
     expect(otherId, 'the seed week must span more than one location').toBeDefined();
 
-    // Tap the chip of the target location.
-    const chip = page
-      .locator('[data-testid="mobile-week-location-chip"]')
-      .filter({ hasText: location.chip_label });
-    await expect(chip).toBeVisible();
-    await chip.tap();
+    // The compact topbar filter: the icon trigger keeps its aria-label while
+    // the label text is hidden below md (MultiSelect compactBelowMd).
+    const trigger = page.getByRole('button', { name: 'Локации', exact: true });
+    await expect(trigger).toBeVisible();
+    await trigger.tap();
 
-    // URL is the source of truth (?location=<id>, written with replace).
-    // router.replace updates the address bar ASYNCronously — a bare
-    // page.url() read races it; poll until the param lands.
-    await expect
-      .poll(() => new URL(page.url()).searchParams.get('location'), { timeout: 5_000 })
-      .toBe(location.id);
+    // The dropdown carries one option per dictionary row (id-addressed —
+    // the option button toggles its own checkbox on tap).
+    const option = page.getByTestId(`multiselect-option-${location.id}`);
+    await expect(option).toBeVisible();
+    await option.tap();
 
-    // The chip is marked active; every rendered card belongs to the chosen
-    // location; the other location's card is gone (auto-retrying asserts).
-    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    // The filter state is SESSION-ONLY (ScheduleViewContext useState) —
+    // no URL write anymore (the removed chips were the URL writers). The
+    // trigger reflects the narrowed selection with its count badge.
+    await expect(trigger).toContainText('1/');
+    // Every rendered card belongs to the chosen location; the other
+    // location's card is gone (auto-retrying asserts).
     await expect(page.locator('[data-testid^="activity-"]')).toHaveCount(locationIds.length);
     await expect(page.getByTestId(`activity-${locationIds[0]}`)).toBeVisible();
     await expect(page.getByTestId(`activity-${otherId}`)).toHaveCount(0);
 
-    // Tapping the active chip clears the filter — the full week returns and
-    // the URL loses the param (same async-replace race → poll).
-    await chip.tap();
-    await expect
-      .poll(() => new URL(page.url()).searchParams.get('location'), { timeout: 5_000 })
-      .toBeNull();
+    // Unchecking the option clears the filter — the full week returns.
+    await option.tap();
+    await expect(trigger).not.toContainText('1/');
     await expect(page.locator('[data-testid^="activity-"]').first()).toBeVisible();
     await expect(page.getByTestId(`activity-${otherId}`)).toBeVisible();
   });
 
-  test('week cards do NOT render the location row', async ({ page }) => {
+  test('week cards DO render the location row (the chips are gone)', async ({ page }) => {
     await gotoMobileScheduleWeek(page);
 
     const location = resolveWeekLocation();
@@ -145,13 +150,13 @@ test.describe('#808 scenario 1 — вид «Неделя»', () => {
     const card = page.getByTestId(`activity-${activityId}`);
     await expect(card).toBeVisible();
 
-    // The location (chip label AND raw title) appears nowhere inside the
-    // card — the pin row is hidden; the chips row above may still show it.
-    await expect(card).not.toContainText(location.chip_label);
-    await expect(card).not.toContainText(location.title);
+    // Owner request 16.12: a week column mixes locations, so the card's
+    // location row carries real information again — the pin row shows the
+    // short title (falling back to the full title, the ActivityCard lexicon).
+    await expect(card).toContainText(location.card_label);
   });
 
-  test('a swipe scrolls the week exactly one day (scroll-snap columns)', async ({ page }) => {
+  test('a swipe scrolls the week exactly one day (pan scroller with column settle)', async ({ page }) => {
     await gotoMobileScheduleWeek(page);
 
     // Clock is pinned to the reference Monday — today's column is the first,
@@ -161,12 +166,15 @@ test.describe('#808 scenario 1 — вид «Неделя»', () => {
     const scroller = page.getByTestId('mobile-week-scroll');
     const width = (await scroller.boundingBox())?.width ?? 0;
     expect(width).toBeGreaterThan(0);
-    // Two columns on screen: one day column is half the scroller.
+    // Two columns on screen: one day column is half the scroller (the time
+    // ruler is a sibling pane and does not enter this box).
     const column = await page.getByTestId('mobile-week-day-0').boundingBox();
     expect(column?.width ?? 0).toBeCloseTo(width / 2, 0);
 
-    // A horizontal swipe of one column snaps to the next day boundary
-    // (scroll-snap-mandatory; programmatic scroll settles the same way).
+    // Acceptance 16.12: touch-action none — the manual pan engine
+    // (useTouchPanScroll) owns touch gestures (axis lock, momentum, column
+    // snap settle); a programmatic half-column scroll exercises the same
+    // scroller and settles on the next day boundary.
     await scroller.evaluate((el) => el.scrollBy({ left: el.clientWidth / 2 }));
     await expect
       .poll(async () => scroller.evaluate((el) => el.scrollLeft), { timeout: 5_000 })

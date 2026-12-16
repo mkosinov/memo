@@ -17,8 +17,9 @@ import {
 // `prefix` hosts the shared country selector (PhoneCountrySelect — the same
 // piece PhoneField uses), formatting/threshold/`?phone=` params key off the
 // SELECTED country, and the lifted value is the compact «+<код><нац.>»
-// (replaces #221's visible-string WYSIWYG). Read-only after pick shows
-// «Имя · телефон» (display formatter) with ×; the selector is inert there.
+// (replaces #221's visible-string WYSIWYG). Read-only after pick shows the
+// bare national number (#808 acceptance 16.12 — no prefix, no name) with ×;
+// the selector is inert there.
 //
 // Division of labor with RemoteSearchSelect: the committed query is DIGITS
 // (formatInput); grouping is a render-time derivation (displayQuery), so a
@@ -251,7 +252,8 @@ export default function PhoneInput({
       getSelectedLabel={(item) => {
         // #808 acceptance: the frozen field shows the bare national number —
         // no «+7» prefix, no name (suggestions keep «Имя · номер»).
-        const parsed = parseStoredPhone(item.phone ?? '');
+        const phone = typeof item.phone === 'string' ? item.phone : '';
+        const parsed = parseStoredPhone(phone);
         return phoneVisible({ country: parsed.country, national: parsed.national, pristine: false });
       }}
       inputTestId="input-phone"

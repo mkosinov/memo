@@ -73,8 +73,10 @@ interface SearchItem {
 
 /* ── Static styles (outside component, no re-creation) ──────────── */
 
+// #808: both input paths reach the ≥44px touch target below md (the phone
+// typeahead renders the prefixed path); desktop padding unchanged.
 const INPUT_CLASSES =
-  'w-full rounded-lg border px-3 py-2 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--brand)]';
+  'w-full rounded-lg border px-3 py-2 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--brand)] max-md:min-h-11';
 
 // Prefix mode (GH #414): the frame moves from the input onto a flex row so a
 // consumer-supplied adornment can sit inside the border, before the input.
@@ -82,7 +84,7 @@ const FRAME_CLASSES =
   'flex w-full items-center rounded-lg border transition-colors focus-within:outline-none focus-within:ring-2 focus-within:ring-[var(--brand)]';
 
 const PREFIXED_INPUT_CLASSES =
-  'min-w-0 flex-1 bg-transparent border-0 pl-2 pr-3 py-2 text-sm focus:outline-none';
+  'min-w-0 flex-1 bg-transparent border-0 pl-2 pr-3 py-2 text-sm focus:outline-none max-md:min-h-11';
 
 const PREFIX_SLOT_CLASSES = 'flex shrink-0 items-center py-2 pl-3';
 

@@ -438,6 +438,24 @@ describe('RemoteSearchSelect', () => {
     expect(input.parentElement!.childElementCount).toBe(1);
   });
 
+  // #808: below md the input reaches the ≥44px touch target (same token the
+  // ActivityDetailsModal inputs use); desktop classes unchanged (max-md only).
+  it('unprefixed input carries the ≥44px mobile touch target, desktop padding unchanged', () => {
+    renderRemoteSearchSelect();
+    const input = screen.getByRole('textbox');
+    expect(input).toHaveClass('max-md:min-h-11');
+    // desktop pinned
+    expect(input).toHaveClass('px-3', 'py-2');
+  });
+
+  it('prefixed input (phone typeahead path, PhoneInput) carries the ≥44px mobile touch target', () => {
+    renderRemoteSearchSelect({ prefix: <span data-testid="field-prefix">+7</span> });
+    const input = screen.getByRole('textbox');
+    expect(input).toHaveClass('max-md:min-h-11');
+    // desktop pinned
+    expect(input).toHaveClass('py-2');
+  });
+
   it('renders the prefix inside the field frame, before the input', () => {
     renderRemoteSearchSelect({
       prefix: <span data-testid="field-prefix">+7</span>,

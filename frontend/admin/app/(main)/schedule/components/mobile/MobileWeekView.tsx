@@ -142,8 +142,10 @@ export function MobileWeekView() {
   // panning drifted the columns on vertical swipes, and per-axis touch-action
   // routing (nested pan-y/pan-x scrollers) scrolled nothing on Android
   // Chrome (strict touch-action intersection over the ancestor chain).
+  // The hook syncs the getter through a ref every render — a plain closure
+  // is correct (and avoids a self-referencing useCallback over panRef).
   const panRef = useTouchPanScroll(
-    useCallback(() => (panRef.current ? panRef.current.clientWidth / VISIBLE_COLUMNS : 0), []),
+    () => (panRef.current ? panRef.current.clientWidth / VISIBLE_COLUMNS : 0),
   );
   const rowRef = useRef<HTMLDivElement>(null);
   // Restoration-proof «сегодня + завтра» positioning (#808 acceptance): on a
@@ -180,7 +182,8 @@ export function MobileWeekView() {
       row.removeEventListener('touchstart', onGesture);
       row.removeEventListener('wheel', onGesture);
     };
-  }, [initialDay, loading]);
+    // panRef is the stable hook ref — listed for the linter, never changes.
+  }, [initialDay, loading, panRef]);
 
   // Day headers live in a separate fixed-height row ABOVE the grid (they must
   // stay visible while the grid scrolls vertically), and the time ruler lives

@@ -74,7 +74,6 @@ export function MobileDayView() {
     const onTouchMove = (e: TouchEvent) => {
       const t = e.touches[0];
       const dx = prevX - t.clientX;
-      const dy = prevY - t.clientY;
       prevX = t.clientX;
       prevY = t.clientY;
       if (axis === 'none') {

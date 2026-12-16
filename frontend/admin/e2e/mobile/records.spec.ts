@@ -459,31 +459,30 @@ test.describe('#808 scenario 4 — записи на мобильном', () => 
     // the delete dry-run is a non-empty dependency tree → DeleteDialog
     // (desktop records.spec test 22 idiom).
     const { client, record } = await createRecordChain(request, `MobDelete-${stamp}`);
+    const view = await fetchRecordView(request, record.id);
 
     try {
       await gotoMobileRecords(page);
       const card = page.getByTestId(`record-card-${record.id}`);
       await expect(card).toBeVisible();
+      await card.tap();
 
-      // Below md the records UI has NO delete entry: the ⋯ actions menu is
-      // rendered by the desktop-only DataTable and the card/details carry
-      // no delete control (spec keeps DeleteDialog «как есть»). The dialog
-      // overlay itself is NOT branch-gated (deleteTarget state), so open it
-      // through the only existing entry — the desktop row menu at the
-      // desktop width — and prove its 390×844 fit by resizing back.
-      await page.setViewportSize({ width: 1280, height: 720 });
-      const row = page.locator('tbody tr').filter({ hasText: client.name });
-      await expect(row).toBeVisible();
-      await row.getByRole('button', { name: 'Действия' }).click();
-      const menu = page.getByTestId(`dropdown-${record.id}`);
-      await expect(menu).toBeVisible();
-      await menu.getByRole('menuitem', { name: 'Удалить' }).click();
+      // The REAL mobile delete path: the «Удалить» footer action inside the
+      // fullscreen details (≥44px target) wires the SAME handleDelete the
+      // desktop ⋯ menu item uses — the dry-run 409 opens the unchanged
+      // centered DeleteDialog on the phone.
+      const overlay = page.getByTestId('record-details-modal');
+      const container = page.getByTestId('record-details-modal-container');
+      await expect(overlay).toBeVisible();
+      const deleteBtn = container.getByTestId('record-details-delete-btn');
+      await expect(deleteBtn).toBeVisible();
+      await expect(deleteBtn).toContainText('Удалить');
+      await deleteBtn.tap();
+
       const dialog = page.getByTestId('delete-dialog');
       await expect(dialog).toBeVisible();
 
-      // Back to the phone: the dialog stays open and must fit the viewport.
-      await page.setViewportSize({ ...MOBILE_VIEWPORT });
-      await expect(dialog).toBeVisible();
+      // The dialog is the UNCHANGED centered modal and must fit the phone.
       const box = await dialog.boundingBox();
       expect(box, 'delete dialog has a bounding box').not.toBeNull();
       expectBoxWithinViewport(box!, MOBILE_VIEWPORT, 'delete dialog');
@@ -505,10 +504,18 @@ test.describe('#808 scenario 4 — записи на мобильном', () => 
       expectBoxWithinViewport(confirmBox!, MOBILE_VIEWPORT, 'confirm button');
 
       // Cancel — nothing is deleted (the desktop cleanup idiom: cancel, then
-      // API cleanup in finally; the record survives the cancelled dialog).
+      // API cleanup in finally). Closing the dialog returns to the details
+      // with the SAME record still open (the selection was never cleared).
       await cancelBtn.tap();
       await expect(dialog).toHaveCount(0);
-      await expect(card).toBeVisible(); // mobile branch again; row survived
+      await expect(overlay).toBeVisible();
+      // The details still show THE SAME record (service title from its row).
+      await expect(container).toContainText(view.service_title ?? '—');
+
+      // Hygiene: close the details the usual way; the list is intact.
+      await container.getByTestId('modal-close-btn').tap();
+      await expect(overlay).toHaveCount(0);
+      await expect(card).toBeVisible();
     } finally {
       await cleanupRecord(request, record.id);
       await cleanup(request, `/api/v1/clients/${client.id}`);

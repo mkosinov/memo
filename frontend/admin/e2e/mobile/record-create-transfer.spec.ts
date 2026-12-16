@@ -387,7 +387,9 @@ test.describe('#808 сценарии 2–3 — создание, перенос 
         .getByTestId('modal-close-btn')
         .tap();
       await expect(page.getByTestId('activity-details-modal')).toHaveCount(0);
-      await gotoMobileScheduleDay(page, TUESDAY);
+      // The TARGET-day navigation needs the locations mode too (the URL
+      // hook defaults ?view=day to col=masters — the column locator below).
+      await gotoMobileScheduleDay(page, TUESDAY, 'locations');
       await expect(
         page
           .getByTestId(`mobile-day-location-${locationId}`)

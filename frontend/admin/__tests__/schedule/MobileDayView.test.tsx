@@ -172,7 +172,12 @@ function renderMobileDayView(contextOverrides?: ScheduleOverrides) {
     createMockScheduleData({ scheduleIndex: scheduleIndexFor(activities), ...data }),
   );
   vi.mocked(useScheduleView).mockReturnValue(
-    createMockScheduleView({ selectedDay: SELECTED_DAY, ...view }),
+    // columnMode DEFAULTS to 'locations' here: the acceptance commit wired
+    // MobileDayView to the context's columnMode (the URL hook's ?col default
+    // is 'masters' — the desktop #138 default), and every test below asserts
+    // the LOCATIONS columns; a masters-mode test passes the override
+    // explicitly.
+    createMockScheduleView({ selectedDay: SELECTED_DAY, columnMode: 'locations', ...view }),
   );
   vi.mocked(useGridSettings).mockReturnValue(createMockGridSettings());
   return render(React.createElement(MobileDayView));
@@ -200,8 +205,10 @@ describe('MobileDayView (#808)', () => {
         activities: DAY_ACTIVITIES,
         locations: [LOC_A, LOC_B, LOC_C],
       });
-      expect(screen.getByTestId('mobile-day-location-header-loc_a')).toHaveTextContent('Альпика');
-      expect(screen.getByTestId('mobile-day-location-header-loc_b')).toHaveTextContent('Гранд');
+      // The header testid is the column testid + '-header' (the acceptance
+      // commit's scheme: mobile-day-location-<id>-header, was header-<id>).
+      expect(screen.getByTestId('mobile-day-location-loc_a-header')).toHaveTextContent('Альпика');
+      expect(screen.getByTestId('mobile-day-location-loc_b-header')).toHaveTextContent('Гранд');
     });
 
     it('a single busy location takes the full width', () => {

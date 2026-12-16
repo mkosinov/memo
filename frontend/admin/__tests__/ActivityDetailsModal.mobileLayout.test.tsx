@@ -355,14 +355,19 @@ describe('#808: ActivityForm — fields stack in one column below md, inputs ≥
     }
   });
 
-  it('private toggle: ≥44px hit area below md, desktop pill unchanged', () => {
+  it('private toggle: unified 44×24 switch (acceptance 16.12), desktop dual-size gone', () => {
     renderActivityForm();
     const toggle = screen.getByTestId('toggle-private');
-    expect(toggle.className).toMatch(/(?:^|\s)max-md:h-11/);
-    expect(toggle.className).toMatch(/(?:^|\s)max-md:w-16/);
-    // desktop pinned
-    expect(toggle.className).toMatch(/(?:^|\s)h-5/);
-    expect(toggle.className).toMatch(/(?:^|\s)w-9/);
+    // The owner-accepted target: a 44px-wide × 24px-high switch on ALL
+    // widths — the pre-acceptance dual size (mobile h-11/w-16 wrapper,
+    // desktop h-5/w-9 pill) is replaced by one uniform h-6/w-11 button.
+    expect(toggle.className).toMatch(/(?:^|\s)h-6/);
+    expect(toggle.className).toMatch(/(?:^|\s)w-11/);
+    expect(toggle.getAttribute('role')).toBe('switch');
+    expect(toggle.className).not.toMatch(/max-md:h-11/);
+    expect(toggle.className).not.toMatch(/max-md:w-16/);
+    expect(toggle.className).not.toMatch(/(?:^|\s)h-5/);
+    expect(toggle.className).not.toMatch(/(?:^|\s)w-9/);
   });
 
   it('create-mode location checkbox rows are ≥44px targets below md', () => {
@@ -405,10 +410,13 @@ describe('#808: NewRecordTab — fields ≥44px below md (quickAdd render)', () 
 // ─── 6. Create mode through the modal shell ────────────────────────────────
 
 describe('#808: create mode — form fields ≥44px below md', () => {
-  it('datetime input + private toggle carry the mobile targets', () => {
+  it('datetime input carries the mobile target; private toggle is the unified 44×24 switch', () => {
     renderActivityModal('create');
     expect(screen.getByTestId('create-datetime').className).toMatch(/(?:^|\s)max-md:min-h-11/);
-    expect(screen.getByTestId('create-private').className).toMatch(/(?:^|\s)max-md:h-11/);
+    // Acceptance 16.12: one uniform h-6/w-11 switch on all widths (was a
+    // max-md:h-11 mobile wrapper around a desktop pill).
+    expect(screen.getByTestId('create-private').className).toMatch(/(?:^|\s)h-6/);
+    expect(screen.getByTestId('create-private').className).toMatch(/(?:^|\s)w-11/);
   });
 
   it('location checkbox rows (multi) are ≥44px targets below md', () => {

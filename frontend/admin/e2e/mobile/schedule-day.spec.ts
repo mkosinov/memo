@@ -223,11 +223,11 @@ test.describe('#808 scenario 1 — вид «День» (часть сценар�
     await expect(page.getByTestId('day-column-0')).toHaveCount(0);
     await expect(page.locator('[data-testid^="day-view-column-"]')).toHaveCount(0);
 
-    // Exact column testids only — the header testids share the
-    // `mobile-day-location-` prefix (`mobile-day-location-header-<id>`),
-    // so the bare prefix match would double-count (Week spec precedent).
+    // Exact column testids only — the header testids SUFFIX the column testid
+    // (acceptance-16.12 scheme: `mobile-day-location-<id>-header`), so the
+    // bare prefix match would double-count without the suffix exclusion.
     const columns = page.locator(
-      '[data-testid^="mobile-day-location-"]:not([data-testid^="mobile-day-location-header-"])',
+      '[data-testid^="mobile-day-location-"]:not([data-testid$="-header"])',
     );
     await expect(columns).toHaveCount(busy.length);
     // The idle location has no column at all (absent, not hidden).
@@ -236,7 +236,7 @@ test.describe('#808 scenario 1 — вид «День» (часть сценар�
     // Every busy column: header carries the location NAME, canvas carries
     // that location's own activity card(s).
     for (const location of busy) {
-      const header = page.getByTestId(`mobile-day-location-header-${location.id}`);
+      const header = page.getByTestId(`mobile-day-location-${location.id}-header`);
       await expect(header).toBeVisible();
       await expect(header).toHaveText(location.headerLabel);
     }

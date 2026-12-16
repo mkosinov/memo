@@ -117,13 +117,15 @@ describe('Schedule Page', () => {
       expect(screen.queryByTestId('day-column-0')).not.toBeInTheDocument();
     });
 
-    it('mobile + ready hides the desktop chrome (view selector, date arrows, stamp)', async () => {
+    it('mobile + ready hides the desktop-only chrome (date arrows, stamp); view selector stays', async () => {
       __resetNavigation('?view=week');
       vi.mocked(useIsMobile).mockReturnValue({ isMobile: true, isReady: true });
       renderPage();
       expect(await screen.findByTestId('schedule-empty-hint')).toBeInTheDocument();
       expect(screen.getByTestId('mobile-week-view')).toBeInTheDocument();
-      expect(screen.queryByTestId('view-selector')).not.toBeInTheDocument();
+      // Acceptance 16.12: the desktop view selector RENDERS on phones too
+      // (owner decision — the implicit switching felt inconvenient).
+      expect(screen.getByTestId('view-selector')).toBeInTheDocument();
       expect(screen.queryByTestId('date-nav-prev')).not.toBeInTheDocument();
       expect(screen.queryByTestId('date-nav-next')).not.toBeInTheDocument();
       expect(screen.queryByTestId('stamp-toggle')).not.toBeInTheDocument();

@@ -176,7 +176,9 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
     }
   }, [phone, phoneNoCountry, name, pickedClient, visitors, notify, channel, seatsCount, onSubmit, showToast, serviceTariffs]);
 
-  const inputClass = 'w-full rounded-lg border px-3 py-2 text-sm bg-white';
+  // #808: inputs/selects are ≥44px tall below md (touch targets); desktop
+  // padding (px-3 py-2) unchanged.
+  const inputClass = 'w-full rounded-lg border px-3 py-2 text-sm bg-white max-md:min-h-11';
   const inputStyle = { borderColor: 'var(--line)' };
 
   return (
@@ -231,11 +233,11 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
       <div>
         <h4 className="text-xs font-medium text-ink-mid mb-2">Посетители</h4>
         {visitors.map((visitor, index) => (
-          <div key={visitor.tempId} className="flex items-center gap-2 mb-2" data-testid="visitor-form-row">
+          <div key={visitor.tempId} className="flex items-center gap-2 mb-2 max-md:flex-wrap" data-testid="visitor-form-row">
             <input
               type="text"
               placeholder={`Посетитель ${index + 1}`}
-              className="flex-1 rounded-lg border px-3 py-2 text-sm"
+              className="flex-1 rounded-lg border px-3 py-2 text-sm max-md:min-h-11 max-md:w-full max-md:flex-none"
               style={inputStyle}
               value={visitor.name}
               onChange={(e) => updateVisitor(visitor.tempId, 'name', e.target.value)}
@@ -243,13 +245,13 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
             <input
               type="number"
               placeholder="Возраст"
-              className="w-20 rounded-lg border px-3 py-2 text-sm"
+              className="w-20 rounded-lg border px-3 py-2 text-sm max-md:min-h-11"
               style={inputStyle}
               value={visitor.age}
               onChange={(e) => updateVisitorAge(visitor.tempId, e.target.value, visitor.tariffId)}
             />
             <select
-              className="w-28 rounded-lg border px-2 py-2 text-sm"
+              className="w-28 rounded-lg border px-2 py-2 text-sm max-md:min-h-11"
               style={inputStyle}
               value={visitor.tariffId}
               onChange={(e) => updateVisitor(visitor.tempId, 'tariffId', e.target.value)}
@@ -262,7 +264,7 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
             </select>
             <button
               onClick={() => removeVisitor(visitor.tempId)}
-              className="text-red-400 hover:text-red-500 text-sm"
+              className="text-red-400 hover:text-red-500 text-sm max-md:min-h-11 max-md:min-w-11 max-md:flex max-md:items-center max-md:justify-center"
               aria-label="Удалить посетителя"
             >
               ×
@@ -271,7 +273,7 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
         ))}
         <button
           onClick={addVisitor}
-          className="text-brand text-xs hover:underline"
+          className="text-brand text-xs hover:underline max-md:min-h-11 max-md:flex max-md:items-center max-md:text-sm"
         >
           + Добавить посетителя
         </button>
@@ -302,12 +304,12 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
 
       {/* Notifications */}
       <div className="flex items-center gap-3">
-        <label className="flex items-center gap-2 text-sm cursor-pointer">
+        <label className="flex items-center gap-2 text-sm cursor-pointer max-md:min-h-11">
           <input
             type="checkbox"
             checked={notify}
             onChange={(e) => setNotify(e.target.checked)}
-            className="rounded"
+            className="rounded max-md:h-6 max-md:w-6"
             data-testid="checkbox-notifications"
           />
           отправлять оповещения
@@ -317,7 +319,7 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
       {/* Submit */}
       <button
         onClick={handleSubmit}
-        className="w-full py-2.5 text-sm font-medium text-white rounded-lg transition-colors"
+        className="w-full py-2.5 text-sm font-medium text-white rounded-lg transition-colors max-md:min-h-11 max-md:flex max-md:items-center max-md:justify-center"
         style={{ backgroundColor: 'var(--brand, #004D56)' }}
         data-testid="btn-create-record"
       >

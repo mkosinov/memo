@@ -124,15 +124,17 @@ export function ActivityForm({
       : `${selectedService.minAge}+`
     : null;
 
+  // #808: inputs/selects are ≥44px tall below md (touch targets); desktop
+  // padding (px-3 py-2) unchanged.
   const inputClass =
-    'w-full rounded-lg border px-3 py-2 text-sm bg-white';
+    'w-full rounded-lg border px-3 py-2 text-sm bg-white max-md:min-h-11';
   const inputStyle = { borderColor: 'var(--line)' };
 
   return (
     <div className="space-y-4 p-4" data-testid={containerTestId}>
       {/* Row 1: Date/Time + Duration + Private toggle */}
-      <div className="flex gap-3 items-start" data-testid="settings-row-datetime-duration">
-        <div className="flex-none">
+      <div className="flex gap-3 items-start max-md:flex-col" data-testid="settings-row-datetime-duration">
+        <div className="flex-none max-md:w-full">
           <label className="text-xs font-medium text-ink-mid block mb-1">
             Дата и время
           </label>
@@ -147,7 +149,7 @@ export function ActivityForm({
             data-testid={testIds?.datetime ?? 'input-datetime'}
           />
         </div>
-        <div className="w-20">
+        <div className="w-20 max-md:w-full">
           <label className="text-xs font-medium text-ink-mid block mb-1" htmlFor="settings-duration">
             Длительность
           </label>
@@ -163,7 +165,7 @@ export function ActivityForm({
             data-testid={testIds?.duration ?? 'input-duration'}
           />
         </div>
-        <div className="ml-auto flex flex-col items-end gap-1.5 pb-0.5">
+        <div className="ml-auto flex flex-col items-end gap-1.5 pb-0.5 max-md:ml-0 max-md:flex-row max-md:items-center max-md:justify-between">
           <span className="text-xs text-ink-mid">Приватное</span>
           <button
             type="button"
@@ -171,14 +173,15 @@ export function ActivityForm({
             aria-checked={values.isPrivate}
             onClick={onPrivateToggle}
             disabled={disabled}
-            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors
+                        max-md:h-11 max-md:w-16 ${
               values.isPrivate ? 'bg-brand' : 'bg-ink-faint'
             }`}
             data-testid={testIds?.privateToggle ?? 'toggle-private'}
           >
             <span
-              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                values.isPrivate ? 'translate-x-4' : 'translate-x-0.5'
+              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform max-md:h-6 max-md:w-6 ${
+                values.isPrivate ? 'translate-x-4 max-md:translate-x-9' : 'translate-x-0.5 max-md:translate-x-1'
               }`}
             />
           </button>
@@ -186,7 +189,7 @@ export function ActivityForm({
       </div>
 
       {/* Row 2: Service + Age (read-only) + Capacity */}
-      <div className="flex gap-3" data-testid="settings-row-service-age-capacity">
+      <div className="flex gap-3 max-md:flex-col" data-testid="settings-row-service-age-capacity">
         <div className="flex-1" data-testid="select-service">
           <label className="text-xs font-medium text-ink-mid block mb-1">
             Услуга
@@ -202,7 +205,7 @@ export function ActivityForm({
             containerTestId={testIds?.serviceContainer}
           />
         </div>
-        <div className="w-20">
+        <div className="w-20 max-md:w-full">
           <label className="text-xs font-medium text-ink-mid block mb-1">
             Возраст
           </label>
@@ -216,7 +219,7 @@ export function ActivityForm({
         </div>
         {/* GH #595 §4.2: при 2+ локациях поле скрыто — умолчание берёт каждый зал */}
         {!capacityHidden && (
-          <div className="w-20">
+          <div className="w-20 max-md:w-full">
             <label className="text-xs font-medium text-ink-mid block mb-1" htmlFor="settings-capacity">
               Вместимость
             </label>
@@ -261,7 +264,7 @@ export function ActivityForm({
       )}
 
       {/* Row 3: Master + Location */}
-      <div className="flex gap-3" data-testid="settings-row-master-location">
+      <div className="flex gap-3 max-md:flex-col" data-testid="settings-row-master-location">
         <div className="flex-1">
           <label className="text-xs font-medium text-ink-mid block mb-1" htmlFor="settings-master">
             Мастер
@@ -289,11 +292,11 @@ export function ActivityForm({
               <ul className="space-y-0.5">
                 {locations.map((loc) => (
                   <li key={loc.id}>
-                    <label className="flex cursor-pointer items-center gap-2 py-0.5 text-sm text-ink">
+                    <label className="flex cursor-pointer items-center gap-2 py-0.5 text-sm text-ink max-md:min-h-11 max-md:py-2">
                       <input
                         type="checkbox"
                         data-testid="create-location-check"
-                        className="accent-brand"
+                        className="accent-brand max-md:h-6 max-md:w-6"
                         checked={locationField.ids.includes(loc.id)}
                         onChange={() => locationField.onToggle(loc.id)}
                         disabled={disabled}

@@ -114,3 +114,30 @@ describe('ClientLabelById — phone display (GH #414 Task 9)', () => {
     expect(container.querySelectorAll('span')).toHaveLength(2);
   });
 });
+
+// ─── Single-line mode (mobile record header, owner request 18.12) ───────────
+
+describe('ClientLabelById — singleLine', () => {
+  it('renders name and phone on ONE line, separated by «·»', () => {
+    render(<ClientLabelById clientId="c1" singleLine />);
+    expect(screen.getByText('Анна Иванова · +7 999 123 45 67')).toBeInTheDocument();
+  });
+
+  it('renders phone alone when the name is empty (no dangling separator)', () => {
+    mockClientQuery(makeClient({ name: '' }));
+    render(<ClientLabelById clientId="c1" singleLine />);
+    expect(screen.getByText('+7 999 123 45 67')).toBeInTheDocument();
+  });
+
+  it('keeps progressive states on one line («…», «Без контакта»)', () => {
+    mockUseClient.mockReturnValue({
+      data: undefined,
+      isPending: true,
+      isError: false,
+    } as unknown as ReturnType<typeof useClient>);
+    const { rerender } = render(<ClientLabelById clientId="c1" singleLine />);
+    expect(screen.getByText('…')).toBeInTheDocument();
+    rerender(<ClientLabelById clientId={undefined} singleLine />);
+    expect(screen.getByText('Без контакта')).toBeInTheDocument();
+  });
+});

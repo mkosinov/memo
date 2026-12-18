@@ -19,8 +19,16 @@ import type { Master, Location } from '@memo/domain';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
 
-function groupMastersBySpecialty(master: Master): string {
-  return master.specialty || 'Без специальности';
+function groupMastersBySpecialty(master: Master): string | string[] {
+  // The API composes `specialty` as a display string — the dictionary titles
+  // joined «, » (format_specialty_display). Split it back: a master with
+  // several specialties joins EVERY its block (owner request 18.12 — no
+  // dedicated combination section like «Живопись, Керамика»).
+  const parts = (master.specialty ?? '')
+    .split(',')
+    .map(part => part.trim())
+    .filter(Boolean);
+  return parts.length > 0 ? parts : ['Без специальности'];
 }
 
 /** Options of the single view selector (the «Вид» dropdown). */

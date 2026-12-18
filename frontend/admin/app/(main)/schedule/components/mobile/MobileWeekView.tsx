@@ -9,6 +9,8 @@ import type { ScheduleAdminDTO } from '@memo/domain';
 import { ActivityCard } from '@/app/components/schedule/ActivityCard';
 import { ActivityDeleteConfirmDialog } from '@/app/components/schedule/ActivityDeleteConfirmDialog';
 import { ActivityDetailsModal } from '@/app/components/modal/ActivityDetailsModal';
+import { OverlapPopover } from '@/app/components/schedule/OverlapPopover';
+import { getGroupForActivity } from '@/app/components/schedule/DayColumn';
 import { DAYS, isSameDay } from '@/lib/utils';
 import { formatTime, generateTimeSlots, getMonday, toISODate } from '@/lib/datetime';
 import { useTouchPanScroll } from '@/hooks/useTouchPanScroll';
@@ -45,8 +47,9 @@ const RULER_WIDTH = 34;
     strip starts after the ruler margin, like the scroller starts after the
     ruler pane), so cells stay aligned with grid columns. */
 const DAY_COLUMN_WIDTH = `${100 / VISIBLE_COLUMNS}%`;
-/** Long-press duration before the create form opens (ms). */
-const LONG_PRESS_MS = 500;
+/** Long-press duration before the create form opens (ms). Owner request
+    18.12: the hold must be ≥1 second (day view uses the same threshold). */
+const LONG_PRESS_MS = 1000;
 
 export function MobileWeekView() {
   const {
@@ -85,6 +88,12 @@ export function MobileWeekView() {
   const [modalMode, setModalMode] = useState<'edit' | 'quickAdd' | 'create'>('edit');
   const [modalCreateDay, setModalCreateDay] = useState<Date | null>(null);
   const [modalCreateMinutes, setModalCreateMinutes] = useState(0);
+  // «N cards» overlap preview — same shape the mobile day view keeps for
+  // its OverlapPopover (activities + the chip's screen rect).
+  const [overlapPopover, setOverlapPopover] = useState<{
+    activities: ScheduleAdminDTO[];
+    anchorRect: DOMRect;
+  } | null>(null);
 
   const openEditModal = useCallback((activity: ScheduleAdminDTO) => {
     setModalActivity(activity);
@@ -407,7 +416,10 @@ export function MobileWeekView() {
                 onPointerLeave={cancelCanvasPress}
                 onPointerCancel={cancelCanvasPress}
               >
-                {cardsByDay[i].map((activity) => {
+                {cardsByDay[i]
+                  .slice()
+                  .sort((a, b) => a.startMinutes - b.startMinutes || a.id.localeCompare(b.id))
+                  .map((activity, cardIdx) => {
                   const master = masterMap.get(activity.masterId) ?? masters[0];
                   if (!master) return null;
                   return (
@@ -420,9 +432,58 @@ export function MobileWeekView() {
                       onQuickAdd={openQuickAdd}
                       hideEndTime
                       gridStart={gridStartMinutes}
+                      // Explicit zIndex per card — same stacking-context fix as
+                      // the day view: without it the cards' z-indexed inner
+                      // blocks (the occupancy pill) interleave ACROSS cards and
+                      // a lower card's texts paint through the top card.
+                      style={{ zIndex: cardIdx }}
                     />
                   );
                 })}
+                {/* «N cards» chip — day-view parity (owner request 18.12):
+                    activities sharing a TIME_GROUPS window stack on the same
+                    spot; each oversized group gets the chip opening the same
+                    OverlapPopover preview. */}
+                {(() => {
+                  const groups = new Map<string, ScheduleAdminDTO[]>();
+                  for (const a of cardsByDay[i]) {
+                    const g = getGroupForActivity(a);
+                    if (!g) continue;
+                    const arr = groups.get(g.id) ?? [];
+                    arr.push(a);
+                    groups.set(g.id, arr);
+                  }
+                  return Array.from(groups.values())
+                    .filter((groupActivities) => groupActivities.length > 1)
+                    .map((groupActivities) => {
+                      const top =
+                        (Math.min(...groupActivities.map((a) => a.startMinutes)) - gridStartMinutes) * weekCellHeight / 30 + 2;
+                      const isSameGroup =
+                        overlapPopover?.activities &&
+                        overlapPopover.activities.length === groupActivities.length &&
+                        overlapPopover.activities.every((a, idx) => a.id === groupActivities[idx].id);
+                      return (
+                        <button
+                          key={groupActivities.map((a) => a.id).join('-')}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOverlapPopover(
+                              isSameGroup
+                                ? null
+                                : { activities: groupActivities, anchorRect: e.currentTarget.getBoundingClientRect() },
+                            );
+                          }}
+                          className="absolute right-1 z-[var(--z-badge)] px-1.5 py-0.5 rounded-full bg-white/90 border border-gray-300 text-[10px] font-semibold text-gray-500 shadow-sm"
+                          style={{ top }}
+                          data-popover-toggle
+                          data-testid={`mobile-week-cards-chip-${i}`}
+                        >
+                          {groupActivities.length} cards
+                        </button>
+                      );
+                    });
+                })()}
                 {nowTop != null && (
                   <div
                     className="pointer-events-none absolute left-0 right-0 z-[var(--z-slot-hover)] h-[1.5px] bg-red-500"
@@ -435,6 +496,22 @@ export function MobileWeekView() {
           </div>
         </div>
       </div>
+
+      {/* «N cards» overlap preview — the desktop OverlapPopover reused as-is. */}
+      {overlapPopover && (
+        <OverlapPopover
+          activities={overlapPopover.activities}
+          masterMap={masterMap}
+          locations={locations}
+          anchorRect={overlapPopover.anchorRect}
+          cellHeight={weekCellHeight}
+          onClose={() => setOverlapPopover(null)}
+          onSelectActivity={(act) => {
+            setOverlapPopover(null);
+            openEditModal(act);
+          }}
+        />
+      )}
 
       {modalOpen && (
         <ActivityDetailsModal

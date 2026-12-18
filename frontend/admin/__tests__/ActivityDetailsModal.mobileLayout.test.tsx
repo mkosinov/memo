@@ -323,25 +323,28 @@ describe('#808: TabNav — horizontal strip below md, ≥44px triggers', () => {
   });
 });
 
-// ─── 4. ActivityForm: one column below md, inputs ≥44px ────────────────────
+// ─── 4. ActivityForm: layout below md (owner request 18.12) ────────────────
 
-describe('#808: ActivityForm — fields stack in one column below md, inputs ≥44px', () => {
-  it.each([
-    'settings-row-datetime-duration',
-    'settings-row-service-age-capacity',
-    'settings-row-master-location',
-  ] as const)('%s stacks below md, desktop flex row stays pinned', (testId) => {
+describe('#808: ActivityForm layout below md', () => {
+  it('private + duration share ONE row below md (owner request 18.12 — no stacking)', () => {
     renderActivityForm();
-    const row = screen.getByTestId(testId);
+    const row = screen.getByTestId('settings-row-private-duration');
     expect(row.className).toContain('flex');
-    expect(row.className).toMatch(/(?:^|\s)max-md:flex-col/);
+    expect(row.className).not.toMatch(/(?:^|\s)max-md:flex-col/);
   });
 
-  it('fixed-width side fields (duration wrapper w-20) go full width below md', () => {
+  it('age + capacity share ONE row below md (owner request 18.12 — no stacking)', () => {
     renderActivityForm();
-    const wrap = screen.getByTestId('input-duration').closest('.w-20');
-    expect(wrap).not.toBeNull();
-    expect(wrap!.className).toMatch(/(?:^|\s)max-md:w-full/);
+    const row = screen.getByTestId('settings-row-age-capacity');
+    expect(row.className).toContain('flex');
+    expect(row.className).not.toMatch(/(?:^|\s)max-md:flex-col/);
+  });
+
+  it('master + location still stacks below md, desktop flex row stays pinned', () => {
+    renderActivityForm();
+    const row = screen.getByTestId('settings-row-master-location');
+    expect(row.className).toContain('flex');
+    expect(row.className).toMatch(/(?:^|\s)max-md:flex-col/);
   });
 
   it('inputs carry the ≥44px mobile target, desktop padding unchanged', () => {

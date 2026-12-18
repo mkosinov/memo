@@ -132,41 +132,50 @@ export function ActivityForm({
 
   return (
     <div className="space-y-4 p-4" data-testid={containerTestId}>
-      {/* Row 1: Date/Time + Duration + Private toggle */}
-      <div className="flex gap-3 items-start max-md:flex-col" data-testid="settings-row-datetime-duration">
-        <div className="flex-none max-md:w-full">
-          <label className="text-xs font-medium text-ink-mid block mb-1">
-            Дата и время
-          </label>
-          <input
-            id="settings-datetime"
-            type="datetime-local"
-            className={inputClass}
-            style={inputStyle}
-            value={values.startDateTime}
-            onChange={(e) => onDateTimeChange(e.target.value)}
-            disabled={disabled}
-            data-testid={testIds?.datetime ?? 'input-datetime'}
-          />
-        </div>
-        <div className="w-20 max-md:w-full">
-          <label className="text-xs font-medium text-ink-mid block mb-1" htmlFor="settings-duration">
-            Длительность
-          </label>
-          <input
-            id="settings-duration"
-            type="text"
-            placeholder="ЧЧ:ММ"
-            className={inputClass}
-            style={inputStyle}
-            value={values.durationStr}
-            onChange={(e) => onDurationChange(e.target.value)}
-            disabled={disabled}
-            data-testid={testIds?.duration ?? 'input-duration'}
-          />
-        </div>
-        <div className="ml-auto flex flex-col items-end gap-1.5 pb-0.5 max-md:ml-0 max-md:flex-row max-md:items-center max-md:justify-between">
-          <span className="text-xs text-ink-mid">Приватное</span>
+      {/* Row 1: Date/Time (owner request 18.12: Приватное + Длительность moved
+          under Услуга; Дата и время stands alone) */}
+      <div data-testid="settings-row-datetime">
+        <label className="text-xs font-medium text-ink-mid block mb-1">
+          Дата и время
+        </label>
+        <input
+          id="settings-datetime"
+          type="datetime-local"
+          className={inputClass}
+          style={inputStyle}
+          value={values.startDateTime}
+          onChange={(e) => onDateTimeChange(e.target.value)}
+          disabled={disabled}
+          data-testid={testIds?.datetime ?? 'input-datetime'}
+        />
+      </div>
+
+      {/* Row 2: Service */}
+      <div className="flex-1" data-testid="select-service">
+        <label className="text-xs font-medium text-ink-mid block mb-1">
+          Услуга
+        </label>
+        <Combobox
+          clearLabel="Выберите"
+          value={values.serviceId}
+          options={serviceOptions}
+          onChange={(v) => onServiceChange(v)}
+          className={inputClass}
+          ariaLabel="Услуга"
+          disabled={disabled}
+          containerTestId={testIds?.serviceContainer}
+        />
+      </div>
+
+      {/* Row 3: Private toggle + Duration — ONE row on the phone too
+          (owner request 18.12). items-start: the two LABELS align on top —
+          items-end shoved the toggle column down and read crooked. Both
+          halves are flex-1 — the same split as Возраст/Вместимость below,
+          so Длительность lines up vertically with Вместимость (owner
+          request 18.12, round 2). */}
+      <div className="flex gap-3 items-start" data-testid="settings-row-private-duration">
+        <div className="flex flex-col items-start gap-1.5 flex-1">
+          <span className="text-xs font-medium text-ink-mid">Приватное</span>
           <button
             type="button"
             role="switch"
@@ -185,31 +194,33 @@ export function ActivityForm({
             />
           </button>
         </div>
-      </div>
-
-      {/* Row 2: Service + Age (read-only) + Capacity */}
-      <div className="flex gap-3 max-md:flex-col" data-testid="settings-row-service-age-capacity">
-        <div className="flex-1" data-testid="select-service">
-          <label className="text-xs font-medium text-ink-mid block mb-1">
-            Услуга
+        <div className="flex-1">
+          <label className="text-xs font-medium text-ink-mid block mb-1" htmlFor="settings-duration">
+            Длительность
           </label>
-          <Combobox
-            clearLabel="Выберите"
-            value={values.serviceId}
-            options={serviceOptions}
-            onChange={(v) => onServiceChange(v)}
+          <input
+            id="settings-duration"
+            type="text"
+            placeholder="ЧЧ:ММ"
             className={inputClass}
-            ariaLabel="Услуга"
+            style={inputStyle}
+            value={values.durationStr}
+            onChange={(e) => onDurationChange(e.target.value)}
             disabled={disabled}
-            containerTestId={testIds?.serviceContainer}
+            data-testid={testIds?.duration ?? 'input-duration'}
           />
         </div>
-        <div className="w-20 max-md:w-full">
+      </div>
+
+      {/* Row 4: Age (read-only) + Capacity — ONE row on the phone too
+          (owner request 18.12). */}
+      <div className="flex gap-3" data-testid="settings-row-age-capacity">
+        <div className="flex-1">
           <label className="text-xs font-medium text-ink-mid block mb-1">
             Возраст
           </label>
           <div
-            className="w-full rounded-lg border px-3 py-2 text-sm bg-surface text-ink-light"
+            className="w-full rounded-lg border px-3 py-2 text-sm bg-surface text-ink-light max-md:min-h-11 flex items-center"
             style={inputStyle}
             data-testid="age-display"
           >
@@ -218,7 +229,7 @@ export function ActivityForm({
         </div>
         {/* GH #595 §4.2: при 2+ локациях поле скрыто — умолчание берёт каждый зал */}
         {!capacityHidden && (
-          <div className="w-20 max-md:w-full">
+          <div className="flex-1">
             <label className="text-xs font-medium text-ink-mid block mb-1" htmlFor="settings-capacity">
               Вместимость
             </label>
@@ -262,7 +273,7 @@ export function ActivityForm({
         </div>
       )}
 
-      {/* Row 3: Master + Location */}
+      {/* Row 5: Master + Location */}
       <div className="flex gap-3 max-md:flex-col" data-testid="settings-row-master-location">
         <div className="flex-1">
           <label className="text-xs font-medium text-ink-mid block mb-1" htmlFor="settings-master">

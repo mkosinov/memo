@@ -10,8 +10,10 @@ export interface MultiSelectProps<T> {
   icon?: React.ReactNode;
   getId: (item: T) => string;
   getLabel: (item: T) => string;
-  /** When provided, items are grouped by this key in the dropdown. */
-  getGroup?: (item: T) => string;
+  /** When provided, items are grouped by this key (or keys — an item may
+   *  belong to several groups at once, e.g. a master with two specialties
+   *  appears in both blocks) in the dropdown. */
+  getGroup?: (item: T) => string | string[];
   /** Optional custom label renderer — receives the item and its checked state. */
   renderItemLabel?: (item: T, isChecked: boolean) => React.ReactNode;
   /**
@@ -33,13 +35,20 @@ interface GroupedSection<T> {
   items: T[];
 }
 
-function groupItems<T>(items: T[], getGroup: (item: T) => string): GroupedSection<T>[] {
+function groupItems<T>(items: T[], getGroup: (item: T) => string | string[]): GroupedSection<T>[] {
   const map = new Map<string, T[]>();
   for (const item of items) {
-    const key = getGroup(item) || 'Прочее';
-    const arr = map.get(key) || [];
-    arr.push(item);
-    map.set(key, arr);
+    // One item → several groups: the same reference lands in each block
+    // (owner decision 18.12 — a multi-specialty master shows in every
+    // specialty block instead of a dedicated combination section).
+    const result = getGroup(item);
+    const keys = Array.isArray(result) ? result : [result];
+    for (const raw of keys) {
+      const key = raw || 'Прочее';
+      const arr = map.get(key) || [];
+      if (!arr.includes(item)) arr.push(item);
+      map.set(key, arr);
+    }
   }
   return Array.from(map.entries())
     .sort(([a], [b]) => a.localeCompare(b, 'ru'))
@@ -146,7 +155,11 @@ export function MultiSelect<T>({
     (groupName: string) => {
       if (!getGroup) return;
       const groupIds = items
-        .filter(item => (getGroup(item) || 'Прочее') === groupName)
+        .filter(item => {
+          const keys = getGroup(item);
+          const list = Array.isArray(keys) ? keys : [keys];
+          return list.some(key => (key || 'Прочее') === groupName);
+        })
         .map(item => getId(item));
       const allSelected = groupIds.every(id => selectedIds.includes(id));
       if (allSelected) {
@@ -257,10 +270,13 @@ export function MultiSelect<T>({
             />
           )}
 
-          {/* Checkbox list — grouped (horizontal columns) or flat (vertical) */}
+          {/* Checkbox list — grouped or flat. Grouped mode: horizontal
+              columns on desktop (md+), a vertical stack of group blocks
+              below md (owner request 18.12 — the phone gets one column of
+              blocks, not a horizontal strip). */}
           {sections ? (
             <div className="max-h-[240px] overflow-auto py-1">
-              <div className="flex gap-0 min-w-max">
+              <div className="flex gap-0 min-w-max max-md:flex-col max-md:min-w-0">
                 {sections.map(section => (
                   <GroupSection
                     key={section.group}
@@ -329,7 +345,7 @@ function GroupSection<T>({
 
   return (
     <div
-      className="min-w-[180px] shrink-0 last:border-r-0 border-r"
+      className="min-w-[180px] shrink-0 last:border-r-0 border-r max-md:min-w-0 max-md:border-r-0 max-md:border-b max-md:last:border-b-0"
       style={{ borderColor: 'var(--line, #e5e7eb)' }}
     >
       <button

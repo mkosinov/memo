@@ -21,9 +21,18 @@ interface TabNavProps {
    * title already says what the tab said).
    */
   className?: string;
+  /**
+   * #808 (owner request 18.12): mobile tab mode — the strip is a fixed row of
+   * equal underline tabs («Записи» / «Настройка») that always fits the phone
+   * width: no per-record tabs, no horizontal scroll, no separate add-button
+   * section. Owner request 18.12 (round 17): tabs, not filled buttons — the
+   * active tab is brand text on a brand underline sitting on the strip's
+   * bottom line. Desktop (md+) keeps the sidebar strip.
+   */
+  fixedRow?: boolean;
 }
 
-export function TabNav({ tabs, activeTab, onTabChange, onAddClick, className }: TabNavProps) {
+export function TabNav({ tabs, activeTab, onTabChange, onAddClick, className, fixedRow }: TabNavProps) {
   return (
     <div
       data-testid="tab-nav"
@@ -31,18 +40,32 @@ export function TabNav({ tabs, activeTab, onTabChange, onAddClick, className }: 
                  max-md:flex-row max-md:w-full max-md:border-r-0 max-md:border-b${className ? ` ${className}` : ''}`}
       style={{ borderColor: 'var(--line)', backgroundColor: 'var(--surface)' }}
     >
-      <div className="flex flex-col gap-0.5 p-1.5 flex-1 overflow-y-auto max-md:flex-row max-md:overflow-x-auto max-md:overflow-y-hidden max-md:items-stretch">
+      <div
+        className={
+          fixedRow
+            ? 'flex flex-row flex-1'
+            : 'flex flex-col gap-0.5 p-1.5 flex-1 overflow-y-auto max-md:flex-row max-md:overflow-x-auto max-md:overflow-y-hidden max-md:items-stretch'
+        }
+      >
         {tabs.map((tab) => (
           <button
             key={tab.id}
             onClick={() => onTabChange(tab.id)}
             data-testid={tab.id === 'settings' ? 'tab-settings' : `tab-${tab.id}`}
-            className={`text-left px-3 py-2 rounded-lg text-sm transition-colors
+            className={
+              fixedRow
+                ? `flex-1 min-w-0 flex items-center justify-center px-2 py-2.5 text-sm transition-colors max-md:min-h-11 max-md:whitespace-nowrap border-b-2 -mb-px ${
+                    activeTab === tab.id
+                      ? 'border-brand text-brand font-medium'
+                      : 'border-transparent text-ink-mid'
+                  }`
+                : `text-left px-3 py-2 rounded-lg text-sm transition-colors
                         max-md:min-h-11 max-md:flex max-md:items-center max-md:whitespace-nowrap max-md:shrink-0 ${
-              activeTab === tab.id
-                ? 'bg-brand text-white font-medium'
-                : 'text-ink-mid hover:bg-white/60'
-            }`}
+                    activeTab === tab.id
+                      ? 'bg-brand text-white font-medium'
+                      : 'text-ink-mid hover:bg-white/60'
+                  }`
+            }
           >
             <div className="truncate">{tab.label}</div>
             {tab.sublabel && (
@@ -58,8 +81,9 @@ export function TabNav({ tabs, activeTab, onTabChange, onAddClick, className }: 
         ))}
       </div>
 
-      {/* Add button at bottom — height matches ClientTab footer (py-3 + text content) */}
-      {onAddClick && (
+      {/* Add button at bottom — height matches ClientTab footer (py-3 + text content).
+          Hidden in fixedRow mode: «Записать» is one of the three row buttons. */}
+      {onAddClick && !fixedRow && (
         <div
           className="px-4 py-3 border-t max-md:border-t-0 max-md:border-l max-md:px-2 max-md:py-1.5 max-md:flex max-md:items-center"
           style={{ borderColor: 'var(--line)' }}

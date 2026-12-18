@@ -142,9 +142,11 @@ export function OverlapPopover({
       // Plenty of space to the right — align LEFT edge of popover with LEFT edge of pill
       s.left = anchorRect.left;
     } else if (spaceLeft >= POPOVER_DEFAULT_WIDTH) {
-      // Not enough space to the right, but enough to the left
-      // Align RIGHT edge of popover with RIGHT edge of pill
-      s.right = screenWidth - anchorRect.right;
+      // Not enough space to the right, but enough space to the left
+      // Align RIGHT edge of popover with RIGHT edge of pill. Clamped: on the
+      // mobile day view a snap column can sit half off-screen, so the pill's
+      // right edge may pass the viewport — the popover must stay inside it.
+      s.right = Math.max(SCREEN_PADDING, screenWidth - anchorRect.right);
     } else {
       // Neither side has enough space — center on screen with max-width
       const maxWidth = screenWidth - SCREEN_PADDING * 2;

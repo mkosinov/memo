@@ -231,7 +231,11 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
       //    default tariff/price via the single resolver (GH #284 — same rule
       //    as the draft row, the booking form and the stepper). seats =
       //    len(visits) — derived on the backend; no separate counter field.
+      //    «Мест» is the TOTAL: named visitors OCCUPY seats, only the
+      //    remainder is appended as anonymous guests (owner fix 18.12 —
+      //    before, a named visitor + «Мест 1» produced a record of two).
       const seatsDefault = resolveDefaultTariff(serviceTariffs, null);
+      const anonymousSeats = Math.max(0, input.seats - visitData.length);
       await createRecord({
         activity_id: activityId,
         client_id: clientId,
@@ -251,7 +255,7 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
               price: tariff?.price ?? 0,
             };
           }),
-          ...Array.from({ length: input.seats }, () => ({
+          ...Array.from({ length: anonymousSeats }, () => ({
             // Незаполненный хвост — анонимные визиты: visitor_id отсутствует,
             // тариф/цена дефолтные через резолвер (GH #284); бэкенд резолвит
             // отсутствие как anonymous.

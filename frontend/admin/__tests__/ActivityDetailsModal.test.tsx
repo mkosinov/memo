@@ -460,23 +460,30 @@ describe('ActivityDetailsModal', () => {
     expect(screen.getByText('Настройка')).toBeInTheDocument();
   });
 
-  it('closes on backdrop click', () => {
-    const onClose = vi.fn();
+  it('closes on backdrop click (unwinds via history traversal)', () => {
+    // The close rides the modal's history unwind (owner request 18.12: the
+    // browser Back walks the screens out) — history.go(-depth). jsdom's
+    // popstate timing differs from browsers, so the traversal CALL is the
+    // unit pin; the popstate → onClose path is verified live.
+    const goSpy = vi.spyOn(window.history, 'go').mockImplementation(() => {});
     render(
-      <ActivityDetailsModal isOpen={true} onClose={onClose} activity={mockActivity} mode="edit" />,
+      <ActivityDetailsModal isOpen={true} onClose={vi.fn()} activity={mockActivity} mode="edit" />,
     );
     const backdrop = screen.getByTestId('details-modal-backdrop');
     fireEvent.click(backdrop);
-    expect(onClose).toHaveBeenCalled();
+    expect(goSpy).toHaveBeenCalled();
+    goSpy.mockRestore();
   });
 
   it('renders close button', () => {
     const onClose = vi.fn();
+    const goSpy = vi.spyOn(window.history, 'go').mockImplementation(() => {});
     render(
       <ActivityDetailsModal isOpen={true} onClose={onClose} activity={mockActivity} mode="edit" />,
     );
     fireEvent.click(screen.getByLabelText('Закрыть'));
-    expect(onClose).toHaveBeenCalled();
+    expect(goSpy).toHaveBeenCalled();
+    goSpy.mockRestore();
   });
 
   it('renders the + tab for new booking', () => {
@@ -621,12 +628,14 @@ describe('ActivityDetailsModal — per-tab client resolution (#140 US-2)', () =>
 
   it('opens the client profile via window.open from the tab label', () => {
     const windowOpen = vi.spyOn(window, 'open').mockImplementation(() => null);
-    const onClose = vi.fn();
+    // Close rides the history unwind now (owner request 18.12) — jsdom's
+    // popstate timing differs from browsers, so the traversal CALL is the pin.
+    const goSpy = vi.spyOn(window.history, 'go').mockImplementation(() => {});
     stubClientsById({ c1: { data: mockClient } });
     stubActivityRecords([mockRecord]);
 
     render(
-      <ActivityDetailsModal isOpen={true} onClose={onClose} activity={mockActivity} mode="edit" />,
+      <ActivityDetailsModal isOpen={true} onClose={vi.fn()} activity={mockActivity} mode="edit" />,
     );
 
     fireEvent.click(screen.getByTestId('open-profile-r1'));
@@ -635,8 +644,9 @@ describe('ActivityDetailsModal — per-tab client resolution (#140 US-2)', () =>
       '_blank',
       'noopener,noreferrer',
     );
-    expect(onClose).toHaveBeenCalled();
+    expect(goSpy).toHaveBeenCalled();
     windowOpen.mockRestore();
+    goSpy.mockRestore();
   });
 
   it('has zero clients-list dependency (source-level pin)', () => {
@@ -770,23 +780,37 @@ describe('SettingsTab — row layout', () => {
     onUpdate: vi.fn(),
   };
 
-  it('renders native datetime-local input and duration on the same row', () => {
+  it('renders the datetime field in its own row', () => {
     const { container } = render(<SettingsTab {...defaultProps} />);
-    const row1 = container.querySelector('[data-testid="settings-row-datetime-duration"]');
+    const row1 = container.querySelector('[data-testid="settings-row-datetime"]');
     expect(row1).toBeInTheDocument();
     expect(row1!.querySelector('[data-testid="input-datetime"]')).toBeInTheDocument();
-    expect(row1!.querySelector('[data-testid="input-duration"]')).toBeInTheDocument();
   });
 
-  it('renders service, age, and capacity on the same row', () => {
+  it('renders private toggle and duration on the same row (owner request 18.12)', () => {
     const { container } = render(<SettingsTab {...defaultProps} />);
-    const row2 = container.querySelector('[data-testid="settings-row-service-age-capacity"]');
-    expect(row2).toBeInTheDocument();
-    // select-service testid sits on the wrapper div; the Combobox trigger lives inside it
-    const serviceWrapper = row2!.querySelector('[data-testid="select-service"]');
+    const row = container.querySelector('[data-testid="settings-row-private-duration"]');
+    expect(row).toBeInTheDocument();
+    expect(row!.querySelector('[data-testid="toggle-private"]')).toBeInTheDocument();
+    expect(row!.querySelector('[data-testid="input-duration"]')).toBeInTheDocument();
+  });
+
+  it('renders service in its own row above private/duration', () => {
+    const { container } = render(<SettingsTab {...defaultProps} />);
+    const serviceWrapper = container.querySelector('[data-testid="select-service"]');
     expect(serviceWrapper).toBeInTheDocument();
     expect(serviceWrapper!.querySelector('[data-testid="combobox-trigger"]')).toBeInTheDocument();
-    expect(row2!.querySelector('[data-testid="input-capacity"]')).toBeInTheDocument();
+    // service row sits BEFORE the private/duration row in DOM order
+    const privateRow = container.querySelector('[data-testid="settings-row-private-duration"]');
+    expect(serviceWrapper!.compareDocumentPosition(privateRow!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('renders age and capacity on the same row (owner request 18.12)', () => {
+    const { container } = render(<SettingsTab {...defaultProps} />);
+    const row = container.querySelector('[data-testid="settings-row-age-capacity"]');
+    expect(row).toBeInTheDocument();
+    expect(row!.querySelector('[data-testid="age-display"]')).toBeInTheDocument();
+    expect(row!.querySelector('[data-testid="input-capacity"]')).toBeInTheDocument();
   });
 
   it('renders master and location on the same row', () => {
@@ -1585,11 +1609,11 @@ describe('create mode', () => {
       () => new Promise<AddActivityOutcome[]>((resolve) => { release = resolve; }),
     );
     mockUseScheduleData.mockReturnValue(createMockScheduleData({ addActivities }));
-    const onClose = vi.fn();
+    const goSpy = vi.spyOn(window.history, 'go').mockImplementation(() => {});
     render(
       <ActivityDetailsModal
         isOpen={true}
-        onClose={onClose}
+        onClose={vi.fn()}
         activity={null}
         mode="create"
         createDefaults={{ date: '2026-10-21', startMinutes: 540 }}
@@ -1613,23 +1637,25 @@ describe('create mode', () => {
     fireEvent.click(screen.getByTestId('btn-create-activity'));
     expect(addActivities).toHaveBeenCalledTimes(1);
 
-    // While saving=true: no close-cross rendered, backdrop click is inert.
+    // While saving=true: no close-cross rendered, backdrop click is inert
+    // (no history traversal either).
     expect(() => screen.getByLabelText('Закрыть')).toThrow();
     fireEvent.click(screen.getByTestId('details-modal-backdrop'));
-    expect(onClose).not.toHaveBeenCalled();
+    expect(goSpy).not.toHaveBeenCalled();
 
     // Once the batch resolves (error path keeps the form open), both close
-    // paths work again.
+    // paths work again — each unwinds via history.go(-depth).
     await act(async () => {
       release([{ locationId: 'alpika', status: 'rejected', error: new Error('server down') }]);
     });
     fireEvent.click(screen.getByTestId('details-modal-backdrop'));
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(goSpy).toHaveBeenCalledTimes(1);
 
     // The close button («крестик») is back as well.
     expect(screen.getByLabelText('Закрыть')).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText('Закрыть'));
-    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(goSpy).toHaveBeenCalledTimes(2);
+    goSpy.mockRestore();
   });
 });
 
@@ -1882,6 +1908,9 @@ describe('create mode — footer «Создать» button (GH #598, re-domed fr
   it('success toast names the chosen calendar date and closes the modal (onSaved)', async () => {
     renderCreateModal();
     fillValidForm();
+    // Close rides the history unwind (owner request 18.12) — the traversal
+    // call is the unit pin (jsdom popstate timing differs from browsers).
+    const goSpy = vi.spyOn(window.history, 'go').mockImplementation(() => {});
     fireEvent.click(screen.getByTestId('btn-create-activity'));
 
     // Тост/закрытие рождаются в .then пакета addActivities (полный успех).
@@ -1889,7 +1918,8 @@ describe('create mode — footer «Создать» button (GH #598, re-domed fr
     await waitFor(() =>
       expect(showToast).toHaveBeenCalledWith('Создано: Картина маслом — среда, 21 октября, 14:00'),
     );
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(goSpy).toHaveBeenCalledTimes(1);
+    goSpy.mockRestore();
   });
 
   it('on error: toast with parsed message and error kind, values kept, modal not closed', async () => {
@@ -1961,15 +1991,17 @@ describe('ActivityDetailsModal — delete activity (#286 deferred flow)', () => 
       createMockScheduleData({ deleteActivityDeferred, setPendingActivityConfirm }),
     );
     const onClose = vi.fn();
+    const goSpy = vi.spyOn(window.history, 'go').mockImplementation(() => {});
     render(
       <ActivityDetailsModal isOpen={true} onClose={onClose} activity={mockActivity} mode="edit" />,
     );
 
     fireEvent.click(screen.getByTestId('btn-delete-activity'));
 
-    // The modal closes IMMEDIATELY (before the dry-run settles) — the dialog
-    // will render at the view level, driven by the context state.
-    expect(onClose).toHaveBeenCalledTimes(1);
+    // The modal closes IMMEDIATELY (before the dry-run settles) via the
+    // history unwind — the dialog will render at the view level, driven by
+    // the context state.
+    expect(goSpy).toHaveBeenCalledTimes(1);
 
     await act(async () => {});
 
@@ -1993,13 +2025,16 @@ describe('ActivityDetailsModal — delete activity (#286 deferred flow)', () => 
       createMockScheduleData({ deleteActivityDeferred, setPendingActivityConfirm }),
     );
     mockUseUI.mockReturnValue(createMockUIContext({ showToast }));
-    const onClose = vi.fn();
+    const goSpy = vi.spyOn(window.history, 'go').mockImplementation(() => {});
     render(
-      <ActivityDetailsModal isOpen={true} onClose={onClose} activity={mockActivity} mode="edit" />,
+      <ActivityDetailsModal isOpen={true} onClose={vi.fn()} activity={mockActivity} mode="edit" />,
     );
 
+    // Close rides the history unwind (owner request 18.12) — the traversal
+    // call is the unit pin.
     fireEvent.click(screen.getByTestId('btn-delete-activity'));
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(goSpy).toHaveBeenCalledTimes(1);
+    goSpy.mockRestore();
 
     await act(async () => {});
 

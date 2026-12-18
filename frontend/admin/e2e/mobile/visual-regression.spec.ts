@@ -68,7 +68,7 @@ test.describe('#808 mobile visual regression', () => {
     });
   });
 
-  test('mobile day view — busy location columns, seed cards', async ({ page }) => {
+  test('mobile day view — location columns (all active, filters), seed cards', async ({ page }) => {
     await installReferenceWeekClock(page);
     // The SPEC-NAMED day surface is the locations mode; pinned explicitly —
     // the URL hook defaults ?view=day to col=masters (desktop #138 default).

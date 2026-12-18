@@ -15,31 +15,32 @@ import { gotoMobileScheduleDay, gotoMobileScheduleWeek, expectDesktopChromeAbsen
  *   - tapping a day-column header in the mobile Week view drills into the
  *     Day view of that date (URL = source of truth: ?view=day&date= polled,
  *     not a bare address-bar read);
- *   - the Day columns are ONLY the locations busy on the selected day —
- *     a location without activities that day is absent, every remaining
- *     column header shows its location NAME (shortTitle || title), and each
- *     column carries its own activity cards;
- *   - acceptance 16.12: the day view is ALSO available «по мастерам»
- *     (?col=masters through the view selector) — the columns are the busy
- *     MASTERS (`mobile-day-master-*`), and a LONG-PRESS (500ms) on an empty
- *     slot opens the create form with the COLUMN's entity substituted
- *     (locations mode → locationId pre-checked, masters mode → masterId
- *     preselected); the simple tap keeps the same substitution;
+ *   - acceptance 18.12 (owner decision): the Day columns = the desktop
+ *     mechanism — the topbar filter selection, ALL ACTIVE entities when the
+ *     selection is empty. A location WITHOUT activities that day still has
+ *     its (empty) column; every column header shows the entity NAME
+ *     (shortTitle || title), and each busy column carries its own cards;
+ *   - the day view is ALSO available «по мастерам» (?col=masters through
+ *     the view selector) — the columns are ALL ACTIVE masters
+ *     (`mobile-day-master-*`), and a LONG-PRESS (1000ms since acceptance
+ *     18.12; the simple tap does nothing) on an empty slot opens the create
+ *     form with the COLUMN's entity substituted (locations mode → locationId
+ *     pre-checked, masters mode → masterId preselected);
  *   - the desktop-only chrome (date arrows, stamp toggle) and both desktop
  *     grids (week `day-column-*`, day `day-view-column-*`) are absent below
  *     md (JS content branch); the view selector RENDERS on phones since
  *     acceptance 16.12;
- *   - scenario 2 entry: tapping an EMPTY slot in a day column opens the
- *     create form (activity-details-modal) with the tapped column's
+ *   - scenario 2 entry: LONG-PRESSING an EMPTY slot in a day column opens
+ *     the create form (activity-details-modal) with the tapped column's
  *     location pre-checked and the slot's calendar date+time;
  *   - scenario 3 entry: the header «+» opens the SAME create form with NO
  *     location checked and the selected day at 00:00 (no substitution).
  *
  * Data is resolved from the seeded reference week by business keys
  * (GH #491 style — SQL over the fixed Monday 2026-06-01), no literal seed
- * ids: 3 locations exist, exactly 2 are busy on the reference Monday
+ * ids: 3 active locations exist, 2 are busy on the reference Monday
  * (Гранд Отель Поляна 10:00+180min, Поляна 1389 14:00+120min), Альпика is
- * idle — the empty-day-location absence and the 2-named-columns assertions
+ * idle — the idle column's presence (empty) and the busy columns' cards
  * are computed from these rows, not from literals.
  */
 
@@ -135,9 +136,7 @@ function locationCheckbox(page: Page, title: string) {
 }
 
 /**
- * Busy MASTERS of the seed day (the masters-mode twin of resolveDayLocations,
- * mirroring MobileDayView's busyColumns in masters mode: masters.filter(id ∈
- * dayActivities), dictionary order — the API serves sort-ordered masters).
+ * Busy MASTERS of the seed day (mirrors dayActivities grouped by master).
  * Schema truth (GH #266): masters has NO id/name of its own — the master id
  * IS staff.id (activities.master_id = staff.id) and the display name is the
  * frontend's displayMasterName = last_name + ' ' + first_name («Середа
@@ -151,6 +150,23 @@ function resolveDayMasters(): Array<{ id: string; name: string }> {
      ORDER BY name`,
   );
   if (rows.length === 0) throw new Error('mobile day spec: the seed day has no busy masters');
+  return rows as Array<{ id: string; name: string }>;
+}
+
+/**
+ * ALL ACTIVE masters — the masters-mode column set (acceptance 18.12: the
+ * columns follow the desktop mechanism, empty filter = ALL active entities,
+ * not just the busy ones). Mirrors MobileDayView: masters the schedule
+ * context serves (is_active = 1 — the archived staff never renders).
+ */
+function resolveAllMasters(): Array<{ id: string; name: string }> {
+  const rows = queryDBRows(
+    `SELECT s.id AS id, s.last_name || ' ' || s.first_name AS name
+     FROM staff s
+     WHERE s.is_active = 1
+     ORDER BY name`,
+  );
+  if (rows.length === 0) throw new Error('mobile day spec: no active masters in the dictionary');
   return rows as Array<{ id: string; name: string }>;
 }
 
@@ -209,7 +225,7 @@ test.describe('#808 scenario 1 — вид «День» (часть сценар�
     await expect(page.getByTestId('mobile-week-view')).toHaveCount(0);
   });
 
-  test('day columns are ONLY the busy locations, headers show location names', async ({ page }) => {
+  test('day columns = ALL active locations (filters), idle column renders empty', async ({ page }) => {
     const { busy, idle } = resolveDayLocations();
     // col is pinned EXPLICITLY: the URL hook defaults ?view=day to col=masters
     // (the desktop #138 default the mobile day view follows since the
@@ -223,23 +239,23 @@ test.describe('#808 scenario 1 — вид «День» (часть сценар�
     await expect(page.getByTestId('day-column-0')).toHaveCount(0);
     await expect(page.locator('[data-testid^="day-view-column-"]')).toHaveCount(0);
 
-    // Exact column testids only — the header testids SUFFIX the column testid
-    // (acceptance-16.12 scheme: `mobile-day-location-<id>-header`), so the
-    // bare prefix match would double-count without the suffix exclusion.
+    // Acceptance 18.12: the columns = the desktop mechanism — with an empty
+    // filter EVERY active location has its column, busy or not (exact
+    // testids only — the header testids SUFFIX the column testid, so the
+    // bare prefix match would double-count without the suffix exclusion).
     const columns = page.locator(
       '[data-testid^="mobile-day-location-"]:not([data-testid$="-header"])',
     );
-    await expect(columns).toHaveCount(busy.length);
-    // The idle location has no column at all (absent, not hidden).
-    await expect(page.getByTestId(`mobile-day-location-${idle[0].id}`)).toHaveCount(0);
+    await expect(columns).toHaveCount(busy.length + idle.length);
 
-    // Every busy column: header carries the location NAME, canvas carries
-    // that location's own activity card(s).
-    for (const location of busy) {
+    // Every column header carries the location NAME (shortTitle || title).
+    for (const location of [...busy, ...idle]) {
       const header = page.getByTestId(`mobile-day-location-${location.id}-header`);
       await expect(header).toBeVisible();
       await expect(header).toHaveText(location.headerLabel);
     }
+
+    // Every busy column's canvas carries that location's own activity cards.
     const dayActivities = queryDBRows(
       `SELECT a.id AS id, a.location_id AS location_id FROM activities a WHERE ${ON_SEED_DAY}`,
     );
@@ -248,6 +264,12 @@ test.describe('#808 scenario 1 — вид «День» (часть сценар�
       const column = page.getByTestId(`mobile-day-location-${activity.location_id}`);
       await expect(column.getByTestId(`activity-${activity.id}`)).toBeVisible();
     }
+
+    // The idle location HAS its column (present, not hidden) — and it is
+    // EMPTY: no activity cards landed in it.
+    const idleColumn = page.getByTestId(`mobile-day-location-${idle[0].id}`);
+    await expect(idleColumn).toBeVisible();
+    await expect(idleColumn.locator('[data-testid^="activity-"]')).toHaveCount(0);
   });
 });
 
@@ -256,11 +278,11 @@ test.describe('#808 — входы создания (сценарии 2–3): о
     await installReferenceWeekClock(page);
   });
 
-  test('tapping an EMPTY slot opens the create form with the column location pre-checked', async ({ page }) => {
+  test('LONG-PRESSING an EMPTY slot opens the create form with the column location pre-checked', async ({ page }) => {
     const { busy, idle } = resolveDayLocations();
-    // The column to tap: a busy location whose first grid slot is free
+    // The column to press: a busy location whose first grid slot is free
     // (computed from the seed rows — occupied slots are pointer-events-none,
-    // so the tap must target a slot the view itself considers empty).
+    // so the press must target a slot the view itself considers empty).
     const target = busy.find((location) => firstFreeSlotIndex(location.id) === 0);
     if (!target) throw new Error('mobile day spec: no busy location with the 09:00 slot free');
     const others = [...busy.filter((l) => l.id !== target.id), ...idle];
@@ -269,10 +291,15 @@ test.describe('#808 — входы создания (сценарии 2–3): о
     // test above); the substitution under test is locationId → column entity.
     await gotoMobileScheduleDay(page, SEED_DAY, 'locations');
 
-    // Tap the empty slot (project has hasTouch — tap, like every mobile spec).
+    // Press the slot 1300ms (LONG_PRESS_MS = 1000 since acceptance 18.12;
+    // the simple tap intentionally does nothing — the same dispatched
+    // pointerdown/up idiom as the masters-mode test below: a real wait
+    // passes the threshold, the release click is never dispatched).
     const slot = page.getByTestId(`mobile-day-slot-${target.id}-0`);
     await expect(slot).toBeVisible();
-    await slot.tap();
+    await slot.dispatchEvent('pointerdown');
+    await page.waitForTimeout(1300);
+    await slot.dispatchEvent('pointerup');
 
     // The create form dialog opens (same modal the desktop slot-tap opens).
     await expect(page.getByTestId('activity-details-modal')).toBeVisible();
@@ -329,8 +356,9 @@ test.describe('#808 acceptance 16.12 — день по мастерам и до�
     await installReferenceWeekClock(page);
   });
 
-  test('col=masters renders ONLY the busy masters as columns, headers show names', async ({ page }) => {
+  test('col=masters renders ALL active masters as columns, busy ones carry cards', async ({ page }) => {
     const busyMasters = resolveDayMasters();
+    const allMasters = resolveAllMasters();
     await gotoMobileScheduleDay(page, SEED_DAY, 'masters');
 
     await expectDesktopChromeAbsent(page);
@@ -342,12 +370,13 @@ test.describe('#808 acceptance 16.12 — день по мастерам и до�
     await expect(page.getByTestId('day-column-0')).toHaveCount(0);
     await expect(page.locator('[data-testid^="day-view-column-"]')).toHaveCount(0);
 
-    // Masters-mode columns carry their own testid namespace; a master with
-    // no activities that day has no column at all (absent, not hidden).
+    // Acceptance 18.12: the columns = the desktop mechanism — with an empty
+    // filter EVERY ACTIVE master has its column (a master with no activities
+    // that day keeps an empty column, absent only when archived).
     await expect(
       page.locator('[data-testid^="mobile-day-master-"]:not([data-testid$="-header"])'),
-    ).toHaveCount(busyMasters.length);
-    for (const master of busyMasters) {
+    ).toHaveCount(allMasters.length);
+    for (const master of allMasters) {
       const column = page.getByTestId(`mobile-day-master-${master.id}`);
       await expect(column).toBeVisible();
       await expect(column.getByTestId(`mobile-day-master-${master.id}-header`)).toHaveText(
@@ -364,6 +393,7 @@ test.describe('#808 acceptance 16.12 — день по мастерам и до�
         page.getByTestId(`mobile-day-master-${activity.master_id}`).getByTestId(`activity-${activity.id}`),
       ).toBeVisible();
     }
+    expect(busyMasters.length, 'the seed day has busy masters (card assertions above are real)').toBeGreaterThan(0);
   });
 
   test('LONG-PRESS on an empty slot in masters mode opens create with the column master preselected', async ({ page }) => {
@@ -374,14 +404,15 @@ test.describe('#808 acceptance 16.12 — день по мастерам и до�
 
     await gotoMobileScheduleDay(page, SEED_DAY, 'masters');
 
-    // Press the slot 700ms (LONG_PRESS_MS = 500): a dispatched pointerdown
-    // starts the timer, a real wait passes it, pointerup releases — the
-    // release click is never dispatched, so nothing can swallow it. (Playwright's
-    // tap has no delay option in the installed version's tap types.)
+    // Press the slot 1300ms (LONG_PRESS_MS = 1000 since acceptance 18.12):
+    // a dispatched pointerdown starts the timer, a real wait passes it,
+    // pointerup releases — the release click is never dispatched, so nothing
+    // can swallow it. (Playwright's tap has no delay option in the installed
+    // version's tap types.)
     const slot = page.getByTestId(`mobile-day-slot-${target.id}-0`);
     await expect(slot).toBeVisible();
     await slot.dispatchEvent('pointerdown');
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(1300);
     await slot.dispatchEvent('pointerup');
 
     await expect(page.getByTestId('activity-details-modal')).toBeVisible();
@@ -410,17 +441,18 @@ test.describe('#808 acceptance 16.12 — день по мастерам и до�
     const canvas = page.locator('[data-testid="mobile-week-day-0"] > div.relative');
     await expect(canvas).toBeVisible();
 
-    // Hold 700ms at the canvas top edge (the 09:00 grid start — the seed's
+    // Hold 1300ms at the canvas top edge (the 09:00 grid start — the seed's
     // earliest card is 10:00, so the press point is empty background and
-    // hits the canvas element itself, the startCanvasPress guard). The
-    // press is dispatched with real coordinates (startCanvasPress derives
-    // the snapped minutes from clientY); only the DAY is asserted exactly
-    // here, the position-derived time is not.
+    // hits the canvas element itself, the startCanvasPress guard;
+    // LONG_PRESS_MS = 1000 since acceptance 18.12). The press is dispatched
+    // with real coordinates (startCanvasPress derives the snapped minutes
+    // from clientY); only the DAY is asserted exactly here, the
+    // position-derived time is not.
     const box = await canvas.boundingBox();
     expect(box, 'week canvas has a bounding box').not.toBeNull();
     const press = { clientX: box!.x + 60, clientY: box!.y + 10, isPrimary: true, pointerId: 1 };
     await canvas.dispatchEvent('pointerdown', press);
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(1300);
     await canvas.dispatchEvent('pointerup', press);
 
     await expect(page.getByTestId('activity-details-modal')).toBeVisible();

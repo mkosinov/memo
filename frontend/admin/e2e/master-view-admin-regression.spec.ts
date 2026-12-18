@@ -64,7 +64,7 @@ test.describe('GH #809 scenario 6 — admin regression', () => {
     // delete footer — every surface the master modal must NOT render.
     await expect(page.getByText('Настройка', { exact: true }).first()).toBeVisible();
     await expect(page.locator('[data-testid="modal-footer"]')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Новая запись' }).or(page.getByRole('button', { name: 'Записать' })).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Добавить запись' })).toBeVisible();
     await expect(page.locator('[data-testid="master-records-feed"]')).toHaveCount(0);
   });
 });

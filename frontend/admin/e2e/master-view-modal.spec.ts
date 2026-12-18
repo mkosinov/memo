@@ -40,9 +40,13 @@ test.describe('GH #809 scenario 2 — read-only event modal (desktop)', () => {
       name: `Клиент ${Date.now()}`,
       phone: fullPhone,
     });
+    // 16:00 — off the seeded slots (10:00–13:00 and 14:00–15:30 on the
+    // seed Monday): an overlapping card intercepts the tap (explicit
+    // z-index stacking — the top card wins the pointer).
     const activity = await createTestActivity(admin, {
       master_id: M1,
       capacity: 5,
+      start: `${SEED_WEEK_MONDAY}T16:00:00`,
     });
     const record = await createTestRecord(admin, activity.id, client.id, {
       visitor_name: 'Анна Гость',

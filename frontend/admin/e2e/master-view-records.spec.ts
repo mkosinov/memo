@@ -84,15 +84,20 @@ test.describe('GH #809 scenario 3 — «Мои записи» (desktop)', () => 
       timeout: 30_000,
     });
 
+    // The period text normalizes across span boundaries (innerText keeps
+    // element edges) — compare the collapsed form.
+    const readPeriod = async (): Promise<string> =>
+      (await page.locator('[data-testid="master-records-period"]').innerText())
+        .replace(/\s+/g, ' ')
+        .trim();
+
     // Step one week FORWARD from the current one — the factory-free future
     // week holds no records → the empty state (spec: «записей пока нет»).
-    const initialFrom = await page
-      .locator('[data-testid="master-records-period"]')
-      .innerText();
+    const initialFrom = await readPeriod();
     await page.locator('[data-testid="master-records-period-next"]').click();
-    await expect(page.locator('[data-testid="master-records-period"]')).not.toHaveText(
-      initialFrom,
-    );
+    await expect
+      .poll(readPeriod, { timeout: 15_000 })
+      .not.toBe(initialFrom);
     await expect(page.locator('[data-testid="master-records-empty"]')).toHaveText(
       'Записей пока нет',
       { timeout: 15_000 },
@@ -100,9 +105,8 @@ test.describe('GH #809 scenario 3 — «Мои записи» (desktop)', () => 
 
     // And back — the current week's state returns.
     await page.locator('[data-testid="master-records-period-prev"]').click();
-    await expect(page.locator('[data-testid="master-records-period"]')).toHaveText(
-      initialFrom,
-      { timeout: 15_000 },
-    );
+    await expect
+      .poll(readPeriod, { timeout: 15_000 })
+      .toBe(initialFrom);
   });
 });

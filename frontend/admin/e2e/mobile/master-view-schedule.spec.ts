@@ -44,8 +44,10 @@ test.describe('GH #809 scenario 1 — master schedule (mobile)', () => {
       'href',
       '/records',
     );
+    // exact: true — getByRole name matching is substring-based, and
+    // «Мои записи» contains «Записи» (the former label must stay gone).
     for (const label of ['Записи', 'Клиенты', 'Сотрудники', 'Услуги', 'Фото', 'Журнал']) {
-      await expect(drawer.getByRole('link', { name: label })).toHaveCount(0);
+      await expect(drawer.getByRole('link', { name: label, exact: true })).toHaveCount(0);
     }
     // The mobile section title resolves the master label («Мои записи»).
     await expect(page.locator('[data-testid="mobile-header-title"]')).toHaveText(

@@ -21,11 +21,9 @@ test.describe('GH #809 — «Фото» leaves the master interface', () => {
     await expect(noAccess).toContainText('Нет доступа к разделу');
     // No redirect — the URL stays on the deep link.
     expect(new URL(page.url()).pathname).toBe('/photos');
-    // The photos UI never mounts.
-    await expect(page.locator('[data-testid="menubar"]')).toBeVisible({ timeout: 15_000 });
+    // The photos UI never mounts; the guard replaces the WHOLE shell (the
+    // sidebar is not rendered either — the page snapshot is the alert alone).
     await expect(page.getByText(/Управление фото|Загрузить фото/)).toHaveCount(0);
-    // No menu entry leads there either.
-    const menubar = page.locator('[data-testid="menubar"]');
-    await expect(menubar.locator('a[aria-label="Фото"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="menubar"]')).toHaveCount(0);
   });
 });

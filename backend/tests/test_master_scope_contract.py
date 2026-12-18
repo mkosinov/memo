@@ -61,6 +61,10 @@ SCOPE_WIRED_ROUTERS: frozenset[str] = frozenset({
     "visits",      # T2: visit → record → activity predicates + gates
     "payments",    # T4: stmt-builder + get_scoped + totals filter
     "photos",      # T5: EXISTS-scope + get_scoped
+    # GH #809: the master DATA contract (/my/master/activities, /records)
+    # — narrowed by the router's own master-data scope dependency (ONE
+    # session resolve with the guard; see _route_has_scope_dependency).
+    "my_master_data",
 })
 
 #: The exact scope-narrowed routes per wired router — pinned BOTH ways
@@ -108,6 +112,25 @@ SCOPE_WIRED_ROUTES: dict[str, dict[tuple[str, str], str]] = {
     "photos": {
         ("GET", "/api/v1/photos"): "get_optional_scope → EXISTS-scope (T5)",
         ("GET", "/api/v1/photos/{id}"): "get_scope + get_scoped (T5)",
+    },
+    # GH #809 — the master data contract: scope rides the router's
+    # ``_master_data_key`` dependency (``resolve_scope`` on the guard's
+    # already-resolved principal — deliberately NOT a second
+    # ``require_session`` resolve via ``get_scope``).
+    "my_master_data": {
+        ("GET", "/api/v1/my/master/activities"): (
+            "#809: role-master-only guard + master-data scope key → "
+            "master_id equality filter (the schedule source switch)"
+        ),
+        ("GET", "/api/v1/my/master/records"): (
+            "#809: role-master-only guard + master-data scope key → "
+            "scoped stmt (REQUIRED date range, own records only)"
+        ),
+        ("GET", "/api/v1/my/master/records/{id}"): (
+            "#809: role-master-only guard + owner probe — the 403/404 "
+            "split (foreign → 403, missing → 404; the temporary "
+            "exception in docs/domain-rules/auth.md)"
+        ),
     },
 }
 
@@ -389,16 +412,24 @@ def _is_test_probe(route: Any) -> bool:
 
 
 def _route_has_scope_dependency(route: Any) -> bool:
-    """True if ``get_scope``/``get_optional_scope`` is in the dep tree.
+    """True if a scope dependency is in the dep tree.
 
     Identity checks on the module-level callables (no fresh closures
     involved, unlike ``require_permission``). Walks decorator/router-level
     ``dependencies`` AND the signature dependant recursively — the scope
     param may sit anywhere in the tree.
+
+    GH #809: the master DATA contract narrows through its OWN module
+    dependency ``_master_data_key`` (``resolve_scope`` riding the guard's
+    resolved principal — ONE session resolve per request, the #600 canon)
+    instead of ``get_scope``/``get_optional_scope`` (which would pull a
+    SECOND cookie resolve behind ``require_session``). The callable is
+    imported LAZILY inside the walk to keep the module import graph flat.
     """
+    from src.api.v1.my_master_data import _master_data_key
     from src.auth.scope import get_optional_scope, get_scope
 
-    wanted = (get_scope, get_optional_scope)
+    wanted = (get_scope, get_optional_scope, _master_data_key)
     for dep in route.dependencies:
         call = getattr(dep, "dependency", None) or getattr(dep, "call", None)
         if call is not None and any(call is w for w in wanted):
@@ -640,9 +671,49 @@ class Test404FastPath:
         )
 
 
+class TestMasterData403Contract:
+    """#809 — the NEW contract's refusal matrix (owner decision 6).
+
+    The classes are SIBLINGS, not a contradiction: ``Test404FastPath``
+    pins «чужое = 404» on the OLD admin surfaces (unchanged); the master
+    DATA contract (``/api/v1/my/master/records/{id}``) deliberately
+    SPLITS the cases — a foreign EXISTING record → 403 ``AUTH_FORBIDDEN``,
+    a missing id → 404 (the temporary exception in
+    ``docs/domain-rules/auth.md``, to be revisited by the canon
+    migration). The pair rides ONE case: same probe, two ids, two codes.
+    """
+
+    def test_foreign_403_missing_404_on_master_data_route(
+        self, api_client, create_service, create_location, make_master,
+    ) -> None:
+        svc, loc = create_service(), create_location()
+        master = make_master()
+        foreign_staff = make_master()["staff_id"]
+        act = api_client.post("/api/v1/activities", json={
+            "master_id": foreign_staff,
+            "service_id": svc["id"], "location_id": loc["id"],
+            "start": _tomorrow(), "duration": 90, "capacity": 10,
+            "is_private": False,
+        })
+        assert act.status_code == 201, act.text
+        rec = api_client.post("/api/v1/records", json={
+            "activity_id": act.json()["id"],
+            "phone": f"+7999{_uuid_hex()}",
+            "visits": [{"name": "Чужой гость", "price": 100, "status": "waiting"}],
+        })
+        assert rec.status_code == 201, rec.text
+
+        mc = master["client"]
+        foreign = mc.get(f"/api/v1/my/master/records/{rec.json()['id']}")
+        missing = mc.get(f"/api/v1/my/master/records/{_MISSING_ID}")
+        assert foreign.status_code == 403, foreign.text
+        assert foreign.json()["detail"]["code"] == "AUTH_FORBIDDEN"
+        assert missing.status_code == 404, missing.text
+        assert missing.json()["detail"]["code"] == "RECORD_NOT_FOUND"
+
+
 def _uuid_hex() -> str:
     import uuid as _uuid
-
     return _uuid.uuid4().hex[:7]
 
 

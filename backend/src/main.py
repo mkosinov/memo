@@ -23,6 +23,7 @@ from src.api.v1.materials import router as materials_router
 from src.api.v1.my import admin_router as my_admin_router
 from src.api.v1.my import master_router as my_master_router
 from src.api.v1.my_client import router as my_client_router
+from src.api.v1.my_master_data import router as my_master_data_router
 from src.api.v1.my_whoami import router as my_whoami_router
 from src.api.v1.payments import router as payments_router
 from src.api.v1.photos import router as photos_router
@@ -304,6 +305,12 @@ def create_app() -> FastAPI:
     # Branch admission == the whoami role composition: /my/admin ← role
     # admin; /my/master ← role master OR a master section.
     app.include_router(my_master_router, prefix="/api/v1/my/master")
+    # GH #809 — the master DATA routes (own schedule/records read): a
+    # SEPARATE router on the same static prefix (no path collisions with
+    # the profile branch: "", "/avatar" vs "/activities", "/records*");
+    # admission is role-master-ONLY (require_master_data — an admin with
+    # a master section gets 403 here, its surface is the admin UI).
+    app.include_router(my_master_data_router, prefix="/api/v1/my/master")
     app.include_router(my_admin_router, prefix="/api/v1/my/admin")
     # GH #584 (spec §4.2) — the client branch /my/client/*: the cabinet
     # bootstrap (#499 §4.3), booking (#499 §5) and the #513 reads, merged

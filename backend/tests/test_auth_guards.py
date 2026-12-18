@@ -76,6 +76,10 @@ _GUARDED_ENDPOINTS: list[tuple[str, str, str, dict | None]] = [
     ("payments-read", "GET", "/api/v1/payments", None),
     ("materials-read", "GET", "/api/v1/materials", None),
     ("user-settings-read", "GET", "/api/v1/my/admin/settings", None),
+    # GH #809: the master DATA contract — admission is role master ONLY;
+    # the admin column EXPECTS 403 here (special-cased in TestAdminPasses),
+    # unlike every other row of this matrix.
+    ("my-master-data-read", "GET", "/api/v1/my/master/activities", None),
     ("events-stream", "GET", "/api/v1/events", None),
 ]
 
@@ -248,6 +252,16 @@ class TestAdminPasses:
             resp = api_client.get(path)
             assert resp.status_code == 200, resp.text
             return
+        if label == "my-master-data-read":
+            # GH #809: the data contract refuses the ADMIN — even the
+            # fixture admin (role master ONLY passes; an admin holding a
+            # master section is refused the same way, see
+            # test_api_my_master_data.py::TestAdmission). The matrix's
+            # only row where admin ≠ 2xx.
+            resp = api_client.get(path)
+            assert resp.status_code == 403, f"{method} {path}: {resp.text}"
+            assert resp.json()["detail"]["code"] == ErrorCode.AUTH_FORBIDDEN.value
+            return
         if label == "events-stream":
             async with SSEStream(app, _cookie_header(api_client)) as stream:
                 await stream.wait_frame("event: ready")
@@ -270,6 +284,11 @@ class TestMasterMatrix:
             "/api/v1/clients",          # clients:read (read-only)
             "/api/v1/payments",         # payments:read (мастер видит, что оплачено)
             "/api/v1/masters/all",      # dictionaries:read
+            # GH #809: the master DATA contract — a role master (even a
+            # section-less one) reads his own pages; the empty scope
+            # yields EMPTY pages, never a refusal (200, not 403).
+            "/api/v1/my/master/activities",
+            "/api/v1/my/master/records?date_from=2030-01-01&date_to=2030-01-07",
         ],
     )
     def test_master_reads_allowed(self, master_client, path) -> None:

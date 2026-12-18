@@ -154,21 +154,21 @@ function resolveDayMasters(): Array<{ id: string; name: string }> {
 }
 
 /**
- * ALL ACTIVE masters — the masters-mode column set (acceptance 18.12: the
- * columns follow the desktop mechanism, empty filter = ALL active entities,
- * not just the busy ones). Mirrors MobileDayView: the schedule context's
- * masters = the `masters` distribution rows (is_active = 1 — D3; pk IS
- * staff.id per GH #266), joined to staff for the display name. Staff without
- * a master card (admin/smm logins) render no column.
+ * The masters-mode column set (acceptance 18.12: the columns follow the
+ * desktop mechanism, empty filter = the FULL schedule dictionary, not just
+ * the busy masters). Mirrors MobileDayView's source: `useScheduleMasters` =
+ * GET /masters/all?status=all — the `masters` rows INNER JOINed to staff, NO
+ * archive filter (GH #267: archived entities stay visible in the schedule
+ * grid; pk IS staff.id per GH #266). Staff without a master card
+ * (admin/smm logins) render no column.
  */
 function resolveAllMasters(): Array<{ id: string; name: string }> {
   const rows = queryDBRows(
     `SELECT m.staff_id AS id, s.last_name || ' ' || s.first_name AS name
      FROM masters m JOIN staff s ON s.id = m.staff_id
-     WHERE m.is_active = 1 AND s.is_active = 1
      ORDER BY name`,
   );
-  if (rows.length === 0) throw new Error('mobile day spec: no active masters in the dictionary');
+  if (rows.length === 0) throw new Error('mobile day spec: no masters in the dictionary');
   return rows as Array<{ id: string; name: string }>;
 }
 
@@ -373,17 +373,20 @@ test.describe('#808 acceptance 16.12 — день по мастерам и до�
     await expect(page.locator('[data-testid^="day-view-column-"]')).toHaveCount(0);
 
     // Acceptance 18.12: the columns = the desktop mechanism — with an empty
-    // filter EVERY ACTIVE master has its column (a master with no activities
-    // that day keeps an empty column, absent only when archived).
+    // filter EVERY master of the schedule dictionary has its column (the
+    // context serves status=all — GH #267 keeps archived entities visible in
+    // the schedule grid), busy or not.
     await expect(
       page.locator('[data-testid^="mobile-day-master-"]:not([data-testid$="-header"])'),
     ).toHaveCount(allMasters.length);
     for (const master of allMasters) {
-      const column = page.getByTestId(`mobile-day-master-${master.id}`);
-      await expect(column).toBeVisible();
-      await expect(column.getByTestId(`mobile-day-master-${master.id}-header`)).toHaveText(
-        master.name,
-      );
+      // The rewritten Day view renders the headers as a SEPARATE row above
+      // the grid (sticky header mechanic) — a header is a SIBLING of its
+      // column, not a child; the assertion targets it page-wide.
+      await expect(page.getByTestId(`mobile-day-master-${master.id}`)).toBeVisible();
+      const header = page.getByTestId(`mobile-day-master-${master.id}-header`);
+      await expect(header).toBeVisible();
+      await expect(header).toHaveText(master.name);
     }
 
     // Every day activity card sits in ITS master's column.

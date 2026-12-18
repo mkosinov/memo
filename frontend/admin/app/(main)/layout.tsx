@@ -2,21 +2,31 @@
 
 import React from 'react';
 import { useRouter, usePathname } from 'next/navigation';
-import { Menubar, ADMIN_ONLY_SECTIONS } from '../components/layout/Menubar';
+import { Menubar, MASTER_ALLOWED_PATHS } from '../components/layout/Menubar';
 import { MobileHeader } from '../components/layout/MobileHeader';
 import { useUI } from '@/contexts/UIContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { ErrorBoundary, NoAccessScreen } from '../components/error';
 
-/** GH #263 T9: an admin-only section root (or its sub-path) for a master. */
-function isAdminOnlyPath(pathname: string | null): boolean {
+/**
+ * GH #809: the master's route GUARD switched from the admin-only blacklist
+ * (GH #263 T9) to the master WHITELIST (single source in Menubar): a master
+ * deep-linking anything outside the whitelist gets the NoAccessScreen.
+ * Sub-paths match too, so e.g. /records/… stays allowed. Login and password
+ * setup live OUTSIDE the (main) group (the /login page) — the gate never
+ * sees them. Admin passes untouched (role !== 'master').
+ */
+function isMasterAllowedPath(pathname: string | null): boolean {
   if (!pathname) return false;
-  return (ADMIN_ONLY_SECTIONS as readonly string[]).some(
-    (section) => pathname === section || pathname.startsWith(`${section}/`),
+  return (MASTER_ALLOWED_PATHS as readonly string[]).some(
+    (path) => pathname === path || pathname.startsWith(`${path}/`),
   );
 }
 
-function AuthGate({ children }: { children: React.ReactNode }) {
+// Exported for the MainLayoutGuard unit tests (app/(main)/__tests__/
+// layout.test.tsx) — the guard is the whitelist's enforcement point; the
+// default render tree stays MainLayout-only.
+export function AuthGate({ children }: { children: React.ReactNode }) {
   const { status, user } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
@@ -32,11 +42,11 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     }
   }, [status, router]);
 
-  // GH #263 T9: role guard — a master deep-linking an admin-only section
-  // gets the NoAccessScreen instead of children. Deliberately NO redirect:
-  // the URL stays, so refresh lands in the same place. Admin (role !==
-  // 'master') always passes.
-  if (status === 'authenticated' && user?.role === 'master' && isAdminOnlyPath(pathname)) {
+  // GH #263 T9 → GH #809: role guard — a master deep-linking a route outside
+  // the master whitelist gets the NoAccessScreen instead of children.
+  // Deliberately NO redirect: the URL stays, so refresh lands in the same
+  // place. Admin (role !== 'master') always passes.
+  if (status === 'authenticated' && user?.role === 'master' && !isMasterAllowedPath(pathname)) {
     return <NoAccessScreen />;
   }
 

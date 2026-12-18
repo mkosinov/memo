@@ -67,7 +67,9 @@ export function MobileHeader({ action }: MobileHeaderProps) {
 
   const isAdmin = user?.role === 'admin';
   const { nav, directories } = useMemo(() => getMenuItems(isAdmin), [isAdmin]);
-  const title = getSectionTitle(pathname);
+  // GH #809: the section title is role-aware — the master's /records row
+  // resolves to «Мои записи».
+  const title = getSectionTitle(pathname, isAdmin);
 
   // Same active rule as the desktop sidebar (Menubar.isActive).
   const isActive = (href: string) => {
@@ -126,40 +128,46 @@ export function MobileHeader({ action }: MobileHeaderProps) {
           ))}
         </nav>
 
-        <div className="border-t border-white/10 mx-3" />
+        {directories.length > 0 && (
+          <>
+            <div className="border-t border-white/10 mx-3" />
 
-        <div className="px-3 py-3">
-          <div className="px-3 py-1 text-[10px] uppercase tracking-wide text-white/40">
-            Справочники
-          </div>
-          {directories.map((item) => (
-            <DrawerLink
-              key={item.label}
-              href={item.href}
-              label={item.label}
-              active={isActive(item.href)}
-            />
-          ))}
-        </div>
+            <div className="px-3 py-3">
+              <div className="px-3 py-1 text-[10px] uppercase tracking-wide text-white/40">
+                Справочники
+              </div>
+              {directories.map((item) => (
+                <DrawerLink
+                  key={item.label}
+                  href={item.href}
+                  label={item.label}
+                  active={isActive(item.href)}
+                />
+              ))}
+            </div>
+          </>
+        )}
 
-        <div className="border-t border-white/10 mx-3" />
+        {isAdmin && (
+          <>
+            <div className="border-t border-white/10 mx-3" />
 
-        <nav aria-label="Ещё" className="px-3 py-3">
-          {isAdmin && (
-            <DrawerLink
-              href={AUDIT_ITEM.href}
-              label={AUDIT_ITEM.label}
-              icon={AUDIT_ITEM.Icon}
-              active={isActive(AUDIT_ITEM.href)}
-            />
-          )}
-          <DrawerLink
-            href={PHOTO_ITEM.href}
-            label={PHOTO_ITEM.label}
-            icon={PHOTO_ITEM.Icon}
-            active={isActive(PHOTO_ITEM.href)}
-          />
-        </nav>
+            <nav aria-label="Ещё" className="px-3 py-3">
+              <DrawerLink
+                href={AUDIT_ITEM.href}
+                label={AUDIT_ITEM.label}
+                icon={AUDIT_ITEM.Icon}
+                active={isActive(AUDIT_ITEM.href)}
+              />
+              <DrawerLink
+                href={PHOTO_ITEM.href}
+                label={PHOTO_ITEM.label}
+                icon={PHOTO_ITEM.Icon}
+                active={isActive(PHOTO_ITEM.href)}
+              />
+            </nav>
+          </>
+        )}
       </Drawer>
     </header>
   );

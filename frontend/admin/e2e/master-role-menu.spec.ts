@@ -1,25 +1,29 @@
 /**
- * master-role-menu.spec.ts — GH #263 T9, spec scenario S4 (menu by role,
- * «Нет доступа» screen, read-only services screen).
+ * master-role-menu.spec.ts — GH #809 (rewritten from the GH #263 S4 shape):
+ * the master menu is EXACTLY two items and every route outside the master
+ * whitelist answers with the «Нет доступа» screen.
  *
  * Uses the live master session (useMasterSession → storageState logged in by
  * globalSetup, +79990000002/master12345, linked staff card m1).
  *
  * Covered:
- *  - S4a: direct URLs to the 5 admin-only sections → NoAccessScreen
- *    (data-testid="no-access", «Нет доступа к разделу»), URL kept (no
- *    redirect), and the admin-only menu items are absent.
- *  - S4b: menu filtering — Клиенты link absent; Справочники submenu lacks
- *    Сотрудники/Локации/Теги/Должности; Мастера collapsible absent; allowed
- *    items (Расписание/Записи/Услуги/Фото) present.
- *  - S4c: services screen — no «+ Добавить услугу», no «Материалы» tab, no
- *    «Материал» filter select (materials:read not granted).
+ *  - menu filtering — the sidebar renders «Расписание» + «Мои записи» ONLY
+ *    (the /records route keeps the role-dependent label); «Клиенты», the
+ *    «Справочники» collapsible, «Мастера», «Фото» and «Журнал» are gone;
+ *  - the whitelist guard — every former section (directories, «Фото»,
+ *    «Клиенты», former blacklist entries) deep-links to NoAccessScreen
+ *    (data-testid="no-access"), the URL stays (no redirect), and the
+ *    section's own UI never mounts.
+ *
+ * The old S4c «read-only services screen» checks died with the feature:
+ * /services is not on the master whitelist anymore (owner decision 18.12 —
+ * the master menu carries two items only), so services → «Нет доступа».
  */
 import { SEED_WEEK_MONDAY } from './fixtures/seed-week';
 import { test, expect } from './fixtures/test';
 import { useMasterSession } from './fixtures/master-session';
 
-const ADMIN_ONLY_SECTIONS: Array<{ url: string; screenMarker: RegExp }> = [
+const FORBIDDEN_ROUTES: Array<{ url: string; screenMarker: RegExp }> = [
   // screenMarker: text unique to the section's real UI — it must NEVER appear
   // when the guard holds (markers mirror the section pages' own headings /
   // toolbar buttons).
@@ -28,15 +32,32 @@ const ADMIN_ONLY_SECTIONS: Array<{ url: string; screenMarker: RegExp }> = [
   { url: '/tags', screenMarker: /Управление тегами/ },
   { url: '/staff', screenMarker: /Управление сотрудниками/ },
   { url: '/positions', screenMarker: /Добавить должность/ },
+  { url: '/services', screenMarker: /Управление услугами/ },
+  { url: '/photos', screenMarker: /Управление фото|Загрузить фото/ },
+  { url: '/audit', screenMarker: /Журнал действий|Аудит/ },
 ];
 
-test.describe('GH #263 S4 — master menu + access guard', () => {
+test.describe('GH #809 — master menu: two items, whitelist guard', () => {
   useMasterSession();
 
   test.describe.configure({ mode: 'serial' });
 
-  test('S4a: direct URLs to admin-only sections show «Нет доступа к разделу»', async ({ page }) => {
-    for (const { url, screenMarker } of ADMIN_ONLY_SECTIONS) {
+  test('menu: exactly «Расписание» + «Мои записи», everything else gone', async ({ page }) => {
+    await page.goto(`/schedule?date=${SEED_WEEK_MONDAY}`);
+    const menubar = page.locator('[data-testid="menubar"]');
+    await expect(menubar).toBeVisible({ timeout: 30_000 });
+
+    await expect(menubar.locator('a[aria-label="Расписание"]')).toHaveCount(1);
+    await expect(menubar.locator('a[aria-label="Мои записи"]')).toHaveCount(1);
+    for (const label of ['Записи', 'Клиенты', 'Фото', 'Журнал']) {
+      await expect(menubar.locator(`a[aria-label="${label}"]`)).toHaveCount(0);
+    }
+    await expect(menubar.getByRole('button', { name: 'Справочники' })).toHaveCount(0);
+    await expect(menubar.getByRole('button', { name: 'Мастера', exact: true })).toHaveCount(0);
+  });
+
+  test('every non-whitelisted route answers «Нет доступа к разделу»', async ({ page }) => {
+    for (const { url, screenMarker } of FORBIDDEN_ROUTES) {
       await page.goto(url);
       const noAccess = page.locator('[data-testid="no-access"]');
       await expect(noAccess).toBeVisible({ timeout: 30_000 });
@@ -46,45 +67,5 @@ test.describe('GH #263 S4 — master menu + access guard', () => {
       // Children are withheld — the section's own UI never mounts.
       await expect(page.getByText(screenMarker)).toHaveCount(0);
     }
-  });
-
-  test('S4b: menu hides admin-only items, keeps allowed ones', async ({ page }) => {
-    await page.goto(`/schedule?date=${SEED_WEEK_MONDAY}`);
-    const menubar = page.locator('[data-testid="menubar"]');
-    await expect(menubar).toBeVisible({ timeout: 30_000 });
-
-    // Admin-only nav item is gone.
-    await expect(menubar.getByRole('link', { name: 'Клиенты' })).toHaveCount(0);
-    // «Мастера» collapsible is gone.
-    await expect(menubar.getByRole('button', { name: 'Мастера', exact: true })).toHaveCount(0);
-
-    // Allowed top-level + standalone items stay.
-    for (const label of ['Расписание', 'Записи', 'Фото']) {
-      await expect(menubar.locator(`a[aria-label="${label}"]`)).toHaveCount(1);
-    }
-
-    // Справочники submenu: only «Услуги» survives.
-    const directoriesBtn = menubar.getByRole('button', { name: 'Справочники' });
-    await expect(directoriesBtn).toHaveCount(1);
-    await directoriesBtn.click();
-    for (const label of ['Сотрудники', 'Локации', 'Теги', 'Должности']) {
-      await expect(menubar.locator('a', { hasText: label })).toHaveCount(0);
-    }
-    await expect(menubar.locator('a', { hasText: 'Услуги' }).first()).toBeVisible();
-  });
-
-  test('S4c: services screen hides create button and materials surfaces', async ({ page }) => {
-    await page.goto('/services');
-    await page.waitForSelector('[data-testid="menubar"]', { timeout: 30_000 });
-
-    // services:write NOT granted → no create affordance.
-    await expect(page.getByRole('button', { name: '+ Добавить услугу' })).toHaveCount(0);
-
-    // materials:read NOT granted → no «Материалы» tab and no «Материал» filter.
-    await expect(page.getByRole('button', { name: 'Материалы', exact: true })).toHaveCount(0);
-    await expect(page.getByLabel('Фильтр по материалу')).toHaveCount(0);
-
-    // The services list itself still renders (services:read granted).
-    await expect(page.getByText('Управление услугами')).toBeVisible();
   });
 });

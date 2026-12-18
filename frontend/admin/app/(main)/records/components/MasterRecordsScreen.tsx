@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import React, { useMemo, useState, useSyncExternalStore } from 'react';
+import { useQuery, onlineManager } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { getMyMasterRecords } from '@memo/api-client';
 import type { MyMasterRecordSummary } from '@memo/api-client';
@@ -59,6 +59,14 @@ export function MasterRecordsScreen() {
     queryFn: () => getMyMasterRecords({ date_from: from, date_to: to, per_page: 100 }),
   });
   const records: MyMasterRecordSummary[] = useMemo(() => page?.items ?? [], [page]);
+
+  // The network state — the offline-no-data message reads the SAME source
+  // the query cache does (no separate listener to drift).
+  const isOnline = useSyncExternalStore(
+    onlineManager.subscribe.bind(onlineManager),
+    () => onlineManager.isOnline(),
+    () => true,
+  );
 
   // Group by the record's activity day, newest day first («от ближайших»).
   const dayGroups = useMemo<DayGroup[]>(() => {
@@ -130,8 +138,18 @@ export function MasterRecordsScreen() {
           </div>
         )}
         {!isLoading && records.length === 0 && (
-          <div className="px-4 py-10 text-sm text-center" style={{ color: 'var(--ink-light)' }} data-testid="master-records-empty">
-            Записей пока нет
+          <div
+            className="px-4 py-10 text-sm text-center"
+            style={{ color: 'var(--ink-light)' }}
+            data-testid={isOnline ? 'master-records-empty' : 'master-records-empty-offline'}
+          >
+            {/* GH #809 (spec): the two empties are distinct — an empty week
+                says «записей пока нет»; a LIVE session with NO data offline
+                (nothing cached, cache never masks the outage) explains that
+                the data will appear once the network returns. */}
+            {isOnline
+              ? 'Записей пока нет'
+              : 'Нет данных — они появятся при подключении к сети'}
           </div>
         )}
         {dayGroups.map((group) => (

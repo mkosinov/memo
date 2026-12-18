@@ -2,7 +2,7 @@
 type: design-system
 scope: project
 sections: [colors, status-colors, status-icons, status-components, typography, shadows, spacing, border-radius, scrollbar, transitions, animations, components, patterns]
-updated: 2026-10-20
+updated: 2026-12-18
 source: frontend/admin (live code)
 ---
 
@@ -546,6 +546,20 @@ body.delete-mode [data-testid^="activity-"]:hover {
   box-shadow: 0 0 0 2px rgba(200, 80, 60, 0.5) !important;
 }
 ```
+
+### OfflineBanner (GH #809)
+
+Full-width thin strip rendered under the top bar on the MASTER screens
+(`/schedule`, «Мои записи») — never on admin surfaces. Two parts, one row:
+a «Нет сети» label (WifiOff icon + semibold) and the freshness mark
+«Данные от <дата, время>» (ru-RU, day/month/year + hour/minute). Surface:
+`--warning-bg` (fallback `#FFF7E0`), 12px text, bottom `--line` border.
+Shown ONLY offline (`onlineManager`) with data younger than 24 h; online
+it never renders (the cache must not pose as live data).
+`data-testid="offline-banner"`, inner hooks `offline-banner-state` /
+`offline-banner-updated`. The master-record card (`MasterRecordCard`,
+shared by the event modal's read feed and «Мои записи») reuses the status
+badge + the amber/green payment chip grammar of the records cards.
 
 ### Toast
 

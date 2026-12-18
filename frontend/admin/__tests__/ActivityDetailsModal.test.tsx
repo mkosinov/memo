@@ -82,6 +82,22 @@ vi.mock('@/contexts/schedule/GridSettingsContext', () => ({
   useGridSettings: vi.fn(),
 }));
 
+
+// GH #809: the modal reads the session role (the master's read-only mode) —
+// the tests mock the context module (repo pattern), defaulting to admin so
+// every pre-#809 assertion renders the admin tree unchanged.
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: vi.fn(() => ({
+    user: { id: 'u-1', phone: '+79990000001', role: 'admin', master_id: null, email: null },
+    permissions: ['*'],
+    master: null,
+    status: 'authenticated',
+    login: vi.fn(),
+    logout: vi.fn(),
+    can: vi.fn(() => true),
+  })),
+}));
+
 vi.mock('@/contexts/UIContext', () => ({
   useUI: vi.fn(),
 }));

@@ -99,13 +99,18 @@ class MyMasterVisitRow(BaseModel):
     no admin visitors/tariffs dictionary reads): ``visitor_name`` is
     ``None`` for a nameless visit (rendered as the client line, #808
     feed shape); ``tariff_title`` is populated only on the DETAIL rows.
+    ``visitor_id``/``tariff_id`` ride along so the read-only blocks
+    (RecordVisitsTable's row mapping + the service-dictionary tariff
+    lookup) can consume the rows without a second master contract.
     """
 
     id: str
+    visitor_id: str | None = None
     visitor_name: str | None = None
     status: str
     price: int
     custom_price: int | None = None
+    tariff_id: str | None = None
     tariff_title: str | None = None
 
 

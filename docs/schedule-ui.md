@@ -2,7 +2,7 @@
 type: skill
 scope: project
 sections: [grid, card, dnd, stamp, private, conflict, copy-week, delete-mode]
-updated: 2026-05-13
+updated: 2026-12-18
 source: sketches/colour-mountains-v4.html, docs/memo-full-spec.md
 ---
 
@@ -310,3 +310,23 @@ function showToast(msg: string, undo: boolean = false) {
 // Undo: calls renderSchedule() to reset state
 // Transition: opacity 0 → 1, translateY(8px) → 0
 ```
+
+## Master Role (GH #809) — read-only schedule
+
+In a master session the schedule reads ONE narrow source and renders no
+creation/editing surfaces:
+
+- **Data source** — the role branch in `ScheduleDataContext`: the master
+  reads `/api/v1/my/master/activities` on the visible range (the same grid
+  transform; the narrow rows satisfy the structural source type), keyed
+  `['activities', 'my-master', …]` — inside the `['activities']` family so
+  SSE invalidations still reach it; the tag doubles as the offline
+  persister's selector.
+- **Hidden surfaces** — the topbar masters/locations filters, the stamp
+  toggle + the right panel (stamp tools, «копировать неделю»), the mobile
+  «+» button, slot creation (stamp-based click, long-press), quick-add,
+  DnD (move/copy/column reorder). The view selector and the calendar STAY.
+- **Empty states** — the app's standard «нет занятий» hints; a master
+  without a masters row always sees the empty schedule (server empty
+  scope).
+

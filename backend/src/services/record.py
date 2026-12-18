@@ -837,6 +837,7 @@ def _my_master_visit_rows(
     return [
         MyMasterVisitRow(
             id=v.id,
+            visitor_id=v.visitor_id,
             visitor_name=names.get(v.visitor_id) if v.visitor_id else None,
             status=v.status,
             price=v.price,
@@ -1026,10 +1027,12 @@ async def get_my_master_record_detail(
         visits=[
             MyMasterVisitRow(
                 id=v.id,
+                visitor_id=v.visitor_id,
                 visitor_name=names.get(v.visitor_id) if v.visitor_id else None,
                 status=v.status,
                 price=v.price,
                 custom_price=v.custom_price,
+                tariff_id=v.tariff_id,
                 tariff_title=tariffs.get(v.tariff_id) if v.tariff_id else None,
             )
             for v in base.visits

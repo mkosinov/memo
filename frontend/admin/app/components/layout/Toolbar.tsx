@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { useUI } from '@/contexts/UIContext';
 import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { toISODate } from '@/lib/datetime';
+import { useAuth } from '@/contexts/AuthContext';
 import { StampPanel } from '@/app/components/stamp/StampPanel';
 import { CopyLastWeekPopover } from '@/app/components/schedule/CopyLastWeekPopover';
 
@@ -51,6 +52,13 @@ function AccordionSection({ title, children, contentTestId }: AccordionSectionPr
 
 export function Toolbar() {
   const { rightPanelCollapsed, toggleRightPanel } = useUI();
+  // GH #809: the stamp panel and «копировать неделю» are CREATION/EDITING
+  // tools — the master's schedule renders none of them (the Topbar toggle
+  // is hidden too; this guard covers the default-open panel state).
+  const { user } = useAuth();
+  if (user?.role === 'master') {
+    return null;
+  }
   // #138 Task 2: viewed week = week of ?date in the URL (#242 coordination) —
   // the copy anchor follows the URL, not NavigationContext.
   const { currentWeek } = useScheduleView();

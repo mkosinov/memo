@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
 import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { GridSettingsContext, useGridSettings, CELL_HEIGHT_DEFAULT } from '@/contexts/schedule/GridSettingsContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { resolveById } from '@memo/domain';
 import type { ScheduleAdminDTO } from '@memo/domain';
 import { ActivityCard } from '@/app/components/schedule/ActivityCard';
@@ -106,6 +107,12 @@ export function MobileWeekView() {
     setModalMode('quickAdd');
     setModalOpen(true);
   }, []);
+
+  // GH #809: the master's schedule is read-only — long-press creation and
+  // quick-add are dead; the modal still OPENS from a card tap (read mode
+  // inside the modal).
+  const { user } = useAuth();
+  const isMaster = user?.role === 'master';
 
   const closeModal = useCallback(() => {
     setModalOpen(false);
@@ -243,6 +250,9 @@ export function MobileWeekView() {
   }, []);
   const startCanvasPress = useCallback(
     (dayIndex: number, e: React.PointerEvent<HTMLDivElement>) => {
+      // GH #809: the master's week is read-only — the long-press creation
+      // fires nothing in his session.
+      if (isMaster) return;
       if (e.target !== e.currentTarget) return; // empty background only
       cancelCanvasPress();
       canvasPress.current.x = e.clientX;
@@ -258,7 +268,7 @@ export function MobileWeekView() {
         setModalOpen(true);
       }, LONG_PRESS_MS);
     },
-    [cancelCanvasPress, days, gridStartMinutes, weekCellHeight],
+    [isMaster, cancelCanvasPress, days, gridStartMinutes, weekCellHeight],
   );
 
   // Same master lookup shape as the desktop DayColumn: a prebuilt id map
@@ -429,7 +439,7 @@ export function MobileWeekView() {
                       master={master}
                       locations={locations}
                       onEdit={openEditModal}
-                      onQuickAdd={openQuickAdd}
+                      onQuickAdd={isMaster ? undefined : openQuickAdd}
                       hideEndTime
                       gridStart={gridStartMinutes}
                       // Explicit zIndex per card — same stacking-context fix as

@@ -711,13 +711,17 @@ export type MyMasterActivity = z.infer<typeof MyMasterActivitySchema>;
 
 /** One visit of a master's record — names resolve server-side (the master
  * contract never requires admin dictionary reads); tariff_title is filled
- * only on the detail rows. */
+ * only on the detail rows. visitor_id/tariff_id ride along so the read-only
+ * blocks (visits-table row mapping + the service-dictionary tariff lookup)
+ * consume the rows without a second master contract. */
 export const MyMasterVisitRowSchema = z.object({
   id: z.string(),
+  visitor_id: z.string().nullable(),
   visitor_name: z.string().nullable(),
   status: VisitStatusSchema,
   price: z.number(),
   custom_price: z.number().nullable(),
+  tariff_id: z.string().nullable(),
   tariff_title: z.string().nullable(),
 });
 export type MyMasterVisitRow = z.infer<typeof MyMasterVisitRowSchema>;

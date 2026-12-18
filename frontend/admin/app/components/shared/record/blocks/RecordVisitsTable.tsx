@@ -131,6 +131,14 @@ export interface RecordVisitsTableProps {
   /** Update visitor name/age (calls patchVisitor API — PATCH /visitors/{id}). */
   onChangeVisitor: (visitorId: string, data: { name?: string; age?: number | null }) => void;
   /**
+   * GH #809 (read-only master composition): tariff title overrides by id —
+   * the master's record detail resolves tariff titles SERVER-side (the
+   * master contract never requires admin dictionary reads), so the
+   * read-only tariff cell prefers this map over the `tariffs` prop.
+   * Optional — every existing consumer keeps the dictionary lookup.
+   */
+  tariffTitleById?: Record<string, string>;
+  /**
    * #257 D7: convert a saved anonymous visit (visitor_id = null) into a named
    * one — createVisitor + a single point PATCH /visits/{id} {visitor_id}.
    * The caller owns error handling (toast); on failure the row stays anonymous.
@@ -253,6 +261,7 @@ export function RecordVisitsTable({
   onDeleteVisit,
   onChangeVisitor,
   onConvertAnonymousVisit,
+  tariffTitleById,
 }: RecordVisitsTableProps) {
   const { showToast } = useUI();
 
@@ -505,7 +514,9 @@ export function RecordVisitsTable({
                 ),
 
                 tariff: isReadOnly ? (
-                  <span className="text-ink-mid">{tariff?.title || '—'}</span>
+                  <span className="text-ink-mid">
+                    {(tariffTitleById?.[r.tariff_id ?? ''] ?? tariff?.title) || '—'}
+                  </span>
                 ) : (
                   <>
                     {/* GH #284: heal the null default once tariffs arrive (see LateTariffsHealer). */}

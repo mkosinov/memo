@@ -3797,10 +3797,12 @@ describe('MyMasterRecordSummarySchema (GH #809)', () => {
     visits: [
       {
         id: 'v-1',
+        visitor_id: 'vis-1',
         visitor_name: 'Гость А',
         status: 'waiting',
         price: 1500,
         custom_price: null,
+        tariff_id: null,
         tariff_title: null,
       },
     ],
@@ -3818,7 +3820,7 @@ describe('MyMasterRecordSummarySchema (GH #809)', () => {
       ...baseSummary,
       client_name: null,
       client_phone: null,
-      visits: [{ id: 'v-2', visitor_name: null, status: 'visited', price: 500, custom_price: null, tariff_title: null }],
+      visits: [{ id: 'v-2', visitor_id: null, visitor_name: null, status: 'visited', price: 500, custom_price: null, tariff_id: null, tariff_title: null }],
     });
     expect(parsed.client_phone).toBeNull();
     expect(parsed.visits[0].visitor_name).toBeNull();

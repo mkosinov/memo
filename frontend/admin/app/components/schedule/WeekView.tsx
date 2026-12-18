@@ -6,6 +6,7 @@ import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
 import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { useGridSettings } from '@/contexts/schedule/GridSettingsContext';
 import { useUI } from '@/contexts/UIContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { useDnD } from '@/hooks/useDnD';
 import { resolveById } from '@memo/domain';
 import type { ScheduleAdminDTO } from '@memo/domain';
@@ -69,8 +70,15 @@ export function WeekView() {
     setModalActivity(null);
   }, []);
 
+  // GH #809: the master's week is read-only — creation (stamp-based slot
+  // click) and drag are dead for him; the modal still OPENS from a card tap
+  // (the read mode lives inside the modal, Task 5).
+  const { user } = useAuth();
+  const isMaster = user?.role === 'master';
+
   const handleCreateActivity = React.useCallback(
     (dayIndex: number, startMinutes: number) => {
+      if (isMaster) return;
       if (!stamp.ready || !stamp.masterId || !stamp.serviceId || stamp.locations.size === 0) return;
       const service = services.find((s) => s.id === stamp.serviceId);
       if (!service) return;
@@ -98,7 +106,7 @@ export function WeekView() {
           : createdLabel,
       );
     },
-    [stamp, services, locations, addActivity, showToast],
+    [isMaster, stamp, services, locations, addActivity, showToast],
   );
 
   const {
@@ -197,6 +205,9 @@ export function WeekView() {
         sensors={sensors}
         collisionDetection={closestCenter}
         onDragStart={(event) => {
+          // GH #809: the master cannot move/copy activities — the drag is
+          // dead in his session (no optimistic move, no ghost).
+          if (isMaster) return;
           const nativeEvent = event.activatorEvent as MouseEvent | undefined;
           const dragData = event.active.data?.current as Record<string, unknown> | undefined;
           onDragStart(
@@ -262,9 +273,9 @@ export function WeekView() {
                 ghostDayIndex={ghostPosition?.dayIndex ?? null}
                 ghostSlotIndex={ghostPosition?.slotIndex ?? null}
                 onCreateActivity={handleCreateActivity}
-                onOpenCreateModal={openCreateModal}
+                onOpenCreateModal={isMaster ? undefined : openCreateModal}
                 onOpenEditModal={openEditModal}
-                onQuickAdd={openQuickAdd}
+                onQuickAdd={isMaster ? undefined : openQuickAdd}
                 stampReady={stamp.ready}
                 stamp={stamp}
                 cellHeight={cellHeight}

@@ -19,8 +19,31 @@ function computePriceHint(tariffs: { title: string; price: number }[]): string {
   return tariffs.map(t => `${t.title}: ${t.price}₽`).join(', ');
 }
 
+/**
+ * GH #809: the structural SOURCE of the grid — the fields the transform
+ * actually reads. Both list rows satisfy it: the admin list
+ * (ActivityResponse) and the master's narrow /my/master rows
+ * (MyMasterActivity — same field names/shapes, no timestamps). The
+ * master's rows feed the SAME builder (no parallel schedule pipeline);
+ * the display fields (service/master/location) still resolve via the
+ * dictionaries below.
+ */
+export type ScheduleActivitySource = Pick<
+  ActivityResponse,
+  | 'id'
+  | 'master_id'
+  | 'service_id'
+  | 'location_id'
+  | 'start'
+  | 'duration'
+  | 'capacity'
+  | 'occupied'
+  | 'is_private'
+  | 'comment'
+>;
+
 export function buildAdminSchedule(
-  activities: ActivityResponse[],
+  activities: ScheduleActivitySource[],
   masters: MasterViewResponse[],
   services: ServiceResponse[],
   locations: LocationResponse[],

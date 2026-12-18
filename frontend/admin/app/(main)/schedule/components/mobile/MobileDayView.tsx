@@ -5,6 +5,7 @@ import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
 import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { useGridSettings } from '@/contexts/schedule/GridSettingsContext';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { resolveById } from '@memo/domain';
 import type { ScheduleAdminDTO, Location, Master } from '@memo/domain';
 import { ActivityCard } from '@/app/components/schedule/ActivityCard';
@@ -118,6 +119,12 @@ export function MobileDayView() {
     setModalMode('quickAdd');
     setModalOpen(true);
   }, []);
+
+  // GH #809: the master's schedule is read-only — creation stays dead at
+  // every entry (long-press fires nothing, quick-add never renders); the
+  // modal still OPENS from a card tap (read mode inside the modal).
+  const { user } = useAuth();
+  const isMaster = user?.role === 'master';
 
   const closeModal = useCallback(() => {
     setModalOpen(false);
@@ -237,13 +244,14 @@ export function MobileDayView() {
   });
   const openEntityModal = useCallback(
     (slotMinutes: number, entityId: string) => {
+      if (isMaster) return;
       openCreateModal(
         slotMinutes,
         isMastersMode ? undefined : entityId,
         isMastersMode ? entityId : undefined,
       );
     },
-    [isMastersMode, openCreateModal],
+    [isMaster, isMastersMode, openCreateModal],
   );
   const startLongPress = useCallback(
     (slotMinutes: number, entityId: string, e: React.PointerEvent<HTMLDivElement>) => {
@@ -442,7 +450,7 @@ export function MobileDayView() {
                         master={master}
                         locations={locations}
                         onEdit={openEditModal}
-                        onQuickAdd={openQuickAdd}
+                        onQuickAdd={isMaster ? undefined : openQuickAdd}
                         hideEndTime
                         gridStart={gridStartMinutes}
                         style={{ zIndex: cardIdx }}

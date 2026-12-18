@@ -10,6 +10,7 @@ import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 import { useSavingToast } from '@/hooks/useSavingToast';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { useUI } from '@/contexts/UIContext';
 import { CELL_HEIGHT_OPTIONS, GRID_FREQUENCY_OPTIONS, formatWeekRange, formatDayLabel } from '@/lib/utils';
 import { Users, MapPin } from 'lucide-react';
@@ -45,6 +46,12 @@ type ViewOptionKind = (typeof VIEW_OPTIONS)[number]['kind'];
 export function Topbar() {
   const { masters, locations } = useScheduleData();
   const { rightPanelCollapsed, toggleRightPanel } = useUI();
+  // GH #809: the master's scope is ONE master (his own) — the masters/
+  // locations filters and the stamp-panel toggle are hidden for him; the
+  // view selector and the calendar stay (spec: the header keeps the view
+  // switch, the columns follow the landed mobile mechanics).
+  const { user } = useAuth();
+  const isMaster = user?.role === 'master';
   // View state: consumed straight from the URL hook — the single writer of
   // /schedule?view=&date=&col= (#138 Task 3). Day-anchor logic lives there.
   const {
@@ -230,7 +237,9 @@ export function Topbar() {
         )}
       </div>
 
-      {/* ── Area: Filters (masters + locations) ── */}
+      {/* ── Area: Filters (masters + locations) — GH #809: hidden for the
+          master (his scope is one master; the filter would do nothing) ── */}
+      {!isMaster && (
       <TopbarArea label="Фильтры" data-testid="topbar-filters-area" className="max-md:contents">
         <MultiSelect<Master>
           items={masters}
@@ -277,6 +286,7 @@ export function Topbar() {
           }
         />
       </TopbarArea>
+      )}
 
       {/* ── Area: View — single dropdown selector (day by masters / day by locations / week).
           #808 acceptance: the desktop selector now renders on phones too (owner
@@ -467,8 +477,10 @@ export function Topbar() {
       {/* ── Tools panel toggle (stamp) — lives in the topbar, right of the
           zoom; the bottom floating button was removed. Same aria contract as
           the old StampFab («Открыть/Закрыть панель инструментов»). #808:
-          desktop-only — the stamp mechanism is hidden below md (spec). ── */}
-      {desktopOnly && (
+          desktop-only — the stamp mechanism is hidden below md (spec).
+          GH #809: hidden for the master (creation/editing tools leave the
+          master's schedule entirely). ── */}
+      {desktopOnly && !isMaster && (
         <button
           onClick={toggleRightPanel}
           data-testid="stamp-toggle"

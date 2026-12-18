@@ -1726,7 +1726,7 @@ describe('useRecordMutations', () => {
   // ─── #257 T5: unified visitors model — anonymous tail, stepper, conversion ───
 
   describe('createRecord — anonymous tail as visits (US1, #257)', () => {
-    it('appends `seats` anonymous visit items (no visitor_id, default tariff/price) after the named visits', async () => {
+    it('«Мест» is the TOTAL (18.12): named visitors occupy seats, tail = max(0, seats − named) goes anonymous with default tariff/price', async () => {
       const { wrapper } = createQueryClientWrapper();
       const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });
 
@@ -1734,7 +1734,7 @@ describe('useRecordMutations', () => {
         await result.current.createRecord(
           {
             ...baseCreateRecordInput,
-            seats: 2,
+            seats: 3,
             visitors: [{ name: 'Гость', tariffId: 't1' }],
           },
           serviceTariffs,
@@ -1743,7 +1743,9 @@ describe('useRecordMutations', () => {
 
       expect(mockCreateRecord).toHaveBeenCalledTimes(1);
       const payload = mockCreateRecord.mock.calls[0][0];
-      // One named visit + an anonymous tail of 2 (seats), first-tariff defaults.
+      // 3 seats total: one named visit occupies a seat, the tail of 2 goes
+      // anonymous (first-tariff defaults). The old rule (tail = seats ON TOP
+      // of the named) produced 4 visits — the doubling bug fixed 18.12.
       expect(payload.visits).toEqual([
         { visitor_id: mockVisitorResponse.id, tariff_id: 't1', price: 3500 },
         { tariff_id: 't1', price: 3500 },

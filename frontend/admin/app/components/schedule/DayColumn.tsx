@@ -11,21 +11,23 @@ import { OverlapPopover } from './OverlapPopover';
 // ─── Time-Groups Carousel Model ──────────────────────────────────────
 // Activities are grouped by their START time (minutes from midnight, GH #142)
 // into fixed time windows. Each group has its own carousel that cycles
-// independently.
+// independently. Exported for the mobile day view (#808): it reuses the same
+// windows for its «N cards» overlap chip — desktop parity (owner request
+// 18.12), no carousel on mobile.
 
-type TimeGroup = {
+export type TimeGroup = {
   id: 'G1' | 'G2' | 'G3';
   start: number; // minutes from midnight (inclusive)
   end: number;   // minutes from midnight (exclusive)
 };
 
-const TIME_GROUPS: TimeGroup[] = [
+export const TIME_GROUPS: TimeGroup[] = [
   { id: 'G1', start: 540, end: 780 },   // 09:00–12:59
   { id: 'G2', start: 780, end: 960 },   // 13:00–15:59
   { id: 'G3', start: 960, end: 1440 },  // 16:00–23:59
 ];
 
-function getGroupForActivity(activity: ScheduleAdminDTO): TimeGroup | undefined {
+export function getGroupForActivity(activity: ScheduleAdminDTO): TimeGroup | undefined {
   return TIME_GROUPS.find(g => activity.startMinutes >= g.start && activity.startMinutes < g.end);
 }
 

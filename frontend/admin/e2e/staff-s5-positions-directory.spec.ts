@@ -256,7 +256,11 @@ test.describe('S5 — positions dictionary', () => {
               String(el.getAttribute('data-testid') ?? '').replace('multiselect-option-', ''),
             ),
           )
-      ).sort();
+        // Acceptance 18.12: a master with several specializations renders in
+        // EACH of its group blocks (no combined sections) — the same option
+        // id may legitimately appear twice in the DOM; the filter still
+        // «offers» each master once.
+      ).filter((id, i, all) => all.indexOf(id) === i).sort();
       expect(optionIds).toEqual(actingBefore);
       // The position title never leaks into the master filter.
       await expect(dropdown).not.toContainText(title);

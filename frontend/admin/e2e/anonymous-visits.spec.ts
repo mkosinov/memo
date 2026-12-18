@@ -41,8 +41,8 @@ const BACKEND = resolveBackendUrl();
  * § User Scenarios (US1–US6).
  */
 test.describe('Anonymous visits — unified visitors model (#257)', () => {
-  // ── US1/US2: booking with a named visitor + «Мест» = 2 → the tail is ─────
-  // saved as 2 anonymous visits with the service's default tariff.
+  // ── US1/US2: booking with a named visitor + «Мест» = 3 (total) → the ─────
+  // tail is saved as 2 anonymous visits with the service's default tariff.
   test('US1/US2: booking tail of unfilled seats is saved as anonymous visits with the default tariff', async ({
     page,
     request,
@@ -74,14 +74,15 @@ test.describe('Anonymous visits — unified visitors model (#257)', () => {
       await page.locator('[data-testid="input-phone"]').blur();
       await page.locator('[data-testid="input-client-name"]').fill(clientName);
 
-      // 1 named visitor + «Мест» = 2 → 1 named visit + 2-seat anonymous tail.
+      // 1 named visitor + «Мест» = 3 (TOTAL since 18.12: named visitors
+      // occupy seats) → 1 named visit + 2-seat anonymous tail.
       await page
         .locator('[data-testid="new-record-tab"]')
         .locator('button:has-text("Добавить посетителя")')
         .click();
       const visitorRow = page.locator('[data-testid="visitor-form-row"]').first();
       await visitorRow.locator('input').first().fill(visitorName);
-      await page.locator('[data-testid="input-seats"]').fill('2');
+      await page.locator('[data-testid="input-seats"]').fill('3');
 
       await page.locator('[data-testid="btn-create-record"]').click();
       await expect(page.locator('text=Запись создана')).toBeVisible({ timeout: 10_000 });
@@ -203,15 +204,16 @@ test.describe('Anonymous visits — unified visitors model (#257)', () => {
         `US2 Клиент ${uid}`,
       );
 
-      // One named row with the saved visitor's name + «Мест» = 1 → the tail
-      // (1 unfilled seat) must be saved as an anonymous visit.
+      // One named row with the saved visitor's name + «Мест» = 2 (TOTAL
+      // since 18.12) → the tail (1 unfilled seat) is saved as an anonymous
+      // visit.
       await page
         .locator('[data-testid="new-record-tab"]')
         .locator('button:has-text("Добавить посетителя")')
         .click();
       const visitorRow = page.locator('[data-testid="visitor-form-row"]').first();
       await visitorRow.locator('input').first().fill(savedVisitor.name);
-      await page.locator('[data-testid="input-seats"]').fill('1');
+      await page.locator('[data-testid="input-seats"]').fill('2');
 
       await page.locator('[data-testid="btn-create-record"]').click();
       await expect(page.locator('text=Запись создана')).toBeVisible({ timeout: 10_000 });

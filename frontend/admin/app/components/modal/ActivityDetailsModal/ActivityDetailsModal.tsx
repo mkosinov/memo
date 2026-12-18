@@ -2,11 +2,16 @@
 
 import React, { useState, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { useQuery } from '@tanstack/react-query';
+import { User } from 'lucide-react';
 import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
 import { useUI } from '@/contexts/UIContext';
 import type { ScheduleAdminDTO } from '@memo/domain';
+import { getClientVisitors } from '@memo/api-client';
+import type { RecordResponse } from '@memo/api-client';
 import { formatActivityContext } from '@/lib/utils';
 import { formatDateRu, parseLocalISO } from '@/lib/datetime';
+import { qk } from '@/lib/queryKeys';
 import { TabNav, type Tab } from './TabNav';
 import { SettingsTab } from './SettingsTab';
 import { ClientTab } from './ClientTab';
@@ -14,10 +19,15 @@ import { OnlineBookingIcon } from '@/app/components/shared/icons/OnlineBookingIc
 import { ClientLabelById } from './ClientLabelById';
 import { NewRecordTab, type NewRecordSubmitData } from './NewRecordTab';
 import { CreateActivityTab, type CreateDefaults } from './CreateActivityTab';
+import { RecordMobileView } from './RecordMobileView';
 import { Modal } from '@/app/components/shared/modal/Modal';
 import { useRecordMutations } from '@/hooks/useRecordMutations';
 import { useActivityRecords } from '@/hooks/useActivities';
+import { usePaymentTotals } from '@/hooks/usePayments';
 import { parseApiError } from '@/app/lib/api/parseApiError';
+import { StatusBadge } from '@/app/components/shared/StatusBadge';
+import { safeStatus } from '@/app/lib/status-utils';
+import { useIsMobile } from '@/hooks/useIsMobile';
 
 interface ActivityDetailsModalProps {
   isOpen: boolean;
@@ -38,6 +48,52 @@ interface ActivityDetailsModalProps {
 export function ActivityDetailsModal({ isOpen, onClose, activity, mode, createDefaults }: ActivityDetailsModalProps) {
   const [saving, setSaving] = useState(false);
 
+  // ── Browser history (owner request 18.12): every modal screen is a
+  // history entry, so the browser/phone Back walks the screens out instead
+  // of leaving the page. Each entry carries {memo:'activity-modal',
+  // activityId, tab}; depthRef counts OUR entries so the explicit close
+  // (× / backdrop) unwinds all of them with one history.go(-depth). Browser
+  // backs decrement depth in the popstate handler. Entry states are opaque
+  // to Next (same URL throughout — traversals keep the page tree).
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const depthRef = useRef(0);
+  const openPushedRef = useRef(false);
+
+  React.useEffect(() => {
+    if (!isOpen) {
+      openPushedRef.current = false;
+      depthRef.current = 0;
+      return;
+    }
+    if (openPushedRef.current) return; // StrictMode double-invoke guard
+    openPushedRef.current = true;
+    const initialTab = mode === 'quickAdd' ? 'new-record' : mode === 'create' ? 'create' : 'settings';
+    window.history.pushState({ memo: 'activity-modal', activityId: activity?.id ?? null, mode, tab: initialTab }, '');
+    depthRef.current = 1;
+  }, [isOpen, mode, activity?.id]);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const expectedId = activity?.id ?? null;
+    const onPop = (e: PopStateEvent) => {
+      if (depthRef.current > 0) depthRef.current -= 1;
+      const st = e.state as { memo?: string; activityId?: string | null } | null;
+      if (!st || st.memo !== 'activity-modal' || st.activityId !== expectedId) {
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [isOpen, activity?.id]);
+
+  // Explicit close (×, backdrop, delete-activity): unwind every modal entry
+  // in one traversal — the popstate above then performs the real close.
+  const requestClose = useCallback(() => {
+    if (depthRef.current > 0) window.history.go(-depthRef.current);
+    else onCloseRef.current();
+  }, []);
+
   if (!isOpen) return null;
 
   // #808 acceptance: portal to body. The mobile create entry mounts inside the
@@ -57,7 +113,7 @@ export function ActivityDetailsModal({ isOpen, onClose, activity, mode, createDe
         data-testid="details-modal-backdrop"
         className="absolute inset-0 bg-black/30 backdrop-blur-sm max-md:backdrop-blur-none"
         onClick={() => {
-          if (!saving) onClose();
+          if (!saving) requestClose();
         }}
       />
 
@@ -66,14 +122,15 @@ export function ActivityDetailsModal({ isOpen, onClose, activity, mode, createDe
           defaults={createDefaults!}
           saving={saving}
           onSavingChange={setSaving}
-          onClose={onClose}
+          onClose={requestClose}
         />
       ) : (
         <ExistingActivityContent
           activity={activity!}
           mode={mode}
           isOpen={isOpen}
-          onClose={onClose}
+          onClose={requestClose}
+          historyDepthRef={depthRef}
         />
       )}
     </div>,
@@ -174,16 +231,69 @@ function ExistingActivityContent({
   mode,
   isOpen,
   onClose,
+  historyDepthRef,
 }: {
   activity: ScheduleAdminDTO;
   mode: 'edit' | 'quickAdd';
   isOpen: boolean;
   onClose: () => void;
+  /** Shared modal-entry counter (the top component owns it) — tab pushes
+   * increment it so the explicit close can unwind every entry. */
+  historyDepthRef: React.MutableRefObject<number>;
 }) {
   const { services, updateActivity, deleteActivityDeferred, setPendingActivityConfirm } = useScheduleData();
   const { showToast } = useUI();
+  // #808 (owner request 18.12): below md the strip is exactly three
+  // always-fitting buttons — «Записи» / «Записать» / «Настройка»; the
+  // per-record client tabs stay desktop-only (the mobile «Записи» list
+  // opens a record instead).
+  const { isMobile, isReady } = useIsMobile();
+  const mobileStrip = isMobile && isReady;
 
-  const [activeTab, setActiveTab] = useState(mode === 'quickAdd' ? 'new-record' : 'settings');
+  const [activeTab, setActiveTabState] = useState(mode === 'quickAdd' ? 'new-record' : 'settings');
+
+  // Tab navigation writes history: a user tap PUSHES an entry (Back returns
+  // to the previous screen); a programmatic jump (post-create/delete, the
+  // mobile default) REPLACES — a consumed screen never sits in history.
+  const navigateTab = useCallback(
+    (tab: string, replace = false) => {
+      setActiveTabState(tab);
+      const state = { memo: 'activity-modal', activityId: activity.id, mode, tab };
+      if (replace) {
+        window.history.replaceState(state, '');
+      } else {
+        historyDepthRef.current += 1;
+        window.history.pushState(state, '');
+      }
+    },
+    [activity.id, mode, historyDepthRef],
+  );
+
+  // Back inside the modal: an entry for the same activity restores its tab
+  // (the top component's popstate handles the close on the entry before it).
+  React.useEffect(() => {
+    const onPop = (e: PopStateEvent) => {
+      const st = e.state as { memo?: string; activityId?: string; tab?: string } | null;
+      if (st && st.memo === 'activity-modal' && st.activityId === activity.id && st.tab) {
+        const tab = st.tab;
+        setActiveTabState((prev) => (prev === tab ? prev : tab));
+      }
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [activity.id]);
+
+  // Mobile open lands on «Записи» (the strip's first button — the record
+  // list is the most frequent action on a card); desktop keeps «Настройка».
+  // One-shot guard: applied once after the mobile matchMedia resolves; the
+  // open entry is replaced (a settings screen was never shown).
+  const mobileDefaultApplied = React.useRef(false);
+  React.useEffect(() => {
+    if (mode === 'edit' && mobileStrip && !mobileDefaultApplied.current && activeTab === 'settings') {
+      mobileDefaultApplied.current = true;
+      navigateTab('records', true);
+    }
+  }, [mobileStrip, mode, activeTab, navigateTab]);
 
   // Extract record ID from active tab (only for client tabs)
   const activeRecordId = activeTab.startsWith('client-')
@@ -204,6 +314,15 @@ function ExistingActivityContent({
   // Own data — context records is now one server page; activity records need
   // the full set (#191). GH #140: point hook on ['records','activity',id].
   const { data: activityRecords = [] } = useActivityRecords(activity.id, isOpen);
+
+  // Paid totals for the whole list in ONE batched query («X из Y ₽» /
+  // «Оплачено» chips on the record cards). Sorted ids — stable query key
+  // regardless of the server's row order (ClientTab stats recipe).
+  const activityRecordIds = useMemo(
+    () => activityRecords.map((r) => r.id).sort(),
+    [activityRecords],
+  );
+  const { data: paymentTotals } = usePaymentTotals(activityRecordIds);
 
   // GH #140 US-2: each record tab resolves its OWN client via useClient (inside
   // ClientLabelById) — no clients-list dependency. Every tab (not just the
@@ -262,6 +381,14 @@ function ExistingActivityContent({
     return [settingsTab, ...clientTabs];
   }, [activityRecords, onClose]);
 
+  // The two fixed mobile strip buttons (owner decision 18.12, round 2):
+  // «Записать» LEFT the strip — the new-record form opens from the pinned
+  // «Новая запись» button at the bottom of the «Записи» screen.
+  const mobileStripTabs: Tab[] = [
+    { id: 'records', label: 'Записи' },
+    { id: 'settings', label: 'Настройка' },
+  ];
+
   // Delete activity handler (#286 D5/Task 5): routes into the SAME deferred
   // flow as the card (ensure-fresh → dry-run → enqueue / needs-confirm); the
   // modal closes immediately — the pending action survives unmount (app-level
@@ -312,10 +439,8 @@ function ExistingActivityContent({
 
   // Switch to new record tab
   const handleAddClick = useCallback(() => {
-    setActiveTab('new-record');
-  }, []);
-
-  // New record submit handler — delegates to useRecordMutations hook.
+    navigateTab('new-record');
+  }, [navigateTab]);  // New record submit handler — delegates to useRecordMutations hook.
   // GH #221/#414: the submit payload is a disjoint union — `picked` carries
   // the picked client_id (bind by id, resolve-or-create skipped); `unpicked`
   // carries the compact «+<код><нац.>» lifted by PhoneInput + name
@@ -326,12 +451,12 @@ function ExistingActivityContent({
       try {
         await createRecord(data, serviceTariffs);
         showToast('Запись создана');
-        setActiveTab('settings');
+        navigateTab(mobileStrip ? 'records' : 'settings', true);
       } catch (err) {
         showToast(parseApiError(err).message, 'error');
       }
     },
-    [createRecord, serviceTariffs, showToast],
+    [createRecord, serviceTariffs, showToast, mobileStrip, navigateTab],
   );
 
   // Delete record handler — ClientTab owns the #285 deferred flow (shared
@@ -340,11 +465,55 @@ function ExistingActivityContent({
   // after the dry-run/dialog step (spec D6). Keep today's post-delete
   // navigation only — no second delete.
   const handleDeleteRecord = useCallback((_recordId: string) => {
-    setActiveTab('settings');
-  }, []);
+    navigateTab(mobileStrip ? 'records' : 'settings', true);
+  }, [mobileStrip, navigateTab]);
 
   // Content renderer per active tab
   const renderContent = () => {
+    if (activeTab === 'records') {
+      // Mobile «Записи» list — OWNER PICK: sketch variant 2 (18.12) + the
+      // pinned «Новая запись» action at the bottom («Записать» left the
+      // strip). Top: the activity's seat capacity; then record cards —
+      // named visitors one per line with a person icon, else the client
+      // line (the icon marks VISITOR lines); the record comment previews
+      // without opening.
+      const fillPct = activity.capacity > 0 ? Math.min(activity.occupied / activity.capacity, 1) : 0;
+      return (
+        <div className="flex flex-col" data-testid="records-list">
+          <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--line)', backgroundColor: 'var(--surface)' }}>
+            <div className="text-xs mb-1.5" style={{ color: 'var(--ink-mid)' }}>
+              {activity.capacity === 0 ? `Запись закрыта · ${activity.occupied}` : 'Места занятия'}
+            </div>
+            {activity.capacity > 0 && (
+              <div className="flex items-center gap-2">
+                <div className="flex-1 h-2 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--line)' }}>
+                  <div className="h-full rounded-full" style={{ width: `${fillPct * 100}%`, backgroundColor: 'var(--brand)' }} />
+                </div>
+                <span className="text-xs font-semibold tabular-nums shrink-0" style={{ color: 'var(--ink-mid)' }}>
+                  {activity.occupied}/{activity.capacity}
+                </span>
+              </div>
+            )}
+          </div>
+          <div className="flex flex-col gap-2 p-3">
+            {activityRecords.map((record) => (
+              <RecordListRow
+                key={record.id}
+                record={record}
+                paidTotal={paymentTotals?.[record.id]}
+                onOpen={() => navigateTab(`client-${record.id}`)}
+              />
+            ))}
+            {activityRecords.length === 0 && (
+              <div className="px-4 py-6 text-sm text-center" style={{ color: 'var(--ink-light)' }}>
+                Записей ещё нет
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
     if (activeTab === 'new-record') {
       return (
         <NewRecordTab
@@ -359,10 +528,29 @@ function ExistingActivityContent({
       return <SettingsTab activity={activity} onUpdate={handleActivityUpdate} />;
     }
 
-    // Client tab
+    // Client tab — mobile mounts the approved «рабочий экран» (sketch В3,
+    // 18.12); desktop keeps the full ClientTab.
     const recordId = activeTab.replace('client-', '');
     const record = activityRecords.find((r) => r.id === recordId);
     if (!record) return null;
+
+    if (mobileStrip) {
+      return (
+        <RecordMobileView
+          recordId={recordId}
+          activityId={activity.id}
+          clientId={record.client_id ?? ''}
+          onBackToRecords={() => window.history.back()}
+          onOpenProfile={() => {
+            // Desktop parity: close the modal, then open the profile in a new tab.
+            onClose();
+            window.open(`/clients?clientId=${record.client_id}`, '_blank', 'noopener,noreferrer');
+          }}
+          historyDepthRef={historyDepthRef}
+          onDeleteRecord={handleDeleteRecord}
+        />
+      );
+    }
 
     // GH #140 US-2: ClientTab owns its client resolution via useClient —
     // no client prop from a clients-list map.
@@ -391,15 +579,21 @@ function ExistingActivityContent({
       // #808: below md the modal is a fullscreen surface (spec «Модалка записи»).
       fullScreenOnMobile
       footer={
-        <div data-testid="modal-footer">
-          <button
-            onClick={handleDeleteActivity}
-            className="text-red-500 hover:text-red-600 transition-colors text-sm max-md:min-h-11 max-md:flex max-md:items-center"
-            data-testid="btn-delete-activity"
-          >
-            Удалить активность
-          </button>
-        </div>
+        /* Owner request 18.12: on the phone the activity delete lives ONLY
+           on the «Настройка» tab — the «Записи»/new-record screens lose the
+           red button (an easy mis-tap next to the list actions). Desktop
+           keeps the footer on every tab, as before. */
+        (!mobileStrip || activeTab === 'settings') ? (
+          <div data-testid="modal-footer">
+            <button
+              onClick={handleDeleteActivity}
+              className="text-red-500 hover:text-red-600 transition-colors text-sm max-md:min-h-11 max-md:flex max-md:items-center"
+              data-testid="btn-delete-activity"
+            >
+              Удалить активность
+            </button>
+          </div>
+        ) : undefined
       }
       testId="activity-details-modal-container"
     >
@@ -409,20 +603,158 @@ function ExistingActivityContent({
         data-testid="activity-modal-layout"
         className="flex flex-col md:flex-row flex-1 min-h-0"
       >
+        {/* Mobile: the fixed tab strip; a record opened from «Записи»
+            keeps «Записи» highlighted (client-* tabs map onto it). Desktop:
+            the per-record sidebar strip, unchanged. */}
         <TabNav
-          tabs={tabs}
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          onAddClick={handleAddClick}
+          tabs={mobileStrip ? mobileStripTabs : tabs}
+          activeTab={mobileStrip && activeTab.startsWith('client-') ? 'records' : activeTab}
+          onTabChange={navigateTab}
+          onAddClick={mobileStrip ? undefined : handleAddClick}
+          fixedRow={mobileStrip}
         />
         <div
           data-testid="activity-details-modal-scroll-body"
-          className="flex-1 flex flex-col overflow-y-auto min-h-0 overscroll-contain max-md:pb-11"
+          /* The 44px mobile bottom pad serves tabs without their own bottom
+             bar (records/new-record). The record view carries its own footer
+             («Удалить запись») — the pad would show as a dead strip under it
+             (owner note 18.12). */
+          className={`flex-1 flex flex-col overflow-y-auto min-h-0 overscroll-contain ${
+            mobileStrip && activeTab.startsWith('client-') ? '' : 'max-md:pb-11'
+          }`}
           style={{ backgroundColor: 'var(--white)' }}
         >
           {renderContent()}
         </div>
+        {/* Pinned «Новая запись» — owner decision 18.12 (round 2): the
+            creation entry lives at the bottom of the «Записи» screen (the
+            strip keeps only «Записи» / «Настройка»). */}
+        {mobileStrip && activeTab === 'records' && (
+          <div className="shrink-0 px-3 pt-2 pb-3 border-t" style={{ borderColor: 'var(--line)' }}>
+            <button
+              type="button"
+              onClick={handleAddClick}
+              data-testid="records-new-record-btn"
+              className="w-full rounded-lg px-3 min-h-11 flex items-center justify-center text-sm font-medium text-white"
+              style={{ backgroundColor: 'var(--brand)' }}
+            >
+              Новая запись
+            </button>
+          </div>
+        )}
       </div>
     </Modal>
+  );
+}
+
+/**
+ * One card of the mobile «Записи» list — owner pick: sketch variant 2
+ * (18.12). Named visitors render one per line with a person icon (a
+ * many-seats record grows tall — easy to spot on the phone); without
+ * visitor names the card falls back to the client line (no icon — the
+ * icon marks VISITOR lines, so client vs visitor is unmistakable). The
+ * record comment previews without opening the card. Visitors resolve per
+ * client via the shared visitors query — React Query dedupes rows of the
+ * same client.
+ *
+ * Owner request 18.12 (round 9): the card carries the record's AGGREGATE
+ * attendance status (`record.status` — the backend derives it from visits:
+ * any visited → visited; all missed → missed; all cancelled → cancelled;
+ * else waiting) and the payment state: cost = Σ effective visit prices,
+ * paid — the batched payment-totals query. Fully paid → green «Оплачено»;
+ * partial → amber «X из Y ₽»; nothing paid → muted «не оплачено»; a
+ * zero-cost record shows no payment chip.
+ */
+function RecordListRow({
+  record,
+  paidTotal,
+  onOpen,
+}: {
+  record: RecordResponse;
+  paidTotal?: number;
+  onOpen: () => void;
+}) {
+  const { data: visitors = [] } = useQuery({
+    queryKey: qk.visitors(record.client_id ?? ''),
+    queryFn: () => getClientVisitors(record.client_id!),
+    enabled: !!record.client_id,
+  });
+  const visitorById = useMemo(() => new Map(visitors.map((v) => [v.id, v])), [visitors]);
+  const namedVisitors = record.visits
+    .map((visit) => (visit.visitor_id ? visitorById.get(visit.visitor_id) : null))
+    .filter((v): v is NonNullable<typeof v> => Boolean(v));
+
+  const cost = record.visits.reduce((sum, v) => sum + (v.custom_price ?? v.price), 0);
+  let payChip: React.ReactNode = null;
+  if (cost > 0) {
+    if (!paidTotal) {
+      // Real pill look (fill + outline) — plain text read as a label, not a
+      // status (owner note 18.12).
+      payChip = (
+        <span className="rounded-full px-2 py-0.5 text-xs font-medium bg-gray-100 text-gray-600 border border-gray-300">
+          не оплачено
+        </span>
+      );
+    } else if (paidTotal >= cost) {
+      payChip = (
+        <span className="rounded-full px-2 py-0.5 text-xs font-medium bg-emerald-100 text-emerald-700">
+          Оплачено
+        </span>
+      );
+    } else {
+      payChip = (
+        <span className="rounded-full px-2 py-0.5 text-xs font-medium bg-amber-100 text-amber-700 tabular-nums">
+          {paidTotal} из {cost} ₽
+        </span>
+      );
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      data-testid={`records-list-item-${record.id}`}
+      className="flex items-center gap-2 w-full px-3 py-2.5 text-left text-sm rounded-lg border transition-colors hover:bg-surface"
+      style={{ borderColor: 'var(--line)' }}
+    >
+      <span className="flex flex-col min-w-0 flex-1">
+        {namedVisitors.length > 0 ? (
+          namedVisitors.map((visitor) => (
+            <span key={visitor.id} className="flex items-center gap-1.5 py-0.5 min-w-0">
+              <User size={12} className="shrink-0" style={{ color: 'var(--ink-light)' }} />
+              <span className="truncate">
+                {visitor.name}
+                {visitor.age != null ? `, ${visitor.age}` : ''}
+              </span>
+            </span>
+          ))
+        ) : (
+          <span className="flex items-center gap-1.5 py-0.5 min-w-0">
+            <ClientLabelById
+              clientId={record.client_id ?? undefined}
+              trailing={record.source === 'site' ? <OnlineBookingIcon /> : undefined}
+            />
+          </span>
+        )}
+        {record.comment && (
+          <span className="text-xs mt-1 truncate" style={{ color: 'var(--ink-light)' }}>
+            💬 {record.comment}
+          </span>
+        )}
+      </span>
+      {/* Status + payment pills — top-right (owner request 18.12), stacked
+          so long «X из Y ₽» never squeezes the names. */}
+      <span className="flex flex-col items-end gap-1 shrink-0">
+        <StatusBadge status={safeStatus(record.status)} />
+        {payChip}
+        <span className="text-xs font-semibold" style={{ color: 'var(--ink-mid)' }}>
+          x{record.visits.length}
+        </span>
+      </span>
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ color: 'var(--ink-light)' }}>
+        <path d="M9 18l6-6-6-6" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </button>
   );
 }

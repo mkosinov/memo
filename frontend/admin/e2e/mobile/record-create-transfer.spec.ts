@@ -18,7 +18,8 @@ const BACKEND = resolveBackendUrl();
  * walks each flow TO THE APPLIED OUTCOME:
  *
  *   Scenario 2 «Создать запись с телефона»:
- *     - tapping an EMPTY slot in a mobile day column opens the create form
+ *     - LONG-PRESSING (1000ms since acceptance 18.12; the simple tap does
+ *       nothing) an EMPTY slot in a mobile day column opens the create form
  *       FULLSCREEN (Task 7a stage: the container spans the 390×844
  *       viewport), the slot's location pre-checked and date/time prefilled;
  *       saving (service → master, capacity autofilled by the single-hall
@@ -28,12 +29,16 @@ const BACKEND = resolveBackendUrl();
  *       a hall + the minimum fields and saving lands the card in the
  *       (previously idle) hall's column.
  *   Scenario 3 «Перенести или отменить запись с телефона»:
- *     - tapping an activity card opens the details FULLSCREEN; editing the
- *       datetime transfers the activity (instant PATCH, desktop test 16–18
- *       mechanics) and the card sits on the new day in the mobile grid;
- *     - the modal's «Удалить активность» cancels it through the shared
- *       deferred-delete pipeline (undo toast → commit DELETE → card gone),
- *       exactly the desktop S1m flow.
+ *     - tapping an activity card opens the details FULLSCREEN — on the
+ *       «Записи» tab (the mobile default since acceptance 18.12); the
+ *       settings live on the «Настройка» tab, so both flows below tap it
+ *       first; editing the datetime transfers the activity (instant PATCH,
+ *       desktop test 16–18 mechanics) and the card sits on the new day in
+ *       the mobile grid;
+ *     - the modal's «Удалить активность» (settings tab ONLY on mobile since
+ *       acceptance 18.12) cancels it through the shared deferred-delete
+ *       pipeline (undo toast → commit DELETE → card gone), exactly the
+ *       desktop S1m flow.
  *
  * Per the spec's E2E split, form/dialog INTERNALS (validation, dependency
  * trees, undo mechanics) stay with the desktop e2e — here only «точка
@@ -179,7 +184,7 @@ test.describe('#808 сценарии 2–3 — создание, перенос 
     await installReferenceWeekClock(page);
   });
 
-  test('scenario 2: empty-slot tap → fullscreen create form → save → the new card renders in the tapped column', async ({
+  test('scenario 2: empty-slot long-press → fullscreen create form → save → the new card renders in the tapped column', async ({
     page,
     request,
   }) => {
@@ -209,10 +214,14 @@ test.describe('#808 сценарии 2–3 — создание, перенос 
 
     let createdId: string | undefined;
     try {
-      // Mobile entry: tap the EMPTY slot in the target column.
+      // Mobile entry: LONG-PRESS the EMPTY slot (1300ms > LONG_PRESS_MS
+      // 1000 — the simple tap does nothing since acceptance 18.12; the
+      // dispatched pointerdown/up idiom, same as the day spec).
       const slot = page.getByTestId(`mobile-day-slot-${target.id}-0`);
       await expect(slot).toBeVisible();
-      await slot.tap();
+      await slot.dispatchEvent('pointerdown');
+      await page.waitForTimeout(1300);
+      await slot.dispatchEvent('pointerup');
 
       // The shared create form opens as the FULLSCREEN stage.
       const container = page.getByTestId('activity-details-modal-container');
@@ -360,6 +369,13 @@ test.describe('#808 сценарии 2–3 — создание, перенос 
       // Details mode is the fullscreen stage too (the scenario 3 proof).
       await expectFullScreenStage(page);
 
+      // Acceptance 18.12: the mobile default tab is «Записи»; the datetime
+      // field lives on «Настройка» — the fixed strip's tab switch (a real
+      // tap: it pushes a history entry, the ✕ below unwinds them all).
+      const settingsTab = page.getByTestId('tab-settings');
+      await expect(settingsTab).toBeVisible();
+      await settingsTab.tap();
+
       // Transfer the desktop way: the datetime edit instant-patches.
       const patchDone = page.waitForResponse(
         (r) =>
@@ -424,6 +440,13 @@ test.describe('#808 сценарии 2–3 — создание, перенос 
       // Mobile entry: tap the record's card → the details modal.
       await clickActivityCard(page, card);
       await expect(page.getByTestId('activity-details-modal')).toBeVisible();
+
+      // Acceptance 18.12: on mobile the footer «Удалить активность» renders
+      // ONLY on the «Настройка» tab (the default «Записи» tab has no footer)
+      // — the fixed strip's tab switch first.
+      const settingsTab = page.getByTestId('tab-settings');
+      await expect(settingsTab).toBeVisible();
+      await settingsTab.tap();
 
       // The modal footer «Удалить активность» routes into the SAME deferred
       // pipeline as the desktop (S1m): the modal closes immediately, the

@@ -3,6 +3,7 @@
 import React, { useState, useCallback } from 'react';
 import { parseStoredPhone, phoneIsComplete } from '@memo/phone';
 import PhoneInput, { type PickedClient } from '@/app/components/shared/PhoneInput';
+import { StepperInput } from '@/app/components/shared/StepperInput';
 import { getClientsPaged, ChannelSchema } from '@memo/api-client';
 import type { Channel } from '@memo/api-client';
 import type { Tariff } from '@memo/domain';
@@ -218,22 +219,30 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
         />
       </div>
 
-      {/* Seats */}
+      {/* Seats — the shared stepper (owner request 18.12): visible − / +
+          on touch (native number spinners are desktop-only) and no
+          stuck-«0» — an emptied field restores the last valid value on
+          blur instead of snapping to 0 mid-edit. Desktop uses the same
+          component, so the zero flaw is fixed there too. */}
       <div>
         <label className="text-xs font-medium text-ink-mid block mb-1" htmlFor="record-seats">
           Мест
         </label>
-        <input
-          id="record-seats"
-          type="number"
+        <StepperInput
+          value={seatsCount}
+          onChange={setSeatsCount}
           min={1}
           max={10}
-          value={seatsCount}
-          onChange={(e) => setSeatsCount(Number(e.target.value))}
-          className={inputClass}
-          style={inputStyle}
-          data-testid="input-seats"
+          id="record-seats"
+          testId="input-seats"
+          decrementLabel="Убрать место"
+          incrementLabel="Добавить место"
         />
+        {visitors.length > 0 && (
+          <div className="text-[10px] mt-1" style={{ color: 'var(--ink-light)' }}>
+            именованные посетители занимают места, остаток — гостями
+          </div>
+        )}
       </div>
 
       {/* Visitors — starts empty, shown after "Добавить посетителя" click */}

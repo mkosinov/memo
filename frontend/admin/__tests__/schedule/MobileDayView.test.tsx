@@ -26,6 +26,13 @@ vi.mock('@/contexts/schedule/GridSettingsContext', () => ({
   useGridSettings: vi.fn(),
 }));
 
+// Acceptance 18.12: the columns = the desktop mechanism — the saved desktop
+// column order comes from the user settings. No saved order in these tests
+// (getColumnOrder → []) = the dictionary fallback the tests assert against.
+vi.mock('@/contexts/UserSettingsContext', () => ({
+  useUserSettings: vi.fn(),
+}));
+
 // Card stub — forwards interactions to the view's callbacks and EXPOSES the
 // received props (composition asserts: gridStart, hideLocationRow, column
 // placement).
@@ -90,6 +97,7 @@ vi.mock('@/app/components/schedule/ActivityDeleteConfirmDialog', () => ({
 import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
 import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { useGridSettings } from '@/contexts/schedule/GridSettingsContext';
+import { useUserSettings } from '@/contexts/UserSettingsContext';
 import { MobileDayView } from '../../app/(main)/schedule/components/mobile/MobileDayView';
 
 // ─── Fixtures ──────────────────────────────────────────────────────────────
@@ -180,6 +188,13 @@ function renderMobileDayView(contextOverrides?: ScheduleOverrides) {
     createMockScheduleView({ selectedDay: SELECTED_DAY, columnMode: 'locations', ...view }),
   );
   vi.mocked(useGridSettings).mockReturnValue(createMockGridSettings());
+  vi.mocked(useUserSettings).mockReturnValue({
+    settings: {},
+    updateSettings: vi.fn(),
+    setColumnOrder: vi.fn(),
+    getColumnOrder: vi.fn(() => []),
+    ready: true,
+  } as never);
   return render(React.createElement(MobileDayView));
 }
 
@@ -188,16 +203,18 @@ beforeEach(() => {
 });
 
 describe('MobileDayView (#808)', () => {
-  describe('busy-location columns', () => {
-    it('renders columns ONLY for the locations with activities on the selected day', () => {
+  describe('columns = the topbar filter dictionary (owner decision 18.12)', () => {
+    it('renders columns for ALL the dictionary locations — busy or not', () => {
       renderMobileDayView({
         activities: DAY_ACTIVITIES,
         locations: [LOC_A, LOC_B, LOC_C],
       });
       expect(screen.getByTestId('mobile-day-location-loc_a')).toBeInTheDocument();
       expect(screen.getByTestId('mobile-day-location-loc_b')).toBeInTheDocument();
-      // Owner decision 15.12: empty locations get no column.
-      expect(screen.queryByTestId('mobile-day-location-loc_c')).not.toBeInTheDocument();
+      // Acceptance 18.12: the old busy-only rule (15.12) is OUT — a location
+      // without activities that day keeps its EMPTY column (absent only when
+      // the filter excludes it).
+      expect(screen.getByTestId('mobile-day-location-loc_c')).toBeInTheDocument();
     });
 
     it('column headers carry the location names', () => {
@@ -209,26 +226,31 @@ describe('MobileDayView (#808)', () => {
       // commit's scheme: mobile-day-location-<id>-header, was header-<id>).
       expect(screen.getByTestId('mobile-day-location-loc_a-header')).toHaveTextContent('Альпика');
       expect(screen.getByTestId('mobile-day-location-loc_b-header')).toHaveTextContent('Гранд');
+      expect(screen.getByTestId('mobile-day-location-loc_c-header')).toHaveTextContent('Шале');
     });
 
-    it('a single busy location takes the full width', () => {
+    it('a single dictionary location takes the full width', () => {
       renderMobileDayView({
         activities: [DAY_ACTIVITIES[0]],
-        locations: [LOC_A, LOC_B, LOC_C],
+        locations: [LOC_A],
       });
       expect(screen.getByTestId('mobile-day-location-loc_a')).toHaveStyle({ width: '100%' });
     });
 
-    it('two or more columns scroll horizontally with snap, half width each', () => {
+    it('two or more columns: the pan engine owns the scroller, half width each', () => {
       renderMobileDayView({
         activities: DAY_ACTIVITIES,
         locations: [LOC_A, LOC_B, LOC_C],
       });
+      // Acceptance 18.12: touch-action none — the manual pan engine
+      // (useTouchPanScroll) owns the gesture; the CSS scroll-snap classes of
+      // the old scroller are gone (the engine snaps the columns itself).
       const scroller = screen.getByTestId('mobile-day-scroll');
-      expect(scroller.className).toContain('snap-x');
-      expect(scroller.className).toContain('snap-mandatory');
+      expect(scroller).toHaveStyle({ touchAction: 'none' });
       expect(screen.getByTestId('mobile-day-location-loc_a')).toHaveStyle({ width: '50%' });
       expect(screen.getByTestId('mobile-day-location-loc_b')).toHaveStyle({ width: '50%' });
+      // The empty third column exists at the same width (filters, not busy-only).
+      expect(screen.getByTestId('mobile-day-location-loc_c')).toHaveStyle({ width: '50%' });
     });
 
     it('places each activity card in its location column', () => {
@@ -274,15 +296,19 @@ describe('MobileDayView (#808)', () => {
     });
   });
 
-  describe('create entry (slot tap → форма с подстановкой локации)', () => {
-    it('tapping an empty slot opens the create modal with the column location + selected day', () => {
+  describe('create entry (long-press ≥1s → форма с подстановкой локации)', () => {
+    it('LONG-PRESSING an empty slot opens the create modal with the column location + selected day', async () => {
       renderMobileDayView({
         activities: DAY_ACTIVITIES,
         locations: [LOC_A, LOC_B, LOC_C],
       });
       expect(screen.queryByTestId('activity-details-modal')).not.toBeInTheDocument();
-      // Slot 4 of loc_b = 540 + 4*30 = 660 (11:00) — free.
-      fireEvent.click(screen.getByTestId('mobile-day-slot-loc_b-4'));
+      // Slot 4 of loc_b = 540 + 4*30 = 660 (11:00) — free. The still press
+      // holds past LONG_PRESS_MS = 1000 (acceptance 18.12); the fired timer
+      // opens the modal — the later pointerUp cannot cancel it.
+      fireEvent.pointerDown(screen.getByTestId('mobile-day-slot-loc_b-4'));
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      fireEvent.pointerUp(screen.getByTestId('mobile-day-slot-loc_b-4'));
       const modal = screen.getByTestId('activity-details-modal');
       expect(modal).toHaveAttribute('data-mode', 'create');
       expect(JSON.parse(modal.getAttribute('data-create-defaults')!)).toEqual({
@@ -292,12 +318,23 @@ describe('MobileDayView (#808)', () => {
       });
     });
 
-    it('a slot tap in the other column substitutes THAT column location', () => {
+    it('a SIMPLE TAP does nothing (only the long-press creates)', () => {
       renderMobileDayView({
         activities: DAY_ACTIVITIES,
         locations: [LOC_A, LOC_B, LOC_C],
       });
-      fireEvent.click(screen.getByTestId('mobile-day-slot-loc_a-6')); // 12:00 — free
+      fireEvent.click(screen.getByTestId('mobile-day-slot-loc_b-4'));
+      expect(screen.queryByTestId('activity-details-modal')).not.toBeInTheDocument();
+    });
+
+    it('a long-press in the other column substitutes THAT column location', async () => {
+      renderMobileDayView({
+        activities: DAY_ACTIVITIES,
+        locations: [LOC_A, LOC_B, LOC_C],
+      });
+      fireEvent.pointerDown(screen.getByTestId('mobile-day-slot-loc_a-6')); // 12:00 — free
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      fireEvent.pointerUp(screen.getByTestId('mobile-day-slot-loc_a-6'));
       const modal = screen.getByTestId('activity-details-modal');
       expect(JSON.parse(modal.getAttribute('data-create-defaults')!)).toMatchObject({
         locationId: 'loc_a',

@@ -12,10 +12,11 @@ import { queryDBRows } from './fixtures/db-query';
  * эталон:
  *
  *   US-1 — click an empty slot → dialog opens with the row composition
- *          «Дата и время + Длительность + Приватное» → «Услуга + возраст +
- *          Вместимость (+ тарифы)» → «Мастер + Локация» → «Создать»;
- *          create-заполнение: комбобоксы мастера/услуги + чекбокс-группа
- *          локаций (GH #595) → card count grows by 1.
+ *          (owner-approved 18.12, shared ActivityForm — both platforms):
+ *          «Дата и время» → «Услуга» → «Приватное + Длительность» →
+ *          «Возраст + Вместимость (+ тарифы)» → «Мастер + Локация» →
+ *          «Создать»; create-заполнение: комбобоксы мастера/услуги +
+ *          чекбокс-группа локаций (GH #595) → card count grows by 1.
  *   US-2 — slot prefill (calendar date of the clicked slot, minutes snapped
  *          to the grid); changing the datetime to a date in ANOTHER week
  *          creates the activity on the CHOSEN date: no card appears in the
@@ -68,15 +69,15 @@ test('US-1: create form matches the edit form — blocks, order, creation', asyn
   const service = await pickComboboxOption(page, 'create-service');
 
   const anchors = [
-    'create-datetime', // row 1: Дата и время
-    'create-duration', // row 1: Длительность
-    'create-private', // row 1: тумблер «Приватное»
-    'create-service', // row 2: Услуга
-    'age-display', // row 2: возраст (read-only)
-    'create-capacity', // row 2: Вместимость
-    'create-service-tariffs', // tariffs block under row 2
-    'create-master', // row 3: Мастер
-    'create-location', // row 3: Локация
+    'create-datetime', // row 1: Дата и время (own block)
+    'create-service', // row 2: Услуга (full width)
+    'create-private', // row 3: тумблер «Приватное»
+    'create-duration', // row 3: Длительность
+    'age-display', // row 4: возраст (read-only)
+    'create-capacity', // row 4: Вместимость
+    'create-service-tariffs', // tariffs block under row 4
+    'create-master', // row 5: Мастер
+    'create-location', // row 5: Локация
     'btn-create-activity', // submit
   ];
   const order = await dialog.evaluate((root: Element, ids: string[]) => {

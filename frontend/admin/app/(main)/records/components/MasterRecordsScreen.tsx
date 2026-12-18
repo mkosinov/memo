@@ -8,6 +8,7 @@ import type { MyMasterRecordSummary } from '@memo/api-client';
 import { getMonday, parseLocalISO, toISODate } from '@/lib/datetime';
 import { formatDateRu } from './recordColumns';
 import { MasterRecordCard } from '@/app/components/shared/record/MasterRecordCard';
+import { OfflineBanner } from '@/app/components/shared/OfflineBanner';
 
 /**
  * GH #809 — the master's «Мои записи» screen (spec «Экран „Мои записи"»):
@@ -51,7 +52,7 @@ export function MasterRecordsScreen() {
     return toISODate(sunday);
   }, [weekStart]);
 
-  const { data: page, isLoading } = useQuery({
+  const { data: page, isLoading, dataUpdatedAt } = useQuery({
     // ['records'] family (SSE invalidations reach it) + the 'my-master' tag
     // the offline persister selects (lists only).
     queryKey: ['records', 'my-master', from, to],
@@ -77,6 +78,8 @@ export function MasterRecordsScreen() {
 
   return (
     <div className="p-4 space-y-4">
+      {/* Offline layer 1: no network + cached data → the freshness banner. */}
+      <OfflineBanner lastUpdatedAt={dataUpdatedAt} />
       {/* Header + period paging */}
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-lg font-semibold" style={{ color: 'var(--ink)' }}>

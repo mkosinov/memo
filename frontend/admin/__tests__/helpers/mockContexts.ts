@@ -49,6 +49,9 @@ export function createMockScheduleData(
     },
     loading: false,
     error: null,
+    // GH #809: the offline banner's freshness source — undefined by default
+    // (no banner in the default mock).
+    activitiesUpdatedAt: undefined,
     addActivity: vi.fn(),
     // #595: batch create — resolves an empty outcome array by default;
     // override per-test with the per-location outcomes under test.

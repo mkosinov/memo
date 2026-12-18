@@ -161,6 +161,9 @@ export interface ScheduleDataContextType {
   scheduleLocations: LocationResponse[];
   loading: boolean;
   error: Error | null;
+  /** GH #809: dataUpdatedAt of the activities query — the OfflineBanner's
+   *  freshness source on the master's schedule (undefined = no data yet). */
+  activitiesUpdatedAt: number | undefined;
   /** #595 (spec §4.3/§5): fire-and-create promise path — resolves with the
    *  created activity, rejects on a failed create. The legacy per-call
    *  callbacks are preserved (invoked manually on resolve/reject); the
@@ -682,6 +685,15 @@ export function ScheduleDataProvider({
   );
 
   // Memoize context value
+  const { dataUpdatedAt: activitiesUpdatedAt } = useQuery<ScheduleActivitySource[]>({
+    // The banner's freshness source — the SAME key as the main query above
+    // (the observers dedupe; enabled:false never fetches, it only reads
+    // the cache state).
+    queryKey: isMaster
+      ? qk.activityRangeMaster(weekStart, weekEnd)
+      : qk.activityRange(weekStart, weekEnd),
+    enabled: false,
+  });
   const contextValue = useMemo(() => ({
     activities: filteredItems,
     scheduleIndex,
@@ -693,6 +705,7 @@ export function ScheduleDataProvider({
     scheduleLocations,
     loading: activitiesLoading,
     error: activitiesError ?? null,
+    activitiesUpdatedAt,
     addActivity,
     addActivities,
     updateActivity: updateActivityFn,
@@ -706,7 +719,7 @@ export function ScheduleDataProvider({
   }), [
     filteredItems, scheduleIndex, masters, services, locations,
     scheduleMasters, scheduleServices, scheduleLocations,
-    activitiesLoading, activitiesError,
+    activitiesLoading, activitiesError, activitiesUpdatedAt,
     addActivity, addActivities, updateActivityFn, deleteActivityDeferred, deleteActivityConfirmed,
     pendingActivityConfirm, copyLastWeek,
     gridStartMinutes, gridEndMinutes,

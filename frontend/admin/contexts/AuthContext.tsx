@@ -12,6 +12,7 @@ import {
 } from '@memo/api-client';
 import type { AuthUser, MasterSnapshot, MyStaffProfile, MyWhoami, StaffBranch } from '@memo/api-client';
 import { markForcedNavigation } from '@/lib/forcedNavigation';
+import { clearMasterOfflineStorage } from '@/lib/offlineCache';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'guest';
 
@@ -157,6 +158,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Accepted MVP limitation: unsaved input at the moment of expiry is lost.
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      // GH #809: the persisted master cache must not survive a dead session —
+      // the next user of the device never reads the previous master's data.
+      clearMasterOfflineStorage();
       const current = `${window.location.pathname}${window.location.search}`;
       markForcedNavigation();
       window.location.assign(`/login?returnTo=${encodeURIComponent(current)}`);
@@ -201,6 +205,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       // Idempotent on the client too: even if the API call fails (network
       // blip, already-expired session), the local session is discarded.
+      // GH #809: the persisted master cache goes with it — the spec's
+      // cleanup rule (выход / 401 / смена роли), wired at BOTH exits.
+      clearMasterOfflineStorage();
       resetSession();
     }
   }, [resetSession]);

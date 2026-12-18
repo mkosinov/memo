@@ -7,14 +7,22 @@ import { WeekView } from '../../components/schedule/WeekView';
 import { DayView } from '../../components/schedule/DayView';
 import { MobileWeekView } from './components/mobile/MobileWeekView';
 import { MobileDayView } from './components/mobile/MobileDayView';
+import { OfflineBanner } from '../../components/shared/OfflineBanner';
 import { useUI } from '@/contexts/UIContext';
 import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
+import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { ScheduleProvider } from '@/contexts/schedule/ScheduleProvider';
 import { useIsMobile } from '@/hooks/useIsMobile';
 
 function ScheduleView() {
   const { rightPanelCollapsed } = useUI();
   const { viewMode } = useScheduleView();
+  // GH #809: the master's schedule carries the offline banner (live session
+  // + no network → the cached data with its freshness mark); the admin's
+  // tree renders nothing extra (the banner gates on the role too).
+  const { user } = useAuth();
+  const { activitiesUpdatedAt } = useScheduleData();
   // #808 (spec «Точка перелома»): below Tailwind md the schedule CONTENT
   // branches in JS on the one shared matchMedia hook — the desktop and
   // mobile markups must never coexist in the DOM. SSR/first frame
@@ -35,6 +43,7 @@ function ScheduleView() {
       <div className="flex-1 flex overflow-hidden min-h-0">
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
           <Topbar />
+          {user?.role === 'master' && <OfflineBanner lastUpdatedAt={activitiesUpdatedAt} />}
           <div className="flex-1 overflow-auto">
             {mobileWeek ? (
               <MobileWeekView />

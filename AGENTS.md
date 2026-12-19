@@ -7,6 +7,7 @@ Non-obvious conventions a fresh session must know. Keep short; details live in t
 - **Green CI is the ONLY merge trigger to `main`.** `gh pr checks --watch` blocks until every check concludes (incl. both e2e shards) — merge only on its exit 0, with `gh pr merge <PR> --squash --delete-branch`. Red CI → no merge, report and stop.
 - **`gh pr merge --auto` is BANNED** in any harness file, agent, workflow, or ad-hoc command. This repo has NO branch protection and `allow_auto_merge=false`; gh's `--auto` falls back to an instant direct merge when the PR is immediately mergeable (a CLEAN merge-state status — non-required checks don't block), so `--auto` bypasses CI entirely. Incident: PR #399 (fast-track #384) landed on main 10 s after PR creation, 17 min before CI finished.
 - In the container pipeline the CI-watch + merge dispatch is owned by **@manager** (re-dispatch of `finishing-a-development-branch` Step 5.5 after the card flips to `PR (G7)`); the architect returns right after `gh pr create` and must not watch CI.
+- **Branch hygiene (user decision 2026-12-19):** an abandoned issue — closed as `Not planned` — gets its head branch deleted in the same breath (`git push origin --delete <branch>`; check for a local copy too). Closing a PR alone is NOT a trigger: a PR closure can be temporary with a follow-up PR coming, so its branch stays. Merged PRs delete their branch via the `--delete-branch` in the gate above.
 
 ## Harness seam
 

@@ -53,6 +53,8 @@ class _StubChannel:
     # The §4.4 limits declaration every registry channel carries (the
     # Task-3 mechanism reads it; values are irrelevant here).
     limits = ChannelLimits(daily_cap=25, send_pause_seconds=0.0)
+    supported_receipts = frozenset()
+    supports_idempotent_retry = False
 
     async def is_available(self) -> bool:
         return True

@@ -39,6 +39,8 @@ import asyncio
 import contextlib
 import logging
 import time
+import uuid
+from dataclasses import replace
 from typing import TYPE_CHECKING, Protocol
 
 from redis import Redis
@@ -52,6 +54,7 @@ from src.notification.channels.base import (
     ChannelAppError,
     ChannelLimits,
     ChannelTransportError,
+    SendResult,
 )
 from src.notification.redis_queue import MAX_POOL_CONNECTIONS, SOCKET_TIMEOUT_SECONDS
 from src.util.utc import utc_now
@@ -127,6 +130,14 @@ class CapStore(Protocol):
         48 h EXPIRE (spec §4.4)."""
         ...
 
+    def register_send_once(self, channel: str, today: date, operation_id: str) -> bool:
+        """Atomically count one confirmed operation at most once."""
+        ...
+
+    def was_send_counted(self, channel: str, today: date, operation_id: str) -> bool:
+        """Allow recovery of an already counted send through a full cap."""
+        ...
+
     def window_notified(self, channel: str, today: date) -> bool:
         """True — the admin service message of the window was sent."""
         ...
@@ -177,7 +188,10 @@ class RedisCapStore:
         except RedisError as exc:
             raise ChannelTransportError(
                 f"notification limits: cap store failed during {operation}:"
-                f" {type(exc).__name__}: {exc}"
+                f" {type(exc).__name__}: {exc}",
+                certainty=("definite_rejection" if operation in
+                           ("window_count", "window_notified", "mark_window_notified")
+                           else "ambiguous_after_send_started"),
             ) from exc
 
     def window_count(self, channel: str, today: date) -> int:
@@ -193,6 +207,25 @@ class RedisCapStore:
             value = self._client.incr(key)
             if value == 1:
                 self._client.expire(key, CAP_WINDOW_TTL_SECONDS)
+
+    def register_send_once(self, channel: str, today: date, operation_id: str) -> bool:
+        key = self._key(cap_key(channel, today))
+        marker = self._key(f"notification:{channel}:counted:{today:%Y%m%d}:{operation_id}")
+        script = """
+        if redis.call('SET', KEYS[2], '1', 'NX', 'EX', ARGV[1]) then
+          local value = redis.call('INCR', KEYS[1])
+          if value == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+          return 1
+        end
+        return 0
+        """
+        with self._transport("register_send_once"):
+            return bool(self._client.eval(script, 2, key, marker, CAP_WINDOW_TTL_SECONDS))
+
+    def was_send_counted(self, channel: str, today: date, operation_id: str) -> bool:
+        marker = self._key(f"notification:{channel}:counted:{today:%Y%m%d}:{operation_id}")
+        with self._transport("window_count"):
+            return bool(self._client.exists(marker))
 
     def window_notified(self, channel: str, today: date) -> bool:
         with self._transport("window_notified"):
@@ -274,7 +307,8 @@ class ChannelLimiter:
         text: str,
         *,
         template_channel: str | None = None,
-    ) -> None:
+        operation_id: str | None = None,
+    ) -> SendResult:
         """One governed send: cap gate → pause → send → INCR (see the
         class docstring). The frozen template ORIGIN passes through
         VERBATIM (spec §6.2) — the wrapper never interprets it. Store
@@ -282,22 +316,46 @@ class ChannelLimiter:
         (``ChannelTransportError`` from ``RedisCapStore``) — the
         delivery core retries transport failures per its budget."""
         name = channel.name
+        operation_id = operation_id or str(uuid.uuid4())
         limits = channel.limits
         today = self._now().date()
 
         count = await asyncio.to_thread(self._store.window_count, name, today)
         if count >= limits.daily_cap:
-            await self._send_admin_notice(channel, today)
-            raise ChannelAppError(DAILY_CAP_EXHAUSTED_MESSAGE)
+            was_counted = getattr(self._store, "was_send_counted", None)
+            recovery = bool(was_counted and await asyncio.to_thread(
+                was_counted, name, today, operation_id
+            ))
+            if not recovery:
+                await self._send_admin_notice(channel, today)
+                raise ChannelAppError(DAILY_CAP_EXHAUSTED_MESSAGE)
 
         await self._hold_pause(name, limits.send_pause_seconds)
         try:
-            await channel.send(address, text, template_channel=template_channel)
+            result = await channel.send(
+                address, text, template_channel=template_channel,
+                operation_id=operation_id,
+            )
         finally:
             # The transport WAS engaged — the pause clock advances on
             # failures too (a failing send still hit the messenger).
             self._stamp_send(name)
-        await asyncio.to_thread(self._store.register_send, name, today)
+        if result.stage != "sent":
+            return result
+        try:
+            register_once = getattr(self._store, "register_send_once", None)
+            if register_once is None:
+                # Compatibility for in-memory test stores. Production Redis
+                # always uses the atomic once-only Lua operation above.
+                await asyncio.to_thread(self._store.register_send, name, result.observed_at.date())
+            else:
+                await asyncio.to_thread(
+                    register_once, name, result.observed_at.date(), operation_id
+                )
+        except ChannelTransportError:
+            logger.exception("notification limits: confirmed send awaits counter repair")
+            return replace(result, accounting_deferred=True)
+        return result
 
     async def _send_admin_notice(self, channel: Channel, today: date) -> None:
         """The §6.3 one-per-window service message at the first
@@ -309,11 +367,18 @@ class ChannelLimiter:
             # «адрес не задан — сообщения нет, причина остаётся в
             # журнале»: the refusal reason rides the app_error status.
             return
-        if await asyncio.to_thread(self._store.window_notified, name, today):
+        try:
+            if await asyncio.to_thread(self._store.window_notified, name, today):
+                return
+        except Exception:
+            logger.exception("notification limits: admin notice state unavailable")
             return
         await self._hold_pause(name, limits.send_pause_seconds)
         try:
-            await channel.send(limits.admin_address, admin_cap_message(name, limits))
+            await channel.send(
+                limits.admin_address, admin_cap_message(name, limits),
+                operation_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"memo:cap:{name}:{today}")),
+            )
         except Exception as exc:
             # The notice must never mask the cap refusal: log loudly,
             # keep the flag DOWN — the next exhaustion retries (the
@@ -326,7 +391,10 @@ class ChannelLimiter:
                 exc,
             )
         else:
-            await asyncio.to_thread(self._store.mark_window_notified, name, today)
+            try:
+                await asyncio.to_thread(self._store.mark_window_notified, name, today)
+            except Exception:
+                logger.exception("notification limits: admin notice flag was not saved")
         finally:
             self._stamp_send(name)
 
@@ -368,13 +436,17 @@ class LimitedChannel:
         self.name: str = inner.name
         self.escape_mode: EscapeMode = inner.escape_mode
         self.limits: ChannelLimits = inner.limits
+        self.supported_receipts = inner.supported_receipts
+        self.supports_idempotent_retry = inner.supports_idempotent_retry
 
     async def is_available(self) -> bool:
         return await self._inner.is_available()
 
     async def send(
-        self, address: str, text: str, *, template_channel: str | None = None
-    ) -> None:
-        await self._limiter.governed_send(
-            self._inner, address, text, template_channel=template_channel
+        self, address: str, text: str, *, template_channel: str | None = None,
+        operation_id: str | None = None,
+    ) -> SendResult:
+        return await self._limiter.governed_send(
+            self._inner, address, text, template_channel=template_channel,
+            operation_id=operation_id,
         )

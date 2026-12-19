@@ -57,6 +57,8 @@ from src.notification.channels.registry import (
     parse_channel_priority,
     validate_priority_channels,
 )
+from src.notification.channels.telegram import telegram_random_id
+from src.notification.receipt_checks import run_receipt_check, validate_check
 from src.notification.redis_queue import connect_or_exit
 from src.util.process import install_signal_handlers, run_loop
 
@@ -99,12 +101,17 @@ def _status_event(
     *,
     error: str | None = None,
     sent_text: str | None = None,
+    result: Any | None = None,
+    certainty: str | None = None,
+    terminal: bool | None = None,
 ) -> StatusEvent:
     """One §4.3 rev.5 stage event with the full contract key set —
     ``sent_text`` carries the text actually handed to the transport
     (``sending``/``sent`` stages); failure stages keep it ``None``.
     No other client data rides the statuses (family §4.3)."""
-    return {
+    event = {
+        "version": 2,
+        "kind": "task_stage",
         "task_id": task_id,
         "stage": stage,
         "channel": channel,
@@ -113,6 +120,20 @@ def _status_event(
         "sent_text": sent_text,
         "occurred_at": _utc_now_iso_z(),
     }
+    if result is not None:
+        ref = result.provider_reference
+        event["provider_reference"] = {
+            "account": ref.account, "peer": ref.peer,
+            "message_id": ref.message_id, "operation_ref": ref.operation_ref,
+            "peer_access_hash": ref.peer_access_hash,
+        }
+        event["occurred_at"] = result.observed_at.isoformat() + "Z"
+        event["accounting_deferred"] = result.accounting_deferred
+    if certainty is not None:
+        event["certainty"] = certainty
+    if terminal is not None:
+        event["terminal"] = terminal
+    return event
 
 
 class InvalidTaskPayload(ValueError):  # noqa: N818 — the plan/spec fix
@@ -170,6 +191,13 @@ def parse_task_payload(raw: dict[str, Any]) -> TaskPayload:
             "template_body must be a string,"
             f" got {type(raw.get('template_body')).__name__}"
         )
+    if channel == "telegram":
+        try:
+            expected_random_id = telegram_random_id(task_id)
+        except ValueError as exc:
+            raise InvalidTaskPayload("telegram task_id must be a UUID") from exc
+        if raw.get("telegram_random_id") != expected_random_id:
+            raise InvalidTaskPayload("telegram random_id missing or mismatched")
     return raw
 
 
@@ -239,8 +267,10 @@ async def deliver_task(
 
     channel = channels.get(name)
     if channel is None:
-        await publish(_status_event(task_id, "failed", name, "unknown_channel"))
-        await publish(_status_event(task_id, "failed", name, "not_delivered"))
+        await publish(_status_event(
+            task_id, "failed", name, "unknown_channel",
+            certainty="definite_rejection", terminal=True,
+        ))
         return
 
     try:
@@ -255,14 +285,18 @@ async def deliver_task(
             task_id,
         )
         await publish(
-            _status_event(task_id, "failed", name, "app_error", error=type(exc).__name__)
+            _status_event(
+                task_id, "failed", name, "app_error", error=type(exc).__name__,
+                certainty="definite_rejection", terminal=True,
+            )
         )
-        await publish(_status_event(task_id, "failed", name, "not_delivered"))
         return
 
     if not available:
-        await publish(_status_event(task_id, "failed", name, "unavailable"))
-        await publish(_status_event(task_id, "failed", name, "not_delivered"))
+        await publish(_status_event(
+            task_id, "failed", name, "unavailable",
+            certainty="definite_rejection", terminal=True,
+        ))
         return
 
     # ONCE per task (spec §5.2): the environment variant is keyed by
@@ -282,6 +316,8 @@ async def deliver_task(
                 name,
                 "app_error",
                 error=f"{ASSEMBLY_ERROR_MESSAGE}{exc}",
+                certainty="definite_rejection",
+                terminal=True,
             )
         )
         return
@@ -296,26 +332,36 @@ async def deliver_task(
             # retries send the same text, hence the same origin). A
             # payload without the key (legacy in-flight) sends ``None``
             # — the plain/universal spelling, never a crash.
-            await channel.send(
-                task["address"], text, template_channel=task.get("template_channel")
+            result = await channel.send(
+                task["address"], text, template_channel=task.get("template_channel"),
+                operation_id=task_id,
             )
         except ChannelAppError as exc:
             await publish(
-                _status_event(task_id, "failed", name, "app_error", error=str(exc))
+                _status_event(
+                    task_id, "failed" if exc.certainty == "definite_rejection" else "uncertain",
+                    name, "app_error", error=str(exc), certainty=exc.certainty,
+                    terminal=True,
+                )
             )
-            break
+            return
         except ChannelTransportError as exc:
             await publish(
                 _status_event(
                     task_id,
-                    "failed",
+                    "uncertain" if exc.certainty == "ambiguous_after_send_started" else "failed",
                     name,
                     "transport_error",
                     error=str(exc),
+                    certainty=exc.certainty,
+                    terminal=attempt >= retries or not channel.supports_idempotent_retry,
                 )
             )
-            if attempt >= retries:
-                break  # budget spent — the channel task is done, no pause
+            if attempt >= retries or (
+                exc.certainty == "ambiguous_after_send_started"
+                and not channel.supports_idempotent_retry
+            ):
+                return
             requested = exc.retry_after or TRANSPORT_RETRY_PAUSE_SECONDS
             pause = min(requested, RETRY_AFTER_CAP_SECONDS)
             if (
@@ -344,21 +390,23 @@ async def deliver_task(
             await publish(
                 _status_event(
                     task_id,
-                    "failed",
+                    "uncertain",
                     name,
                     "app_error",
                     error=type(exc).__name__,
+                    certainty="ambiguous_after_send_started",
+                    terminal=True,
                 )
             )
-            break
+            return
         else:
             await publish(
-                _status_event(task_id, "sent", name, "delivered", sent_text=text)
+                _status_event(
+                    task_id, result.stage, name, result.stage,
+                    sent_text=text, result=result, terminal=True,
+                )
             )
             return
-    # The channel task is terminally done without a delivery (rev.5:
-    # ONE final event — the dispatcher chain owns the next channel).
-    await publish(_status_event(task_id, "failed", name, "not_delivered"))
 
 
 # ── the delivery loop (spec §3.1: periodic reclaim, ack after statuses) ─────
@@ -416,6 +464,18 @@ async def delivery_once(
         )
         await asyncio.to_thread(queue.ack_task, item)
     await asyncio.to_thread(queue.reclaim_hanging_tasks)
+    if settings.NOTIFICATION_READ_POLL_ENABLED:
+        for item in await asyncio.to_thread(queue.claim_receipt_checks):
+            try:
+                validate_check(item)
+                telegram = channels.get("telegram")
+                if telegram is None:
+                    raise ValueError("Telegram channel unavailable for receipt checks")
+                await run_receipt_check(item, telegram, queue)
+            except ValueError as exc:
+                logger.warning("notification worker: invalid receipt check %r: %s", item.get("check_id"), exc)
+            await asyncio.to_thread(queue.ack_receipt_check, item)
+        await asyncio.to_thread(queue.reclaim_hanging_receipt_checks)
 
 
 # ── process entry ───────────────────────────────────────────────────────────
@@ -465,6 +525,8 @@ async def main(
 
     await asyncio.to_thread(queue.ensure_worker_group)
     await asyncio.to_thread(queue.reclaim_hanging_tasks)
+    if settings.NOTIFICATION_READ_POLL_ENABLED:
+        await asyncio.to_thread(queue.reclaim_hanging_receipt_checks)
     install_signal_handlers(stop)
     logger.info("notification worker starting (channel priority: %s)", names)
 

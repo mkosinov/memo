@@ -272,7 +272,7 @@ class TestPerChannelMigration:
             "template_body",
             "root_task_id",
             "parent_task_id",
-            "delivery_outcome",
+            "send_outcome",
             "resend_of",
         ):
             assert name in columns, f"notification_tasks.{name} missing"
@@ -709,3 +709,99 @@ class TestOrmParity:
                 )
         finally:
             engine.dispose()
+
+
+class TestNotification591Legacy:
+    def test_notification_591_legacy_migration(self, tmp_path) -> None:
+        """Historical outcomes keep their evidence and refuse a lossy rollback."""
+        import uuid
+        from datetime import UTC, datetime
+
+        db_url = f"sqlite:///{tmp_path / 'legacy-591.db'}"
+        cfg = _alembic_config(db_url)
+        command.upgrade(cfg, "d1e3f5a7c9e1")
+        engine = _engine(db_url)
+        stamp = datetime.now(UTC).replace(tzinfo=None)
+        cases = (
+            ("delivered", "sent", "sent", "sent"),
+            ("not_delivered", "failed", "app_error", "not_sent"),
+            ("not_delivered", "failed", "transport_error", "unknown"),
+            (None, "queued", None, None),
+            (None, "skipped", None, None),
+        )
+        ids = []
+        with engine.begin() as conn:
+            for old, status, outcome, _new in cases:
+                event_id, task_id = str(uuid.uuid4()), str(uuid.uuid4())
+                ids.append(task_id)
+                conn.execute(text(
+                    "INSERT INTO domain_events(id,type,occurred_at,snapshot) "
+                    "VALUES(:id,'new_record',:at,'{}')"
+                ), {"id": event_id, "at": stamp})
+                conn.execute(text(
+                    "INSERT INTO notification_tasks"
+                    "(id,event_id,scenario,status,channel,root_task_id,delivery_outcome,template_body) "
+                    "VALUES(:id,:event,'new_record',:status,:channel,:id,:outcome,'Текст')"
+                ), {"id": task_id, "event": event_id, "status": status,
+                    "channel": None if status == "skipped" else "telegram", "outcome": old})
+                if outcome is not None:
+                    if outcome == "transport_error":
+                        conn.execute(text(
+                            "INSERT INTO notification_task_attempts"
+                            "(id,task_id,channel,stage,outcome,occurred_at,sent_text) "
+                            "VALUES(:id,:task,'telegram','sending','attempt',:at,'Текст')"
+                        ), {"id": str(uuid.uuid4()), "task": task_id, "at": stamp})
+                    conn.execute(text(
+                        "INSERT INTO notification_task_attempts"
+                        "(id,task_id,channel,stage,outcome,occurred_at,sent_text) "
+                        "VALUES(:id,:task,'telegram',:stage,:outcome,:at,'Текст')"
+                    ), {"id": str(uuid.uuid4()), "task": task_id,
+                        "stage": "sent" if outcome == "sent" else "failed",
+                        "outcome": outcome, "at": stamp})
+            chain_event_id, chain_root_id, child_id = (
+                str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+            )
+            conn.execute(text(
+                "INSERT INTO domain_events(id,type,occurred_at,snapshot) "
+                "VALUES(:id,'new_record',:at,'{}')"
+            ), {"id": chain_event_id, "at": stamp})
+            conn.execute(text(
+                "INSERT INTO notification_tasks"
+                "(id,event_id,scenario,status,channel,root_task_id,delivery_outcome) "
+                "VALUES(:id,:event,'new_record','failed','telegram',:id,NULL)"
+            ), {"id": chain_root_id, "event": chain_event_id})
+            conn.execute(text(
+                "INSERT INTO notification_tasks"
+                "(id,event_id,scenario,status,channel,root_task_id,"
+                "parent_task_id,delivery_outcome) "
+                "VALUES(:id,:event,'new_record','sending','mock',:root,:root,NULL)"
+            ), {"id": child_id, "event": chain_event_id, "root": chain_root_id})
+            conn.execute(text(
+                "INSERT INTO notification_task_attempts"
+                "(id,task_id,channel,stage,outcome,occurred_at) "
+                "VALUES(:id,:task,'mock','sending','attempt',:at)"
+            ), {"id": str(uuid.uuid4()), "task": child_id, "at": stamp})
+        engine.dispose()
+        command.upgrade(cfg, "head")
+        engine = _engine(db_url)
+        with engine.connect() as conn:
+            for task_id, (_old, _status, _outcome, expected) in zip(ids, cases, strict=True):
+                row = conn.execute(text(
+                    "SELECT send_outcome,is_legacy,template_body FROM notification_tasks WHERE id=:id"
+                ), {"id": task_id}).one()
+                assert row == (expected, 1, "Текст")
+            assert conn.execute(text(
+                "SELECT count(*) FROM notification_provider_messages"
+            )).scalar_one() == 0
+            assert conn.execute(text(
+                "SELECT count(*) FROM notification_task_attempts"
+            )).scalar_one() == 5
+            assert conn.execute(text(
+                "SELECT status FROM notification_tasks WHERE id=:id"
+            ), {"id": child_id}).scalar_one() == "uncertain"
+            assert conn.execute(text(
+                "SELECT send_outcome FROM notification_tasks WHERE id=:id"
+            ), {"id": chain_root_id}).scalar_one() == "unknown"
+        engine.dispose()
+        with pytest.raises(RuntimeError, match="would discard unknown outcomes"):
+            command.downgrade(cfg, "d1e3f5a7c9e1")

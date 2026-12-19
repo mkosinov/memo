@@ -754,7 +754,7 @@ class TestChainReaction:
         rows = query_db(
             "SELECT id, status, root_task_id, parent_task_id, address, payload,"
             " template_id, template_body, event_id, scenario, client_id,"
-            " delivery_outcome FROM notification_tasks WHERE channel = 'mock'"
+            " send_outcome FROM notification_tasks WHERE channel = 'mock'"
         )
         assert len(rows) == 1
         spawned = rows[0]
@@ -773,7 +773,7 @@ class TestChainReaction:
         assert spawned["template_id"] == template.id
         assert spawned["template_body"] == "MOCK TIER {{ client.name }}"
         # the chain is in flight — no outcome on the root yet
-        assert _task_row(root.id, "delivery_outcome")["delivery_outcome"] is None
+        assert _task_row(root.id, "send_outcome")["send_outcome"] is None
         # the spawn reached the queue after the commit (§4.2 payload)
         assert [p["task_id"] for p in queue.tasks] == [spawned["id"]]
         assert queue.tasks[0]["channel"] == "mock"
@@ -796,7 +796,7 @@ class TestChainReaction:
         )
         await dispatcher.statuses_once(_session_factory(db_engine), queue)
 
-        assert _task_row(root.id, "delivery_outcome")["delivery_outcome"] == "delivered"
+        assert _task_row(root.id, "send_outcome")["send_outcome"] == "sent"
         assert _task_row(cont.id, "status")["status"] == "sent"
 
     async def test_channel_exhaustion_closes_chain_on_root(
@@ -812,7 +812,7 @@ class TestChainReaction:
         queue.push_status(_status_item(root.id, "failed", outcome="not_delivered"))
         await dispatcher.statuses_once(_session_factory(db_engine), queue)
 
-        assert _task_row(root.id, "delivery_outcome")["delivery_outcome"] == "not_delivered"
+        assert _task_row(root.id, "send_outcome")["send_outcome"] == "not_sent"
         assert query_db("SELECT id FROM notification_tasks WHERE channel != 'telegram'") == []
         assert queue.tasks == []
         # the failure itself is in the append-only journal (part 5 reads
@@ -836,7 +836,7 @@ class TestChainReaction:
         await dispatcher.statuses_once(_session_factory(db_engine), queue)
 
         assert query_db("SELECT id FROM notification_tasks WHERE channel = 'mock'") == []
-        assert _task_row(task.id, "delivery_outcome")["delivery_outcome"] is None
+        assert _task_row(task.id, "send_outcome")["send_outcome"] is None
 
     async def test_assembly_app_error_spawns_without_final_event(
         self, db_engine, db_session, monkeypatch
@@ -884,7 +884,7 @@ class TestChainReaction:
 
         assert len(query_db("SELECT id FROM notification_tasks WHERE channel = 'mock'")) == 1
         assert len(queue.tasks) == 1
-        assert _task_row(root.id, "delivery_outcome")["delivery_outcome"] is None
+        assert _task_row(root.id, "send_outcome")["send_outcome"] is None
 
     async def test_send_app_error_then_final_no_close_while_next_in_flight(
         self, db_engine, db_session, monkeypatch
@@ -909,12 +909,12 @@ class TestChainReaction:
         # the final of channel 1: the chain has a live task — no close
         queue.push_status(_status_item(root.id, "failed", outcome="not_delivered"))
         await dispatcher.statuses_once(factory, queue)
-        assert _task_row(root.id, "delivery_outcome")["delivery_outcome"] is None
+        assert _task_row(root.id, "send_outcome")["send_outcome"] is None
 
         # the continuation exhausts the chain — outcome on the root
         queue.push_status(_status_item(cont_id, "failed", channel="mock", outcome="not_delivered"))
         await dispatcher.statuses_once(factory, queue)
-        assert _task_row(root.id, "delivery_outcome")["delivery_outcome"] == "not_delivered"
+        assert _task_row(root.id, "send_outcome")["send_outcome"] == "not_sent"
 
     async def test_candidate_without_template_is_skipped_loudly_next_spawns(
         self, db_engine, db_session, monkeypatch
@@ -951,7 +951,7 @@ class TestChainReaction:
             "no template for channel 'mock1'" in m for m in messages
         ), messages
         # the chain stays open — the continuation is in flight
-        assert _task_row(root.id, "delivery_outcome")["delivery_outcome"] is None
+        assert _task_row(root.id, "send_outcome")["send_outcome"] is None
 
     async def test_late_sent_after_close_flips_root_to_delivered(
         self, db_engine, db_session, monkeypatch
@@ -967,11 +967,11 @@ class TestChainReaction:
 
         queue.push_status(_status_item(root.id, "failed", outcome="not_delivered"))
         await dispatcher.statuses_once(factory, queue)
-        assert _task_row(root.id, "delivery_outcome")["delivery_outcome"] == "not_delivered"
+        assert _task_row(root.id, "send_outcome")["send_outcome"] == "not_sent"
 
         queue.push_status(_status_item(root.id, "sent"))
         await dispatcher.statuses_once(factory, queue)
-        assert _task_row(root.id, "delivery_outcome")["delivery_outcome"] == "delivered"
+        assert _task_row(root.id, "send_outcome")["send_outcome"] == "sent"
 
     async def test_sent_task_late_failure_never_spawns_never_flips(
         self, db_engine, db_session, monkeypatch
@@ -986,13 +986,13 @@ class TestChainReaction:
 
         queue.push_status(_status_item(root.id, "sent"))
         await dispatcher.statuses_once(factory, queue)
-        assert _task_row(root.id, "delivery_outcome")["delivery_outcome"] == "delivered"
+        assert _task_row(root.id, "send_outcome")["send_outcome"] == "sent"
 
         queue.push_status(_status_item(root.id, "failed", outcome="not_delivered"))
         await dispatcher.statuses_once(factory, queue)
 
         assert query_db("SELECT id FROM notification_tasks WHERE channel = 'mock'") == []
-        assert _task_row(root.id, "delivery_outcome")["delivery_outcome"] == "delivered"
+        assert _task_row(root.id, "send_outcome")["send_outcome"] == "sent"
 
 
 class TestStatusesSentText:

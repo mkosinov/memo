@@ -26,28 +26,74 @@ error: loud trace + the channel closes without retries (spec §3.2).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from src.notification.assembly import EscapeMode
 
 
 class ChannelError(Exception):
     """Base of channel-delivery failures (part 3 #484, spec §3.2)."""
 
+    category: Literal["app", "transport"]
+    certainty: Literal["definite_rejection", "ambiguous_after_send_started"]
+
 
 class ChannelAppError(ChannelError):
     """Application-level failure (bad address, refused, blocked — the
-    4xx analogue): NOT retried, the channel attempt ends here."""
+    4xx analogue): NOT retried when definitely rejected."""
+
+    category = "app"
+
+    def __init__(
+        self, message: str, *,
+        certainty: Literal["definite_rejection", "ambiguous_after_send_started"] = "definite_rejection",
+    ) -> None:
+        super().__init__(message)
+        self.certainty = certainty
 
 
 class ChannelTransportError(ChannelError):
     """Transport failure (disconnect/timeout/5xx/429): retried up to
     NOTIFICATION_SEND_RETRIES. ``retry_after`` — seconds from Retry-After."""
 
-    def __init__(self, message: str, retry_after: float | None = None) -> None:
+    category = "transport"
+
+    def __init__(
+        self, message: str, retry_after: float | None = None, *,
+        certainty: Literal["definite_rejection", "ambiguous_after_send_started"] = "ambiguous_after_send_started",
+    ) -> None:
         super().__init__(message)
         self.retry_after = retry_after
+        self.certainty = certainty
+
+
+@dataclass(frozen=True)
+class ProviderReference:
+    """Opaque identity for a proved operation or external message."""
+
+    account: str
+    peer: str
+    message_id: str | None = None
+    operation_ref: str | None = None
+    peer_access_hash: str | None = None
+
+
+@dataclass(frozen=True)
+class SendResult:
+    stage: Literal["submitted", "sent"]
+    observed_at: datetime
+    provider_reference: ProviderReference
+    accounting_deferred: bool = False
+
+    def __post_init__(self) -> None:
+        ref = self.provider_reference
+        if self.stage == "sent" and not ref.message_id:
+            raise ValueError("sent requires a provider message ID")
+        if self.stage == "submitted" and not ref.operation_ref:
+            raise ValueError("submitted requires a provider operation reference")
 
 
 @dataclass(frozen=True)
@@ -114,9 +160,12 @@ class Channel(Protocol):
     name: str
     escape_mode: EscapeMode
     limits: ChannelLimits
+    supported_receipts: frozenset[str]
+    supports_idempotent_retry: bool
 
     async def is_available(self) -> bool: ...
 
     async def send(
-        self, address: str, text: str, *, template_channel: str | None = None
-    ) -> None: ...
+        self, address: str, text: str, *, template_channel: str | None = None,
+        operation_id: str,
+    ) -> SendResult: ...

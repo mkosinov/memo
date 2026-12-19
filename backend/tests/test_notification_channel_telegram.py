@@ -38,10 +38,14 @@ Covered:
 """
 
 import asyncio
+from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 from pydantic import SecretStr
 from telethon.tl.functions.contacts import ImportContactsRequest
+from telethon.tl.functions.messages import SendMessageRequest
+from telethon.tl.types import InputPeerUser, UpdateShortSentMessage
 
 from src.core.config import settings
 from src.notification.channels.base import (
@@ -124,20 +128,36 @@ class StubTelegramClient:
         if self.raise_get_entity is not None:
             raise self.raise_get_entity
         if self._resolve == "direct":
-            return f"entity:{phone}"
+            return InputPeerUser(user_id=42, access_hash=123)
         raise ValueError(f"Could not find the input entity for {phone}")
 
+    async def get_me(self) -> object:
+        return SimpleNamespace(id=777)
+
     async def __call__(self, request: object) -> object:
+        if isinstance(request, SendMessageRequest):
+            self.calls.append(("send_message", None))
+            if self._send_delay:
+                await asyncio.sleep(self._send_delay)
+            if self.raise_send is not None:
+                raise self.raise_send
+            self.sends.append({
+                "entity": request.peer,
+                "text": request.message,
+                "parse_mode": "html" if request.entities else None,
+                "random_id": request.random_id,
+            })
+            return UpdateShortSentMessage(
+                id=41, pts=1, pts_count=1, date=datetime.now(UTC),
+                out=True,
+            )
         assert isinstance(request, ImportContactsRequest)
         contact = request.contacts[0]
         assert isinstance(contact.phone, str)
         self.calls.append(("import_contacts", contact.phone))
         if self._resolve == "import":
 
-            class _User:
-                pass
-
-            user = _User()
+            user = InputPeerUser(user_id=42, access_hash=123)
             imported = ["imported-contact"]
             users = [user]
         else:
@@ -368,7 +388,7 @@ class TestResolve:
 
         assert ("import_contacts", PHONE_E164) not in stub.calls
         assert len(stub.sends) == 1
-        assert stub.sends[0]["entity"] == f"entity:{PHONE_E164}"
+        assert stub.sends[0]["entity"] == InputPeerUser(user_id=42, access_hash=123)
 
     async def test_miss_resolves_through_contact_import(self) -> None:
         """The cmbot recipe: ``get_entity`` misses (ValueError) →
@@ -414,7 +434,7 @@ class TestParseMode:
         channel = _channel(stub)
 
         await channel.send(  # type: ignore[attr-defined]
-            PHONE, TEXT, template_channel=CHANNEL_TEMPLATE_ORIGIN
+            PHONE, "<b>Текст</b>", template_channel=CHANNEL_TEMPLATE_ORIGIN
         )
 
         assert stub.sends[0]["parse_mode"] == "html"

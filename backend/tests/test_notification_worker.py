@@ -453,7 +453,7 @@ class TestDeliveryOnce:
         assert [e["task_id"] for e in statuses] == [good_id, good_id]  # brak published nothing
         assert [(e["stage"], e["outcome"]) for e in statuses] == [
             ("sending", "attempt"),
-            ("sent", "delivered"),
+            ("sent", "sent"),
         ]
         brak_lines = [m for m in messages if "brak" in m]
         assert brak_lines and brak_id in brak_lines[0] and "'channel'" in brak_lines[0]
@@ -514,7 +514,7 @@ class TestProcessLoop:
         statuses = queue.claim_statuses()
         assert [(e["stage"], e["outcome"]) for e in statuses] == [
             ("sending", "attempt"),
-            ("sent", "delivered"),
+            ("sent", "sent"),
         ]
         queue.reclaim_hanging_tasks()
         assert queue.tasks == []  # delivered → acked
@@ -566,25 +566,22 @@ class TestProcessLoop:
             )
         assert by_task[t1] == [
             ("sending", "attempt", "mock"),
-            ("sent", "delivered", "mock"),
+            ("sent", "sent", "mock"),
         ]
         # rev.5: one channel per task — the transport budget (1 retry in
         # this contour) burning out terminally fails the channel task;
         # the dispatcher chain spawns the next channel (part 4 Task 5)
         assert by_task[t2] == [
             ("sending", "attempt", "mock"),
-            ("failed", "transport_error", "mock"),
-            ("failed", "not_delivered", "mock"),
+            ("uncertain", "transport_error", "mock"),
         ]
         assert by_task[t3] == [
             ("sending", "attempt", "mock"),
             ("failed", "app_error", "mock"),
-            ("failed", "not_delivered", "mock"),
         ]
         assert t4 not in by_task  # brak → no status
         assert by_task[t5] == [
             ("failed", "unknown_channel", "ghost"),
-            ("failed", "not_delivered", "ghost"),
         ]
         queue.reclaim_hanging_tasks()
         assert queue.tasks == []  # every task (brak included) acked

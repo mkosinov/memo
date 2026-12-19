@@ -245,7 +245,7 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
         .poll(
           async () => {
             taskRow = queryDBRow(
-              `SELECT id, status, delivery_outcome FROM notification_tasks
+              `SELECT id, status, send_outcome FROM notification_tasks
            WHERE client_id='${client.id}' AND scenario='new_record'`,
             );
             return taskRow !== null && taskRow.status === "sent";
@@ -253,10 +253,10 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
           { timeout: 30_000, intervals: [500, 1000, 2000] },
         )
         .toBe(true);
-      expect(taskRow!.delivery_outcome).toBe("delivered");
+      expect(taskRow!.send_outcome).toBe("sent");
 
       // …and the append-only attempt journal stores the ACTUALLY-SENT
-      // text (§8.4): the sent/delivered row carries `sent_text` rendered
+      // text (§8.4): the sent/sent row carries `sent_text` rendered
       // by the worker from the FROZEN template — client name + the seed
       // greeting are in the rendering by construction.
       const attempts = queryDBRows(
@@ -264,7 +264,7 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
          WHERE task_id='${taskRow!.id}'`,
       );
       const sent = attempts.find(
-        (a) => a.stage === "sent" && a.outcome === "delivered",
+        (a) => a.stage === "sent" && a.outcome === "sent",
       );
       expect(sent).toBeTruthy();
       expect(String(sent!.sent_text)).toContain(clientName);
@@ -304,20 +304,20 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
       // 3. VERIFY DB — the ROOT task (channel 1) fails terminally AND
       //    the chain closes on the root (§8.2): the inherited marker
       //    kills EVERY priority channel, and once the last one (mock2)
-      //    is exhausted with nothing in flight → delivery_outcome =
-      //    not_delivered («все каналы недоступны», family US-4/US-5).
+      //    is exhausted with nothing in flight → send_outcome =
+      //    not_sent («все каналы недоступны», family US-4/US-5).
       await expect
         .poll(
           async () => {
             taskRow = queryDBRow(
-              `SELECT id, status, delivery_outcome, root_task_id FROM notification_tasks
+              `SELECT id, status, send_outcome, root_task_id FROM notification_tasks
            WHERE client_id='${client.id}' AND scenario='new_record'
              AND channel='mock'`,
             );
             return (
               taskRow !== null &&
               taskRow.status === "failed" &&
-              taskRow.delivery_outcome === "not_delivered"
+              taskRow.send_outcome === "not_sent"
             );
           },
           { timeout: 30_000, intervals: [500, 1000, 2000] },
@@ -326,7 +326,7 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
 
       // …the attempt carries the CAUSE (§8.4 — human-readable error with
       // the outcome category): the app_error row holds the scripted
-      // mock message; the final not_delivered row closes the channel.
+      // mock message; the dispatcher closes the chain after both refusals.
       const attempts = queryDBRows(
         `SELECT stage, outcome, error FROM notification_task_attempts
          WHERE task_id='${taskRow!.id}'`,
@@ -338,11 +338,6 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
           String(a.error).startsWith("mock: scripted app failure"),
       );
       expect(failedWithCause).toBeTruthy();
-      expect(
-        attempts.some(
-          (a) => a.stage === "failed" && a.outcome === "not_delivered",
-        ),
-      ).toBe(true);
 
       // …the chain walked EVERY priority channel and each one died on
       // the INHERITED marker (the address is never re-resolved, §8.2 —
@@ -445,12 +440,12 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
       // human-readable cap cause, and the chain OUTCOME is written on
       // the root: any channel's success delivers the chain (§8.2).
       rootTask = queryDBRow(
-        `SELECT id, status, delivery_outcome FROM notification_tasks
+        `SELECT id, status, send_outcome FROM notification_tasks
          WHERE client_id='${client.id}' AND scenario='new_record'
            AND channel='mock'`,
       );
       expect(rootTask!.status).toBe("failed");
-      expect(rootTask!.delivery_outcome).toBe("delivered");
+      expect(rootTask!.send_outcome).toBe("sent");
 
       // …channel 1's attempt carries the cause (§6.3 — the refusal
       // reason rides the app_error status)…
@@ -473,7 +468,7 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
          WHERE task_id='${mock2Task!.id}'`,
       );
       const sent = mock2Attempts.find(
-        (a) => a.stage === "sent" && a.outcome === "delivered",
+        (a) => a.stage === "sent" && a.outcome === "sent",
       );
       expect(sent).toBeTruthy();
       expect(String(sent!.sent_text)).toContain(clientName);
@@ -612,7 +607,7 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
            WHERE task_id='${taskId}'`,
         );
         const sent = rows.find(
-          (a) => a.stage === "sent" && a.outcome === "delivered",
+          (a) => a.stage === "sent" && a.outcome === "sent",
         );
         expect(sent).toBeTruthy();
         return String(sent!.sent_text);

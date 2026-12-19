@@ -54,7 +54,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, ClassVar
 
 import pytest
@@ -64,6 +64,8 @@ from src.notification.channels.base import (
     Channel,
     ChannelAppError,
     ChannelTransportError,
+    ProviderReference,
+    SendResult,
 )
 from src.notification.channels.mock import InMemoryRecorder, MockChannel
 from src.notification.queue import FakeQueue, StatusEvent, TaskPayload
@@ -130,13 +132,16 @@ class StubChannel:
         #: the frozen template ORIGIN per send (#485 Task 4, spec §6.2)
         #: — ``"unset"`` until a send proves the worker passed it.
         self.origins: list[str | None] = []
+        self.supported_receipts: frozenset[str] = frozenset()
+        self.supports_idempotent_retry = True
 
     async def is_available(self) -> bool:
         return self._available
 
     async def send(
-        self, address: str, text: str, *, template_channel: str | None = None
-    ) -> None:
+        self, address: str, text: str, *, template_channel: str | None = None,
+        operation_id: str,
+    ) -> SendResult:
         self.send_calls += 1
         self.texts.append(text)
         self.origins.append(template_channel)
@@ -148,7 +153,12 @@ class StubChannel:
             raise ChannelAppError(f"stub {self.name}: app failure")
         if self._outcome == "bug":
             raise RuntimeError(f"stub {self.name}: channel bug")
-        # deliver — no recorder needed, success is the absence of an error
+        return SendResult(
+            "sent", datetime.now(UTC).replace(tzinfo=None),
+            ProviderReference(
+                account="test", peer=address, message_id=f"test:{operation_id}",
+            ),
+        )
 
 
 class _RecordListHandler(logging.Handler):
@@ -320,7 +330,7 @@ class TestFirstAttemptSuccess:
 
         assert _trail(events) == [
             ("sending", "attempt", "mock"),
-            ("sent", "delivered", "mock"),
+            ("sent", "sent", "mock"),
         ]
         assert spy.pauses == []
         # §4.3 rev.5: the actually transmitted text rides sending/sent
@@ -357,6 +367,8 @@ class TestFirstAttemptSuccess:
             "error",
             "sent_text",
             "occurred_at",
+            "version",
+            "kind",
         }
         assert events[0]["task_id"] == TASK_ID
         assert events[0]["error"] is None
@@ -418,7 +430,7 @@ class TestEscapeModeWiring:
 
         assert _trail(events) == [
             ("sending", "attempt", "telegram"),
-            ("sent", "delivered", "telegram"),
+            ("sent", "sent", "telegram"),
         ]
         assert tg.texts == [self._HTML_TEXT]
         assert events[0]["sent_text"] == self._HTML_TEXT
@@ -444,7 +456,6 @@ class TestEscapeModeWiring:
 
         assert _trail(events) == [
             ("failed", "unknown_channel", "ghost"),
-            ("failed", "not_delivered", "ghost"),
         ]
 
     async def test_unavailable_channel_is_not_assembled(self) -> None:
@@ -457,7 +468,6 @@ class TestEscapeModeWiring:
 
         assert _trail(events) == [
             ("failed", "unavailable", "down"),
-            ("failed", "not_delivered", "down"),
         ]
 
 
@@ -553,18 +563,17 @@ class TestTransportBudget:
 
         assert _trail(events) == [
             ("sending", "attempt", "flaky"),
-            ("failed", "transport_error", "flaky"),
+            ("uncertain", "transport_error", "flaky"),
             ("sending", "attempt", "flaky"),
-            ("failed", "transport_error", "flaky"),
+            ("uncertain", "transport_error", "flaky"),
             ("sending", "attempt", "flaky"),
-            ("failed", "transport_error", "flaky"),
-            ("failed", "not_delivered", "flaky"),
+            ("uncertain", "transport_error", "flaky"),
         ]
         assert flaky.send_calls == 3
         # pauses BETWEEN attempts only — none after the last failure
         assert spy.pauses == [TRANSPORT_RETRY_PAUSE_SECONDS, TRANSPORT_RETRY_PAUSE_SECONDS]
         # transmission stages carry the text; failures never do
-        assert [e["sent_text"] for e in events] == [TEXT, None, TEXT, None, TEXT, None, None]
+        assert [e["sent_text"] for e in events] == [TEXT, None, TEXT, None, TEXT, None]
 
 
 class TestAppErrorIsTerminal:
@@ -579,7 +588,6 @@ class TestAppErrorIsTerminal:
         assert _trail(events) == [
             ("sending", "attempt", "bad"),
             ("failed", "app_error", "bad"),
-            ("failed", "not_delivered", "bad"),
         ]
         assert spy.pauses == []  # an app error never buys a pause
 
@@ -626,11 +634,10 @@ class TestPauseDiscipline:
         }
         task = _task(channel="solo")
 
-        events, spy = await _run(task, channels, retries=2)
+        _events, spy = await _run(task, channels, retries=2)
 
         # 2 attempts → exactly 1 pause (between them), none after
         assert spy.pauses == [RETRY_AFTER_CAP_SECONDS]
-        assert _trail(events)[-1] == ("failed", "not_delivered", "solo")
 
 
 class TestUnavailableChannel:
@@ -644,7 +651,6 @@ class TestUnavailableChannel:
         assert down.send_calls == 0  # no attempt is burned
         assert _trail(events) == [
             ("failed", "unavailable", "down"),  # NO sending before it
-            ("failed", "not_delivered", "down"),
         ]
         assert all(e["sent_text"] is None for e in events)
 
@@ -658,7 +664,6 @@ class TestUnknownChannel:
 
         assert _trail(events) == [
             ("failed", "unknown_channel", "ghost"),
-            ("failed", "not_delivered", "ghost"),
         ]
 
 
@@ -675,8 +680,7 @@ class TestUnclassifiedSendException:
         assert buggy.send_calls == 1  # a bug is never retried
         assert _trail(events) == [
             ("sending", "attempt", "buggy"),
-            ("failed", "app_error", "buggy"),
-            ("failed", "not_delivered", "buggy"),
+            ("uncertain", "app_error", "buggy"),
         ]
         assert events[1]["error"] == "RuntimeError"  # the class, §3.2
         # §3.2: a loud journal line WITH the traceback

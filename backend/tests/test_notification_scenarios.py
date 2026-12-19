@@ -497,6 +497,9 @@ class TestSuccessPath:
             "root_task_id",
             "created_at",
             "resend_of",
+            "supported_receipts",
+            "telegram_random_id",
+            "supports_idempotent_retry",
         }
         assert payload["task_id"] == task.id
         assert payload["channel"] == task.channel

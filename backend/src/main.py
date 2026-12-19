@@ -16,6 +16,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from src.admin.setup import setup_admin
 from src.api.v1.activities import router as activities_router
 from src.api.v1.audit_logs import router as audit_logs_router
+from src.api.v1.notifications import router as notifications_router
 from src.api.v1.clients import router as clients_router
 from src.api.v1.locations import router as locations_router
 from src.api.v1.masters import router as masters_router
@@ -292,6 +293,7 @@ def create_app() -> FastAPI:
     app.include_router(users_router, prefix="/api/v1/users")
     # GH #344 — audit journal reading (admin-only, spec §6).
     app.include_router(audit_logs_router, prefix="/api/v1/audit-logs")
+    app.include_router(notifications_router, prefix="/api/v1/notifications")
     # GH #584 (spec §4.1) — «кто я»: the combined whoami guard (either
     # session cookie). Its own router — the profile router's
     # require_session dependency must NOT apply here (it would 401 a

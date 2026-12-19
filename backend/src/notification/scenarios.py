@@ -42,7 +42,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 
 from src.core.config import settings
 from src.domain_events.models import DomainEvent
@@ -61,6 +61,15 @@ if TYPE_CHECKING:
 
 #: Pilot scenario code — the only registry entry of part 1 (§3.4).
 SCENARIO_NEW_RECORD = "new_record"
+SCENARIO_MANUAL_SEND = "manual_send"
+
+
+class ManualResendError(Exception):
+    """A stable domain error for the administrator's manual send API."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
 
 SkipReason = Literal["notify_off", "no_recipient", "no_consent", "past_event"]
 
@@ -121,6 +130,35 @@ async def _skip(
         )
     )
     await session.commit()
+
+
+async def _new_queued_task(
+    session: AsyncSession,
+    event: DomainEvent,
+    *,
+    scenario: str,
+    client: Client,
+    snapshot: dict[str, Any],
+) -> NotificationTask | None:
+    """Freeze first-channel values for either automatic or manual roots."""
+    channel_name = _first_priority_channel()
+    template = await find_template(session, SCENARIO_NEW_RECORD, channel_name)
+    if template is None:
+        return None
+    task = NotificationTask(
+        event_id=event.id,
+        scenario=scenario,
+        client_id=client.id,
+        status="queued",
+        channel=channel_name,
+        address=client.phone,
+        payload=snapshot,
+        template_id=template.id,
+        template_body=template.body,
+        template_channel=template.channel,
+    )
+    session.add(task)
+    return task
 
 
 async def handle_new_record(
@@ -205,26 +243,14 @@ async def handle_new_record(
     # defaults to the row's own id (chain root). RenderError (no
     # template) PROPAGATES — the subscriber's attempts ledger owns it
     # (#580 Task 6); the task row in ONE transaction (§4.4 idempotency).
-    channel_name = _first_priority_channel()
-    template = await find_template(session, SCENARIO_NEW_RECORD, channel_name)
-    if template is None:
+    task = await _new_queued_task(
+        session, event, scenario=SCENARIO_NEW_RECORD, client=client, snapshot=snapshot
+    )
+    if task is None:
         raise RenderError(
             f"no notification template for event_type={SCENARIO_NEW_RECORD!r}"
-            f" channel={channel_name!r} and no default (spec §3.7)"
+            f" channel={_first_priority_channel()!r} and no default (spec §3.7)"
         )
-    task = NotificationTask(
-        event_id=event.id,
-        scenario=SCENARIO_NEW_RECORD,
-        client_id=client.id,
-        status="queued",
-        channel=channel_name,
-        address=client.phone,
-        payload=snapshot,
-        template_id=template.id,
-        template_body=template.body,
-        template_channel=template.channel,
-    )
-    session.add(task)
     await session.commit()
 
     # Enqueue AFTER the commit (§3.4): an enqueue failure leaves the
@@ -235,3 +261,83 @@ async def handle_new_record(
 
 
 SCENARIOS[SCENARIO_NEW_RECORD] = handle_new_record
+
+
+async def resend_notification(
+    session: AsyncSession,
+    queue: NotificationQueue,
+    source_delivery_id: str,
+) -> NotificationTask:
+    """Commit a fresh manual root and its audit row, then publish it.
+
+    A Redis failure leaves the committed queued task for the ordinary
+    re-enqueue pass. The API's 201 therefore describes durable creation.
+    """
+    task = await _create_manual_root(session, source_delivery_id)
+    try:
+        queue.enqueue_task(build_task_payload(task, _utc_now_iso_z()))
+    except Exception:
+        # Queue transport is recoverable: the dispatcher re-enqueues the
+        # committed row. Never start a second transaction/root here.
+        import logging
+
+        logging.getLogger("memo.notification.scenarios").exception(
+            "manual notification enqueue failed for task %s", task.id
+        )
+    return task
+
+
+from src.services.decorators import transactional  # noqa: E402 — after registry setup
+
+
+@transactional
+async def _create_manual_root(
+    session: AsyncSession,
+    source_delivery_id: str,
+) -> NotificationTask:
+    from src.events.audit import mark_audit
+    from src.usecases.record_snapshots import build_new_record_snapshot
+
+    source = await session.get(NotificationTask, source_delivery_id)
+    if source is None or source.parent_task_id is not None:
+        raise ManualResendError("NOTIFICATION_DELIVERY_NOT_FOUND")
+    if source.status == "skipped" or (
+        await session.scalar(
+            select(
+                exists().where(
+                    NotificationTask.root_task_id == source.id,
+                    NotificationTask.status.in_(("queued", "sending", "submitted")),
+                )
+            )
+        )
+    ):
+        raise ManualResendError("NOTIFICATION_RESEND_STATE_INVALID")
+
+    event = await session.get(DomainEvent, source.event_id)
+    record_id = (event.snapshot.get("event") or {}).get("record_id") if event else None
+    record = await session.get(Record, record_id) if record_id else None
+    if record is None:
+        raise ManualResendError("NOTIFICATION_RECORD_MISSING")
+    client = await session.get(Client, record.client_id) if record.client_id else None
+    if (
+        client is None
+        or not client.is_active
+        or client.phone is None
+        or not client.phone.strip()
+    ):
+        raise ManualResendError("NOTIFICATION_RESEND_NO_RECIPIENT")
+
+    snapshot = await build_new_record_snapshot(session, record)
+    task = await _new_queued_task(
+        session, event, scenario=SCENARIO_MANUAL_SEND, client=client, snapshot=snapshot
+    )
+    if task is None:
+        raise ManualResendError("NOTIFICATION_TEMPLATE_MISSING")
+    await session.flush()  # assign the root id before marking the audit row
+    mark_audit(
+        entity="notification_tasks",
+        action="create",
+        entity_id=task.id,
+        changes={"source_delivery_id": source.id, "new_delivery_id": task.id},
+    )
+    return task

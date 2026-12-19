@@ -273,7 +273,6 @@ class TestPerChannelMigration:
             "root_task_id",
             "parent_task_id",
             "send_outcome",
-            "resend_of",
         ):
             assert name in columns, f"notification_tasks.{name} missing"
         # kept columns (skip-landing, §13)
@@ -709,6 +708,44 @@ class TestOrmParity:
                 )
         finally:
             engine.dispose()
+
+
+class TestNotification486ManualRoots:
+    def test_partial_index_and_safe_downgrade(self, upgraded_url: str) -> None:
+        import uuid
+        from datetime import UTC, datetime
+
+        engine = _engine(upgraded_url)
+        event_id = str(uuid.uuid4())
+        stamp = datetime.now(UTC).replace(tzinfo=None)
+        with engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO domain_events(id,type,occurred_at,snapshot) "
+                "VALUES(:id,'new_record',:at,'{}')"
+            ), {"id": event_id, "at": stamp})
+            for _ in range(2):
+                task_id = str(uuid.uuid4())
+                conn.execute(text(
+                    "INSERT INTO notification_tasks"
+                    "(id,event_id,scenario,status,channel,root_task_id) "
+                    "VALUES(:id,:event,'manual_send','queued','telegram',:id)"
+                ), {"id": task_id, "event": event_id})
+            columns = {c["name"] for c in sa.inspect(conn).get_columns("notification_tasks")}
+            assert "resend_of" not in columns
+        engine.dispose()
+
+        cfg = _alembic_config(upgraded_url)
+        with pytest.raises(RuntimeError, match="manual_send tasks exist"):
+            command.downgrade(cfg, "a591c0de2026")
+        engine = _engine(upgraded_url)
+        with engine.connect() as conn:
+            assert conn.execute(text(
+                "SELECT count(*) FROM notification_tasks WHERE scenario='manual_send'"
+            )).scalar_one() == 2
+            assert "resend_of" not in {
+                c["name"] for c in sa.inspect(conn).get_columns("notification_tasks")
+            }
+        engine.dispose()
 
 
 class TestNotification591Legacy:

@@ -72,7 +72,6 @@ def _payload() -> dict:
         "template_body": _TEXT,
         "root_task_id": task_id,
         "created_at": "2026-10-24T10:00:00Z",
-        "resend_of": None,
     }
 
 

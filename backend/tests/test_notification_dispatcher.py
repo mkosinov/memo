@@ -1457,7 +1457,6 @@ class TestReenqueue:
         assert payload["template_id"] == task.template_id
         assert payload["template_body"] == "{{ client.name }}"
         assert payload["root_task_id"] == task.id
-        assert payload["resend_of"] is None
         assert payload["created_at"]
         row = _task_row(task.id, "status", "reenqueues", "updated_at")
         assert row["status"] == "queued"

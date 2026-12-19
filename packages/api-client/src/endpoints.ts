@@ -122,6 +122,13 @@ import {
   type AuditLogResponse,
   type AuditLogAuthorResponse,
   AuditLogAuthorResponseSchema,
+  NotificationDeliveryListSchema,
+  NotificationDeliveryDetailSchema,
+  NotificationResendResponseSchema,
+  NotificationDeliveryStateSchema,
+  type NotificationDelivery,
+  type NotificationDeliveryDetail,
+  type NotificationDeliveryState,
   type AuthMe,
   type MyProfileUpdate,
   MyWhoamiSchema,
@@ -1429,6 +1436,50 @@ export async function getAuditLogs(
 
 export async function getAuditLogAuthors(): Promise<AuditLogAuthorResponse[]> {
   return api('/api/v1/audit-logs/authors', z.array(AuditLogAuthorResponseSchema));
+}
+
+export interface NotificationDeliveryListParams {
+  state?: NotificationDeliveryState;
+  event?: string;
+  date_from?: string;
+  date_to?: string;
+  page?: number;
+  per_page?: number;
+}
+
+const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => {
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+});
+
+export async function listNotificationDeliveries(
+  params: NotificationDeliveryListParams = {},
+): Promise<PaginatedResponse<NotificationDelivery>> {
+  const validated = z.object({
+    state: NotificationDeliveryStateSchema.optional(), event: z.string().max(100).optional(),
+    date_from: isoDay.optional(), date_to: isoDay.optional(),
+    page: z.number().int().min(1).optional(), per_page: z.number().int().min(1).max(100).optional(),
+  }).strict().parse(params);
+  if (validated.date_from && validated.date_to && validated.date_from > validated.date_to) {
+    throw new Error('date_from must not be later than date_to');
+  }
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(validated)) {
+    if (value !== undefined && value !== '') search.set(key, String(value));
+  }
+  const query = search.toString();
+  return api(`/api/v1/notifications/deliveries${query ? `?${query}` : ''}`, NotificationDeliveryListSchema);
+}
+
+export async function getNotificationDelivery(id: string): Promise<NotificationDeliveryDetail> {
+  return api(`/api/v1/notifications/deliveries/${encodeURIComponent(z.string().uuid().parse(id))}`, NotificationDeliveryDetailSchema);
+}
+
+export async function resendNotification(deliveryId: string): Promise<{ id: string }> {
+  const delivery_id = z.string().uuid().parse(deliveryId);
+  return api('/api/v1/notifications/send', NotificationResendResponseSchema, {
+    method: 'POST', body: JSON.stringify({ delivery_id }),
+  });
 }
 
 

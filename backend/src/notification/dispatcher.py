@@ -445,7 +445,6 @@ async def _chain_reaction(session: AsyncSession, task: NotificationTask) -> Noti
             template_channel=template.channel,
             root_task_id=root.id,
             parent_task_id=task.id,
-            resend_of=root.resend_of,
         )
         session.add(continuation)
         return continuation

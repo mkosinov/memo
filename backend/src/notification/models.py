@@ -119,12 +119,6 @@ class NotificationTask(AbstractModel):
         Boolean, nullable=False, default=False, server_default=sa.false()
     )
     limit_accounted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    # Manual re-send reference (part 5 contract): the root id of the
-    # ORIGINAL delivery this task re-sends. The WRITER (the manual
-    # re-send API) is not here yet — column + contract only; a resend is
-    # a new chain (new root), so UNIQUE(root_task_id, channel) never
-    # blocks it.
-    resend_of: Mapped[str | None] = mapped_column(String(36), nullable=True)
     # Re-enqueue counter; past the cap (10) the task is failed.
     reenqueues: Mapped[int] = mapped_column(
         Integer,
@@ -157,7 +151,7 @@ class NotificationTask(AbstractModel):
             "event_id",
             "scenario",
             unique=True,
-            sqlite_where=sa.text("parent_task_id IS NULL"),
+            sqlite_where=sa.text("parent_task_id IS NULL AND scenario <> 'manual_send'"),
         ),
     )
 

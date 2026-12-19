@@ -249,6 +249,42 @@ jobs:
           NEXT_PUBLIC_API_URL: http://127.0.0.1:8005
           TEST_DB_PATH: ${{ github.workspace }}/backend/test_memo_notification_e2e.db
 
+      - name: Run notification deliveries scenarios (enabled stack)
+        if: env.NOTIFICATION_TESTS_E2E_ENABLED == '1'
+        run: pnpm exec playwright test --project=e2e e2e/notification-486-deliveries.spec.ts --workers=1
+        working-directory: frontend/admin
+        env:
+          NOTIFICATION_E2E_ENABLED: "1"
+          NOTIFICATION_CHANNEL_PRIORITY: mock
+          SHARD_PORT: "3006"
+          BACKEND_URL: http://127.0.0.1:8005
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:8005
+          TEST_DB_PATH: ${{ github.workspace }}/backend/test_memo_notification_e2e.db
+
+      - name: Run notification live resend (enabled stack)
+        if: env.NOTIFICATION_TESTS_E2E_ENABLED == '1'
+        run: pnpm exec playwright test --project=e2e e2e/notification-486-live.spec.ts --workers=1
+        working-directory: frontend/admin
+        env:
+          NOTIFICATION_E2E_ENABLED: "1"
+          NOTIFICATION_CHANNEL_PRIORITY: mock
+          SHARD_PORT: "3006"
+          BACKEND_URL: http://127.0.0.1:8005
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:8005
+          TEST_DB_PATH: ${{ github.workspace }}/backend/test_memo_notification_e2e.db
+
+      - name: Run notification deliveries mobile scenario (enabled stack)
+        if: env.NOTIFICATION_TESTS_E2E_ENABLED == '1'
+        run: pnpm exec playwright test --project=mobile e2e/mobile/notification-486-deliveries.spec.ts --workers=1
+        working-directory: frontend/admin
+        env:
+          NOTIFICATION_E2E_ENABLED: "1"
+          NOTIFICATION_CHANNEL_PRIORITY: mock
+          SHARD_PORT: "3006"
+          BACKEND_URL: http://127.0.0.1:8005
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:8005
+          TEST_DB_PATH: ${{ github.workspace }}/backend/test_memo_notification_e2e.db
+
       # Spec §3.6: after the S1 scenario — the marked queue check: the
       # stream holds ≥ 1 task with the §4.2 payload, correlated with the
       # stack DB (REDIS_URL comes from the job env — the service container).
@@ -870,4 +906,3 @@ jobs:
           docker compose -f deploy/docker-compose.prod.yml \
             -f "$SMOKE_DIR/override.yml" down -v --remove-orphans
           rm -rf "$SMOKE_DIR"
-

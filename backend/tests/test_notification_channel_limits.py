@@ -620,8 +620,7 @@ class TestDeliveryThroughLimitedChannel:
             "template_body": "Готовый текст оповещения",
             "root_task_id": "7f9c24e1-6f4a-4c0e-9a2b-3d1e5f7a9c01",
             "created_at": "2026-10-23T10:00:00Z",
-            "resend_of": None,
-        }
+            }
         await deliver_task(  # type: ignore[arg-type]
             task,
             channels,  # type: ignore[arg-type]

@@ -69,7 +69,6 @@ class TestEnqueueTask:
         assert read["channel"] == payload["channel"]
         assert read["template_body"] == payload["template_body"]
         assert read["created_at"] == payload["created_at"]
-        assert read["resend_of"] is None
 
     def test_payload_stored_as_single_field_without_envelope(
         self, contour: RedisContour

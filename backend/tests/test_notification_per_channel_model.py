@@ -7,7 +7,7 @@ The notification data model reshaped for «task = one channel»:
   ``root_task_id`` (first task: own id — ORM default) and
   ``parent_task_id`` (NULL on the first); ``send_outcome`` — the
   nullable chain result (``delivered | not_delivered``, written by the
-  dispatcher chain, part 4 Task 5); ``resend_of`` — part 5 manual
+  dispatcher chain, part 4 Task 5).
   re-send reference (column + docstring only, the writer is not here
   yet). ``text``/``channels`` are GONE (ADR 014; the system is dark
   behind ``NOTIFICATION_ENABLED=false`` — no data compat).
@@ -177,15 +177,6 @@ class TestChainIdentity:
         assert task.channel is None
         assert task.root_task_id == task.id
 
-    async def test_resend_of_column_nullable_without_writer(self, db_session) -> None:
-        """``resend_of`` ships as a column (part 5 contract) — nullable,
-        no writer yet."""
-        task = _task(await _event_id(db_session))
-        db_session.add(task)
-        await db_session.flush()
-
-        assert task.resend_of is None
-
     async def test_text_and_channels_columns_are_gone(self, db_engine) -> None:
         """ADR 014: ``text``/``channels`` dropped from the model AND the
         schema (the session DB is migrated to head by the conftest)."""
@@ -210,7 +201,6 @@ class TestChainIdentity:
             "root_task_id",
             "parent_task_id",
             "send_outcome",
-            "resend_of",
         } <= columns
 
 

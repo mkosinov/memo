@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Menu, type LucideIcon } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
-import { getMenuItems, getSectionTitle, PHOTO_ITEM, AUDIT_ITEM } from './Menubar';
+import { getMenuItems, getSectionTitle, PHOTO_ITEM, AUDIT_ITEM, NOTIFICATIONS_ITEM } from './Menubar';
 import { Drawer } from '../shared/drawer/Drawer';
 import { MobileCreateButton } from '../schedule/MobileCreateButton';
 
@@ -153,6 +153,14 @@ export function MobileHeader({ action }: MobileHeaderProps) {
             <div className="border-t border-white/10 mx-3" />
 
             <nav aria-label="Ещё" className="px-3 py-3">
+              <div data-testid="nav-notifications">
+                <DrawerLink
+                  href={NOTIFICATIONS_ITEM.href}
+                  label={NOTIFICATIONS_ITEM.label}
+                  icon={NOTIFICATIONS_ITEM.Icon}
+                  active={isActive(NOTIFICATIONS_ITEM.href)}
+                />
+              </div>
               <DrawerLink
                 href={AUDIT_ITEM.href}
                 label={AUDIT_ITEM.label}

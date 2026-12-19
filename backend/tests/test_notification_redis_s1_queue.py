@@ -8,14 +8,14 @@ it. This check reads the REAL ``notification:tasks`` stream of that stack:
 
 - the stream holds **≥ 1** task (never an exact count — the re-enqueue
   cycle may legitimately add a duplicate, family §4.4);
-- every payload satisfies the family §4.2 rev.5+errata contract: the
-  exact ten contract keys (``template_channel`` added by the errata of
+- every payload satisfies the family §4.2 rev.5+errata contract extended
+  by #591: the exact thirteen contract keys (``template_channel`` added by the errata of
   PR #569 — the template's origin channel, frozen into the task because
   the DB-less worker cannot resolve it from ``template_id``; ``null``
   means a universal template), ``task_id`` resolving into the stack's
   DB, non-empty frozen ``channel``/``address``, render ``payload``
   object, non-empty ``template_body``, ISO ``created_at``,
-  ``resend_of: null``;
+  ``resend_of: null``, plus frozen Telegram retry and receipt capabilities;
 - at least ONE payload is FULLY correct: the DB row behind ``task_id``
   reached the queue (status in queued/sending/sent — #484 Task 8: the
   stack's worker may already have delivered it) and its frozen
@@ -77,7 +77,7 @@ WAIT_SECONDS = 30
 #: a genuine delivery failure and fails the check.
 QUEUE_REACHED_STATUSES = {"queued", "sending", "sent"}
 
-#: Family §4.2 rev.5+errata task payload — the exact key set of the
+#: Family §4.2 rev.5+errata task payload extended by #591 — the exact key set of the
 #: contract (one channel, frozen render data + template — ADR 014;
 #: ``template_channel`` — the template's origin channel, errata PR #569:
 #: frozen at enqueue time because the DB-less send worker cannot
@@ -93,6 +93,9 @@ PAYLOAD_KEYS = {
     "root_task_id",
     "created_at",
     "resend_of",
+    "telegram_random_id",
+    "supported_receipts",
+    "supports_idempotent_retry",
 }
 
 
@@ -135,6 +138,20 @@ def _payload_problem(payload: Any) -> str | None:
         return "created_at is empty or not a string"
     if payload["resend_of"] is not None:
         return f"resend_of is not null: {payload['resend_of']!r}"
+    random_id = payload["telegram_random_id"]
+    receipts = payload["supported_receipts"]
+    idempotent = payload["supports_idempotent_retry"]
+    if not isinstance(receipts, list) or not all(isinstance(item, str) for item in receipts):
+        return f"supported_receipts is not a string list: {receipts!r}"
+    if not isinstance(idempotent, bool):
+        return f"supports_idempotent_retry is not a bool: {idempotent!r}"
+    if payload["channel"] == "telegram":
+        if not isinstance(random_id, int) or isinstance(random_id, bool) or random_id <= 0:
+            return f"telegram_random_id is not a positive int: {random_id!r}"
+        if receipts != ["read"] or not idempotent:
+            return "Telegram receipt and retry capabilities are inconsistent"
+    elif random_id is not None or receipts or idempotent:
+        return "non-Telegram task has Telegram receipt or retry capabilities"
     return None
 
 
@@ -188,9 +205,7 @@ def test_s1_stream_holds_valid_task_payload() -> None:
             elif row["address"] != payload["address"]:
                 problems.append(f"task {payload['task_id']} address != payload address")
             elif row["template_body"] != payload["template_body"]:
-                problems.append(
-                    f"task {payload['task_id']} template_body != payload template_body"
-                )
+                problems.append(f"task {payload['task_id']} template_body != payload template_body")
             else:
                 # One fully-correct, DB-correlated payload ends the wait.
                 assert row["id"] == payload["task_id"]

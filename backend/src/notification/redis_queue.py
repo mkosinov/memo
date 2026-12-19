@@ -83,12 +83,14 @@ logger = logging.getLogger("memo.notification.redis_queue")
 TASKS_STREAM = "notification:tasks"
 STATUSES_STREAM = "notification:statuses"
 INBOUND_STREAM = "notification:inbound"
+RECEIPT_CHECKS_STREAM = "notification:receipt-checks"
 
 #: Consumer group of the dispatcher process on the up-streams (part 2).
 DISPATCHER_GROUP = "dispatcher"
 #: Consumer group of the worker process on ``notification:tasks`` — the
 #: worker half's group (claim/ack/reclaim, part 3 #484 spec §3.1).
 WORKER_GROUP = "worker"
+RECEIPT_WORKER_GROUP = "receipt-worker"
 
 #: Stable fail-fast message (spec §3.1). The URL value NEVER appears
 #: next to it — only the fact "not configured".
@@ -143,6 +145,9 @@ class RedisQueue:
     def enqueue_task(self, payload: TaskPayload) -> None:
         self._core.publish(TASKS_STREAM, payload)
 
+    def enqueue_receipt_check(self, payload: dict[str, Any]) -> None:
+        self._core.publish(RECEIPT_CHECKS_STREAM, payload)
+
     # ── producer side (off-protocol; worker side from part 3) ────────────
 
     def publish_status(self, event: StatusEvent) -> None:
@@ -177,6 +182,15 @@ class RedisQueue:
         ``CLAIM_BATCH``, ``_qid`` envelope)."""
         return self._core.claim(TASKS_STREAM, WORKER_GROUP)
 
+    def claim_receipt_checks(self) -> list[dict[str, Any]]:
+        return self._core.claim(RECEIPT_CHECKS_STREAM, RECEIPT_WORKER_GROUP)
+
+    def ack_receipt_check(self, item: dict[str, Any]) -> None:
+        self._core.ack(RECEIPT_CHECKS_STREAM, RECEIPT_WORKER_GROUP, item[ENVELOPE_KEY])
+
+    def reclaim_hanging_receipt_checks(self) -> None:
+        self._reclaim_stream(RECEIPT_CHECKS_STREAM, RECEIPT_WORKER_GROUP)
+
     def ack_task(self, item: TaskPayload) -> None:
         """``XACK`` a delivered task (idempotent, family §4.4)."""
         self._core.ack(TASKS_STREAM, WORKER_GROUP, item[ENVELOPE_KEY])
@@ -189,6 +203,7 @@ class RedisQueue:
         «improving» to ``$`` is forbidden). ONLY the concrete BUSYGROUP
         error is suppressed; anything else propagates loudly."""
         self._core.ensure_group(TASKS_STREAM, WORKER_GROUP)
+        self._core.ensure_group(RECEIPT_CHECKS_STREAM, RECEIPT_WORKER_GROUP)
 
     def reclaim_hanging_tasks(self) -> None:
         """Return claimed-but-unacked TASK entries of the ``worker``
@@ -271,6 +286,7 @@ class RedisQueue:
         self._core.close(
             (
                 (TASKS_STREAM, WORKER_GROUP, True),
+                (RECEIPT_CHECKS_STREAM, RECEIPT_WORKER_GROUP, True),
                 (STATUSES_STREAM, DISPATCHER_GROUP, False),
                 (INBOUND_STREAM, DISPATCHER_GROUP, False),
             )

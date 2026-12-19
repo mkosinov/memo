@@ -5,7 +5,7 @@ The notification data model reshaped for «task = one channel»:
 - ``NotificationTask``: ``channel``/``address``/``payload``/``template_id``/
   ``template_body`` frozen at creation; chain identity via
   ``root_task_id`` (first task: own id — ORM default) and
-  ``parent_task_id`` (NULL on the first); ``delivery_outcome`` — the
+  ``parent_task_id`` (NULL on the first); ``send_outcome`` — the
   nullable chain result (``delivered | not_delivered``, written by the
   dispatcher chain, part 4 Task 5); ``resend_of`` — part 5 manual
   re-send reference (column + docstring only, the writer is not here
@@ -209,7 +209,7 @@ class TestChainIdentity:
             "template_body",
             "root_task_id",
             "parent_task_id",
-            "delivery_outcome",
+            "send_outcome",
             "resend_of",
         } <= columns
 

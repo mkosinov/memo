@@ -158,6 +158,6 @@ class TestWorkerCrashRecovery:
         statuses = survivor.claim_statuses()
         assert [(e["stage"], e["outcome"]) for e in statuses] == [
             ("sending", "attempt"),
-            ("sent", "delivered"),
+            ("sent", "sent"),
         ]
         assert statuses[0]["task_id"] == payload["task_id"]

@@ -37,7 +37,12 @@ import src.models  # noqa: F401 — registration first; breaks the models↔noti
 from src.core.config import settings
 from src.domain_events.models import DomainEvent
 from src.notification import dispatcher, worker
-from src.notification.channels.base import ChannelAppError, ChannelLimits
+from src.notification.channels.base import (
+    ChannelAppError,
+    ChannelLimits,
+    ProviderReference,
+    SendResult,
+)
 from src.notification.channels.mock import MOCK_LIMITS
 from src.notification.models import NotificationTask, NotificationTemplate
 from src.notification.redis_queue import TASKS_STREAM
@@ -63,13 +68,16 @@ class _AppErrorChannel:
     name = "mock1"
     escape_mode: EscapeMode = "none"
     limits: ChannelLimits = MOCK_LIMITS
+    supported_receipts: frozenset[str] = frozenset()
+    supports_idempotent_retry = False
 
     async def is_available(self) -> bool:
         return True
 
     async def send(
-        self, address: str, text: str, *, template_channel: str | None = None
-    ) -> None:
+        self, address: str, text: str, *, template_channel: str | None = None,
+        operation_id: str,
+    ) -> SendResult:
         raise ChannelAppError(f"scripted app failure for {address}")
 
 
@@ -79,6 +87,8 @@ class _OkChannel:
     name = "mock2"
     escape_mode: EscapeMode = "none"
     limits: ChannelLimits = MOCK_LIMITS
+    supported_receipts: frozenset[str] = frozenset()
+    supports_idempotent_retry = False
 
     def __init__(self) -> None:
         self.sent: list[tuple[str, str]] = []
@@ -87,9 +97,14 @@ class _OkChannel:
         return True
 
     async def send(
-        self, address: str, text: str, *, template_channel: str | None = None
-    ) -> None:
+        self, address: str, text: str, *, template_channel: str | None = None,
+        operation_id: str,
+    ) -> SendResult:
         self.sent.append((address, text))
+        return SendResult(
+            "sent", datetime.now(UTC).replace(tzinfo=None),
+            ProviderReference(account="mock", peer=address, message_id=operation_id),
+        )
 
 
 def _iso_z(value: datetime) -> str:
@@ -219,7 +234,7 @@ class TestChainSuccess:
         assert spawned["template_id"] == template_id  # FRESH freeze
         assert spawned["template_body"] == _TEXT_SECOND
         assert spawned["address"] == _ADDRESS  # inherited, never re-resolved
-        assert _task_row(root.id, "delivery_outcome")["delivery_outcome"] is None
+        assert _task_row(root.id, "send_outcome")["send_outcome"] is None
 
         # channel 2: delivers the freshly-frozen text
         await worker.delivery_once(queue, channels, asyncio.Event())
@@ -227,7 +242,7 @@ class TestChainSuccess:
 
         # the dispatcher: the chain outcome lands on the root
         await dispatcher.statuses_once(_session_factory(db_engine), queue)
-        assert _task_row(root.id, "delivery_outcome")["delivery_outcome"] == "delivered"
+        assert _task_row(root.id, "send_outcome")["send_outcome"] == "sent"
         assert _task_row(spawned["id"], "status")["status"] == "sent"
 
         # DoD «отчёты пишут sent_text»: channel 2's attempts carry the
@@ -240,7 +255,6 @@ class TestChainSuccess:
         ]
         assert _attempt_texts(root.id) == [
             ("sending", _TEXT_ROOT),
-            ("failed", None),
             ("failed", None),
         ]
 
@@ -266,7 +280,7 @@ class TestChainExhaustion:
         )
         await dispatcher.statuses_once(_session_factory(db_engine), queue)
 
-        assert _task_row(root.id, "delivery_outcome")["delivery_outcome"] == "not_delivered"
+        assert _task_row(root.id, "send_outcome")["send_outcome"] == "not_sent"
         assert query_db("SELECT id FROM notification_tasks WHERE channel = 'mock2'") == []
         # the reason is the attempt journal: the attempt, the app_error
         # close and the final not_delivered
@@ -276,7 +290,7 @@ class TestChainExhaustion:
                 f"SELECT outcome FROM notification_task_attempts WHERE task_id = '{root.id}'"
             )
         ]
-        assert outcomes == ["attempt", "app_error", "not_delivered"]
+        assert outcomes == ["attempt", "app_error"]
 
 
 class TestSpawnIdempotency:
@@ -323,5 +337,5 @@ class TestSpawnIdempotency:
         # the stream saw the spawn exactly once
         assert _stream_task_ids(contour).count(spawned_id) == 1
         # the chain is still in flight — no outcome flip
-        assert _task_row(root.id, "delivery_outcome")["delivery_outcome"] is None
+        assert _task_row(root.id, "send_outcome")["send_outcome"] is None
         assert after_first.count(root.id) == 1

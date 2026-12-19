@@ -181,17 +181,13 @@ class TestTransportBudgetExhausted:
         # the REAL dispatcher reader applies the published events
         await dispatcher.statuses_once(_session_factory(db_engine), queue)
 
-        assert _task_status(task.id) == "failed"
-        # the published sequence: transport_error×2 (the burned budget)
-        # then the terminal not_delivered
+        assert _task_status(task.id) == "uncertain"
+        # A non-idempotent mock cannot be retried after an ambiguous send.
         assert _status_log(contour) == [
             ("sending", "attempt"),
-            ("failed", "transport_error"),
-            ("sending", "attempt"),
-            ("failed", "transport_error"),
-            ("failed", "not_delivered"),
+            ("uncertain", "transport_error"),
         ]
-        assert _attempt_count(task.id) == 5  # append-only: one row per event
+        assert _attempt_count(task.id) == 2
         # the statuses stream is drained: applied and acked, nothing hanging
         assert _pending(contour, STATUSES_STREAM, DISPATCHER_GROUP) == 0
 
@@ -221,11 +217,10 @@ class TestNotDelivered:
         await dispatcher.statuses_once(_session_factory(db_engine), queue)
 
         assert _task_status(task.id) == "failed"
-        # the app error closed the channel without retries, ONE final
+        # the definite app error closes the channel without retries.
         assert _status_log(contour) == [
             ("sending", "attempt"),
             ("failed", "app_error"),
-            ("failed", "not_delivered"),
         ]
-        assert _attempt_count(task.id) == 3  # append-only: one row per event
+        assert _attempt_count(task.id) == 2
         assert _pending(contour, STATUSES_STREAM, DISPATCHER_GROUP) == 0

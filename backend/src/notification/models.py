@@ -16,6 +16,7 @@ like ``AuditLog`` it deliberately builds directly on ``Base``: own ``id`` +
 updated or deleted.
 """
 
+import hashlib
 import uuid
 from datetime import datetime
 from typing import Any
@@ -69,7 +70,7 @@ class NotificationTask(AbstractModel):
         ForeignKey("clients.id", ondelete="SET NULL"),
         nullable=True,
     )
-    # queued → sending → sent | failed; terminal skipped (§4.3).
+    # queued → sending → submitted | sent | failed | uncertain; terminal skipped.
     status: Mapped[str] = mapped_column(String(20))
     # notify_off | no_recipient | no_consent | past_event (NULL unless
     # status=skipped).
@@ -104,11 +105,20 @@ class NotificationTask(AbstractModel):
     root_task_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     # Previous task of the chain (NULL on the first) — chain readability.
     parent_task_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    # Chain outcome materialized ON THE ROOT by the dispatcher:
-    # delivered | not_delivered (NULL while the chain is in flight).
-    # The failure reason of not_delivered lives in the attempt journal
-    # (part 5 screens read attempts) — no reason column here.
-    delivery_outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # The chain's proved send outcome; NULL means it is still in flight.
+    send_outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    provider_operation_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    telegram_random_id: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
+    supported_receipts: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list, server_default=sa.text("'[]'")
+    )
+    supports_idempotent_retry: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+    is_legacy: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+    limit_accounted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Manual re-send reference (part 5 contract): the root id of the
     # ORIGINAL delivery this task re-sends. The WRITER (the manual
     # re-send API) is not here yet — column + contract only; a resend is
@@ -135,6 +145,7 @@ class NotificationTask(AbstractModel):
             "channel",
             unique=True,
         ),
+        Index("uq_notification_tasks_telegram_random_id", "telegram_random_id", unique=True),
         # Redelivery idempotency of chain ROOTS (#580 §3.5/§4.2): a
         # re-issued event is caught by the EXISTENCE of its root task
         # (roots and skipped tasks — parent NULL; continuations inherit
@@ -160,10 +171,89 @@ def _notification_task_root_default(
     own id. The id is generated eagerly here (same format as the
     ``AbstractModel`` default) so root and id land in ONE insert."""
     for obj in session.new:
-        if isinstance(obj, NotificationTask) and obj.root_task_id is None:
+        if isinstance(obj, NotificationTask):
             if obj.id is None:
                 obj.id = str(uuid.uuid4())
-            obj.root_task_id = obj.id
+            if obj.root_task_id is None:
+                obj.root_task_id = obj.id
+            if obj.channel == "telegram" and obj.status != "skipped":
+                digest = hashlib.sha256(f"memo:telegram:v1:{uuid.UUID(obj.id)}".encode()).digest()
+                obj.telegram_random_id = (int.from_bytes(digest, "big") & ((1 << 63) - 1)) or 1
+                obj.supported_receipts = ["read"]
+                obj.supports_idempotent_retry = True
+
+
+class NotificationProviderMessage(Base):
+    """One confirmed external message, bound to its exact sending identity."""
+
+    __tablename__ = "notification_provider_messages"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    task_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("notification_tasks.id", ondelete="CASCADE"), nullable=False
+    )
+    channel: Mapped[str] = mapped_column(String(50), nullable=False)
+    account: Mapped[str] = mapped_column(String(255), nullable=False)
+    peer: Mapped[str] = mapped_column(String(255), nullable=False)
+    peer_access_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    message_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    sent_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    supported_receipts: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    recipient_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    status_observed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    status_source: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    next_check_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    check_error: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    check_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=sa.text("0"))
+
+    __table_args__ = (
+        Index("uq_notification_provider_messages_task", "task_id", unique=True),
+        Index(
+            "uq_notification_provider_messages_identity",
+            "channel", "account", "peer", "message_id", unique=True,
+        ),
+        Index("ix_notification_provider_messages_next_check", "next_check_at"),
+    )
+
+
+class NotificationProviderFact(Base):
+    """Idempotent normalized provider evidence; never a raw transport payload."""
+
+    __tablename__ = "notification_provider_facts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    message_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("notification_provider_messages.id", ondelete="CASCADE"), nullable=False
+    )
+    fact_key: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)
+    source: Mapped[str] = mapped_column(String(100), nullable=False)
+    provider_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    observed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    reason_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
+
+
+class NotificationPendingFact(Base):
+    """Fact arriving before its known operation has registered a message."""
+
+    __tablename__ = "notification_pending_facts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    operation_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("notification_tasks.id", ondelete="CASCADE"), nullable=False
+    )
+    channel: Mapped[str] = mapped_column(String(50), nullable=False)
+    account: Mapped[str] = mapped_column(String(255), nullable=False)
+    peer: Mapped[str] = mapped_column(String(255), nullable=False)
+    message_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    fact_key: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)
+    source: Mapped[str] = mapped_column(String(100), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    reason_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
+
+    __table_args__ = (Index("ix_notification_pending_facts_expires", "expires_at"),)
 
 
 class NotificationTaskAttempt(Base):

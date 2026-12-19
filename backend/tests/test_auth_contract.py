@@ -78,7 +78,10 @@ def _is_auth_depend(call: Any) -> bool:
       guard (either cookie audience; 401 on an empty role list);
     * ``require_admin_branch`` / ``require_master_branch`` (#584 spec
       §4.3) — the staff-branch admission guards (staff session + branch
-      composition; authenticating dependencies of /my/master, /my/admin).
+      composition; authenticating dependencies of /my/master, /my/admin);
+    * ``require_master_data`` (#809) — the master DATA admission guard
+      (staff session + role master EXACTLY; authenticating dependency
+      of /my/master/activities, /my/master/records).
 
     ``verify_fetch_metadata`` is deliberately NOT an auth dependency — it
     only rejects cross-site browser fetches and authenticates nobody.
@@ -89,6 +92,7 @@ def _is_auth_depend(call: Any) -> bool:
         require_any_session,
         require_client_session,
         require_master_branch,
+        require_master_data,
     )
 
     if (
@@ -98,6 +102,7 @@ def _is_auth_depend(call: Any) -> bool:
         or call is require_any_session
         or call is require_admin_branch
         or call is require_master_branch
+        or call is require_master_data
     ):
         return True
     return getattr(call, "__qualname__", "").startswith("require_permission")

@@ -9,6 +9,7 @@ import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { useGridSettings } from '@/contexts/schedule/GridSettingsContext';
 import { useUI } from '@/contexts/UIContext';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { useDnD } from '@/hooks/useDnD';
 import { useColumnReorder } from '@/hooks/useColumnReorder';
 import { resolveById } from '@memo/domain';
@@ -119,8 +120,15 @@ export function DayView() {
     setModalActivity(null);
   }, []);
 
+  // GH #809: the master's day is read-only — creation (stamp-based slot
+  // click / long-press) and drag are dead for him; the modal still OPENS
+  // from a card tap (the read mode lives inside the modal, Task 5).
+  const { user } = useAuth();
+  const isMaster = user?.role === 'master';
+
   const handleCreateActivity = React.useCallback(
     (dayIndex: number, startMinutes: number) => {
+      if (isMaster) return;
       if (!stamp.ready || !stamp.masterId || !stamp.serviceId || stamp.locations.size === 0) return;
       const service = services.find((s) => s.id === stamp.serviceId);
       if (!service) return;
@@ -148,7 +156,7 @@ export function DayView() {
           : createdLabel,
       );
     },
-    [stamp, services, locations, addActivity, showToast],
+    [isMaster, stamp, services, locations, addActivity, showToast],
   );
 
   // Resolve activities for the selected day
@@ -381,6 +389,9 @@ export function DayView() {
         sensors={sensors}
       collisionDetection={separatedCollisionDetection}
       onDragStart={(event) => {
+        // GH #809: the master cannot move/re-order columns or activities —
+        // the whole drag surface is dead in his session.
+        if (isMaster) return;
         const activeData = event.active.data?.current as Record<string, unknown> | undefined;
 
         if (activeData?.type === 'column') {
@@ -517,7 +528,7 @@ export function DayView() {
                     : openCreateModal
                 }
                 onOpenEditModal={openEditModal}
-                onQuickAdd={openQuickAdd}
+                onQuickAdd={isMaster ? undefined : openQuickAdd}
                 stampReady={stamp.ready}
                 stamp={stamp}
                 cellHeight={cellHeight}
@@ -552,7 +563,7 @@ export function DayView() {
                   ghostSlotIndex={null}
                   ghostColumnId={null}
                   onOpenEditModal={openEditModal}
-                  onQuickAdd={openQuickAdd}
+                  onQuickAdd={isMaster ? undefined : openQuickAdd}
                   stampReady={false}
                   stamp={stamp}
                   cellHeight={cellHeight}

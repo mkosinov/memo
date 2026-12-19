@@ -2,6 +2,7 @@
 
 import type { VisitStatus } from '@memo/domain';
 import { StatusPicker } from '@/app/components/shared/StatusPicker';
+import { StatusBadge } from '@/app/components/shared/StatusBadge';
 
 export interface RecordSummaryProps {
   totalCost: number;
@@ -10,8 +11,10 @@ export interface RecordSummaryProps {
   seats: number;
   /** Current record status (derived from visits). */
   status: VisitStatus;
-  /** Called when user picks a new status via StatusPicker. */
-  onStatusChange: (status: VisitStatus) => void;
+  /** Called when user picks a new status via StatusPicker. GH #809: OPTIONAL
+   * now — the read-only composition (master modal) omits it, and the block
+   * renders the status as a plain badge instead of the interactive picker. */
+  onStatusChange?: (status: VisitStatus) => void;
 }
 
 export function RecordSummary({ totalCost, totalPaid, seats, status, onStatusChange }: RecordSummaryProps) {
@@ -43,15 +46,20 @@ export function RecordSummary({ totalCost, totalPaid, seats, status, onStatusCha
         </div>
       </div>
 
-      {/* Right: status picker */}
+      {/* Right: status picker — GH #809: without onStatusChange the block is
+          read-only and the status renders as a plain badge (no picker). */}
       <div className="shrink-0">
-        <StatusPicker
-          value={status}
-          onChange={onStatusChange}
-          variant="icon"
-          size="md"
-          testIdPrefix="record-status"
-        />
+        {onStatusChange ? (
+          <StatusPicker
+            value={status}
+            onChange={onStatusChange}
+            variant="icon"
+            size="md"
+            testIdPrefix="record-status"
+          />
+        ) : (
+          <StatusBadge status={status} />
+        )}
       </div>
     </div>
   );

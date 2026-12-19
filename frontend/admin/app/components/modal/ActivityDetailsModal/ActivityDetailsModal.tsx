@@ -28,6 +28,8 @@ import { parseApiError } from '@/app/lib/api/parseApiError';
 import { StatusBadge } from '@/app/components/shared/StatusBadge';
 import { safeStatus } from '@/app/lib/status-utils';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useAuth } from '@/contexts/AuthContext';
+import { MasterRecordsFeed } from './MasterRecordsFeed';
 
 interface ActivityDetailsModalProps {
   isOpen: boolean;
@@ -59,6 +61,10 @@ export function ActivityDetailsModal({ isOpen, onClose, activity, mode, createDe
   onCloseRef.current = onClose;
   const depthRef = useRef(0);
   const openPushedRef = useRef(false);
+  // GH #809: the master's modal opens on the READ feed («Настройка» and
+  // «Записать» do not exist in his session) — the history label matches.
+  const { user } = useAuth();
+  const isMasterSession = user?.role === 'master';
 
   React.useEffect(() => {
     if (!isOpen) {
@@ -68,10 +74,17 @@ export function ActivityDetailsModal({ isOpen, onClose, activity, mode, createDe
     }
     if (openPushedRef.current) return; // StrictMode double-invoke guard
     openPushedRef.current = true;
-    const initialTab = mode === 'quickAdd' ? 'new-record' : mode === 'create' ? 'create' : 'settings';
+    const initialTab =
+      mode === 'quickAdd'
+        ? 'new-record'
+        : mode === 'create'
+          ? 'create'
+          : isMasterSession
+            ? 'records'
+            : 'settings';
     window.history.pushState({ memo: 'activity-modal', activityId: activity?.id ?? null, mode, tab: initialTab }, '');
     depthRef.current = 1;
-  }, [isOpen, mode, activity?.id]);
+  }, [isOpen, mode, activity?.id, isMasterSession]);
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -243,6 +256,11 @@ function ExistingActivityContent({
 }) {
   const { services, updateActivity, deleteActivityDeferred, setPendingActivityConfirm } = useScheduleData();
   const { showToast } = useUI();
+  // GH #809: the master's modal is READ-ONLY — «Настройка», «Записать» (new/
+  // quick record), the delete footer and the profile jumps do not render;
+  // the content is the master read feed (MasterRecordsFeed, both layouts).
+  const { user: modalUser } = useAuth();
+  const readOnly = modalUser?.role === 'master';
   // #808 (owner request 18.12): below md the strip is exactly three
   // always-fitting buttons — «Записи» / «Записать» / «Настройка»; the
   // per-record client tabs stay desktop-only (the mobile «Записи» list
@@ -250,7 +268,9 @@ function ExistingActivityContent({
   const { isMobile, isReady } = useIsMobile();
   const mobileStrip = isMobile && isReady;
 
-  const [activeTab, setActiveTabState] = useState(mode === 'quickAdd' ? 'new-record' : 'settings');
+  const [activeTab, setActiveTabState] = useState(
+    mode === 'quickAdd' ? 'new-record' : readOnly ? 'records' : 'settings',
+  );
 
   // Tab navigation writes history: a user tap PUSHES an entry (Back returns
   // to the previous screen); a programmatic jump (post-create/delete, the
@@ -313,7 +333,10 @@ function ExistingActivityContent({
 
   // Own data — context records is now one server page; activity records need
   // the full set (#191). GH #140: point hook on ['records','activity',id].
-  const { data: activityRecords = [] } = useActivityRecords(activity.id, isOpen);
+  // GH #809: DISABLED for the master — his screens read ONLY the new master
+  // contract (the feed fetches its own rows); the admin read address stays
+  // out of his session entirely.
+  const { data: activityRecords = [] } = useActivityRecords(activity.id, isOpen && !readOnly);
 
   // Paid totals for the whole list in ONE batched query («X из Y ₽» /
   // «Оплачено» chips on the record cards). Sorted ids — stable query key
@@ -384,10 +407,14 @@ function ExistingActivityContent({
   // The two fixed mobile strip buttons (owner decision 18.12, round 2):
   // «Записать» LEFT the strip — the new-record form opens from the pinned
   // «Новая запись» button at the bottom of the «Записи» screen.
-  const mobileStripTabs: Tab[] = [
-    { id: 'records', label: 'Записи' },
-    { id: 'settings', label: 'Настройка' },
-  ];
+  // GH #809: the master's strip is the single READ tab — «Настройка» does
+  // not exist in his session.
+  const mobileStripTabs: Tab[] = readOnly
+    ? [{ id: 'records', label: 'Записи' }]
+    : [
+        { id: 'records', label: 'Записи' },
+        { id: 'settings', label: 'Настройка' },
+      ];
 
   // Delete activity handler (#286 D5/Task 5): routes into the SAME deferred
   // flow as the card (ensure-fresh → dry-run → enqueue / needs-confirm); the
@@ -470,6 +497,12 @@ function ExistingActivityContent({
 
   // Content renderer per active tab
   const renderContent = () => {
+    // GH #809: the master's ONLY content — the read-only feed of his own
+    // records (the admin tabs are unreachable: the navigation offers no
+    // other tab, and a stale client-* history entry still lands here).
+    if (readOnly) {
+      return <MasterRecordsFeed activity={activity} />;
+    }
     if (activeTab === 'records') {
       // Mobile «Записи» list — OWNER PICK: sketch variant 2 (18.12) + the
       // pinned «Новая запись» action at the bottom («Записать» left the
@@ -582,8 +615,9 @@ function ExistingActivityContent({
         /* Owner request 18.12: on the phone the activity delete lives ONLY
            on the «Настройка» tab — the «Записи»/new-record screens lose the
            red button (an easy mis-tap next to the list actions). Desktop
-           keeps the footer on every tab, as before. */
-        (!mobileStrip || activeTab === 'settings') ? (
+           keeps the footer on every tab, as before.
+           GH #809: the master has NO delete footer at all (read-only). */
+        (!readOnly && (!mobileStrip || activeTab === 'settings')) ? (
           <div data-testid="modal-footer">
             <button
               onClick={handleDeleteActivity}
@@ -605,12 +639,13 @@ function ExistingActivityContent({
       >
         {/* Mobile: the fixed tab strip; a record opened from «Записи»
             keeps «Записи» highlighted (client-* tabs map onto it). Desktop:
-            the per-record sidebar strip, unchanged. */}
+            the per-record sidebar strip, unchanged. GH #809: the master's
+            nav is the single READ tab on both layouts (no add button). */}
         <TabNav
-          tabs={mobileStrip ? mobileStripTabs : tabs}
+          tabs={mobileStrip || readOnly ? mobileStripTabs : tabs}
           activeTab={mobileStrip && activeTab.startsWith('client-') ? 'records' : activeTab}
           onTabChange={navigateTab}
-          onAddClick={mobileStrip ? undefined : handleAddClick}
+          onAddClick={readOnly || mobileStrip ? undefined : handleAddClick}
           fixedRow={mobileStrip}
         />
         <div
@@ -628,8 +663,9 @@ function ExistingActivityContent({
         </div>
         {/* Pinned «Новая запись» — owner decision 18.12 (round 2): the
             creation entry lives at the bottom of the «Записи» screen (the
-            strip keeps only «Записи» / «Настройка»). */}
-        {mobileStrip && activeTab === 'records' && (
+            strip keeps only «Записи» / «Настройка»). GH #809: NOT rendered
+            for the master (read-only). */}
+        {mobileStrip && activeTab === 'records' && !readOnly && (
           <div className="shrink-0 px-3 pt-2 pb-3 border-t" style={{ borderColor: 'var(--line)' }}>
             <button
               type="button"

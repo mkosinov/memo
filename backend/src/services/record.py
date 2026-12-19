@@ -25,6 +25,7 @@ visitors are handled by their owner services behind the scenarios.
 from __future__ import annotations
 
 from datetime import datetime
+from enum import StrEnum
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, cast
 
@@ -32,6 +33,7 @@ from pydantic import TypeAdapter
 from sqlalchemy import Case, ScalarSelect, Select, case, delete, func, select
 from sqlalchemy.orm import selectinload
 
+from src.auth.scope import mask_phone
 from src.domain.dates import day_range
 from src.domain.sorting import SortExpr, SortKeyMap, SortKeySpec, apply_sort
 from src.events.emitter import mark_changed
@@ -44,10 +46,18 @@ from src.models.payment import Payment
 from src.models.record import Record
 from src.models.service import Service
 from src.models.staff import Staff
+from src.models.tariff import Tariff
 from src.models.visit import Visit
+from src.models.visitor import Visitor
 from src.repositories.record import RecordRepository, get_record_repository
 from src.repositories.search import SearchField, ids_in_predicate, search_predicate
 from src.schemas.common import PaginatedResponse
+from src.schemas.my_master import (
+    MyMasterRecordDetail,
+    MyMasterRecordListParams,
+    MyMasterRecordSummary,
+    MyMasterVisitRow,
+)
 from src.schemas.record import (
     RecordCreate,
     RecordListParams,
@@ -746,4 +756,285 @@ async def list_records_view(
         items.append(view)
     return PaginatedResponse.model_construct(
         items=items, total=total, page=params.page, per_page=params.per_page
+    )
+
+
+# ─── #809 — the master's own-records read contract (/my/master/records) ────────
+
+
+class MyMasterRecordOutcome(StrEnum):
+    """The 403/404 distinction of the master data contract (#809).
+
+    The admin surfaces fold «foreign» and «missing» into one 404
+    (404-fast-path canon, GH #263); the #809 contract deliberately
+    SPLITS them (owner decision: REST semantics on the new contract —
+    docs/domain-rules/auth.md «временное исключение»): a foreign
+    EXISTING record answers 403, a missing id 404. ``FOREIGN`` also
+    covers the empty-scope sentinel (a section-less master's key
+    matches no activity) and a record whose activity row vanished.
+    """
+
+    NOT_FOUND = "not_found"
+    FOREIGN = "foreign"
+    OWN = "own"
+
+
+def _my_master_display_columns() -> dict[str, Any]:
+    """Labeled display columns of the master records read (#809).
+
+    Shared by ``list_my_master_records`` (added to the page stmt) and
+    ``get_my_master_record`` (the single-row select). Names resolve with
+    NO ``is_active`` filters (US-3 — archived entities still resolve).
+    The client phone rides RAW here; the mask is applied ONCE at the
+    response-mapping boundary (``mask_phone``) — never on the column.
+    """
+    return {
+        "client_name": (
+            select(Client.name)
+            .where(Record.client_id == Client.id)
+            .correlate(Record)
+            .scalar_subquery()
+        ).label("client_name"),
+        "client_phone": (
+            select(Client.phone)
+            .where(Record.client_id == Client.id)
+            .correlate(Record)
+            .scalar_subquery()
+        ).label("client_phone"),
+        "activity_start": Activity.start.label("activity_start"),
+        "service_title": (
+            select(Service.title)
+            .where(Activity.service_id == Service.id)
+            .correlate(Activity)
+            .scalar_subquery()
+        ).label("service_title"),
+        "location_name": (
+            select(Location.title)
+            .where(Activity.location_id == Location.id)
+            .correlate(Activity)
+            .scalar_subquery()
+        ).label("location_name"),
+        "paid": (
+            select(func.coalesce(func.sum(Payment.amount), 0))
+            .where(Payment.record_id == Record.id)
+            .correlate(Record)
+            .scalar_subquery()
+        ).label("paid"),
+    }
+
+
+def _my_master_visit_rows(
+    visits: Iterable[VisitResponse], names: dict[str, str]
+) -> list[MyMasterVisitRow]:
+    """Map eager-loaded visits to the master composition rows (#809).
+
+    ``visitor_name`` resolves from the pre-fetched bulk ``{id: name}``
+    map (ONE bounded query per page — the ``_populate_service_titles``
+    shape); an unknown/anonymous visitor renders ``None`` (the client
+    line, #808 feed shape). ``tariff_title`` is NOT resolved here —
+    only the detail path fills it.
+    """
+    return [
+        MyMasterVisitRow(
+            id=v.id,
+            visitor_id=v.visitor_id,
+            visitor_name=names.get(v.visitor_id) if v.visitor_id else None,
+            status=v.status,
+            price=v.price,
+            custom_price=v.custom_price,
+        )
+        for v in visits
+    ]
+
+
+async def _my_master_visitor_names(
+    db_session: AsyncSession, visits: Iterable[VisitResponse]
+) -> dict[str, str]:
+    """``{visitor_id: name}`` for the page's visits in ONE query (#809)."""
+    ids = {v.visitor_id for v in visits if v.visitor_id}
+    if not ids:
+        return {}
+    rows = await db_session.execute(
+        select(Visitor.id, Visitor.name).where(Visitor.id.in_(ids))
+    )
+    return {row[0]: row[1] for row in rows.all()}
+
+
+def _my_master_summary(
+    record: RecordResponse, row: Any, names: dict[str, str]
+) -> MyMasterRecordSummary:
+    """Assemble the narrow summary from a mapped record + display row (#809).
+
+    ``total`` = ``Σ(visit.custom_price ?? price)`` — the «Мест»/cost canon
+    (the mobile list's total semantics); the phone is masked HERE, at the
+    serialization boundary.
+    """
+    return MyMasterRecordSummary(
+        id=record.id,
+        activity_id=record.activity_id,
+        client_name=row.client_name,
+        client_phone=mask_phone(row.client_phone),
+        activity_start=_dt_json(row.activity_start),
+        service_title=row.service_title,
+        location_name=row.location_name,
+        status=record.status,
+        seats=record.seats,
+        total=sum(
+            v.custom_price if v.custom_price is not None else v.price
+            for v in record.visits
+        ),
+        paid=row.paid,
+        comment=record.comment,
+        visits=_my_master_visit_rows(record.visits, names),
+    )
+
+
+async def list_my_master_records(
+    db_session: AsyncSession,
+    *,
+    master_key: str,
+    params: MyMasterRecordListParams,
+) -> PaginatedResponse[MyMasterRecordSummary]:
+    """The master's own records page as the narrow summary schema (#809).
+
+    Corridor-3 read composite: the shared ``_build_list_stmt`` carries
+    the scope conjunctively with the filters (the ``activity_id``
+    narrowing of ANOTHER master's activity yields an empty page, never
+    foreign rows — the existing #263 AND-rule); the date bounds are
+    REQUIRED at the schema level. Fixed server-side sort: date, newest
+    day first (the screen groups by days from the nearest — no client
+    sort surface on the master screen).
+    """
+    inner = RecordListParams(
+        page=params.page,
+        per_page=params.per_page,
+        date_from=params.date_from,
+        date_to=params.date_to,
+        activity_id=params.activity_id,
+        sort_by="date",
+        sort_order="desc",
+    )
+    stmt = _build_list_stmt(inner, master_key=master_key).add_columns(
+        *_my_master_display_columns().values()
+    )
+    rows, total = await get_record_repository().list_custom(
+        db_session,
+        stmt,
+        order_by=_sort_columns(inner),
+        limit=params.per_page,
+        offset=(params.page - 1) * params.per_page,
+    )
+    names: dict[str, str] = {}
+    first_pass = [map_record(row[0]) for row in rows]
+    if first_pass:
+        names = await _my_master_visitor_names(
+            db_session, [v for r in first_pass for v in r.visits]
+        )
+    items = [
+        _my_master_summary(record, row, names)
+        for record, row in zip(first_pass, rows, strict=True)
+    ]
+    return PaginatedResponse.model_construct(
+        items=items, total=total, page=params.page, per_page=params.per_page
+    )
+
+
+async def get_my_master_record(
+    db_session: AsyncSession, record_id: str, master_key: str
+) -> tuple[MyMasterRecordOutcome, Record | None]:
+    """Point get for the master data contract with the 403/404 split (#809).
+
+    TWO reads by design (the admin 404-fast-path folds the two cases —
+    this contract must distinguish them): the existence probe (visits
+    eagerly loaded, reused by the caller for the response) and the ONE
+    scalar owner probe (``activities.master_id``). ``master_key`` is
+    always non-None here (the router's guard admits role master only;
+    the sentinel matches nothing → ``FOREIGN``).
+    """
+    record = (
+        await db_session.execute(
+            select(Record)
+            .where(Record.id == record_id)
+            .options(selectinload(Record.visits))
+        )
+    ).scalar_one_or_none()
+    if record is None:
+        return MyMasterRecordOutcome.NOT_FOUND, None
+    activity_master_id = (
+        await db_session.execute(
+            select(Activity.master_id).where(Activity.id == record.activity_id)
+        )
+    ).scalar_one_or_none()
+    if activity_master_id != master_key:
+        return MyMasterRecordOutcome.FOREIGN, None
+    return MyMasterRecordOutcome.OWN, record
+
+
+async def _my_master_tariff_titles(
+    db_session: AsyncSession, visits: Iterable[VisitResponse]
+) -> dict[str, str]:
+    """``{tariff_id: title}`` for the record's visits in ONE query (#809)."""
+    ids = {v.tariff_id for v in visits if v.tariff_id}
+    if not ids:
+        return {}
+    rows = await db_session.execute(
+        select(Tariff.id, Tariff.title).where(Tariff.id.in_(ids))
+    )
+    return {row[0]: row[1] for row in rows.all()}
+
+
+async def get_my_master_record_detail(
+    db_session: AsyncSession, record: Record
+) -> MyMasterRecordDetail:
+    """The full read detail of an OWN master record (#809).
+
+    The caller has already resolved the outcome (``get_my_master_record``
+    → ``OWN``) and hands the eager-loaded record in. ONE display-row
+    select (the same labeled columns as the list — the correlated
+    subqueries find ``Record``/``Activity`` in the outer FROM), the
+    visitor names + tariff titles ride their bounded bulk queries; the
+    PAYMENTS table is composed by the route (the payment service owns
+    the read) — this function returns the summary part of the detail.
+    """
+    base = map_record(record)
+    exprs = _my_master_display_columns()
+    row = (
+        await db_session.execute(
+            select(*exprs.values())
+            .select_from(Record)
+            .join(Activity, Record.activity_id == Activity.id)
+            .where(Record.id == record.id)
+        )
+    ).one()
+    names = await _my_master_visitor_names(db_session, base.visits)
+    tariffs = await _my_master_tariff_titles(db_session, base.visits)
+    return MyMasterRecordDetail(
+        id=base.id,
+        activity_id=base.activity_id,
+        client_name=row.client_name,
+        client_phone=mask_phone(row.client_phone),
+        activity_start=_dt_json(row.activity_start),
+        service_title=row.service_title,
+        location_name=row.location_name,
+        status=base.status,
+        seats=base.seats,
+        total=sum(
+            v.custom_price if v.custom_price is not None else v.price
+            for v in base.visits
+        ),
+        paid=row.paid,
+        comment=base.comment,
+        visits=[
+            MyMasterVisitRow(
+                id=v.id,
+                visitor_id=v.visitor_id,
+                visitor_name=names.get(v.visitor_id) if v.visitor_id else None,
+                status=v.status,
+                price=v.price,
+                custom_price=v.custom_price,
+                tariff_id=v.tariff_id,
+                tariff_title=tariffs.get(v.tariff_id) if v.tariff_id else None,
+            )
+            for v in base.visits
+        ],
     )

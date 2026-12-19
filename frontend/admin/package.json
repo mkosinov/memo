@@ -26,6 +26,7 @@
     "@memo/phone": "workspace:*",
     "@memo/url-state": "workspace:*",
     "@tanstack/react-query": "^5.100.14",
+    "@tanstack/react-query-persist-client": "5.100.14",
     "lucide-react": "^1.21.0",
     "next": "14.2.35",
     "react": "^18",

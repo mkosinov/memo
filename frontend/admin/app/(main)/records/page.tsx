@@ -5,7 +5,22 @@ import { RecordsProvider, useRecords } from '@/contexts/RecordsContext';
 import { useRecordsUrlState } from './useRecordsUrlState';
 import { RecordsFilters } from './components/RecordsFilters';
 import { RecordsTable } from './components/RecordsTable';
+import { MasterRecordsScreen } from './components/MasterRecordsScreen';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useAuth } from '@/contexts/AuthContext';
+
+/**
+ * GH #809: role branch — the master's /records renders the OWN read-only
+ * screen (master contract data, no admin filters/delete); the admin tree
+ * is byte-identical to the pre-#809 page.
+ */
+function RecordsPageInner() {
+  const { user } = useAuth();
+  if (user?.role === 'master') {
+    return <MasterRecordsScreen />;
+  }
+  return <RecordsUrlBoundary />;
+}
 
 function RecordsPageContent() {
   const { filters, setFilters, resetFilters } = useRecords();
@@ -85,13 +100,13 @@ function RecordsUrlBoundary() {
 }
 
 export default function RecordsPage() {
-  // The tree reads the URL via useSearchParams — the Suspense boundary is
+  // The admin tree reads the URL via useSearchParams — the Suspense boundary is
   // MANDATORY for the Next 14 static build (same pattern as
   // app/(main)/schedule/page.tsx); the deep-link first paint
   // (?from=2024-01-01&status=waiting) must not fetch with the defaults.
   return (
     <Suspense fallback={<div className="p-4">Загрузка...</div>}>
-      <RecordsUrlBoundary />
+      <RecordsPageInner />
     </Suspense>
   );
 }

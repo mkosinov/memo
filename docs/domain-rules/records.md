@@ -283,3 +283,26 @@ A partial id fragment (e.g. first 8 chars) NEVER matches by id. The `q` predicat
 | **Record.status: derived, no input field** | **Record.status: derived, no input field** | ✅ (after migration) |
 | VisitStatus enum (waiting/visited/missed/cancelled) | VisitStatus enum | ✅ |
 | ~~RecordStatus enum (pending/confirmed/...)~~ | removed from the write mirrors (GH #479) | ✅ |
+
+## Master read contract (GH #809)
+
+The master's own-records reads ride the NARROW contract
+`/api/v1/my/master/records` (+ `/records/{id}`) — a different contract on
+a different endpoint, never the admin addresses with a filter:
+
+- **Admission** — role `master` ONLY (an admin holding a master section
+  gets 403: its surface is the admin interface). Narrowing is the scope
+  layer (`master_key`; a section-less master = the empty scope, never
+  «the whole studio»).
+- **Refusals** — the temporary exception (docs/domain-rules/auth.md): a
+  foreign EXISTING record → 403 `AUTH_FORBIDDEN`, a missing id → 404. The
+  admin addresses keep «чужое = 404».
+- **Masking** — the client phone exists in the master serialization ONLY
+  masked (`mask_phone`, service layer): `client_phone` is the master
+  summary's own field; the full number never leaves the contract.
+- **Offline layer 1** — the master LIST queries (schedule range, records
+  lists — keys tagged `my-master`) persist per-account for 24 h; by-id
+  details (visits/payments composition) never persist — the full tables
+  are the online-only block. The cache is served only on a network
+  failure; a logout/401/role change clears the storage.
+

@@ -683,6 +683,84 @@ export const RecordViewResponseSchema = RecordResponseSchema.extend({
 });
 export type RecordView = z.infer<typeof RecordViewResponseSchema>;
 
+// ─── #809: master-narrow read schemas (/api/v1/my/master data contract) ────
+// A different contract is a different endpoint — deliberately NOT the admin
+// ActivityResponse/RecordResponse surfaces. The activity = what the schedule
+// card and the read-only modal render; the record summary = what the records
+// card renders, with the client phone ONLY in the masked shape (the master
+// serialization's new field — masked server-side). activity_start is
+// byte-compatible with ActivityResponseSchema.start (same parse path).
+
+export const MyMasterActivitySchema = z.object({
+  id: z.string(),
+  master_id: z.string(),
+  service_id: z.string(),
+  service_title: z.string().nullable(),
+  service_min_age: z.number().nullable(),
+  service_max_age: z.number().nullable(),
+  location_id: z.string(),
+  start: z.string(), // floating local time, byte-parity with ActivityResponse.start
+  duration: z.number(),
+  capacity: z.number(),
+  occupied: z.number(),
+  is_private: z.boolean(),
+  comment: z.string().nullable(),
+  record_info: z.string().nullable(),
+});
+export type MyMasterActivity = z.infer<typeof MyMasterActivitySchema>;
+
+/** One visit of a master's record — names resolve server-side (the master
+ * contract never requires admin dictionary reads); tariff_title is filled
+ * only on the detail rows. visitor_id/tariff_id ride along so the read-only
+ * blocks (visits-table row mapping + the service-dictionary tariff lookup)
+ * consume the rows without a second master contract. */
+export const MyMasterVisitRowSchema = z.object({
+  id: z.string(),
+  visitor_id: z.string().nullable(),
+  visitor_name: z.string().nullable(),
+  status: VisitStatusSchema,
+  price: z.number(),
+  custom_price: z.number().nullable(),
+  tariff_id: z.string().nullable(),
+  tariff_title: z.string().nullable(),
+});
+export type MyMasterVisitRow = z.infer<typeof MyMasterVisitRowSchema>;
+
+export const MyMasterRecordSummarySchema = z.object({
+  id: z.string(),
+  activity_id: z.string(),
+  client_name: z.string().nullable(),
+  /** MASKED server-side — the full number never leaves the master contract. */
+  client_phone: z.string().nullable(),
+  activity_start: z.string().nullable(),
+  service_title: z.string().nullable(),
+  location_name: z.string().nullable(),
+  status: VisitStatusSchema,
+  seats: z.number(),
+  /** Σ(visit.custom_price ?? price) — the «Мест»/cost canon. */
+  total: z.number(),
+  /** COALESCE'd payments sum. */
+  paid: z.number(),
+  comment: z.string().nullable(),
+  visits: z.array(MyMasterVisitRowSchema),
+});
+export type MyMasterRecordSummary = z.infer<typeof MyMasterRecordSummarySchema>;
+
+export const MyMasterPaymentRowSchema = z.object({
+  id: z.string(),
+  amount: z.number(),
+  method: z.string().nullable(),
+  created_at: z.string().nullable(),
+});
+export type MyMasterPaymentRow = z.infer<typeof MyMasterPaymentRowSchema>;
+
+/** By-id detail: summary + the payments table (online-only — the by-id
+ * responses are outside the #809 offline persistence set). */
+export const MyMasterRecordDetailSchema = MyMasterRecordSummarySchema.extend({
+  payments: z.array(MyMasterPaymentRowSchema),
+});
+export type MyMasterRecordDetail = z.infer<typeof MyMasterRecordDetailSchema>;
+
 // ─── ClientResponse ────────────────────────────────────────────────────────
 
 export const ClientResponseSchema = z.object({
@@ -1554,6 +1632,12 @@ export type ActivityPublicListResponse = z.infer<typeof ActivityPublicListRespon
 export const PaymentListResponseSchema = paginatedSchema(PaymentResponseSchema);
 export const RecordListResponseSchema = paginatedSchema(RecordResponseSchema);
 export const RecordViewListResponseSchema = paginatedSchema(RecordViewResponseSchema);
+// GH #809: the master data contract lists (see the master-narrow schemas
+// above) — paginated by the shared brick.
+export const MyMasterActivityListSchema = paginatedSchema(MyMasterActivitySchema);
+export type MyMasterActivityList = z.infer<typeof MyMasterActivityListSchema>;
+export const MyMasterRecordListSchema = paginatedSchema(MyMasterRecordSummarySchema);
+export type MyMasterRecordList = z.infer<typeof MyMasterRecordListSchema>;
 export const VisitorListResponseSchema = paginatedSchema(VisitorResponseSchema);
 export const ClientListResponseSchema = paginatedSchema(ClientWithStatsSchema);
 export const PhotoListResponseSchema = paginatedSchema(PhotoResponseSchema);

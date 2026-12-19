@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useCallback, useMemo, useEffect, useRef, useState } from 'react';
 import type { Master, Service, Location, ScheduleAdminDTO, ScheduleIndex as DomainScheduleIndex } from '@memo/domain';
 import { buildSchedule } from '@memo/domain';
-import { buildAdminSchedule } from '@/lib/buildSchedule';
+import { buildAdminSchedule, type ScheduleActivitySource } from '@/lib/buildSchedule';
 import type { MasterViewResponse, ServiceResponse, LocationResponse } from '@memo/api-client';
 import { useScheduleMasters } from '@/hooks/useMasters';
 import { useScheduleServices } from '@/hooks/useServices';
@@ -12,6 +12,7 @@ import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import {
   getActivities,
+  getMyMasterActivities,
   createActivity as apiCreateActivity,
   patchActivity as apiPatchActivity,
   dryRunDeleteActivity,
@@ -37,6 +38,7 @@ import {
 import { staleAwareOnError } from '@/lib/staleAwareOnError';
 import { usePendingActions } from '@/contexts/PendingActionsContext';
 import { useUI } from '@/contexts/UIContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { composeLocalISO, dayIndexToDate, calculateGridTimeRange, toISODate } from '@/lib/datetime';
 import { useScheduleView } from './ScheduleViewContext';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
@@ -159,6 +161,9 @@ export interface ScheduleDataContextType {
   scheduleLocations: LocationResponse[];
   loading: boolean;
   error: Error | null;
+  /** GH #809: dataUpdatedAt of the activities query — the OfflineBanner's
+   *  freshness source on the master's schedule (undefined = no data yet). */
+  activitiesUpdatedAt: number | undefined;
   /** #595 (spec §4.3/§5): fire-and-create promise path — resolves with the
    *  created activity, rejects on a failed create. The legacy per-call
    *  callbacks are preserved (invoked manually on resolve/reject); the
@@ -233,12 +238,28 @@ export function ScheduleDataProvider({
   // Raw API data (activities use the week-range key; see GH #142). The
   // queryFn is a stable callback — the ensure-fresh fetchQuery (D3 step 1)
   // reuses the SAME source so the grid cache and the delete flow stay one.
-  const fetchWeekActivities = useCallback(
-    () => getActivities({ date_from: weekStart, date_to: weekEnd, per_page: 100 }).then(r => r.items),
-    [weekStart, weekEnd],
-  );
-  const { data: activitiesRaw = [], isLoading: activitiesLoading, error: activitiesError } = useQuery<ActivityResponse[]>({
-    queryKey: qk.activityRange(weekStart, weekEnd),
+  //
+  // GH #809: the SOURCE switches by role — the master reads his OWN narrow
+  // contract (getMyMasterActivities, the /my/master data routes) on the SAME
+  // visible range; the data is already only-his server-side, so no client
+  // master filtering applies. The narrow rows feed the SAME grid transform
+  // (buildAdminSchedule via the ScheduleActivitySource subset) — no parallel
+  // schedule pipeline. A section-less master gets an EMPTY page (the
+  // server's empty scope) — the existing empty states render.
+  const { user } = useAuth();
+  const isMaster = user?.role === 'master';
+  const fetchWeekActivities = useCallback((): Promise<ScheduleActivitySource[]> => {
+    if (isMaster) {
+      return getMyMasterActivities({ date_from: weekStart, date_to: weekEnd, per_page: 100 }).then(r => r.items);
+    }
+    return getActivities({ date_from: weekStart, date_to: weekEnd, per_page: 100 }).then(r => r.items);
+  }, [weekStart, weekEnd, isMaster]);
+  const { data: activitiesRaw = [], isLoading: activitiesLoading, error: activitiesError } = useQuery<ScheduleActivitySource[]>({
+    // GH #809: the master's OWN key — same ['activities'] family (the SSE
+    // invalidations reach it), tagged 'my-master' for the offline persister.
+    queryKey: isMaster
+      ? qk.activityRangeMaster(weekStart, weekEnd)
+      : qk.activityRange(weekStart, weekEnd),
     queryFn: fetchWeekActivities,
   });
 
@@ -664,6 +685,15 @@ export function ScheduleDataProvider({
   );
 
   // Memoize context value
+  const { dataUpdatedAt: activitiesUpdatedAt } = useQuery<ScheduleActivitySource[]>({
+    // The banner's freshness source — the SAME key as the main query above
+    // (the observers dedupe; enabled:false never fetches, it only reads
+    // the cache state).
+    queryKey: isMaster
+      ? qk.activityRangeMaster(weekStart, weekEnd)
+      : qk.activityRange(weekStart, weekEnd),
+    enabled: false,
+  });
   const contextValue = useMemo(() => ({
     activities: filteredItems,
     scheduleIndex,
@@ -675,6 +705,7 @@ export function ScheduleDataProvider({
     scheduleLocations,
     loading: activitiesLoading,
     error: activitiesError ?? null,
+    activitiesUpdatedAt,
     addActivity,
     addActivities,
     updateActivity: updateActivityFn,
@@ -688,7 +719,7 @@ export function ScheduleDataProvider({
   }), [
     filteredItems, scheduleIndex, masters, services, locations,
     scheduleMasters, scheduleServices, scheduleLocations,
-    activitiesLoading, activitiesError,
+    activitiesLoading, activitiesError, activitiesUpdatedAt,
     addActivity, addActivities, updateActivityFn, deleteActivityDeferred, deleteActivityConfirmed,
     pendingActivityConfirm, copyLastWeek,
     gridStartMinutes, gridEndMinutes,

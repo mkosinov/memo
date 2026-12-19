@@ -474,6 +474,28 @@ async def require_master_branch(
     return authed
 
 
+async def require_master_data(
+    authed: AuthedUser = Depends(_require_staff_session),
+) -> AuthedUser:
+    """#809 — admission to the master DATA routes (``/my/master/activities``,
+    ``/my/master/records``): role ``master`` EXACTLY.
+
+    Deliberately NOT :func:`require_master_branch`: that one (correctly
+    for the profile branch) also admits an admin with a master section —
+    but the scope layer maps admin to ``master_key=None``, «the whole
+    studio», which is exactly what the «only mine» data contract must
+    never return. The admin's surface here is the admin interface; an
+    admin holding a master section gets 403 ``AUTH_FORBIDDEN`` on the
+    data routes (spec 2026-12-18: «допуск на данные-роуты — только роль
+    master»). A section-less master still passes the role check — his
+    narrowing to the empty scope is the scope layer's job, not the
+    guard's.
+    """
+    if authed.role != UserRole.MASTER.value:
+        raise _forbidden()
+    return authed
+
+
 def require_permission(perm: str) -> Callable[..., Awaitable[AuthedUser]]:
     """Dependency factory: ``require_session`` + the permission matcher.
 

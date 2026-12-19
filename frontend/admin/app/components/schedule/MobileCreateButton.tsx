@@ -4,6 +4,7 @@ import React, { useCallback, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { Plus } from 'lucide-react';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useAuth } from '@/contexts/AuthContext';
 import { ScheduleProvider } from '@/contexts/schedule/ScheduleProvider';
 import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { ActivityDetailsModal } from '@/app/components/modal/ActivityDetailsModal';
@@ -31,6 +32,7 @@ import { toISODate } from '@/lib/datetime';
 export function MobileCreateButton() {
   const pathname = usePathname();
   const { isMobile, isReady } = useIsMobile();
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
 
   const openCreate = useCallback(() => setOpen(true), []);
@@ -38,7 +40,9 @@ export function MobileCreateButton() {
 
   // Schedule page only, below md, once the breakpoint has been evaluated —
   // SSR/first frame renders nothing (no hydration mismatch by construction).
-  if (pathname !== '/schedule' || !isMobile || !isReady) return null;
+  // GH #809: the master gets NO create entry — the button is not rendered
+  // in his session at all.
+  if (pathname !== '/schedule' || !isMobile || !isReady || user?.role === 'master') return null;
 
   return (
     <>

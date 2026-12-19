@@ -97,6 +97,12 @@ import {
   MyPaymentRecordContextSchema,
   MyPaymentItemSchema,
   MyPaymentListResponseSchema,
+  MyMasterActivitySchema,
+  MyMasterActivityListSchema,
+  MyMasterVisitRowSchema,
+  MyMasterRecordSummarySchema,
+  MyMasterRecordDetailSchema,
+  MyMasterRecordListSchema,
   IndividualBookingOptionsResponseSchema,
   MyIndividualBookingCreateSchema,
   MyIndividualBookingResponseSchema,
@@ -3728,5 +3734,184 @@ describe('MasterSnapshotSchema.avatar_url (GH #262)', () => {
       avatar_url: null,
     });
     expect(parsed.avatar_url).toBeNull();
+  });
+});
+
+// ─── GH #809: master-narrow read schemas (/my/master data contract) ────────
+
+describe('MyMasterActivitySchema (GH #809)', () => {
+  const baseActivity = {
+    id: 'a-1',
+    master_id: 'm-1',
+    service_id: 's-1',
+    service_title: 'Гончарный круг',
+    service_min_age: 6,
+    service_max_age: 99,
+    location_id: 'l-1',
+    start: '2026-12-19T10:00:00',
+    duration: 90,
+    capacity: 6,
+    occupied: 2,
+    is_private: false,
+    comment: null,
+    record_info: null,
+  };
+
+  it('parses the narrow activity shape (card + read-modal surface)', () => {
+    const parsed = MyMasterActivitySchema.parse(baseActivity);
+    expect(parsed.service_title).toBe('Гончарный круг');
+    expect(parsed.occupied).toBe(2);
+  });
+
+  it('parses nullable service titles and age bounds (archived service)', () => {
+    const parsed = MyMasterActivitySchema.parse({
+      ...baseActivity,
+      service_title: null,
+      service_min_age: null,
+      service_max_age: null,
+    });
+    expect(parsed.service_title).toBeNull();
+    expect(parsed.service_min_age).toBeNull();
+  });
+
+  it('rejects a shape without a required field (occupied missing → ZodError)', () => {
+    const { occupied: _omitted, ...withoutOccupied } = baseActivity;
+    expect(() => MyMasterActivitySchema.parse(withoutOccupied)).toThrow(ZodError);
+  });
+});
+
+describe('MyMasterRecordSummarySchema (GH #809)', () => {
+  const baseSummary = {
+    id: 'r-1',
+    activity_id: 'a-1',
+    client_name: 'Анна Петрова',
+    client_phone: '+•••••••0011',
+    activity_start: '2026-12-19T10:00:00',
+    service_title: 'Гончарный круг',
+    location_name: 'Студия',
+    status: 'waiting',
+    seats: 2,
+    total: 2200,
+    paid: 1000,
+    comment: null,
+    visits: [
+      {
+        id: 'v-1',
+        visitor_id: 'vis-1',
+        visitor_name: 'Гость А',
+        status: 'waiting',
+        price: 1500,
+        custom_price: null,
+        tariff_id: null,
+        tariff_title: null,
+      },
+    ],
+  };
+
+  it('parses the summary with visit rows and the masked phone', () => {
+    const parsed = MyMasterRecordSummarySchema.parse(baseSummary);
+    expect(parsed.visits).toHaveLength(1);
+    expect(parsed.total).toBe(2200);
+    expect(parsed.paid).toBe(1000);
+  });
+
+  it('parses the anonymous record (no client, no phone)', () => {
+    const parsed = MyMasterRecordSummarySchema.parse({
+      ...baseSummary,
+      client_name: null,
+      client_phone: null,
+      visits: [{ id: 'v-2', visitor_id: null, visitor_name: null, status: 'visited', price: 500, custom_price: null, tariff_id: null, tariff_title: null }],
+    });
+    expect(parsed.client_phone).toBeNull();
+    expect(parsed.visits[0].visitor_name).toBeNull();
+  });
+
+  it('accepts any phone string — the mask is a server-side invariant, not a client format rule', () => {
+    // The mask is applied server-side; the schema pins the SHAPE (nullable
+    // string) — a full number arriving here is a server contract breach the
+    // e2e/backend tests pin, not a client-side format rule.
+    const parsed = MyMasterRecordSummarySchema.parse({
+      ...baseSummary,
+      client_phone: '+79995550011',
+    });
+    expect(parsed.client_phone).toBe('+79995550011');
+  });
+
+  it('rejects an unknown record status (strict VisitStatus)', () => {
+    expect(() =>
+      MyMasterRecordSummarySchema.parse({ ...baseSummary, status: 'unknown' }),
+    ).toThrow(ZodError);
+  });
+});
+
+describe('MyMasterRecordDetailSchema (GH #809)', () => {
+  const summary = {
+    id: 'r-1',
+    activity_id: 'a-1',
+    client_name: 'Анна Петрова',
+    client_phone: '+•••••••0011',
+    activity_start: '2026-12-19T10:00:00',
+    service_title: 'Гончарный круг',
+    location_name: 'Студия',
+    status: 'waiting',
+    seats: 1,
+    total: 1500,
+    paid: 0,
+    comment: null,
+    visits: [],
+  };
+
+  it('parses the detail with the payments table', () => {
+    const parsed = MyMasterRecordDetailSchema.parse({
+      ...summary,
+      payments: [
+        { id: 'p-1', amount: 1000, method: 'cash', created_at: '2026-12-18T12:00:00Z' },
+      ],
+    });
+    expect(parsed.payments).toHaveLength(1);
+    expect(parsed.payments[0].amount).toBe(1000);
+  });
+
+  it('parses the detail without payments (online-only block may be empty)', () => {
+    const parsed = MyMasterRecordDetailSchema.parse({ ...summary, payments: [] });
+    expect(parsed.payments).toEqual([]);
+  });
+});
+
+describe('MyMaster paginated lists (GH #809)', () => {
+  it('MyMasterActivityListSchema parses the shared pagination envelope', () => {
+    const parsed = MyMasterActivityListSchema.parse({
+      items: [],
+      total: 0,
+      page: 1,
+      per_page: 20,
+    });
+    expect(parsed.total).toBe(0);
+  });
+
+  it('MyMasterRecordListSchema parses a page of summaries', () => {
+    const parsed = MyMasterRecordListSchema.parse({
+      items: [
+        {
+          id: 'r-1',
+          activity_id: 'a-1',
+          client_name: null,
+          client_phone: null,
+          activity_start: null,
+          service_title: null,
+          location_name: null,
+          status: 'waiting',
+          seats: 0,
+          total: 0,
+          paid: 0,
+          comment: null,
+          visits: [],
+        },
+      ],
+      total: 1,
+      page: 1,
+      per_page: 20,
+    });
+    expect(parsed.items).toHaveLength(1);
   });
 });

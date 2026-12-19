@@ -124,22 +124,35 @@ describe('Menubar menu-item exports (GH #808)', () => {
     ]);
   });
 
-  it('getMenuItems(false) drops admin-only destinations for masters (GH #263)', () => {
+  it('getMenuItems(false) returns the master lists — exactly two nav items (GH #809)', () => {
     const { nav, directories } = getMenuItems(false);
-    expect(nav.map((i) => i.label)).toEqual(['Расписание', 'Записи']);
-    expect(directories.map((i) => i.label)).toEqual(['Услуги']);
+    // Owner decision 1: the master menu = «Расписание» + «Мои записи»
+    // (the SAME /records route, role-dependent label in the shared helper).
+    expect(nav.map((i) => [i.label, i.href])).toEqual([
+      ['Расписание', '/schedule'],
+      ['Мои записи', '/records'],
+    ]);
+    // «Услуги» and «Фото» leave the master menu — directories EMPTY.
+    expect(directories).toEqual([]);
   });
 
   it('getSectionTitle resolves the route to the section label (longest match wins)', () => {
-    expect(getSectionTitle('/schedule')).toBe('Расписание');
-    expect(getSectionTitle('/clients')).toBe('Клиенты');
-    expect(getSectionTitle('/clients/123')).toBe('Клиенты');
-    expect(getSectionTitle('/staff')).toBe('Сотрудники');
-    expect(getSectionTitle('/positions')).toBe('Должности');
-    expect(getSectionTitle('/photos')).toBe('Фото');
-    expect(getSectionTitle('/audit')).toBe('Журнал');
-    expect(getSectionTitle('/settings')).toBe('');
-    expect(getSectionTitle(null)).toBe('');
+    expect(getSectionTitle('/schedule', true)).toBe('Расписание');
+    expect(getSectionTitle('/clients', true)).toBe('Клиенты');
+    expect(getSectionTitle('/clients/123', true)).toBe('Клиенты');
+    expect(getSectionTitle('/staff', true)).toBe('Сотрудники');
+    expect(getSectionTitle('/positions', true)).toBe('Должности');
+    expect(getSectionTitle('/photos', true)).toBe('Фото');
+    expect(getSectionTitle('/audit', true)).toBe('Журнал');
+    expect(getSectionTitle('/settings', true)).toBe('');
+    expect(getSectionTitle(null, true)).toBe('');
+  });
+
+  it('getSectionTitle is role-aware: master /records reads «Мои записи» (GH #809)', () => {
+    expect(getSectionTitle('/records', false)).toBe('Мои записи');
+    expect(getSectionTitle('/records', true)).toBe('Записи');
+    // Master destinations outside the whitelist resolve to ''.
+    expect(getSectionTitle('/clients', false)).toBe('');
   });
 });
 
@@ -206,16 +219,20 @@ describe('MobileHeader', () => {
     expectLink('Журнал', '/audit');
   });
 
-  it('drawer items respect the master role filter (GH #263 preserved)', () => {
+  it('drawer shows EXACTLY the master two items (GH #809 whitelist)', () => {
     mockUseAuth.mockReturnValue(mockAuthState('master'));
     renderHeader();
     fireEvent.click(screen.getByTestId('mobile-menu-btn'));
-    expect(screen.getByRole('link', { name: 'Расписание' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Услуги' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Фото' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Расписание' })).toHaveAttribute('href', '/schedule');
+    expect(screen.getByRole('link', { name: 'Мои записи' })).toHaveAttribute('href', '/records');
+    // Everything else is gone — no directories header, no «Фото», no «Записи».
+    expect(screen.queryByRole('link', { name: 'Записи' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Клиенты' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Сотрудники' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Услуги' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Фото' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Журнал' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Справочники')).not.toBeInTheDocument();
   });
 
   it('closes the drawer when an item is selected', () => {

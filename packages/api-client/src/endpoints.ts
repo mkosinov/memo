@@ -154,6 +154,12 @@ import {
   MyRecordListResponseSchema,
   MyPhotoListResponseSchema,
   MyPaymentListResponseSchema,
+  MyMasterActivityListSchema,
+  type MyMasterActivityList,
+  MyMasterRecordListSchema,
+  type MyMasterRecordList,
+  MyMasterRecordDetailSchema,
+  type MyMasterRecordDetail,
   IndividualBookingOptionsResponseSchema,
   type IndividualBookingOptionsResponse,
   type MyIndividualBookingCreate,
@@ -1645,6 +1651,67 @@ export async function listMyPhotos(params?: MyListParams): Promise<PaginatedResp
 // present record context {id, activity_date, service_title}.
 export async function listMyPayments(params?: MyListParams): Promise<PaginatedResponse<MyPaymentItem>> {
   return api(`/api/v1/my/client/payments${myListQuery(params)}`, MyPaymentListResponseSchema);
+}
+
+// ─── Master data contract (GH #809 — /api/v1/my/master/{activities,records}) ───
+// The master view's own-schedule / own-records READ surface: admission is
+// role master ONLY (an admin holding a master section gets 403 — its
+// surface is the admin interface), narrowing is server-side scope. Read-
+// only: no mutation methods here — the master's write rights stay on the
+// old admin addresses (interface restriction only, owner decision 3).
+
+export interface MyMasterActivityParams {
+  date_from?: string; // YYYY-MM-DD
+  date_to?: string; // YYYY-MM-DD
+  page?: number;
+  per_page?: number;
+}
+
+// The master's own activities on a date range (the schedule grid's source
+// switch feeds this into the existing transform — no parallel pipeline).
+export async function getMyMasterActivities(
+  params: MyMasterActivityParams,
+): Promise<MyMasterActivityList> {
+  const search = new URLSearchParams();
+  if (params.date_from) search.set('date_from', params.date_from);
+  if (params.date_to) search.set('date_to', params.date_to);
+  if (params.page) search.set('page', String(params.page));
+  if (params.per_page) search.set('per_page', String(params.per_page));
+  const qs = search.toString();
+  return api(`/api/v1/my/master/activities${qs ? `?${qs}` : ''}`, MyMasterActivityListSchema);
+}
+
+export interface MyMasterRecordParams {
+  /** REQUIRED — the screen pages by periods, never «all records». */
+  date_from: string; // YYYY-MM-DD
+  date_to: string; // YYYY-MM-DD
+  /** Narrows within the scope: a foreign activity id yields an EMPTY page. */
+  activity_id?: string;
+  page?: number;
+  per_page?: number;
+}
+
+// The master's own records on a REQUIRED date range (fixed newest-day-first
+// server sort; the client phone arrives ONLY in the masked shape).
+export async function getMyMasterRecords(
+  params: MyMasterRecordParams,
+): Promise<MyMasterRecordList> {
+  const search = new URLSearchParams();
+  search.set('date_from', params.date_from);
+  search.set('date_to', params.date_to);
+  if (params.activity_id) search.set('activity_id', params.activity_id);
+  if (params.page) search.set('page', String(params.page));
+  if (params.per_page) search.set('per_page', String(params.per_page));
+  const qs = search.toString();
+  return api(`/api/v1/my/master/records${qs ? `?${qs}` : ''}`, MyMasterRecordListSchema);
+}
+
+// One master record with the full read composition (visits + payments).
+// 403 AUTH_FORBIDDEN = the record EXISTS but is another master's (the #809
+// owner decision — the temporary exception to «чужое = 404»); 404 = no such
+// record. The payments table is the online-only block (never cached).
+export async function getMyMasterRecord(recordId: string): Promise<MyMasterRecordDetail> {
+  return api(`/api/v1/my/master/records/${recordId}`, MyMasterRecordDetailSchema);
 }
 
 // ─── User Settings (#584 §4.4 — under the staff branches) ──────────────

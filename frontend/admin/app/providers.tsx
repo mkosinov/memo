@@ -1,9 +1,9 @@
 'use client';
 
-import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useState } from 'react';
+import { QueryCache, QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 import { UIProvider, useUI } from '../contexts/UIContext';
-import { AuthProvider } from '../contexts/AuthContext';
+import { AuthProvider, useAuth } from '../contexts/AuthContext';
 import { UserSettingsProvider } from '../contexts/UserSettingsContext';
 import { PendingActionsProvider } from '../contexts/PendingActionsContext';
 import { ErrorBoundary } from './components/error';
@@ -11,6 +11,43 @@ import { ToastContainer } from './components/toast/ToastContainer';
 import { parseApiError, isNetworkError, isAbortClass } from './lib/api/parseApiError';
 import { isChannelDown } from './lib/connectionHealth';
 import { ServerEventsProvider } from './ServerEventsProvider';
+import {
+  restoreMasterOfflineCache,
+  subscribeMasterOfflineCache,
+  removeMasterOfflineStorage,
+} from '../lib/offlineCache';
+
+/**
+ * GH #809 — the offline cache bridge (offline layer 1): on a MASTER session
+ * the persisted lists restore into the live query cache and the subscribe
+ * keeps them fresh in storage; a non-master session (admin, or the same
+ * account after a role change) removes its entry — the spec's cleanup rule
+ * (выход / 401 / смена роли; logout and the 401 interceptor clear
+ * unconditionally from AuthContext).
+ */
+function MasterOfflineBridge() {
+  const queryClient = useQueryClient();
+  const { status, user } = useAuth();
+  const userId = user?.id;
+  const role = user?.role;
+  useEffect(() => {
+    if (status !== 'authenticated' || !userId) return;
+    if (role !== 'master') {
+      removeMasterOfflineStorage(userId);
+      return;
+    }
+    let unsubscribe: (() => void) | undefined;
+    let cancelled = false;
+    restoreMasterOfflineCache(queryClient, userId).then(() => {
+      if (!cancelled) unsubscribe = subscribeMasterOfflineCache(queryClient, userId);
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [status, userId, role, queryClient]);
+  return null;
+}
 
 function QueryClientWithErrorReporting({ children }: { children: React.ReactNode }) {
   const { showToast } = useUI();
@@ -77,6 +114,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           <QueryClientWithErrorReporting>
             <PendingActionsProvider>
               <UserSettingsProvider>
+                <MasterOfflineBridge />
                 {children}
               </UserSettingsProvider>
             </PendingActionsProvider>

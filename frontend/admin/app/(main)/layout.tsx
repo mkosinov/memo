@@ -1,69 +1,14 @@
 'use client';
 
 import React from 'react';
-import { useRouter, usePathname } from 'next/navigation';
-import { Menubar, ADMIN_ONLY_SECTIONS } from '../components/layout/Menubar';
+import { Menubar } from '../components/layout/Menubar';
 import { MobileHeader } from '../components/layout/MobileHeader';
 import { useUI } from '@/contexts/UIContext';
-import { useAuth } from '@/contexts/AuthContext';
-import { ErrorBoundary, NoAccessScreen } from '../components/error';
-
-/** GH #263 T9: an admin-only section root (or its sub-path) for a master. */
-function isAdminOnlyPath(pathname: string | null): boolean {
-  if (!pathname) return false;
-  return (ADMIN_ONLY_SECTIONS as readonly string[]).some(
-    (section) => pathname === section || pathname.startsWith(`${section}/`),
-  );
-}
-
-function AuthGate({ children }: { children: React.ReactNode }) {
-  const { status, user } = useAuth();
-  const router = useRouter();
-  const pathname = usePathname();
-
-  // Client-side guard (GH #247 spec §4.4 — no middleware: the session cookie
-  // is opaque and cannot be verified at the edge). loading → spinner shell;
-  // guest → /login with the current location in returnTo; content is withheld
-  // in both cases so nothing flashes before the redirect lands.
-  React.useEffect(() => {
-    if (status === 'guest') {
-      const current = `${window.location.pathname}${window.location.search}`;
-      router.replace(`/login?returnTo=${encodeURIComponent(current)}`);
-    }
-  }, [status, router]);
-
-  // GH #263 T9: role guard — a master deep-linking an admin-only section
-  // gets the NoAccessScreen instead of children. Deliberately NO redirect:
-  // the URL stays, so refresh lands in the same place. Admin (role !==
-  // 'master') always passes.
-  if (status === 'authenticated' && user?.role === 'master' && isAdminOnlyPath(pathname)) {
-    return <NoAccessScreen />;
-  }
-
-  if (status === 'loading') {
-    return (
-      <div
-        data-testid="auth-loading"
-        className="min-h-screen flex items-center justify-center"
-        style={{ backgroundColor: 'var(--bg)' }}
-      >
-        <div
-          className="w-8 h-8 rounded-full animate-spin"
-          style={{
-            border: '3px solid var(--line)',
-            borderTopColor: 'var(--brand)',
-          }}
-        />
-      </div>
-    );
-  }
-
-  if (status === 'guest') {
-    return null;
-  }
-
-  return <>{children}</>;
-}
+import { ErrorBoundary } from '../components/error';
+// GH #809: the guard lives in its OWN module — Next.js validates the layout
+// module's exports (default + framework fields only), an extra export here
+// would fail the production build's type check.
+import { AuthGate } from './AuthGate';
 
 function MainShell({ children }: { children: React.ReactNode }) {
   const { sidebarCollapsed } = useUI();

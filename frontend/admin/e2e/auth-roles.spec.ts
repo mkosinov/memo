@@ -1,9 +1,10 @@
 /**
  * auth-roles.spec.ts — GH #247 User Scenario 2, G2-revised (spec §6);
  * forbidden-write assertion re-targeted by GH #263 T8; nav expectations
- * re-targeted by GH #263 T9 (role menu): the master no longer sees the
- * admin-only sections (Клиенты link, Справочники minus Услуги, Мастера) —
- * S4 of the #263 design supersedes the #247 «identical nav» G2 decision.
+ * re-targeted by GH #809: the master menu is EXACTLY two items
+ * («Расписание» + «Мои записи») — every admin-only section AND the
+ * «Справочники» collapsible are gone (the detailed pins live in
+ * master-role-menu.spec.ts; #809 supersedes the #263 T9 partial menu).
  *
  * The user block shows the master's name. A forbidden write surfaces as
  * the standard error toast / API 403 — the enforcing layer.
@@ -36,22 +37,18 @@ test.describe('User Scenario 2 — master signs in (role menu)', () => {
     const menubar = page.locator('[data-testid="menubar"]');
     await expect(menubar).toBeVisible({ timeout: 30_000 });
 
-    // Role-filtered nav (GH #263 T9): top-level items the master keeps —
-    // Клиенты is ADMIN-ONLY now (S4b in master-role-menu.spec.ts pins its
-    // absence); Услуги/Локации/Теги render only after the submenu expands.
-    for (const label of ['Расписание', 'Записи', 'Фото']) {
+    // Role-filtered nav (GH #809): the master menu carries EXACTLY two
+    // items — «Расписание» + «Мои записи» (role-dependent label on the
+    // /records route). Клиенты/Фото/Журнал and the «Справочники»
+    // collapsible are ADMIN-ONLY — absent for the master (the full
+    // whitelist pins live in master-role-menu.spec.ts).
+    for (const label of ['Расписание', 'Мои записи']) {
       await expect(menubar.locator(`a[aria-label="${label}"]`)).toHaveCount(1);
     }
-    await expect(menubar.locator('a[aria-label="Клиенты"]')).toHaveCount(0);
-    const directoriesBtn = menubar.getByRole('button', { name: 'Справочники' });
-    await expect(directoriesBtn).toHaveCount(1);
-    await directoriesBtn.click();
-    await expect(menubar.locator('a', { hasText: 'Услуги' }).first()).toBeVisible();
-    // Локации/Теги/Сотрудники/Должности are admin-only — hidden (S4b).
-    for (const label of ['Локации', 'Теги', 'Сотрудники', 'Должности']) {
-      await expect(menubar.locator('a', { hasText: label })).toHaveCount(0);
+    for (const label of ['Записи', 'Клиенты', 'Фото', 'Журнал']) {
+      await expect(menubar.locator(`a[aria-label="${label}"]`)).toHaveCount(0);
     }
-    await directoriesBtn.click();
+    await expect(menubar.getByRole('button', { name: 'Справочники' })).toHaveCount(0);
 
     // User block: linked staff card (m1) → display name «Ольга Середа»
     // (snapshot first+last name, GH #262 §5.1). NO role label — removed by

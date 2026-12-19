@@ -55,22 +55,33 @@ export const NAV_ITEMS = [
 ] as const;
 
 /**
- * GH #263 T9 — the section roots a master must NOT reach, single source for
- * BOTH the menu filter (below) and the (main)/layout access guard. The
- * backend scope (§3.5) already refuses these reads; this hides the UI paths.
- * Sub-paths match too (guard uses startsWith), so e.g. /clients/123 is
- * covered by '/clients'.
+ * GH #809: the master's nav — EXACTLY two items (owner decision 1: a
+ * separate records screen won over the in-card list). The records row
+ * keeps the /records route (the same page, master variant) with the
+ * role-dependent label «Мои записи»; the label lives HERE in the shared
+ * helper, not in the consumers — no duplicate item arrays.
  */
-export const ADMIN_ONLY_SECTIONS = [
-  '/clients',
-  '/locations',
-  '/tags',
-  '/staff',
-  '/positions',
-  // GH #344 §7: the audit journal — admin-only reading surface (the
-  // backend pair GET /audit-logs(+/authors) is require_admin).
-  '/audit',
+export const MASTER_NAV_ITEMS = [
+  { label: 'Расписание', Icon: Calendar, href: '/schedule' },
+  { label: 'Мои записи', Icon: Clipboard, href: '/records' },
 ] as const;
+
+/**
+ * GH #809: the master's route whitelist — single source for BOTH the menu
+ * (above) and the (main)/layout access guard, which SWITCHED from the
+ * admin-only blacklist (GH #263 T9) to this explicit list: a master
+ * deep-linking anything outside /schedule and /records gets the
+ * NoAccessScreen. Login and password setup live OUTSIDE the (main) group
+ * (the /login page) — the gate never sees them.
+ *
+ * '/' is in the list: it is the post-login landing (the login page's
+ * router.replace('/')), and (main)/page.tsx redirects it to /schedule on
+ * the server. The layout guard runs on the CLIENT pathname BEFORE that
+ * child redirect can fire — without the entry the master's first screen
+ * after a UI login was «Нет доступа к разделу» (e2e: login-phone-field,
+ * cabinet, auth-roles).
+ */
+export const MASTER_ALLOWED_PATHS = ['/', '/schedule', '/records'] as const;
 
 /** GH #808: exported for the mobile drawer — single source, see NAV_ITEMS. */
 export const DIRECTORY_ITEMS = [
@@ -86,23 +97,17 @@ export const DIRECTORY_ITEMS = [
   { label: 'Должности', href: '/positions' },
 ] as const;
 
-/** GH #263 T9: master menu filter — drop every admin-only destination. */
-const isAdminOnly = (href: string): boolean =>
-  (ADMIN_ONLY_SECTIONS as readonly string[]).some(
-    (section) => href === section || href.startsWith(`${section}/`),
-  );
-
 /**
  * GH #808: role-filtered menu lists — the ONE implementation shared by the
- * desktop sidebar (below) and the mobile drawer (MobileHeader). GH #263 T9
- * filter preserved: masters lose every admin-only destination.
+ * desktop sidebar (below) and the mobile drawer (MobileHeader). GH #809
+ * switched the master branch from the admin-only blacklist to the explicit
+ * master list: nav = exactly two items («Мои записи» label), directories
+ * EMPTY («Услуги» and «Фото» leave the master menu — spec).
  */
 export function getMenuItems(isAdmin: boolean) {
   return {
-    nav: isAdmin ? NAV_ITEMS : NAV_ITEMS.filter((i) => !isAdminOnly(i.href)),
-    directories: isAdmin
-      ? DIRECTORY_ITEMS
-      : DIRECTORY_ITEMS.filter((i) => !isAdminOnly(i.href)),
+    nav: isAdmin ? NAV_ITEMS : MASTER_NAV_ITEMS,
+    directories: isAdmin ? DIRECTORY_ITEMS : [],
   };
 }
 
@@ -110,20 +115,22 @@ export function getMenuItems(isAdmin: boolean) {
 export const PHOTO_ITEM = { label: 'Фото', Icon: ImageIcon, href: '/photos' } as const;
 
 // GH #344 §7: «Журнал» — standalone admin-only item placed AFTER the
-// «Справочники» collapsible. Like PHOTO_ITEM it is a const single link;
-// the isAdminOnly('/audit') filter below drops it for masters.
+// «Справочники» collapsible. Like PHOTO_ITEM it is a const single link.
 /** GH #808: exported for the mobile drawer — single source, see NAV_ITEMS. */
 export const AUDIT_ITEM = { label: 'Журнал', Icon: History, href: '/audit' } as const;
 
 /**
  * GH #808: mobile header section title — resolve the current route against
- * EVERY sidebar destination (nav, directories, standalone items). Longest
- * matching href wins, so /clients/123 → «Клиенты». Unknown route → ''
- * (the header keeps its hamburger; only the label is empty).
+ * the ROLE's sidebar destinations (nav, directories, standalone items).
+ * GH #809: role-aware — the master's /records row is labelled «Мои записи»
+ * (the same route, master variant). Longest matching href wins, so
+ * /clients/123 → «Клиенты». Unknown route → '' (the header keeps its
+ * hamburger; only the label is empty).
  */
-export function getSectionTitle(pathname: string | null): string {
+export function getSectionTitle(pathname: string | null, isAdmin: boolean): string {
   if (!pathname) return '';
-  const items = [...NAV_ITEMS, ...DIRECTORY_ITEMS, PHOTO_ITEM, AUDIT_ITEM];
+  const { nav, directories } = getMenuItems(isAdmin);
+  const items = [...nav, ...directories, ...(isAdmin ? [PHOTO_ITEM, AUDIT_ITEM] : [])];
   let best: (typeof items)[number] | null = null;
   for (const item of items) {
     if (pathname === item.href || pathname.startsWith(`${item.href}/`)) {
@@ -594,25 +601,28 @@ export function Menubar() {
             </div>
           )}
 
-          {/* Справочники — collapsible */}
-          <button
-            onClick={() => toggleMenu('directories')}
-            className={`w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors duration-150
-              text-white/60 hover:bg-white/5 hover:text-white/90
-              ${sidebarCollapsed ? 'justify-center px-1' : ''}`}
-            aria-label="Справочники"
-            aria-expanded={openMenu === 'directories'}
-            title={sidebarCollapsed ? 'Справочники' : undefined}
-          >
-            <BookOpen size={18} strokeWidth={2} className="text-white/60" />
-            {!sidebarCollapsed && (
-              <>
-                <span className="flex-1 text-left">Справочники</span>
-                <ChevronIcon expanded={openMenu === 'directories'} className="text-white/40" />
-              </>
-            )}
-          </button>
-          {openMenu === 'directories' && !sidebarCollapsed && (
+          {/* Справочники — collapsible (GH #809: admin-only — the master's
+              menu is exactly two items, the directories leave it) */}
+          {isAdmin && (
+            <button
+              onClick={() => toggleMenu('directories')}
+              className={`w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors duration-150
+                text-white/60 hover:bg-white/5 hover:text-white/90
+                ${sidebarCollapsed ? 'justify-center px-1' : ''}`}
+              aria-label="Справочники"
+              aria-expanded={openMenu === 'directories'}
+              title={sidebarCollapsed ? 'Справочники' : undefined}
+            >
+              <BookOpen size={18} strokeWidth={2} className="text-white/60" />
+              {!sidebarCollapsed && (
+                <>
+                  <span className="flex-1 text-left">Справочники</span>
+                  <ChevronIcon expanded={openMenu === 'directories'} className="text-white/40" />
+                </>
+              )}
+            </button>
+          )}
+          {isAdmin && openMenu === 'directories' && !sidebarCollapsed && (
             <div className="ml-4 mt-0.5 mb-1 space-y-0.5">
               {directoryItems.map(item => {
                 const active = isActive(item.href);
@@ -656,8 +666,9 @@ export function Menubar() {
             })()
           )}
 
-          {/* Фото — standalone */}
-          {(() => {
+          {/* Фото — standalone (GH #809: admin-only — leaves the master's
+              menu together with the directories) */}
+          {isAdmin && (() => {
             const active = isActive(PHOTO_ITEM.href);
             return (
               <Link

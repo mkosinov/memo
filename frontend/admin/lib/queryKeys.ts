@@ -32,6 +32,12 @@ export const qk = {
   activitiesForRecords: (ids: string[]) => ['activities', 'for-records', ids] as const,
   activity: (id: string) => ['activity', id] as const,
   activityRange: (weekStart: string, weekEnd: string) => ['activities', weekStart, weekEnd] as const,
+  // GH #809: the master's OWN schedule source — the SAME ['activities']
+  // family prefix (SSE invalidation + own mutations reach it unchanged),
+  // tagged 'my-master' so the offline persister can pick the MASTER's list
+  // queries only (an admin session never persists its schedule).
+  activityRangeMaster: (weekStart: string, weekEnd: string) =>
+    ['activities', 'my-master', weekStart, weekEnd] as const,
   // #242: CopyLastWeekPopover's source-week fetch. OWN key — the grid's
   // activityRange cache holds plain rows (its queryFn maps the page to
   // items only), so a grid-populated entry would shadow the popup's fetch

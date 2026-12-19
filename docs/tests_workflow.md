@@ -300,6 +300,22 @@ spec is excluded locally and collected in CI exactly like a desktop one.
 - The mobile visual tests (`e2e/mobile/visual-regression.spec.ts`, GH #808) pin the clock to the seed's reference Monday `2026-06-01` (`e2e/fixtures/seed-week.ts` → `seed.py` `FUNC_WEEK_START`) with the browser TZ pinned to UTC — the week's initial scroll, today highlight and current-time line are all deterministic
 - Baselines only need re-recording when the seed or UI intentionally changes, not when "today" rolls forward
 
+## Master-view e2e (GH #809)
+
+The master's screens are covered in BOTH Playwright projects — the desktop
+one (`e2e/master-view-*.spec.ts`) and the mobile one
+(`e2e/mobile/master-view-*.spec.ts`) — scenario pairs by design (spec:
+«один функционал в обеих компоновках»). The shared data pattern: the
+master session (`useMasterSession`, seed master m1) rides the page; every
+fixture row is created via `adminApiContext()` (the master token matrix
+has no writes) and cleaned up in `finally`.
+
+The offline scenario (`e2e/master-view-offline.spec.ts`) asserts the
+persisted-cache contract through localStorage (`memo-master-offline:*`
+keys): entries appear after an online load, the banner shows offline
+(`context.setOffline`), and logout clears every entry. Reload-offline is
+OUT of scope (no service worker — the offline-launch wave owns it).
+
 ## E2E test patterns
 
 ### `openModal()` / `openAddTab()` — date-independent

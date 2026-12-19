@@ -153,7 +153,12 @@ describe('(main)/layout master access guard (GH #263 T9)', () => {
     expect(screen.queryByText('SECRET CONTENT')).not.toBeInTheDocument();
   });
 
-  it.each(['/schedule', '/records', '/services', '/photos'])(
+  // GH #809: the master whitelist is EXACTLY /schedule + /records (+ the
+  // '/' landing, which redirects to /schedule server-side) — /services and
+  // /photos fell OUT of the former #263 set and answer NoAccessScreen.
+  // /records/x pins the SUB-PATH matching (startsWith) — deep links under an
+  // allowed section stay allowed.
+  it.each(['/schedule', '/records', '/records/x'])(
     'renders children for master on allowed path %s',
     (section) => {
       window.history.replaceState(null, '', section);
@@ -161,6 +166,17 @@ describe('(main)/layout master access guard (GH #263 T9)', () => {
       renderLayout(<div>SECRET CONTENT</div>);
       expect(screen.getByText('SECRET CONTENT')).toBeInTheDocument();
       expect(screen.queryByTestId('no-access')).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(['/services', '/photos'])(
+    'shows NoAccessScreen for master on the dropped path %s (GH #809)',
+    (section) => {
+      window.history.replaceState(null, '', section);
+      mockMaster();
+      renderLayout(<div>SECRET CONTENT</div>);
+      expect(screen.getByTestId('no-access')).toBeInTheDocument();
+      expect(screen.queryByText('SECRET CONTENT')).not.toBeInTheDocument();
     },
   );
 

@@ -34,6 +34,7 @@ from src.schemas.activity import (
     PublicActivityListParams,
 )
 from src.schemas.common import PaginatedResponse
+from src.schemas.my_master import MyMasterActivityResponse
 from src.services.decorators import transactional
 from src.services.generic import GenericService
 from src.util.business_time import business_now
@@ -694,3 +695,68 @@ async def list_public_activities_view(
         for a in items_orm
     ]
     return items, total
+
+async def list_my_master_activities(
+    db_session: AsyncSession,
+    *,
+    master_key: str,
+    date_from: date | None,
+    date_to: date | None,
+    page: int = 1,
+    per_page: int = 20,
+) -> PaginatedResponse[MyMasterActivityResponse]:
+    """#809 — the master's own activities as the narrow read schema.
+
+    Corridor-3 read composite over ``ActivityService.list``: the scope
+    rides the existing ``master_id`` equality filter (the guard upstream
+    already admitted role master — admin can never reach this; the
+    empty-scope sentinel matches nothing by construction, so a
+    section-less master gets an empty page, never «the whole studio»).
+    The narrow schema carries what the card + read modal render: the
+    service age range joins in ONE bounded bulk query (the
+    ``_populate_service_titles`` shape — constant +1 SELECT, no 1-per-row)
+    and ``occupied`` rides the shared ``sum_active_seats_bulk``.
+
+    The schedule source switch (frontend #809) feeds THIS page into the
+    existing grid transform — no parallel schedule pipeline.
+    """
+    service = get_activity_service()
+    result = await service.list(
+        db_session=db_session, page=page, per_page=per_page,
+        date_from=date_from, date_to=date_to,
+        master_id=master_key,
+    )
+    occupied_map = await sum_active_seats_bulk(
+        db_session, [a.id for a in result.items]
+    )
+    ages: dict[str, tuple[int | None, int | None]] = {}
+    service_ids = {a.service_id for a in result.items if a.service_id}
+    if service_ids:
+        rows = await db_session.execute(
+            select(Service.id, Service.min_age, Service.max_age).where(
+                Service.id.in_(service_ids)
+            )
+        )
+        ages = {row[0]: (row[1], row[2]) for row in rows.all()}
+    items = [
+        MyMasterActivityResponse(
+            id=a.id,
+            master_id=a.master_id,
+            service_id=a.service_id,
+            service_title=a.service_title,
+            service_min_age=ages.get(a.service_id, (None, None))[0],
+            service_max_age=ages.get(a.service_id, (None, None))[1],
+            location_id=a.location_id,
+            start=a.start,
+            duration=a.duration,
+            capacity=a.capacity,
+            occupied=occupied_map.get(a.id, 0),
+            is_private=a.is_private,
+            comment=a.comment,
+            record_info=a.record_info,
+        )
+        for a in result.items
+    ]
+    return PaginatedResponse(
+        items=items, total=result.total, page=result.page, per_page=result.per_page
+    )

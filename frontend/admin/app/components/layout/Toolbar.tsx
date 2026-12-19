@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { useUI } from '@/contexts/UIContext';
 import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { toISODate } from '@/lib/datetime';
+import { useAuth } from '@/contexts/AuthContext';
 import { StampPanel } from '@/app/components/stamp/StampPanel';
 import { CopyLastWeekPopover } from '@/app/components/schedule/CopyLastWeekPopover';
 
@@ -55,6 +56,14 @@ export function Toolbar() {
   // the copy anchor follows the URL, not NavigationContext.
   const { currentWeek } = useScheduleView();
   const [copyPopoverOpen, setCopyPopoverOpen] = useState(false);
+  // GH #809: the stamp panel and «копировать неделю» are CREATION/EDITING
+  // tools — the master's schedule renders none of them (the Topbar toggle
+  // is hidden too; this guard covers the default-open panel state). AFTER
+  // every hook — the component must call them unconditionally.
+  const { user } = useAuth();
+  if (user?.role === 'master') {
+    return null;
+  }
 
   // week_start = Monday of the VIEWED week; the
   // popover fetches the source week itself and owns the success/info/error

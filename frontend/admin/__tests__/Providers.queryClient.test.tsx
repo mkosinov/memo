@@ -41,6 +41,9 @@ vi.mock('@/contexts/UIContext', () => ({
 
 vi.mock('../contexts/AuthContext', () => ({
   AuthProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  // GH #809: MasterOfflineBridge reads the session — a NO-OP bridge (guest)
+  // keeps these QueryClient-behavior tests free of the offline storage.
+  useAuth: () => ({ status: 'guest', user: null }),
 }));
 vi.mock('../contexts/UserSettingsContext', () => ({
   UserSettingsProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,

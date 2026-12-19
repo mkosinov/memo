@@ -43,6 +43,8 @@ from src.notification.channels.base import (
     ChannelAppError,
     ChannelLimits,
     ChannelTransportError,
+    ProviderReference,
+    SendResult,
 )
 from src.notification.channels.limits import (
     CAP_KEY_TEMPLATE,
@@ -201,6 +203,8 @@ class RecordingChannel:
     ) -> None:
         self.name = name
         self.escape_mode: EscapeMode = "none"
+        self.supported_receipts = frozenset()
+        self.supports_idempotent_retry = False
         self.limits = limits or ChannelLimits(daily_cap=25, send_pause_seconds=0.0)
         self._fail = fail
         self._fail_addresses = fail_addresses or set()
@@ -213,14 +217,19 @@ class RecordingChannel:
         return True
 
     async def send(
-        self, address: str, text: str, *, template_channel: str | None = None
-    ) -> None:
+        self, address: str, text: str, *, template_channel: str | None = None,
+        operation_id: str | None = None,
+    ) -> SendResult:
         self.sends.append((address, text))
         self.origins.append(template_channel)
         if self._fail == "transport":
             raise ChannelTransportError("stub: transport failure")
         if self._fail == "app":
             raise ChannelAppError("stub: app failure")
+        return SendResult(
+            "sent", FROZEN_NOW,
+            ProviderReference(account="mock", peer=address, message_id=operation_id or str(len(self.sends))),
+        )
 
 
 #: A fixed naive-UTC ``now`` — the window date of every mechanism test.
@@ -633,12 +642,8 @@ class TestDeliveryThroughLimitedChannel:
 
         events = await self._deliver({"mock": wrapped})
 
-        assert (events[-2]["stage"], events[-2]["outcome"]) == ("failed", "app_error")
-        assert events[-2]["error"] == DAILY_CAP_EXHAUSTED_MESSAGE
-        assert (events[-1]["stage"], events[-1]["outcome"]) == (
-            "failed",
-            "not_delivered",
-        )
+        assert (events[-1]["stage"], events[-1]["outcome"]) == ("failed", "app_error")
+        assert events[-1]["error"] == DAILY_CAP_EXHAUSTED_MESSAGE
         assert chan.sends == []
 
     async def test_under_cap_channel_task_delivers(self) -> None:
@@ -648,6 +653,6 @@ class TestDeliveryThroughLimitedChannel:
 
         events = await self._deliver({"mock": wrapped})
 
-        assert (events[-1]["stage"], events[-1]["outcome"]) == ("sent", "delivered")
+        assert (events[-1]["stage"], events[-1]["outcome"]) == ("sent", "sent")
         assert chan.sends == [("+79990001122", "Готовый текст оповещения")]
         assert store.registered == [("mock", FROZEN_TODAY)]

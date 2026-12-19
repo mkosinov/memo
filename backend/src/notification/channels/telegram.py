@@ -50,15 +50,21 @@ cap 200, the §6.3 service-message address ``TELEGRAM_ADMIN_PHONE``.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
+import uuid
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
 from telethon import TelegramClient
 from telethon import errors as telethon_errors
+from telethon import utils as telethon_utils
+from telethon.extensions import html as telethon_html
 from telethon.sessions import StringSession
 from telethon.tl.functions.contacts import ImportContactsRequest
-from telethon.tl.types import InputPhoneContact
+from telethon.tl.functions.messages import SendMessageRequest
+from telethon.tl.types import InputPhoneContact, UpdateMessageID, UpdateShortSentMessage
 
 from src.core.config import settings
 from src.notification.channels.base import (
@@ -66,6 +72,8 @@ from src.notification.channels.base import (
     ChannelError,
     ChannelLimits,
     ChannelTransportError,
+    ProviderReference,
+    SendResult,
 )
 from src.notification.channels.registry import CHANNELS
 
@@ -151,6 +159,22 @@ def parse_mode_for_origin(template_channel: str | None) -> str | None:
     return PARSE_MODE_HTML if template_channel == "telegram" else None
 
 
+def telegram_random_id(operation_id: str) -> int:
+    """Stable positive signed long; collisions are caught by the DB index."""
+    task_uuid = uuid.UUID(operation_id)
+    digest = hashlib.sha256(f"memo:telegram:v1:{task_uuid}".encode()).digest()
+    return (int.from_bytes(digest, "big") & ((1 << 63) - 1)) or 1
+
+
+def _confirmed_message_id(response: Any, random_id: int) -> int | None:
+    if isinstance(response, UpdateShortSentMessage):
+        return response.id if response.id > 0 else None
+    for update in getattr(response, "updates", ()):
+        if isinstance(update, UpdateMessageID) and update.random_id == random_id:
+            return update.id if update.id > 0 else None
+    return None
+
+
 def _classify(exc: BaseException) -> ChannelError:
     """The §6.4 table, line by line — the outcome CATEGORY from the
     exception class, the specifics from the Russian text. Specific
@@ -197,6 +221,8 @@ class TelegramClientLike(Protocol):
 
     async def get_entity(self, phone: str) -> Any: ...
 
+    async def get_me(self) -> Any: ...
+
     async def __call__(self, request: Any) -> Any: ...
 
     async def send_message(
@@ -236,6 +262,8 @@ class TelegramChannel:
 
     name = "telegram"
     escape_mode: EscapeMode = "html"
+    supported_receipts: frozenset[str] = frozenset({"read"})
+    supports_idempotent_retry = True
 
     def __init__(
         self,
@@ -269,8 +297,9 @@ class TelegramChannel:
         return _settings_triple_configured()
 
     async def send(
-        self, address: str, text: str, *, template_channel: str | None = None
-    ) -> None:
+        self, address: str, text: str, *, template_channel: str | None = None,
+        operation_id: str | None = None,
+    ) -> SendResult:
         """Deliver the ASSEMBLED text to the phone ``address`` (§6.2).
 
         Normalization is instant and precedes any transport touch (a
@@ -282,11 +311,12 @@ class TelegramChannel:
         §3.2 unclassified path.
         """
         phone = normalize_phone(address)
+        random_id = telegram_random_id(operation_id or str(uuid.uuid4()))
         client = self._ensure_client()
         try:
-            await asyncio.wait_for(
+            return await asyncio.wait_for(
                 self._resolve_and_send(
-                    client, phone, text, parse_mode_for_origin(template_channel)
+                    client, phone, text, parse_mode_for_origin(template_channel), random_id
                 ),
                 timeout=self._timeout,
             )
@@ -318,8 +348,9 @@ class TelegramChannel:
         return self._client
 
     async def _resolve_and_send(
-        self, client: TelegramClientLike, phone: str, text: str, parse_mode: str | None
-    ) -> None:
+        self, client: TelegramClientLike, phone: str, text: str,
+        parse_mode: str | None, random_id: int,
+    ) -> SendResult:
         """The gated operation under the §6.2 budget: connect (if
         detached) → authorize → resolve → send."""
         if not client.is_connected():
@@ -328,7 +359,43 @@ class TelegramChannel:
             # The §6.1 gate — the §6.4 row 1 text.
             raise ChannelAppError(AUTH_INVALID_MESSAGE)
         entity = await self._resolve(client, phone)
-        await client.send_message(entity, text, parse_mode=parse_mode)
+        peer = telethon_utils.get_input_peer(entity)
+        if not hasattr(peer, "user_id") or not hasattr(peer, "access_hash"):
+            raise ChannelAppError("Telegram: адресат не является приватным peer")
+        sender = await client.get_me()
+        account_id = getattr(sender, "id", None)
+        if not isinstance(account_id, int):
+            raise ChannelTransportError("Telegram: не удалось подтвердить аккаунт")
+        message, entities = telethon_html.parse(text) if parse_mode == PARSE_MODE_HTML else (text, [])
+        request = SendMessageRequest(
+            peer=peer, message=message, random_id=random_id,
+            entities=entities or None,
+        )
+        try:
+            response = await client(request)
+        except telethon_errors.RPCError as exc:
+            if isinstance(exc, (
+                telethon_errors.AuthKeyUnregisteredError,
+                telethon_errors.UserDeactivatedError,
+                telethon_errors.PeerFloodError,
+                telethon_errors.UserIsBlockedError,
+                telethon_errors.PhoneNumberInvalidError,
+                telethon_errors.FloodWaitError,
+            )):
+                raise _classify(exc) from exc
+            # A duplicate-in-flight or a lost RPC response proves neither
+            # rejection nor creation. Reuse this same random ID on retry.
+            raise ChannelTransportError("Telegram: исход отправки не подтверждён") from exc
+        message_id = _confirmed_message_id(response, random_id)
+        if message_id is None:
+            raise ChannelTransportError("Telegram: ответ без идентификатора сообщения")
+        return SendResult(
+            "sent", datetime.now(UTC).replace(tzinfo=None),
+            ProviderReference(
+                account=str(account_id), peer=str(peer.user_id),
+                peer_access_hash=str(peer.access_hash), message_id=str(message_id),
+            ),
+        )
 
     async def _resolve(self, client: TelegramClientLike, phone: str) -> Any:
         """§6.2: ``get_entity(phone)``; on a miss (ValueError — the

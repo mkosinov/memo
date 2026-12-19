@@ -73,6 +73,9 @@ def build_task_payload(task: Any, created_at: str) -> TaskPayload:
         "root_task_id": task.root_task_id,
         "created_at": created_at,
         "resend_of": task.resend_of,
+        "telegram_random_id": getattr(task, "telegram_random_id", None),
+        "supported_receipts": getattr(task, "supported_receipts", []),
+        "supports_idempotent_retry": getattr(task, "supports_idempotent_retry", False),
     }
 
 #: Channel reply of ``notification:inbound`` — the format is FIXED (family
@@ -105,6 +108,8 @@ class NotificationQueue(Protocol):
     def enqueue_task(self, payload: TaskPayload) -> None:
         """Push a ready delivery task (§4.2) to ``notification:tasks``."""
         ...
+
+    def enqueue_receipt_check(self, payload: dict[str, Any]) -> None: ...
 
     def claim_statuses(self) -> list[StatusEvent]:
         """Atomically take the pending status events and return them
@@ -154,6 +159,12 @@ class WorkerQueue(Protocol):
         """Reliable claim for ``notification:tasks`` delivery tasks (§4.4)."""
         ...
 
+    def claim_receipt_checks(self) -> list[dict[str, Any]]: ...
+
+    def ack_receipt_check(self, item: dict[str, Any]) -> None: ...
+
+    def reclaim_hanging_receipt_checks(self) -> None: ...
+
     def ack_task(self, item: TaskPayload) -> None:
         """Mark a delivered task done (idempotent)."""
         ...
@@ -191,6 +202,8 @@ class FakeQueue:
 
     def __init__(self) -> None:
         self._tasks: list[TaskPayload] = []
+        self._receipt_checks: list[dict[str, Any]] = []
+        self._servicing_receipt_checks: list[dict[str, Any]] = []
         self._statuses: list[StatusEvent] = []
         self._inbound: list[InboundEvent] = []
         self._servicing_tasks: list[TaskPayload] = []
@@ -201,6 +214,22 @@ class FakeQueue:
 
     def enqueue_task(self, payload: TaskPayload) -> None:
         self._tasks.append(payload)
+
+    def enqueue_receipt_check(self, payload: dict[str, Any]) -> None:
+        self._receipt_checks.append(payload)
+
+    def claim_receipt_checks(self) -> list[dict[str, Any]]:
+        claimed, self._receipt_checks = self._receipt_checks, []
+        self._servicing_receipt_checks.extend(claimed)
+        return claimed
+
+    def ack_receipt_check(self, item: dict[str, Any]) -> None:
+        with contextlib.suppress(ValueError):
+            self._servicing_receipt_checks.remove(item)
+
+    def reclaim_hanging_receipt_checks(self) -> None:
+        self._receipt_checks = self._servicing_receipt_checks + self._receipt_checks
+        self._servicing_receipt_checks = []
 
     @property
     def tasks(self) -> list[TaskPayload]:

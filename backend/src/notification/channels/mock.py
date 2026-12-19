@@ -38,6 +38,7 @@ seam (Task 5).
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Protocol
 
@@ -52,6 +53,8 @@ from src.notification.channels.base import (
     ChannelAppError,
     ChannelLimits,
     ChannelTransportError,
+    ProviderReference,
+    SendResult,
 )
 from src.notification.channels.registry import CHANNELS
 from src.notification.redis_queue import MAX_POOL_CONNECTIONS, SOCKET_TIMEOUT_SECONDS
@@ -175,6 +178,8 @@ class MockChannel:
 
     name = "mock"
     escape_mode: EscapeMode = "none"
+    supported_receipts: frozenset[str] = frozenset()
+    supports_idempotent_retry = False
 
     def __init__(
         self, recorder: Recorder, *, limits: ChannelLimits | None = None
@@ -188,8 +193,9 @@ class MockChannel:
         return True
 
     async def send(
-        self, address: str, text: str, *, template_channel: str | None = None
-    ) -> None:
+        self, address: str, text: str, *, template_channel: str | None = None,
+        operation_id: str | None = None,
+    ) -> SendResult:
         # ``template_channel`` (the frozen template origin, #485 Task 4)
         # is deliberately IGNORED: the mock is a plain-text channel —
         # no markup, no parse mode, whatever the template's origin.
@@ -198,6 +204,11 @@ class MockChannel:
         if address.startswith("fail-app:"):
             raise ChannelAppError(f"mock: scripted app failure for {address}")
         self._recorder.record(address, text)
+        operation_id = operation_id or str(uuid.uuid4())
+        return SendResult(
+            "sent", datetime.now(UTC).replace(tzinfo=None),
+            ProviderReference(account="mock", peer=address, message_id=operation_id),
+        )
 
 
 def is_mock_allowed() -> bool:

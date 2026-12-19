@@ -180,8 +180,8 @@ class TestCapWindowContour:
         assert recorder.deliveries == [
             {"address": _ADDRESS_A, "text": f"Текст уведомления для {_ADDRESS_A}"}
         ]
-        assert _outcome_row(task_a.id, "delivery_outcome")["delivery_outcome"] == (
-            "delivered"
+        assert _outcome_row(task_a.id, "send_outcome")["send_outcome"] == (
+            "sent"
         )
         assert contour.client.get(f"{contour.prefix}{cap_key('mock', today)}") == "1"
 
@@ -201,10 +201,9 @@ class TestCapWindowContour:
         assert _attempt_outcomes(task_b.id) == [
             ("attempt", None),
             ("app_error", DAILY_CAP_EXHAUSTED_MESSAGE),
-            ("not_delivered", None),
         ]
-        assert _outcome_row(task_b.id, "delivery_outcome")["delivery_outcome"] == (
-            "not_delivered"
+        assert _outcome_row(task_b.id, "send_outcome")["send_outcome"] == (
+            "not_sent"
         )
         # the notice does NOT count against the cap (§6.3): the counter
         # still holds the one client send of step 1
@@ -226,8 +225,7 @@ class TestCapWindowContour:
         assert _attempt_outcomes(task_c.id) == [
             ("attempt", None),
             ("app_error", DAILY_CAP_EXHAUSTED_MESSAGE),
-            ("not_delivered", None),
         ]
-        assert _outcome_row(task_c.id, "delivery_outcome")["delivery_outcome"] == (
-            "not_delivered"
+        assert _outcome_row(task_c.id, "send_outcome")["send_outcome"] == (
+            "not_sent"
         )

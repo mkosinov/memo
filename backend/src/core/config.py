@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     # Disabled by default: nothing boots until the stack opts in (the
     # dispatcher process arrives in part 2).
     NOTIFICATION_ENABLED: bool = False
+    NOTIFICATION_READ_POLL_ENABLED: bool = True
     # Seconds; dispatcher journal-polling interval (spec §3.8).
     NOTIFICATION_POLL_INTERVAL: int = 1
     # CSV without spaces, case-insensitive; order = channel priority.

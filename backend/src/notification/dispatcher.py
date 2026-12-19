@@ -98,13 +98,24 @@ from src.db.database import DBManager
 from src.domain_events.models import DomainEvent
 from src.domain_events.subscribe import ClaimedEvent, Subscriber
 from src.domain_events.types import stream_key
+from src.notification.channels.limits import RedisCapStore
 from src.notification.channels.registry import parse_channel_priority
 from src.notification.models import (
     NotificationEventAttempt,
+    NotificationProviderFact,
+    NotificationProviderMessage,
     NotificationTask,
     NotificationTaskAttempt,
 )
 from src.notification.queue import InboundEvent, TaskPayload, build_task_payload
+from src.notification.receipt_checks import schedule_receipt_checks
+from src.notification.receipts import (
+    apply_pending_for_message,
+    apply_provider_fact,
+    apply_read_watermark,
+    apply_receipt_check_failed,
+    prune_pending_facts,
+)
 from src.notification.redis_queue import NotificationTransportError, connect_or_exit
 from src.notification.render import find_template
 from src.notification.scenarios import SCENARIO_NEW_RECORD, SCENARIOS
@@ -159,7 +170,7 @@ TERMINAL_FAILURE_OUTCOMES = frozenset({"not_delivered", "app_error"})
 
 #: In-flight task statuses of a chain (§4.3): a live task means the
 #: chain is NOT exhausted, whatever the other rows say.
-_IN_FLIGHT_STATUSES = frozenset({"queued", "sending"})
+_IN_FLIGHT_STATUSES = frozenset({"queued", "sending", "submitted"})
 
 #: Inbound handler registry (channel → handler). Pilot: EMPTY — replies
 #: arrive with part 4; the empty-registry behavior (warn + ack) is the
@@ -200,8 +211,30 @@ def _is_malformed_status(item: StatusEvent) -> bool:
         task_id = item.get("task_id")
         if not isinstance(task_id, str) or not task_id:
             return True
-        if item.get("stage") not in ("sending", "sent", "failed"):
+        if item.get("kind", "task_stage") != "task_stage":
+            return False
+        if "kind" in item and item.get("version") != 2:
             return True
+        if item.get("stage") not in ("sending", "submitted", "sent", "failed", "uncertain"):
+            return True
+        if item.get("version") == 2:
+            if item.get("stage") in ("sent", "submitted") and item.get("outcome") != item["stage"]:
+                return True
+            if item.get("stage") in ("failed", "uncertain") and (
+                not isinstance(item.get("terminal"), bool)
+                or item.get("certainty") not in ("definite_rejection", "ambiguous_after_send_started")
+            ):
+                return True
+        if item.get("version") == 2 and item.get("stage") in ("sent", "submitted"):
+            ref = item.get("provider_reference")
+            if not isinstance(ref, dict) or not all(
+                isinstance(ref.get(field), str) and ref[field]
+                for field in ("account", "peer")
+            ):
+                return True
+            needed = "message_id" if item["stage"] == "sent" else "operation_ref"
+            if not isinstance(ref.get(needed), str) or not ref[needed]:
+                return True
         channel = item.get("channel")
         if not isinstance(channel, str) or not channel:
             return True
@@ -315,6 +348,21 @@ async def reenqueue_stale_tasks(
                     )
                 task.reenqueues += 1
             await session.commit()
+        # A future provider may accept a request without immediately
+        # confirming a message. Its reconciliation window is bounded.
+        expired_submissions = (
+            (await session.execute(select(NotificationTask).where(
+                NotificationTask.status == "submitted",
+                NotificationTask.updated_at < utc_now() - timedelta(hours=24),
+            ))).scalars().all()
+        )
+        for task in expired_submissions:
+            task.status = "uncertain"
+            root = await _chain_root(session, task)
+            if root.send_outcome != "sent":
+                root.send_outcome = "unknown"
+        if expired_submissions:
+            await session.commit()
 
 
 # ── cycle 2: notification:statuses (§3.8; family §4.3/§4.4) ───────────────────────
@@ -353,6 +401,8 @@ async def _chain_reaction(session: AsyncSession, task: NotificationTask) -> Noti
       terminal event closes it.
     """
     root = await _chain_root(session, task)
+    if root.send_outcome is not None:
+        return None
     priority = parse_channel_priority(settings.NOTIFICATION_CHANNEL_PRIORITY)
     chain = (
         await session.execute(
@@ -399,8 +449,8 @@ async def _chain_reaction(session: AsyncSession, task: NotificationTask) -> Noti
         )
         session.add(continuation)
         return continuation
-    if not in_flight and root.delivery_outcome is None:
-        root.delivery_outcome = "not_delivered"
+    if not in_flight and root.send_outcome is None:
+        root.send_outcome = "not_sent"
     return None
 
 
@@ -433,36 +483,102 @@ async def apply_status_event(
     task = await session.get(NotificationTask, task_id)
     if task is None:
         raise ValueError(f"status for unknown notification task {task_id!r}")
+    if item["channel"] != task.channel:
+        raise ValueError("status channel does not match notification task")
     stage = item["stage"]
-    if stage not in ("sending", "sent", "failed"):
+    if stage not in ("sending", "submitted", "sent", "failed", "uncertain"):
         raise ValueError(f"unknown status stage {stage!r}")
-    session.add(
-        NotificationTaskAttempt(
-            task_id=task_id,
-            channel=item["channel"],
-            stage=stage,
-            outcome=item.get("outcome"),
-            error=item.get("error"),
-            # rev.5 (§4.3): the actually transmitted text of the
-            # attempt — NULL on failures before any transmission.
-            sent_text=item.get("sent_text"),
-            occurred_at=_naive_utc(item["occurred_at"]),
+    if item.get("version") != 2 or not await session.scalar(
+        select(NotificationTaskAttempt.id).where(
+            NotificationTaskAttempt.task_id == task_id,
+            NotificationTaskAttempt.stage == stage,
+            NotificationTaskAttempt.occurred_at == _naive_utc(item["occurred_at"]),
         )
-    )
+    ):
+        session.add(
+            NotificationTaskAttempt(
+                task_id=task_id, channel=item["channel"], stage=stage,
+                outcome=item.get("outcome"), error=item.get("error"),
+                sent_text=item.get("sent_text"),
+                occurred_at=_naive_utc(item["occurred_at"]),
+            )
+        )
     spawned: NotificationTask | None = None
     if task.status != "sent":
         task.status = stage
     if stage == "sent":
-        # The chain outcome rides the ROOT (spec §8.2); «delivered» is
-        # terminal — written once, never flipped back.
+        ref = item.get("provider_reference")
+        if item.get("version") != 2:
+            task.is_legacy = True
+        if item.get("version") == 2 and ref:
+            existing = await session.scalar(
+                select(NotificationProviderMessage).where(
+                    NotificationProviderMessage.task_id == task_id
+                )
+            )
+            identity = (
+                item["channel"], ref["account"], ref["peer"], ref["message_id"]
+            )
+            if existing is not None and (
+                existing.channel, existing.account, existing.peer, existing.message_id
+            ) != identity:
+                raise ValueError("task has a different provider message binding")
+            if existing is None:
+                existing = NotificationProviderMessage(
+                    task_id=task_id, channel=item["channel"],
+                    account=ref["account"], peer=ref["peer"],
+                    peer_access_hash=ref.get("peer_access_hash"),
+                    message_id=ref["message_id"],
+                    sent_at=_naive_utc(item["occurred_at"]),
+                    supported_receipts=task.supported_receipts or [],
+                    next_check_at=(
+                        _naive_utc(item["occurred_at"]) + timedelta(minutes=2)
+                        if item["channel"] == "telegram" and "read" in (task.supported_receipts or [])
+                        else None
+                    ),
+                )
+                session.add(existing)
+                await session.flush()
+                await apply_pending_for_message(session, existing)
+            fact_key = f"send:{task_id}"
+            if not await session.scalar(
+                select(NotificationProviderFact.id).where(NotificationProviderFact.fact_key == fact_key)
+            ):
+                session.add(NotificationProviderFact(
+                    message_id=existing.id, fact_key=fact_key,
+                    kind="sent", source=item["channel"],
+                    observed_at=_naive_utc(item["occurred_at"]),
+                ))
+            if not item.get("accounting_deferred"):
+                task.limit_accounted_at = _naive_utc(item["occurred_at"])
         root = await _chain_root(session, task)
-        root.delivery_outcome = "delivered"
+        root.send_outcome = "sent"
+    elif stage == "submitted":
+        task.provider_operation_ref = item["provider_reference"]["operation_ref"]
+    elif stage == "uncertain" and item.get("terminal"):
+        root = await _chain_root(session, task)
+        if root.send_outcome != "sent":
+            root.send_outcome = "unknown"
     elif (
         stage == "failed"
-        and item.get("outcome") in TERMINAL_FAILURE_OUTCOMES
+        and (
+            (item.get("version") == 2 and item.get("terminal")
+            and item.get("certainty") == "definite_rejection")
+            or (item.get("version") != 2 and item.get("outcome") in TERMINAL_FAILURE_OUTCOMES)
+        )
         and task.status != "sent"
     ):
-        spawned = await _chain_reaction(session, task)
+        root = await _chain_root(session, task)
+        if root.send_outcome == "unknown":
+            # A late definite rejection can refine an unknown chain, but
+            # closing it must never launch a new channel automatically.
+            statuses = (await session.execute(select(NotificationTask.status).where(
+                NotificationTask.root_task_id == root.id
+            ))).scalars().all()
+            if statuses and all(status == "failed" for status in statuses):
+                root.send_outcome = "not_sent"
+        else:
+            spawned = await _chain_reaction(session, task)
     await session.commit()
     if spawned is None:
         return None
@@ -490,7 +606,10 @@ async def statuses_once(
     the loop guard, the next tick retries.
     """
     for item in await asyncio.to_thread(queue.claim_statuses):
-        if _is_malformed_status(item):
+        kind = item.get("kind", "task_stage") if isinstance(item, dict) else None
+        if kind not in (
+            "task_stage", "provider_fact", "outbox_read_watermark", "receipt_check_failed"
+        ) or (kind == "task_stage" and _is_malformed_status(item)):
             logger.error(
                 "notification dispatcher: malformed status event (spec §3.5 shape"
                 " brak) — acked away, identifiers %r",
@@ -502,7 +621,19 @@ async def statuses_once(
             continue
         try:
             async with session_factory() as session:
-                spawned = await apply_status_event(session, item)
+                if kind == "task_stage":
+                    spawned = await apply_status_event(session, item)
+                else:
+                    if item.get("version") != 2:
+                        raise ValueError("unsupported receipt event version")
+                    if kind == "provider_fact":
+                        await apply_provider_fact(session, item)
+                    elif kind == "outbox_read_watermark":
+                        await apply_read_watermark(session, item)
+                    else:
+                        await apply_receipt_check_failed(session, item)
+                    await session.commit()
+                    spawned = None
         except ValueError as exc:
             # Layer 2 (spec §3.5): a VALID form naming an unknown
             # task/stage — handmade/broken payload or a lost DB row;
@@ -517,7 +648,7 @@ async def statuses_once(
         except Exception:
             logger.exception(
                 "notification dispatcher: status event %r not applied — left unacked for reclaim",
-                item,
+                {k: item.get(k) for k in ("kind", "task_id", "check_id")},
             )
         else:
             if spawned is not None:
@@ -530,6 +661,29 @@ async def statuses_once(
                 # re-enqueue cycle as the last resort.
                 await asyncio.to_thread(queue.enqueue_task, spawned)
             await asyncio.to_thread(queue.ack_status, item)
+
+
+async def repair_limit_accounting(
+    session_factory: async_sessionmaker[AsyncSession], store: RedisCapStore
+) -> int:
+    """Replay only Redis accounting for persisted confirmed sends."""
+    async with session_factory() as session:
+        rows = (await session.execute(
+            select(NotificationTask, NotificationProviderMessage).join(
+                NotificationProviderMessage,
+                NotificationProviderMessage.task_id == NotificationTask.id,
+            ).where(
+                NotificationTask.status == "sent",
+                NotificationTask.limit_accounted_at.is_(None),
+            ).limit(100)
+        )).all()
+        for task, message in rows:
+            await asyncio.to_thread(
+                store.register_send_once, message.channel, message.sent_at.date(), task.id
+            )
+            task.limit_accounted_at = utc_now()
+        await session.commit()
+    return len(rows)
 
 
 # ── cycle 3: notification:inbound (§3.8) ──────────────────────────────────────────
@@ -757,6 +911,16 @@ async def run_dispatcher(
     async def statuses_iteration() -> None:
         await statuses_once(session_factory, queue)
 
+    async def receipts_iteration() -> None:
+        await schedule_receipt_checks(session_factory, queue)
+        async with session_factory() as session:
+            await prune_pending_facts(session)
+            await session.commit()
+
+    async def accounting_iteration() -> None:
+        store = RedisCapStore(settings.REDIS_URL.get_secret_value())
+        await repair_limit_accounting(session_factory, store)
+
     async def inbound_iteration() -> None:
         await inbound_once(queue)
 
@@ -788,6 +952,14 @@ async def run_dispatcher(
                     log_prefix="notification dispatcher",
                 )
             )
+            tg.create_task(run_loop(
+                "receipt-checks", stop, 30.0, receipts_iteration,
+                log=logger, log_prefix="notification dispatcher",
+            ))
+            tg.create_task(run_loop(
+                "limit-accounting", stop, 86400.0, accounting_iteration,
+                log=logger, log_prefix="notification dispatcher",
+            ))
             tg.create_task(
                 run_loop(
                     "inbound",

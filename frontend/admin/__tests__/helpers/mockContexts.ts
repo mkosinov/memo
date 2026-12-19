@@ -305,3 +305,34 @@ export function createMockPhotosContext(
     ...overrides,
   };
 }
+
+// ─── Auth (GH #809) ───────────────────────────────────────────────────────
+// The schedule/records components branch by the session role (the master
+// gates hide the creation surfaces); the default here is the AUTHENTICATED
+// ADMIN so the pre-#809 expectations keep holding unless a test overrides.
+
+interface MockAuthOverrides {
+  user?: { id?: string; phone?: string; role?: 'admin' | 'master'; email?: string | null };
+  status?: 'loading' | 'authenticated' | 'guest';
+}
+
+export function createMockAuth(overrides?: MockAuthOverrides) {
+  const status = overrides?.status ?? 'authenticated';
+  return {
+    user: {
+      id: 'u-1',
+      phone: '+79990000001',
+      role: 'admin',
+      email: null,
+      ...(overrides?.user ?? {}),
+    },
+    permissions: ['*'],
+    master: null,
+    status,
+    branch: status === 'authenticated' ? 'admin' : null,
+    login: vi.fn(),
+    logout: vi.fn(),
+    can: vi.fn(() => true),
+    refresh: vi.fn(),
+  } as unknown as ReturnType<typeof import('@/contexts/AuthContext').useAuth>;
+}

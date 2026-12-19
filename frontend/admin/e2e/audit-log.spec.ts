@@ -252,10 +252,12 @@ test.describe('GH #344 §9 — журнал действий администр�
 
     // Б — the seeded demo master, a DISTINCT author (the admin of С1/С2 is
     // the only other journal writer in this run). His own record's payment
-    // is patched through the modal UI (master-role-payments S3 precedent:
-    // activity pinned to «Ольга Середа» — the seed card the demo master is linked to),
-    // which journals an update row carrying Б's user_id. Without such a
-    // row the author-filter step below could not prove narrowing.
+    // is PATCHed on the API DIRECTLY under Б's session (GH #809: the
+    // master's event modal is READ-ONLY — the old modal-UI drive has no UI
+    // path anymore, but the master's payments:write grant on his own
+    // records stands, and the journal row is written by the backend
+    // service either way). Without such a row the author-filter step below
+    // could not prove narrowing.
     const clientB = await createTestClient(request);
     const activityB = await createTestActivity(request, { master_id: M1 });
     const recordB = await createTestRecord(request, activityB.id, clientB.id, {
@@ -264,24 +266,17 @@ test.describe('GH #344 §9 — журнал действий администр�
     const paymentB = await createTestPayment(request, recordB.id, { amount: 500 });
 
     const ctxB = await browser.newContext({ storageState: masterAuthStatePath() });
-    const pageB = await ctxB.newPage();
 
     try {
-      // Б changes the payment amount through the record modal UI (500→700,
-      // blur-to-commit → PATCH — same mechanics as С2, another session).
-      await openRecordTab(pageB, recordB.id);
-      const paymentRowB = pageB.locator(`[data-testid="payment-${paymentB.id}"]`);
-      await expect(paymentRowB).toBeVisible({ timeout: 10_000 });
-      const patchDoneB = pageB.waitForResponse(
-        (r) =>
-          r.url().includes(`/api/v1/payments/${paymentB.id}`) &&
-          r.request().method() === 'PATCH',
-        { timeout: 15_000 },
+      // Б changes the payment amount on the API under his own session
+      // (500→700) — the same PATCH the modal UI used to send (С2
+      // mechanics), now direct: the modal is read-only for the master.
+      const patchResp = await ctxB.request.patch(
+        `${BACKEND}/api/v1/payments/${paymentB.id}`,
+        { data: { amount: 700 } },
       );
-      const amountInputB = paymentRowB.locator('input[type="number"]');
-      await amountInputB.fill('700');
-      await amountInputB.press('Enter');
-      expect((await patchDoneB).status()).toBe(200);
+      expect(patchResp.status()).toBe(200);
+      expect(((await patchResp.json()) as { amount: number }).amount).toBe(700);
       await ctxB.close();
 
       // Б's journal row: resolved by entity_id+action because the label

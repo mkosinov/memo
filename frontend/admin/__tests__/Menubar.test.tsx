@@ -373,10 +373,11 @@ describe('Menubar user block (GH #262 §5.1)', () => {
   });
 });
 
-// ─── GH #263 T9: menu filtering by role ───────────────────────────────────
-// Master loses the admin-only destinations: Клиенты (nav) + Сотрудники,
-// Локации, Теги, Должности (directories). Allowed items (Расписание, Записи,
-// Услуги, Фото) and the #262 bottom block stay untouched.
+// ─── Role filtering (GH #263 → GH #809) ───────────────────────────────────
+// GH #809: the master menu is EXACTLY two items — «Расписание» +
+// «Мои записи»; every admin-only destination (Клиенты, the «Справочники»
+// collapsible with Услуги/Локации/Теги/Сотрудники/Должности, Фото,
+// Журнал, Мастера) is gone. The #262 bottom block stays untouched.
 
 describe('Menubar role filtering (GH #263)', () => {
   beforeEach(() => {
@@ -400,9 +401,11 @@ describe('Menubar role filtering (GH #263)', () => {
     expect(screen.queryByRole('link', { name: 'Клиенты' })).not.toBeInTheDocument();
   });
 
-  it('master does NOT see Сотрудники/Локации/Теги/Должности in directories', () => {
+  it('master does NOT see the directories collapsible (Сотрудники/Локации/Теги/Должности)', () => {
     renderAsMaster();
-    fireEvent.click(screen.getByRole('button', { name: 'Справочники' }));
+    // GH #809: the whole «Справочники» section is admin-only — the button
+    // itself is gone, so none of its children can ever appear.
+    expect(screen.queryByRole('button', { name: 'Справочники' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Сотрудники' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Локации' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Теги' })).not.toBeInTheDocument();
@@ -415,13 +418,15 @@ describe('Menubar role filtering (GH #263)', () => {
     expect(screen.queryByRole('link', { name: 'Журнал' })).not.toBeInTheDocument();
   });
 
-  it('master still sees allowed items: Расписание, Записи, Услуги, Фото', () => {
+  it('master sees EXACTLY the two #809 items: Расписание + Мои записи', () => {
     renderAsMaster();
     expect(screen.getByRole('link', { name: 'Расписание' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Записи' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Справочники' }));
-    expect(screen.getByRole('link', { name: 'Услуги' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Фото' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Мои записи' })).toBeInTheDocument();
+    // GH #809: the former #263-allowed «Записи»/«Услуги»/«Фото» rows are
+    // gone (the records row kept the /records route but got the new label).
+    expect(screen.queryByRole('link', { name: 'Записи' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Услуги' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Фото' })).not.toBeInTheDocument();
   });
 
   it('master does NOT see the Мастера collapsible button', () => {

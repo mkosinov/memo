@@ -52,7 +52,9 @@ SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 # A new paginated list changes the count: extend the pin CONSCIOUSLY,
 # with the ``id`` contract in place (the missing-``id`` check below
 # fails first if not).
-EXPECTED_PAGINATED_LISTS = 22
+# 22 → 24: GH #809 adds the master-contract lists GET /api/v1/my/master/
+# activities and GET /api/v1/my/master/records (both PaginatedResponse).
+EXPECTED_PAGINATED_LISTS = 24
 
 # Spec §4.4: deleted shapes — zero occurrences allowed anywhere in
 # src (code, comments, docstrings).

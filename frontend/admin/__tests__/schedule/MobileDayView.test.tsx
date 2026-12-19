@@ -5,11 +5,16 @@ import {
   createMockScheduleData,
   createMockScheduleView,
   createMockGridSettings,
+  createMockAuth,
 } from '../helpers/mockContexts';
 import { splitScheduleOverrides, type ScheduleOverrides } from '../helpers/splitScheduleOverrides';
 import type { ScheduleAdminDTO } from '@memo/domain';
 
 // ─── Module mocks ──────────────────────────────────────────────────────────
+
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: vi.fn(),
+}));
 
 vi.mock('@/contexts/schedule/ScheduleDataContext', () => ({
   useScheduleData: vi.fn(),
@@ -98,6 +103,7 @@ import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
 import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { useGridSettings } from '@/contexts/schedule/GridSettingsContext';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { MobileDayView } from '../../app/(main)/schedule/components/mobile/MobileDayView';
 
 // ─── Fixtures ──────────────────────────────────────────────────────────────
@@ -187,6 +193,8 @@ function renderMobileDayView(contextOverrides?: ScheduleOverrides) {
     // explicitly.
     createMockScheduleView({ selectedDay: SELECTED_DAY, columnMode: 'locations', ...view }),
   );
+  // GH #809: the ADMIN default keeps every creation surface visible.
+  vi.mocked(useAuth).mockReturnValue(createMockAuth());
   vi.mocked(useGridSettings).mockReturnValue(createMockGridSettings());
   vi.mocked(useUserSettings).mockReturnValue({
     settings: {},

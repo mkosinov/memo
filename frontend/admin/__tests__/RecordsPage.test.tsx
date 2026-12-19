@@ -57,8 +57,18 @@ vi.mock('@/contexts/UIContext', () => ({
   useUI: () => ({ showToast: vi.fn() }),
 }));
 
+// GH #809: the records page branches by role (master → MasterRecordsScreen);
+// these composition tests pin the ADMIN variant — the context module is
+// mocked (repo pattern, MainShell.shell.test.tsx idiom).
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: vi.fn(),
+}));
+
+import { useAuth } from '@/contexts/AuthContext';
 import { __resetNavigation } from './helpers/nextNavigationMock';
 import RecordsPage from '../app/(main)/records/page';
+
+const mockUseAuth = vi.mocked(useAuth);
 
 function renderPage() {
   const queryClient = new QueryClient({
@@ -73,6 +83,14 @@ function renderPage() {
 
 beforeEach(() => {
   __resetNavigation('', '/records');
+  mockUseAuth.mockReturnValue({
+    user: { id: 'u-1', phone: '+79990000001', role: 'admin', master_id: null, email: null },
+    permissions: ['*'],
+    master: null,
+    status: 'authenticated',
+    login: vi.fn(),
+    logout: vi.fn(),
+  } as unknown as ReturnType<typeof useAuth>);
 });
 
 afterEach(() => {

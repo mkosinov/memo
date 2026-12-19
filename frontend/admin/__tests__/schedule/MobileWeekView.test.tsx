@@ -7,12 +7,17 @@ import {
   createMockScheduleData,
   createMockScheduleView,
   createMockGridSettings,
+  createMockAuth,
 } from '../helpers/mockContexts';
 import { splitScheduleOverrides, type ScheduleOverrides } from '../helpers/splitScheduleOverrides';
 import type { ScheduleAdminDTO } from '@memo/domain';
 import type { GridSettingsContextType } from '@/contexts/schedule/GridSettingsContext';
 
 // ─── Module mocks ──────────────────────────────────────────────────────────
+
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: vi.fn(),
+}));
 
 vi.mock('@/contexts/schedule/ScheduleDataContext', () => ({
   useScheduleData: vi.fn(),
@@ -94,6 +99,7 @@ vi.mock('@/app/components/schedule/ActivityDeleteConfirmDialog', () => ({
 import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
 import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { GridSettingsContext } from '@/contexts/schedule/GridSettingsContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { MobileWeekView } from '../../app/(main)/schedule/components/mobile/MobileWeekView';
 
 // ─── Fixtures ──────────────────────────────────────────────────────────────
@@ -179,6 +185,8 @@ function renderMobileWeekView(contextOverrides?: ScheduleOverrides, settings?: P
     createMockScheduleData({ scheduleIndex: scheduleIndexFor(activities), ...data }),
   );
   vi.mocked(useScheduleView).mockReturnValue(createMockScheduleView(view));
+  // GH #809: the ADMIN default keeps every creation surface visible.
+  vi.mocked(useAuth).mockReturnValue(createMockAuth());
   const gridSettings = createMockGridSettings(settings);
   return render(
     React.createElement(

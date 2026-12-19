@@ -6,8 +6,13 @@ import {
   createMockScheduleData,
   createMockScheduleView,
   createMockGridSettings,
+  createMockAuth,
 } from './helpers/mockContexts';
 import { splitScheduleOverrides, type ScheduleOverrides } from './helpers/splitScheduleOverrides';
+
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: vi.fn(),
+}));
 
 vi.mock('@/contexts/schedule/ScheduleDataContext', () => ({
   useScheduleData: vi.fn(),
@@ -107,6 +112,7 @@ import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
 import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { useGridSettings } from '@/contexts/schedule/GridSettingsContext';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { useColumnReorder } from '@/hooks/useColumnReorder';
 import { useDnD } from '@/hooks/useDnD';
 import { DayView } from '../app/components/schedule/DayView';
@@ -166,6 +172,9 @@ function renderDayView(contextOverrides?: Record<string, unknown>) {
   vi.mocked(useScheduleData).mockReturnValue(createMockScheduleData(data));
   vi.mocked(useScheduleView).mockReturnValue(createMockScheduleView(view));
   vi.mocked(useGridSettings).mockReturnValue(createMockGridSettings(settings));
+  // GH #809: the creation gates branch on the role — the ADMIN default
+  // keeps every surface visible (the master variant has its own tests).
+  vi.mocked(useAuth).mockReturnValue(createMockAuth());
   mockUseUserSettings.mockReturnValue({
     settings: {
       theme: 'light',

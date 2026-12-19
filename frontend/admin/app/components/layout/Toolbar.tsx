@@ -52,17 +52,18 @@ function AccordionSection({ title, children, contentTestId }: AccordionSectionPr
 
 export function Toolbar() {
   const { rightPanelCollapsed, toggleRightPanel } = useUI();
-  // GH #809: the stamp panel and «копировать неделю» are CREATION/EDITING
-  // tools — the master's schedule renders none of them (the Topbar toggle
-  // is hidden too; this guard covers the default-open panel state).
-  const { user } = useAuth();
-  if (user?.role === 'master') {
-    return null;
-  }
   // #138 Task 2: viewed week = week of ?date in the URL (#242 coordination) —
   // the copy anchor follows the URL, not NavigationContext.
   const { currentWeek } = useScheduleView();
   const [copyPopoverOpen, setCopyPopoverOpen] = useState(false);
+  // GH #809: the stamp panel and «копировать неделю» are CREATION/EDITING
+  // tools — the master's schedule renders none of them (the Topbar toggle
+  // is hidden too; this guard covers the default-open panel state). AFTER
+  // every hook — the component must call them unconditionally.
+  const { user } = useAuth();
+  if (user?.role === 'master') {
+    return null;
+  }
 
   // week_start = Monday of the VIEWED week; the
   // popover fetches the source week itself and owns the success/info/error

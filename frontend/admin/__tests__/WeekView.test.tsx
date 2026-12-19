@@ -4,8 +4,13 @@ import {
   createMockScheduleData,
   createMockScheduleView,
   createMockGridSettings,
+  createMockAuth,
 } from './helpers/mockContexts';
 import { splitScheduleOverrides, type ScheduleOverrides } from './helpers/splitScheduleOverrides';
+
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: vi.fn(),
+}));
 
 vi.mock('@/contexts/schedule/ScheduleDataContext', () => ({
   useScheduleData: vi.fn(),
@@ -87,6 +92,7 @@ vi.mock('@/app/components/modal/ActivityDetailsModal/ActivityDetailsModal', () =
 import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
 import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { useGridSettings } from '@/contexts/schedule/GridSettingsContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { WeekView } from '../app/components/schedule/WeekView';
 
 // Use shared context factories for default context shapes
@@ -96,6 +102,8 @@ function renderWeekView(contextOverrides?: ScheduleOverrides) {
   vi.mocked(useScheduleData).mockReturnValue(createMockScheduleData(data));
   vi.mocked(useScheduleView).mockReturnValue(createMockScheduleView(view));
   vi.mocked(useGridSettings).mockReturnValue(createMockGridSettings(settings));
+  // GH #809: the ADMIN default keeps every creation surface visible.
+  vi.mocked(useAuth).mockReturnValue(createMockAuth());
   return render(<WeekView />);
 }
 

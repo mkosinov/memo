@@ -73,10 +73,45 @@ test.describe('GH #809 scenario 5 — master offline layer 1', () => {
     );
     expect(entries.length).toBeGreaterThan(0);
   });
+});
+
+test.describe('GH #809 scenario 5 — the exit cleans up (throwaway session)', () => {
+  // The backend logout REVOKES the presented session row (instant — the
+  // auth service deletes it). The SHARED master storageState must survive
+  // this file: sibling specs in the shard read the same cookie. So the
+  // exit runs on a fresh UI login of the SAME demo master
+  // (+79990000002/master12345, #247 §3.11) — a second login creates a new
+  // session row and revokes nothing (revocation rides user deletion /
+  // password setup only).
+  test.use({ storageState: { cookies: [], origins: [] } });
 
   test('logout clears the persisted cache — the next user reads nothing', async ({
     page,
   }) => {
+    // UI login as the demo master (RU remainder, GH #414 widget).
+    await page.goto('/login');
+    await expect(page.getByRole('button', { name: 'Войти' })).toBeVisible({
+      timeout: 60_000,
+    });
+    // The widget is a controlled component: a fill landing before hydration
+    // silently reverts — pin the FORMATTED value (template «999 123-45-67»)
+    // before submitting, retrying the fill while it hasn't taken.
+    await expect(async () => {
+      await page.locator('#login-phone').fill('9990000002');
+      await expect(page.locator('#login-phone')).toHaveValue('999 000-00-02');
+    }).toPass({ timeout: 15_000 });
+    await page.locator('#login-password').fill('master12345');
+    await page.getByRole('button', { name: 'Войти' }).click();
+
+    // The session cookie arrives with the login response — WAIT for the
+    // post-login navigation before driving the schedule (auth-roles
+    // pattern): an immediate goto would abort the in-flight login POST and
+    // the next load would see a guest.
+    await expect(page).toHaveURL(/\/(schedule)?$/, { timeout: 30_000 });
+    await expect(page.locator('[data-testid="menubar"]')).toBeVisible({
+      timeout: 30_000,
+    });
+
     // A logged-in master session with cached entries…
     await waitForScheduleReady(page, SEED_WEEK_MONDAY);
     await expect

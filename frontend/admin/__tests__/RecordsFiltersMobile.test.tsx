@@ -28,6 +28,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.mock('next/navigation', async () => await import('./helpers/nextNavigationMock'));
 
+// GH #809: the records page branches by role — the context module is mocked
+// (repo pattern); the ADMIN default keeps the admin page variant.
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: vi.fn(),
+}));
+
 // #808 seam — controllable per-test (canon: RecordsTableMobile.test.tsx).
 // The COLLAPSE itself does not use the hook (CSS-scoped); only the page's
 // section MOUNT branches on it.
@@ -84,7 +90,10 @@ import { getAllLocations, getAllServices, getAllMasters, getRecordsView } from '
 import { RecordsProvider } from '../contexts/RecordsContext';
 import { useRecordsUrlState } from '../app/(main)/records/useRecordsUrlState';
 import { RecordsFilters } from '../app/(main)/records/components/RecordsFilters';
+import { useAuth } from '@/contexts/AuthContext';
 import RecordsPage from '../app/(main)/records/page';
+
+const mockUseAuth = vi.mocked(useAuth);
 
 type RecordsFiltersProps = React.ComponentProps<typeof RecordsFilters>;
 
@@ -140,6 +149,16 @@ function renderPage() {
 
 beforeEach(() => {
   __resetNavigation('', '/records');
+  mockUseAuth.mockReturnValue({
+    user: { id: 'u-1', phone: '+79990000001', role: 'admin', email: null },
+    permissions: ['*'],
+    master: null,
+    status: 'authenticated',
+    login: vi.fn(),
+    logout: vi.fn(),
+    can: vi.fn(() => true),
+    refresh: vi.fn(),
+  } as unknown as ReturnType<typeof useAuth>);
   vi.mocked(useIsMobile).mockReturnValue({ isMobile: false, isReady: false });
   vi.mocked(getAllLocations).mockResolvedValue([]);
   vi.mocked(getAllServices).mockResolvedValue([]);

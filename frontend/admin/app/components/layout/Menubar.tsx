@@ -73,8 +73,15 @@ export const MASTER_NAV_ITEMS = [
  * deep-linking anything outside /schedule and /records gets the
  * NoAccessScreen. Login and password setup live OUTSIDE the (main) group
  * (the /login page) — the gate never sees them.
+ *
+ * '/' is in the list: it is the post-login landing (the login page's
+ * router.replace('/')), and (main)/page.tsx redirects it to /schedule on
+ * the server. The layout guard runs on the CLIENT pathname BEFORE that
+ * child redirect can fire — without the entry the master's first screen
+ * after a UI login was «Нет доступа к разделу» (e2e: login-phone-field,
+ * cabinet, auth-roles).
  */
-export const MASTER_ALLOWED_PATHS = ['/schedule', '/records'] as const;
+export const MASTER_ALLOWED_PATHS = ['/', '/schedule', '/records'] as const;
 
 /** GH #808: exported for the mobile drawer — single source, see NAV_ITEMS. */
 export const DIRECTORY_ITEMS = [

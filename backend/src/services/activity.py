@@ -335,9 +335,13 @@ class ActivityService(GenericService[ActivityCreate, ActivityUpdate, ActivityRes
               ``check_master_active`` is NOT
               called on copies — master ids come from the server-side remap,
               never from user input (separate validation path, not a guard bypass).
-          6. Dedup key ``(master_id, service_id, start + 7d, duration)`` (spec
-             §5.2 — location/capacity deliberately outside) against target rows
-             AND rows inserted in this same run (in-run set) → skipped_duplicates.
+          6. Dedup (spec §5.2, #827): target rows are keyed
+             ``(master_id, service_id, start + 7d, duration)`` — location-LESS,
+             so a repeat click stays idempotent even after the user manually
+             moved a copied event to another location. Rows inserted in this
+             same run (in-run set) are keyed WITH location: parallel rows —
+             same master/service/slot in different locations (#258/#259) —
+             are legal domain data and must ALL copy, not collapse into one.
           7. Cap: more than 100 rows to insert (checked AFTER dedup) → 422
              COPY_WEEK_SOURCE_TOO_LARGE — no silent truncation (D3).
           8. Insertion (spec §5.4/§5.5): direct ``Activity(...)`` instances +
@@ -423,7 +427,7 @@ class ActivityService(GenericService[ActivityCreate, ActivityUpdate, ActivityRes
         skipped_no_master = 0
         skipped_duplicates = 0
         candidates: list[tuple[Activity, str]] = []  # (source row, final master_id)
-        run_keys: set[tuple[str, str, object, int]] = set()
+        run_keys: set[tuple[str, str, object, int, str]] = set()
 
         # GH #599 Task 5: direction LINK-ID sets per master off the M2M
         # (ONE batched query — the remap intersects link ids, never
@@ -464,11 +468,17 @@ class ActivityService(GenericService[ActivityCreate, ActivityUpdate, ActivityRes
 
             # ── 6. Dedup vs target rows AND this run (key after +7d) ──────
             new_start = activity.start + timedelta(days=7)
-            key = (final_master_id, activity.service_id, new_start, activity.duration)
-            if key in target_keys or key in run_keys:
+            # Target check stays location-LESS (spec §5.2): a repeat click is
+            # idempotent even when the user manually moved a copied event to
+            # another location. The in-run set CARRIES the location (#827):
+            # parallel rows — same master/service/slot in different locations
+            # (#258/#259) — must all copy, not collapse onto the first one.
+            target_key = (final_master_id, activity.service_id, new_start, activity.duration)
+            run_key = (*target_key, activity.location_id)
+            if target_key in target_keys or run_key in run_keys:
                 skipped_duplicates += 1
                 continue
-            run_keys.add(key)
+            run_keys.add(run_key)
             candidates.append((activity, final_master_id))
 
         # ── 7. Volume cap — after dedup, no silent truncation (D3) ────────

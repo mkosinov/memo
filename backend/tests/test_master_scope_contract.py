@@ -138,6 +138,10 @@ SCOPE_WIRED_ROUTES: dict[str, dict[tuple[str, str], str]] = {
 #: Every entry carries a one-line justification; staleness is checked
 #: against the live route table (a removed endpoint must not linger).
 ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
+    # GH #486: all three notification routes require admin; master scope does not apply.
+    ("GET", "/api/v1/notifications/deliveries"): "administrator-only delivery journal (#486)",
+    ("GET", "/api/v1/notifications/deliveries/{id}"): "administrator-only delivery detail (#486)",
+    ("POST", "/api/v1/notifications/send"): "administrator-only manual send (#486)",
     # ── Dictionary reads: reference data, no master-owned rows ──
     ("GET", "/api/v1/masters"): "dictionary read (acting masters, masters:read)",
     ("GET", "/api/v1/masters/all"): "dictionary read (masters:read)",

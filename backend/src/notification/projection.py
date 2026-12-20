@@ -15,6 +15,7 @@ from src.notification.models import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from datetime import datetime
 
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,6 +56,52 @@ class NotificationView:
     messages: tuple[MessageView, ...]
 
 
+def project_loaded_chain(
+    root: NotificationTask,
+    attempts: Sequence[NotificationTaskAttempt],
+    messages: Sequence[NotificationProviderMessage],
+    facts_by_message: dict[str, list[NotificationProviderFact]],
+) -> NotificationView:
+    """Pure receipt/text projection shared by one-row and batched readers."""
+    message_views: list[MessageView] = []
+    for message in messages:
+        negative = next(
+            (fact for fact in facts_by_message.get(message.id, ()) if fact.kind == "delivery_failed"),
+            None,
+        )
+        status = message.recipient_status or ("delivery_failed" if negative else None)
+        message_views.append(MessageView(
+            channel=message.channel,
+            source="Telegram" if message.channel == "telegram" else message.channel,
+            sent_at=message.sent_at,
+            recipient_status=status,
+            recipient_status_supported=bool(message.supported_receipts),
+            supported_receipts=tuple(message.supported_receipts),
+            status_observed_at=(message.status_observed_at if message.recipient_status else negative.observed_at if negative else None),
+            status_source=(message.status_source if message.recipient_status else negative.source if negative else None),
+        ))
+    rank = {"delivery_failed": 0, None: 1, "delivered": 2, "read": 3}
+    best = max(message_views, key=lambda message: rank[message.recipient_status], default=None)
+    return NotificationView(
+        send_outcome=root.send_outcome,
+        recipient_status=best.recipient_status if best else None,
+        recipient_status_supported=any(message.recipient_status_supported for message in message_views),
+        status_observed_at=best.status_observed_at if best else None,
+        status_source=best.status_source if best else None,
+        is_legacy=root.is_legacy,
+        text=next((attempt.sent_text for attempt in attempts if attempt.sent_text), None),
+        attempts=tuple(AttemptView(
+            channel=attempt.channel,
+            stage=attempt.stage,
+            outcome=attempt.outcome,
+            error=attempt.error,
+            text=attempt.sent_text,
+            occurred_at=attempt.occurred_at,
+        ) for attempt in attempts),
+        messages=tuple(message_views),
+    )
+
+
 async def notification_projection(session: AsyncSession, root_task_id: str) -> NotificationView:
     root = await session.get(NotificationTask, root_task_id)
     if root is None:
@@ -93,65 +140,14 @@ async def notification_projection(session: AsyncSession, root_task_id: str) -> N
         .scalars()
         .all()
     )
-    message_views: list[MessageView] = []
-    for message in messages:
-        negative = await session.scalar(
-            select(NotificationProviderFact)
-            .where(
-                NotificationProviderFact.message_id == message.id,
-                NotificationProviderFact.kind == "delivery_failed",
-            )
-            .order_by(NotificationProviderFact.observed_at.desc())
-        )
-        status = message.recipient_status or ("delivery_failed" if negative else None)
-        message_views.append(
-            MessageView(
-                channel=message.channel,
-                source="Telegram" if message.channel == "telegram" else message.channel,
-                sent_at=message.sent_at,
-                recipient_status=status,
-                recipient_status_supported=bool(message.supported_receipts),
-                supported_receipts=tuple(message.supported_receipts),
-                status_observed_at=(
-                    message.status_observed_at
-                    if message.recipient_status
-                    else negative.observed_at
-                    if negative
-                    else None
-                ),
-                status_source=(
-                    message.status_source
-                    if message.recipient_status
-                    else negative.source
-                    if negative
-                    else None
-                ),
-            )
-        )
-    # A confirmed send with no receipt outranks a failure on a different
-    # message; the latter remains visible in that message's details.
-    rank = {"delivery_failed": 0, None: 1, "delivered": 2, "read": 3}
-    best = max(message_views, key=lambda message: rank[message.recipient_status], default=None)
-    return NotificationView(
-        send_outcome=root.send_outcome,
-        recipient_status=best.recipient_status if best else None,
-        recipient_status_supported=any(
-            message.recipient_status_supported for message in message_views
-        ),
-        status_observed_at=best.status_observed_at if best else None,
-        status_source=best.status_source if best else None,
-        is_legacy=root.is_legacy,
-        text=next((attempt.sent_text for attempt in attempts if attempt.sent_text), None),
-        attempts=tuple(
-            AttemptView(
-                channel=attempt.channel,
-                stage=attempt.stage,
-                outcome=attempt.outcome,
-                error=attempt.error,
-                text=attempt.sent_text,
-                occurred_at=attempt.occurred_at,
-            )
-            for attempt in attempts
-        ),
-        messages=tuple(message_views),
-    )
+    message_ids = [message.id for message in messages]
+    facts = (await session.execute(
+        select(NotificationProviderFact)
+        .where(NotificationProviderFact.message_id.in_(message_ids))
+        .order_by(NotificationProviderFact.observed_at.desc(), NotificationProviderFact.id.desc())
+    )).scalars().all() if message_ids else []
+    from collections import defaultdict
+    facts_by_message: dict[str, list[NotificationProviderFact]] = defaultdict(list)
+    for fact in facts:
+        facts_by_message[fact.message_id].append(fact)
+    return project_loaded_chain(root, attempts, messages, facts_by_message)

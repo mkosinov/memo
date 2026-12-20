@@ -78,6 +78,7 @@ from src.models.master import Master
 from src.models.user import User
 from src.models.user_settings import UserSettings
 from src.models.visit import Visit
+from src.notification.models import NotificationTask
 from src.services.generic import GenericService
 
 # Standalone services (explicit entity_name) — not GenericService
@@ -154,6 +155,9 @@ def _build_maps() -> tuple[dict[type, str], dict[type, str]]:
     model_entity[UserSettings] = cast("Any", UserSettings).__tablename__
     model_entity[User] = cast("Any", User).__tablename__
     model_entity[Master] = cast("Any", Master).__tablename__
+    # #486: manual resend writes this model through the scenario service.
+    # It has no zero-argument GenericService factory for the import walk.
+    model_entity[NotificationTask] = cast("Any", NotificationTask).__tablename__
     service_entity[VisitService] = VisitService.entity_name
     service_entity[UserSettingsService] = UserSettingsService.entity_name
     service_entity[UserService] = UserService.entity_name

@@ -25,6 +25,7 @@ from src.api.v1.my import master_router as my_master_router
 from src.api.v1.my_client import router as my_client_router
 from src.api.v1.my_master_data import router as my_master_data_router
 from src.api.v1.my_whoami import router as my_whoami_router
+from src.api.v1.notifications import router as notifications_router
 from src.api.v1.payments import router as payments_router
 from src.api.v1.photos import router as photos_router
 from src.api.v1.position import router as position_router
@@ -292,6 +293,7 @@ def create_app() -> FastAPI:
     app.include_router(users_router, prefix="/api/v1/users")
     # GH #344 — audit journal reading (admin-only, spec §6).
     app.include_router(audit_logs_router, prefix="/api/v1/audit-logs")
+    app.include_router(notifications_router, prefix="/api/v1/notifications")
     # GH #584 (spec §4.1) — «кто я»: the combined whoami guard (either
     # session cookie). Its own router — the profile router's
     # require_session dependency must NOT apply here (it would 401 a

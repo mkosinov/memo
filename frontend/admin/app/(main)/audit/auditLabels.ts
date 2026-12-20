@@ -33,6 +33,7 @@ export const ACTION_LABELS: Record<string, string> = {
  *  backend EntitySignature — «Над чем» renders `<ENTITY_LABELS[entity]>:
  *  <entity_label>`). */
 export const ENTITY_LABELS: Record<string, string> = {
+  notification_tasks: 'Уведомление',
   clients: 'Клиент',
   visitors: 'Посетитель',
   services: 'Услуга',

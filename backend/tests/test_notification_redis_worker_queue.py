@@ -82,7 +82,6 @@ class TestTaskRoundtrip:
         assert claimed["task_id"] == payload["task_id"]
         assert claimed["channel"] == payload["channel"]
         assert claimed["template_body"] == payload["template_body"]
-        assert claimed["resend_of"] is None
         assert isinstance(claimed["_qid"], str)  # transport envelope
 
         q.ack_task(claimed)

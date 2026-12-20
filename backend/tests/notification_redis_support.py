@@ -58,7 +58,6 @@ def make_task(task_id: str = "123e4567-e89b-12d3-a456-426614174000") -> dict[str
         "template_body": "Готовый текст",
         "root_task_id": task_id,
         "created_at": "2026-10-20T10:00:00",
-        "resend_of": None,
     }
 
 

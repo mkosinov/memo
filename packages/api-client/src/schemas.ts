@@ -1599,6 +1599,50 @@ export const AuditLogAuthorResponseSchema = z.object({
 });
 export type AuditLogAuthorResponse = z.infer<typeof AuditLogAuthorResponseSchema>;
 
+// #486 — administrator-only notification delivery journal.
+export const NotificationDeliveryStateSchema = z.enum(['sent', 'not_sent', 'unknown', 'in_flight', 'skipped']);
+export type NotificationDeliveryState = z.infer<typeof NotificationDeliveryStateSchema>;
+export const NotificationDeliverySchema = z.object({
+  id: z.string().uuid(),
+  created_at: z.string(),
+  event: z.object({ type: z.string(), occurred_at: z.string() }).strict(),
+  client: z.object({ id: z.string().uuid(), name: z.string().nullable(), phone: z.string().nullable() }).strict().nullable(),
+  address: z.string().nullable(),
+  channels: z.array(z.string()),
+  state: NotificationDeliveryStateSchema,
+  skip_reason: z.string().nullable(),
+  last_error: z.string().nullable(),
+  recipient_status: z.string().nullable(),
+  recipient_status_supported: z.boolean(),
+  status_observed_at: z.string().nullable(),
+  status_source: z.string().nullable(),
+  is_legacy: z.boolean(),
+}).strict();
+export type NotificationDelivery = z.infer<typeof NotificationDeliverySchema>;
+export const NotificationDeliveryListSchema = paginatedSchema(NotificationDeliverySchema).strict();
+const NotificationAttemptSchema = z.object({
+  channel: z.string(), stage: z.string(), outcome: z.string().nullable(),
+  error: z.string().nullable(), text: z.string().nullable(), occurred_at: z.string(),
+}).strict();
+const NotificationChainTaskSchema = z.object({
+  id: z.string().uuid(), channel: z.string().nullable(), status: z.string(), created_at: z.string(),
+  last_error: z.string().nullable(),
+  attempts: z.array(NotificationAttemptSchema),
+}).strict();
+const NotificationMessageSchema = z.object({
+  channel: z.string(), source: z.string(), sent_at: z.string(),
+  recipient_status: z.string().nullable(), recipient_status_supported: z.boolean(),
+  supported_receipts: z.array(z.string()), status_observed_at: z.string().nullable(),
+  status_source: z.string().nullable(),
+}).strict();
+export const NotificationDeliveryDetailSchema = NotificationDeliverySchema.extend({
+  text: z.string().nullable(),
+  chain: z.array(NotificationChainTaskSchema),
+  messages: z.array(NotificationMessageSchema),
+}).strict();
+export type NotificationDeliveryDetail = z.infer<typeof NotificationDeliveryDetailSchema>;
+export const NotificationResendResponseSchema = z.object({ id: z.string().uuid() }).strict();
+
 // ─── Paginated list envelopes ────────────────────────────────────────────────
 
 export interface PaginatedResponse<T> {

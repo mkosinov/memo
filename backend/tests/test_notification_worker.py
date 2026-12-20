@@ -92,8 +92,7 @@ def _task(
             "task_id": task_id,
             "channel": "",
             "created_at": "2026-10-23T10:00:00Z",
-            "resend_of": None,
-        }
+            }
     return {
         "task_id": task_id,
         "channel": channel,
@@ -103,7 +102,6 @@ def _task(
         "template_body": TEXT,
         "root_task_id": task_id,
         "created_at": "2026-10-23T10:00:00Z",
-        "resend_of": None,
     }
 
 

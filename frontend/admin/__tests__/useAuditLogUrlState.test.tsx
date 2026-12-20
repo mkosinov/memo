@@ -71,6 +71,7 @@ describe('useAuditLogUrlState — config (#349 Task 9)', () => {
       'password_link_issued',
     ]);
     expect([...AUDIT_ENTITY_VALUES]).toEqual([
+      'notification_tasks',
       'clients',
       'visitors',
       'services',

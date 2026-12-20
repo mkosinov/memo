@@ -15,7 +15,7 @@ it. This check reads the REAL ``notification:tasks`` stream of that stack:
   means a universal template), ``task_id`` resolving into the stack's
   DB, non-empty frozen ``channel``/``address``, render ``payload``
   object, non-empty ``template_body``, ISO ``created_at``,
-  ``resend_of: null``, plus frozen Telegram retry and receipt capabilities;
+  plus frozen Telegram retry and receipt capabilities;
 - at least ONE payload is FULLY correct: the DB row behind ``task_id``
   reached the queue (status in queued/sending/sent — #484 Task 8: the
   stack's worker may already have delivered it) and its frozen
@@ -92,7 +92,6 @@ PAYLOAD_KEYS = {
     "template_channel",
     "root_task_id",
     "created_at",
-    "resend_of",
     "telegram_random_id",
     "supported_receipts",
     "supports_idempotent_retry",
@@ -136,8 +135,6 @@ def _payload_problem(payload: Any) -> str | None:
         return f"template_channel is neither null nor a non-empty string: {template_channel!r}"
     if not isinstance(payload["created_at"], str) or not payload["created_at"]:
         return "created_at is empty or not a string"
-    if payload["resend_of"] is not None:
-        return f"resend_of is not null: {payload['resend_of']!r}"
     random_id = payload["telegram_random_id"]
     receipts = payload["supported_receipts"]
     idempotent = payload["supports_idempotent_retry"]

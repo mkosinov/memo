@@ -161,7 +161,7 @@ def parse_task_payload(raw: dict[str, Any]) -> TaskPayload:
     worker assembles the text from). ANY violation braks the whole task
     — the caller logs (identifiers and keys only, never the payload
     data) and acks the item away. Delivery-irrelevant ``template_id``/
-    ``root_task_id``/``created_at``/``resend_of`` are deliberately not
+    ``root_task_id``/``created_at`` are deliberately not
     checked; ``template_channel`` (the frozen template's ORIGIN, #485
     Task 4) is metadata too — a missing value means the universal
     spelling and never breaks. Returns the same dict untouched: the seam

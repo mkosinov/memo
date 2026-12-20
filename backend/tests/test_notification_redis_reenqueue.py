@@ -134,7 +134,6 @@ def _dispatcher_payload(task: NotificationTask) -> dict[str, Any]:
         "template_body": task.template_body,
         "root_task_id": task.root_task_id,
         "created_at": "2026-10-21T10:00:00Z",
-        "resend_of": task.resend_of,
     }
 
 
@@ -175,7 +174,6 @@ class TestRedisWipeSurvival:
             assert payload["channel"] == "telegram"
             assert payload["address"] == "+7OLD"
             assert payload["template_body"] == "{{ client.name }}"
-            assert payload["resend_of"] is None
             assert payload["created_at"]
         row = query_db(f"SELECT status, reenqueues FROM notification_tasks WHERE id = '{stale.id}'")
         assert row == [{"status": "queued", "reenqueues": 1}]

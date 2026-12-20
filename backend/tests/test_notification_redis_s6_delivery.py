@@ -98,7 +98,6 @@ def _payload(task: NotificationTask) -> dict:
         "template_body": _TEXT,
         "root_task_id": task.id,
         "created_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-        "resend_of": None,
     }
 
 

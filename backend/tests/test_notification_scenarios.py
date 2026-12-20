@@ -30,6 +30,7 @@ materializes.
 """
 
 import importlib.util
+import json
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -43,13 +44,19 @@ import src.models  # noqa: F401 — registration first; breaks the models↔noti
 from src.core.config import settings
 from src.domain_events.models import DomainEvent
 from src.domain_events.subscribe import Subscriber
+from src.models.client import Client
 from src.models.record import Record
 from src.notification import dispatcher
 from src.notification.channels.registry import parse_channel_priority
 from src.notification.models import NotificationTask, NotificationTemplate
 from src.notification.queue import FakeQueue
 from src.notification.render import RenderError
-from src.notification.scenarios import SCENARIOS, handle_new_record
+from src.notification.scenarios import (
+    SCENARIOS,
+    ManualResendError,
+    handle_new_record,
+    resend_notification,
+)
 from src.streams.transport import StreamTransport
 from src.usecases.record_snapshots import build_new_record_snapshot
 from tests.conftest import query_db_params
@@ -163,6 +170,99 @@ async def _stage_event(
 class TestRegistry:
     def test_pilot_entry_is_new_record_handler(self) -> None:
         assert {"new_record": handle_new_record} == SCENARIOS
+
+
+class TestManualResend:
+    async def test_manual_root_and_audit_share_actor_and_ids(
+        self, db_session, create_activity, create_record, create_client
+    ) -> None:
+        from src.events import audit
+        from tests.conftest import insert_user, query_db
+
+        actor = insert_user("+79990009998", "x", role="admin")
+        client = create_client(phone="+79990001122")
+        event, _ = await _stage_event(
+            db_session, create_activity, create_record,
+            start=_FUTURE, client=client,
+        )
+        await _seed_default_template(db_session)
+        queue = FakeQueue()
+        await handle_new_record(event, db_session, queue)
+        source = (await _tasks(db_session))[0]
+        source.status = "sent"
+        source.send_outcome = "sent"
+        await db_session.commit()
+        source_id = source.id
+        token = audit.set_actor(actor["id"], ["admin"])
+        try:
+            new_root = await resend_notification(db_session, queue, source_id)
+        finally:
+            audit.reset_actor(token)
+        rows = query_db(
+            "SELECT user_id, action, entity, entity_id, changes FROM audit_logs "
+            "WHERE entity = 'notification_tasks'"
+        )
+        assert len(rows) == 1
+        assert rows[0]["user_id"] == actor["id"]
+        assert rows[0]["action"] == "create"
+        assert rows[0]["entity_id"] == new_root.id
+        assert json.loads(rows[0]["changes"]) == {
+            "source_delivery_id": source_id,
+            "new_delivery_id": new_root.id,
+        }
+
+    async def test_twice_uses_fresh_record_and_address(
+        self, db_session, create_activity, create_record, create_client
+    ) -> None:
+        client = create_client(phone="+79990001122")
+        event, record = await _stage_event(
+            db_session, create_activity, create_record,
+            start=_FUTURE, client=client,
+        )
+        await _seed_default_template(db_session)
+        queue = FakeQueue()
+        await handle_new_record(event, db_session, queue)
+        source = (await _tasks(db_session))[0]
+        source.status = "sent"
+        source.send_outcome = "sent"
+        await db_session.commit()
+
+        live_client = await db_session.get(Client, client["id"])
+        live_client.phone = "+79990003344"
+        await db_session.commit()
+        first = await resend_notification(db_session, queue, source.id)
+        second = await resend_notification(db_session, queue, source.id)
+
+        assert first.id != second.id != source.id
+        assert first.scenario == second.scenario == "manual_send"
+        assert first.event_id == second.event_id == event.id
+        assert first.address == second.address == "+79990003344"
+        assert first.payload["event"]["record_id"] == record["id"]
+        assert source.address == "+79990001122"
+
+    async def test_missing_live_record_does_not_create_root(
+        self, db_session, create_activity, create_record, create_client
+    ) -> None:
+        client = create_client(phone="+79990001122")
+        event, record = await _stage_event(
+            db_session, create_activity, create_record,
+            start=_FUTURE, client=client,
+        )
+        await _seed_default_template(db_session)
+        queue = FakeQueue()
+        await handle_new_record(event, db_session, queue)
+        source = (await _tasks(db_session))[0]
+        source.status = "failed"
+        source.send_outcome = "not_sent"
+        await db_session.commit()
+        source_id = source.id
+        query_db_params("DELETE FROM visits WHERE record_id = :rid", {"rid": record["id"]})
+        query_db_params("DELETE FROM records WHERE id = :rid", {"rid": record["id"]})
+        db_session.expire_all()
+
+        with pytest.raises(ManualResendError, match="NOTIFICATION_RECORD_MISSING"):
+            await resend_notification(db_session, queue, source_id)
+        assert len(await _tasks(db_session)) == 1
 
 
 class TestDeletedRecord:
@@ -496,7 +596,6 @@ class TestSuccessPath:
             "template_channel",
             "root_task_id",
             "created_at",
-            "resend_of",
             "supported_receipts",
             "telegram_random_id",
             "supports_idempotent_retry",
@@ -508,7 +607,6 @@ class TestSuccessPath:
         assert payload["template_body"] == task.template_body
         assert payload["template_channel"] == task.template_channel
         assert payload["root_task_id"] == task.id
-        assert payload["resend_of"] is None
         assert _UTC_ISO_Z.match(payload["created_at"]), payload["created_at"]
 
     async def test_channel_template_freezes_its_origin(

@@ -13,6 +13,7 @@ import {
   ChevronLeft,
   ChevronRight,
   History,
+  Bell,
   Image as ImageIcon,
 } from 'lucide-react';
 import { useUI } from '@/contexts/UIContext';
@@ -118,6 +119,7 @@ export const PHOTO_ITEM = { label: 'Фото', Icon: ImageIcon, href: '/photos' 
 // «Справочники» collapsible. Like PHOTO_ITEM it is a const single link.
 /** GH #808: exported for the mobile drawer — single source, see NAV_ITEMS. */
 export const AUDIT_ITEM = { label: 'Журнал', Icon: History, href: '/audit' } as const;
+export const NOTIFICATIONS_ITEM = { label: 'Уведомления', Icon: Bell, href: '/notifications/deliveries' } as const;
 
 /**
  * GH #808: mobile header section title — resolve the current route against
@@ -130,7 +132,7 @@ export const AUDIT_ITEM = { label: 'Журнал', Icon: History, href: '/audit'
 export function getSectionTitle(pathname: string | null, isAdmin: boolean): string {
   if (!pathname) return '';
   const { nav, directories } = getMenuItems(isAdmin);
-  const items = [...nav, ...directories, ...(isAdmin ? [PHOTO_ITEM, AUDIT_ITEM] : [])];
+  const items = [...nav, ...directories, ...(isAdmin ? [PHOTO_ITEM, AUDIT_ITEM, NOTIFICATIONS_ITEM] : [])];
   let best: (typeof items)[number] | null = null;
   for (const item of items) {
     if (pathname === item.href || pathname.startsWith(`${item.href}/`)) {
@@ -644,6 +646,18 @@ export function Menubar() {
           )}
 
           {/* Журнал — standalone (GH #344 §7, admin-only, after Справочников) */}
+          {isAdmin && (
+            <Link
+              data-testid="nav-notifications"
+              href={NOTIFICATIONS_ITEM.href}
+              className={`w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors duration-150 ${isActive(NOTIFICATIONS_ITEM.href) ? 'bg-brand text-white font-medium' : 'text-white/60 hover:bg-white/5 hover:text-white/90'} ${sidebarCollapsed ? 'justify-center px-1' : ''}`}
+              aria-label={NOTIFICATIONS_ITEM.label}
+              title={sidebarCollapsed ? NOTIFICATIONS_ITEM.label : undefined}
+            >
+              <Bell size={18} strokeWidth={2} />
+              {!sidebarCollapsed && <span>{NOTIFICATIONS_ITEM.label}</span>}
+            </Link>
+          )}
           {isAdmin && (
             (() => {
               const active = isActive(AUDIT_ITEM.href);

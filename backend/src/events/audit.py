@@ -101,6 +101,11 @@ class EntitySignature:
 # Canonical #239 entity name → signature. Label fields match real model
 # columns (see src/models/*); free-text fields never appear here (§5.1).
 ENTITY_SIGNATURES: dict[str, EntitySignature] = {
+    "notification_tasks": EntitySignature(
+        title="Уведомление",
+        label_fields=(),
+        snapshot_fields=("event_id", "scenario"),
+    ),
     "clients": EntitySignature(
         title="Клиент",
         label_fields=("name", "phone"),

@@ -37,7 +37,6 @@ def _task(task_id: str = "123e4567-e89b-12d3-a456-426614174000") -> TaskPayload:
         "text": "Готовый текст",
         "channels": [{"name": "telegram", "address": "+79990001122"}],
         "created_at": "2026-10-20T10:00:00",
-        "resend_of": None,
     }
 
 

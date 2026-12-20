@@ -1373,8 +1373,28 @@ export const IndividualBookingServiceSchema = z.object({
   title: z.string(),
   duration_minutes: z.number().int().positive(),
   tariff: z.object({ id: z.string(), price: z.number().int().nonnegative() }),
+  // GH #832: the group tariffs the ADDITIONAL guests pay — null when the
+  // service has no active group tariff of that audience (the form hides
+  // that counter). `.default(null)` rides out a stale cached payload.
+  adult_tariff: z
+    .object({ id: z.string(), price: z.number().int().nonnegative() })
+    .nullable()
+    .default(null),
+  kid_tariff: z
+    .object({ id: z.string(), price: z.number().int().nonnegative() })
+    .nullable()
+    .default(null),
 });
 export type IndividualBookingService = z.infer<typeof IndividualBookingServiceSchema>;
+
+/** GH #832: a studio's guest ceiling — capacity deliberately does not ride
+ * the public locations dictionary (ADR-015), so the booking's own read
+ * model carries it. */
+export const IndividualBookingLocationSchema = z.object({
+  id: z.string(),
+  capacity: z.number().int().positive(),
+});
+export type IndividualBookingLocation = z.infer<typeof IndividualBookingLocationSchema>;
 
 /** The schedule rules as the site consumes them (the SITE_BOOKING_* settings). */
 export const IndividualBookingScheduleSchema = z.object({
@@ -1388,6 +1408,7 @@ export type IndividualBookingSchedule = z.infer<typeof IndividualBookingSchedule
 /** `GET /api/v1/public/individual-booking-options`. */
 export const IndividualBookingOptionsResponseSchema = z.object({
   services: z.array(IndividualBookingServiceSchema),
+  locations: z.array(IndividualBookingLocationSchema).default([]),
   schedule: IndividualBookingScheduleSchema,
 });
 export type IndividualBookingOptionsResponse = z.infer<
@@ -1400,6 +1421,10 @@ export const MyIndividualBookingCreateSchema = z.strictObject({
   location_id: z.string(),
   // Naive studio wall-clock time, "YYYY-MM-DDTHH:MM:00" (the activities.start canon).
   start: z.string(),
+  // GH #832: the additional guests — the first guest pays the individual
+  // tariff, each extra one pays a group tariff (adult/kid).
+  additional_adults: z.number().int().nonnegative().default(0),
+  additional_kids: z.number().int().nonnegative().default(0),
   comment: z.string().nullable().optional(),
 });
 export type MyIndividualBookingCreate = z.infer<typeof MyIndividualBookingCreateSchema>;

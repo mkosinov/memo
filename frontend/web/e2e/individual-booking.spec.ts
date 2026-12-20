@@ -344,4 +344,63 @@ async function restoreSeedClientName(page: Page): Promise<void> {
       removeNewVisitors(visitorsBefore);
     }
   });
+
+  test('US-6 (#832): дополнительные гости — места и посещения по тарифам', async ({ page }) => {
+    const studio = await firstPublicStudio();
+    const visitorsBefore = visitorIds();
+    let booked: Booked | null = null;
+    try {
+      const panel = await openIndividualForm(page);
+      await fillBooking(page, panel, studio.title, bookingDay(), TIME);
+      // +1 adult extra: the first guest rides the individual tariff, the
+      // extra one rides the service's cheapest group adult tariff.
+      await panel
+        .locator('[data-testid="individual-extra-adults"]')
+        .getByRole('button', { name: 'Increase' })
+        .click();
+
+      const created = page.waitForResponse(
+        (r) => isBookingPost(r.request()) && r.status() === 201,
+      );
+      await panel.locator('[data-testid="individual-submit"]').click();
+      booked = (await (await created).json()) as Booked;
+      await expect(page.locator('[data-testid="individual-success"]')).toBeVisible();
+
+      // Two seats, two visits.
+      const activityId = booked.activity_id;
+      const recordId = booked.record_id;
+      const activity = queryDBRow(
+        `SELECT capacity FROM activities WHERE id = '${activityId}'`,
+      );
+      expect(activity).toMatchObject({ capacity: 2 });
+      const record = queryDBRow(
+        `SELECT seats FROM records WHERE id = '${recordId}'`,
+      );
+      expect(record).toMatchObject({ seats: 2 });
+      const visitPrices = queryDBRows(
+        `SELECT price FROM visits WHERE record_id = '${recordId}'`,
+      )
+        .map((row) => Number(row.price))
+        .sort((a, b) => a - b);
+      const tariffPrices = (where: string) =>
+        queryDBRows(
+          `SELECT t.price FROM tariffs t` +
+            ` JOIN activities a ON a.service_id = t.service_id` +
+            ` WHERE a.id = '${activityId}' AND t.is_active = 1 AND ${where}`,
+        ).map((row) => Number(row.price));
+      // The multiset {cheapest individual, cheapest group adult} — the
+      // visitors table is hidden (#698), so the extra seat is anonymous.
+      const expected = [
+        Math.min(...tariffPrices(`t.tariff_type = 'individual'`)),
+        Math.min(...tariffPrices(`t.tariff_type = 'group' AND t.audience = 'adult'`)),
+      ].sort((a, b) => a - b);
+      expect(visitPrices).toEqual(expected);
+    } finally {
+      if (booked) {
+        cleanupActivityBookings(booked.activity_id);
+        await deleteTestActivity(booked.activity_id);
+      }
+      removeNewVisitors(visitorsBefore);
+    }
+  });
 });

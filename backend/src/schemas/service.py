@@ -379,6 +379,20 @@ class IndividualBookingService(BaseModel):
     title: str
     duration_minutes: int
     tariff: IndividualBookingTariff
+    # GH #832: the group tariffs the ADDITIONAL guests pay — null when the
+    # service holds no active group tariff of that audience (the form hides
+    # that counter; the booking refuses such guests server-side).
+    adult_tariff: IndividualBookingTariff | None = None
+    kid_tariff: IndividualBookingTariff | None = None
+
+
+class IndividualBookingLocation(BaseModel):
+    """GH #832: the guest ceiling of a studio for the individual form —
+    ``capacity`` deliberately never rides the public locations dictionary
+    (ADR-015, the 5-field rows), so the booking's own read model carries it."""
+
+    id: str
+    capacity: int
 
 
 class IndividualBookingSchedule(BaseModel):
@@ -394,4 +408,5 @@ class IndividualBookingOptionsResponse(BaseModel):
     """``GET /api/v1/public/individual-booking-options`` (GH #761 §2)."""
 
     services: list[IndividualBookingService]
+    locations: list[IndividualBookingLocation]
     schedule: IndividualBookingSchedule

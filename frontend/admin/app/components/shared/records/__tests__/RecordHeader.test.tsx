@@ -15,6 +15,7 @@ const mockClient: ClientResponse = {
   created_at: '2026-01-01T00:00:00',
   updated_at: '2026-01-01T00:00:00',
   archived: false,
+  notification_enabled: true,
 };
 
 const mockNamedVisit: VisitResponse = {

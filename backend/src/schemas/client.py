@@ -55,6 +55,7 @@ class ClientPatch(BaseModel):
     phone: str | None = None
     email: str | None = None
     channel: Channel | None = None
+    notification_enabled: bool | None = None
 
 
 class ClientDeleteBody(BaseModel):
@@ -102,6 +103,7 @@ class ClientResponse(BaseModel):
     phone: str | None = None
     email: str | None = None
     channel: str | None = None
+    notification_enabled: bool
     created_at: datetime
     updated_at: datetime
     is_active: bool = Field(..., exclude=True)

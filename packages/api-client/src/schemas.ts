@@ -769,6 +769,7 @@ export const ClientResponseSchema = z.object({
   phone: z.string().nullable(),
   email: z.string().nullable(),
   channel: z.string().nullable(),
+  notification_enabled: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
   archived: z.boolean(), // inverted: archived = true means the client is in the archive (#207)
@@ -1642,6 +1643,32 @@ export const NotificationDeliveryDetailSchema = NotificationDeliverySchema.exten
 }).strict();
 export type NotificationDeliveryDetail = z.infer<typeof NotificationDeliveryDetailSchema>;
 export const NotificationResendResponseSchema = z.object({ id: z.string().uuid() }).strict();
+
+export const NotificationTemplateSchema = z.object({
+  id: z.string().uuid(),
+  event_type: z.literal('new_record'),
+  channel: z.literal('telegram').nullable(),
+  title: z.string(),
+  body: z.string(),
+  is_default: z.boolean(),
+  created_at: z.string(),
+  updated_at: z.string(),
+}).strict();
+export type NotificationTemplate = z.infer<typeof NotificationTemplateSchema>;
+export const NotificationTemplateListSchema = paginatedSchema(NotificationTemplateSchema).strict();
+export const NotificationTemplateInputSchema = z.object({
+  event_type: z.literal('new_record'),
+  channel: z.literal('telegram').nullable(),
+  title: z.string().min(1).max(255),
+  body: z.string().min(1).max(16384),
+}).strict();
+export type NotificationTemplateInput = z.input<typeof NotificationTemplateInputSchema>;
+export const NotificationTemplatePreviewInputSchema = NotificationTemplateInputSchema.omit({ title: true });
+export type NotificationTemplatePreviewInput = z.input<typeof NotificationTemplatePreviewInputSchema>;
+export const NotificationTemplatePreviewSchema = z.object({ samples: z.array(z.object({
+  render_mode: z.enum(['none', 'html']), rendered_text: z.string(),
+}).strict()) }).strict();
+export type NotificationTemplatePreview = z.infer<typeof NotificationTemplatePreviewSchema>;
 
 // ─── Paginated list envelopes ────────────────────────────────────────────────
 

@@ -25,6 +25,7 @@ from sqlalchemy import select
 
 from src.models.record import Record
 from src.models.visit import Visit
+from src.notification.assembly import PREVIEW_SNAPSHOT
 from src.services.record import _total_price_sq, record_total_price
 from src.usecases.record_snapshots import build_new_record_snapshot
 from tests.conftest import query_db_params
@@ -142,6 +143,10 @@ class TestFullSnapshot:
 
         # exact §4.1 top-level key set — always ALL keys
         assert set(snapshot) == SNAPSHOT_KEYS
+        assert set(PREVIEW_SNAPSHOT) == set(snapshot)
+        for key in ("event", "client", "activity", "service", "location", "master"):
+            assert set(PREVIEW_SNAPSHOT[key]) == set(snapshot[key])
+        assert set(PREVIEW_SNAPSHOT["tariffs"][0]) == set(snapshot["tariffs"][0])
 
         # event block
         event = snapshot["event"]

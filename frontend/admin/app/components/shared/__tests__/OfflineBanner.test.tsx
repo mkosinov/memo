@@ -25,8 +25,7 @@ import { onlineManager } from '@tanstack/react-query';
 
 const mockIsOnline = vi.mocked(onlineManager.isOnline);
 
-/** 19.12.2026 14:35 local — the «Данные от …» display sample. */
-const FRESH_UPDATED_AT = new Date('2026-12-19T14:35:00').getTime();
+const FRESH_UPDATED_AT = Date.now() - 60 * 60 * 1000; // 1 h ago
 const STALE_UPDATED_AT = Date.now() - 25 * 60 * 60 * 1000; // > 24 h
 
 beforeEach(() => {
@@ -48,7 +47,9 @@ describe('OfflineBanner (GH #809)', () => {
     expect(screen.getByTestId('offline-banner-state')).toHaveTextContent('Нет сети');
     expect(screen.getByTestId('offline-banner-updated')).toHaveTextContent('Данные от');
     // Дата И время (не только часы) — spec.
-    expect(screen.getByTestId('offline-banner-updated').textContent).toMatch(/2026/);
+    expect(screen.getByTestId('offline-banner-updated').textContent).toMatch(
+      new RegExp(String(new Date(FRESH_UPDATED_AT).getFullYear())),
+    );
   });
 
   it('renders nothing offline without data (nothing cached — empty state owns the screen)', () => {

@@ -615,6 +615,53 @@ describe('useRecordMutations', () => {
     });
   });
 
+  describe('createRecord — comment from the creation form (#834)', () => {
+    it('sends the typed comment in the createRecord body (trimmed)', async () => {
+      const { wrapper } = createQueryClientWrapper();
+      const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });
+
+      await act(async () => {
+        await result.current.createRecord(
+          { ...baseCreateRecordInput, comment: '  придут с ребёнком  ' },
+          serviceTariffs,
+        );
+      });
+
+      expect(mockCreateRecord).toHaveBeenCalledWith(
+        expect.objectContaining({ comment: 'придут с ребёнком' }),
+      );
+    });
+
+    it('normalizes an empty/whitespace comment to null (never \'\')', async () => {
+      const { wrapper } = createQueryClientWrapper();
+      const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });
+
+      await act(async () => {
+        await result.current.createRecord(
+          { ...baseCreateRecordInput, comment: '   ' },
+          serviceTariffs,
+        );
+      });
+
+      expect(mockCreateRecord).toHaveBeenCalledWith(
+        expect.objectContaining({ comment: null }),
+      );
+    });
+
+    it('a comment-less save keeps the body without the field → null', async () => {
+      const { wrapper } = createQueryClientWrapper();
+      const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });
+
+      await act(async () => {
+        await result.current.createRecord(baseCreateRecordInput, serviceTariffs);
+      });
+
+      expect(mockCreateRecord).toHaveBeenCalledWith(
+        expect.objectContaining({ comment: null }),
+      );
+    });
+  });
+
   describe('saveRecord', () => {
     it('calls patchRecord with the provided data', async () => {
       const { wrapper } = createQueryClientWrapper();

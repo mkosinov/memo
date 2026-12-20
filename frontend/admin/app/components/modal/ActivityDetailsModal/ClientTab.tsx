@@ -133,14 +133,23 @@ export function ClientTab({
   }, [removeRecord, recordId, onDeleteRecord, showToast]);
 
   // ── Local state ──────────────────────────────────────────────────────
+  // #835: the comment is edited LOCALLY and saved by the explicit button —
+  // the old per-keystroke PATCH lagged the caret and dropped letters (each
+  // key fired a PATCH + invalidation refetch whose sync effect rewrote the
+  // field mid-typing).
   const [comment, setComment] = useState(record?.comment || '');
+  const [commentDirty, setCommentDirty] = useState(false);
 
-  // Sync local comment when the record changes (e.g. after invalidation).
+  // Sync local comment when the record changes (e.g. after invalidation) —
+  // but only while the field is pristine: once the admin types, the local
+  // text is the source of truth for the whole dialog session, and an
+  // unrelated mutation's refetch (a payment, a status — even the stale
+  // cache glimpse right after our own save) must NOT clobber it.
   React.useEffect(() => {
-    if (record?.comment !== undefined) {
+    if (!commentDirty && record?.comment !== undefined) {
       setComment(record.comment || '');
     }
-  }, [record?.comment]);
+  }, [record?.comment, commentDirty]);
 
   // ── Handlers ─────────────────────────────────────────────────────────
 
@@ -207,17 +216,22 @@ export function ClientTab({
     [convertAnonymousVisit, showToast],
   );
 
-  const handleCommentChange = useCallback(
-    async (value: string) => {
-      setComment(value);
-      try {
-        await updateRecord(recordId, { comment: value });
-      } catch {
-        showToast('Ошибка сохранения комментария', 'error');
-      }
-    },
-    [recordId, updateRecord, showToast],
-  );
+  // #835: typing stays local; the button below is the only writer.
+  const handleCommentChange = useCallback((value: string) => {
+    setComment(value);
+    setCommentDirty(true);
+  }, []);
+
+  const handleCommentSave = useCallback(async () => {
+    try {
+      // commentDirty stays true after the save: the button's enablement is
+      // driven by the comparison with the (refetched) record, and keeping
+      // the flag on shields the field from the stale-cache sync window.
+      await updateRecord(recordId, { comment });
+    } catch {
+      showToast('Ошибка сохранения комментария', 'error');
+    }
+  }, [recordId, updateRecord, showToast, comment]);
 
   // ── Derived data ─────────────────────────────────────────────────────
 
@@ -273,8 +287,25 @@ export function ClientTab({
           onDeletePayment={(paymentId: string) => deletePaymentDeferred(paymentId)}
         />
 
-        {/* Comment */}
-        <RecordComments value={comment} onChange={handleCommentChange} />
+        {/* Comment — #835: local edits + explicit «Сохранить» (parity with
+            the client-card record tab). Enabled only when the typed text
+            differs from the stored one; the field itself (RecordComments)
+            stays a dumb controlled textarea. */}
+        <div className="space-y-2">
+          <RecordComments value={comment} onChange={handleCommentChange} />
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => void handleCommentSave()}
+              disabled={!commentDirty || comment === (record?.comment ?? '')}
+              className="px-4 py-2 text-sm rounded-lg border transition-colors disabled:opacity-50"
+              style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}
+              data-testid="btn-save-comment"
+            >
+              Сохранить
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Footer — fixed at bottom of modal body, aligned with TabNav's "+ Запись" border-t */}

@@ -392,3 +392,63 @@ describe('StaffModal specialty checkboxes (GH #599)', () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 });
+
+// ─── #833: master colour — palette swatches + native picker ────────────────
+
+describe('StaffModal master colour palette (#833)', () => {
+  /** Fill the mandatory person fields, enable the master section, check one
+   *  direction (the colour is what varies), submit. */
+  async function fillEnableMasterWithColorAndSubmit(setColor: () => void) {
+    fireEvent.change(screen.getByLabelText('Имя *'), { target: { value: 'Иван' } });
+    fireEvent.change(screen.getByLabelText('Фамилия *'), { target: { value: 'Петров' } });
+    fireEvent.click(screen.getByTestId('master-section-checkbox'));
+    fireEvent.click(screen.getByTestId('specialty-checkbox-spec-painting'));
+    setColor();
+    await submit();
+  }
+
+  it('palette swatch click → payload carries the swatch colour', async () => {
+    const { onSubmit } = setup();
+
+    await fillEnableMasterWithColorAndSubmit(() => {
+      fireEvent.click(screen.getByTestId('master-color-swatch-6b7e9c'));
+    });
+
+    const data = onSubmit.mock.calls[0][0] as StaffFormData;
+    expect(data.master).toMatchObject({ color: '#6B7E9C' });
+  });
+
+  it('the default colour is the first palette swatch (seed #5B8C7A), selection is marked', () => {
+    setup();
+    fireEvent.click(screen.getByTestId('master-section-checkbox'));
+
+    const first = screen.getByTestId('master-color-swatch-5b8c7a');
+    expect(first).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByTestId('master-color-swatch-9a5870'));
+    expect(screen.getByTestId('master-color-swatch-9a5870')).toHaveAttribute('aria-pressed', 'true');
+    expect(first).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('native colour picker change → payload carries the picked colour', async () => {
+    const { onSubmit } = setup();
+
+    await fillEnableMasterWithColorAndSubmit(() => {
+      fireEvent.change(screen.getByTestId('master-color-picker'), { target: { value: '#112233' } });
+    });
+
+    const data = onSubmit.mock.calls[0][0] as StaffFormData;
+    expect(data.master).toMatchObject({ color: '#112233' });
+  });
+
+  it('the manual hex input stays the source of truth (off-palette value submits)', async () => {
+    const { onSubmit } = setup();
+
+    await fillEnableMasterWithColorAndSubmit(() => {
+      fireEvent.change(screen.getByLabelText('Цвет *'), { target: { value: '#ABCDEF' } });
+    });
+
+    const data = onSubmit.mock.calls[0][0] as StaffFormData;
+    expect(data.master).toMatchObject({ color: '#ABCDEF' });
+  });
+});

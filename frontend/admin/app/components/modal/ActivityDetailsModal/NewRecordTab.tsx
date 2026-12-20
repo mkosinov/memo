@@ -47,6 +47,10 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
   const [channel, setChannel] = useState<Channel>('telegram');
   const [visitors, setVisitors] = useState<NewVisitor[]>([]);
   const [seatsCount, setSeatsCount] = useState(1);
+  // #834: the record note — the backend has always accepted a comment at
+  // creation; the form simply never had the field (it could only be typed
+  // after the record existed, in its details).
+  const [comment, setComment] = useState('');
 
   // GH #221: picking a suggestion binds the record to that client by id —
   // phone + name freeze read-only (decision 10: editing a client's name
@@ -135,6 +139,7 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
         notify,
         channel,
         seats: seatsCount,
+        comment,
       });
     } else {
       // «Без страны» with digits (GH #414 fix — architect decision, spec
@@ -173,9 +178,10 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
         notify,
         channel,
         seats: seatsCount,
+        comment,
       });
     }
-  }, [phone, phoneNoCountry, name, pickedClient, visitors, notify, channel, seatsCount, onSubmit, showToast, serviceTariffs]);
+  }, [phone, phoneNoCountry, name, pickedClient, visitors, notify, channel, seatsCount, comment, onSubmit, showToast, serviceTariffs]);
 
   // #808: inputs/selects are ≥44px tall below md (touch targets); desktop
   // padding (px-3 py-2) unchanged.
@@ -293,6 +299,24 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
         >
           + Добавить посетителя
         </button>
+      </div>
+
+      {/* Comment — #834: the record note at creation (the details view could
+          always edit it afterwards; the backend accepts it from day one) */}
+      <div>
+        <label className="text-xs font-medium text-ink-mid block mb-1" htmlFor="record-comment">
+          Комментарий
+        </label>
+        <textarea
+          id="record-comment"
+          rows={2}
+          className={inputClass}
+          style={inputStyle}
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+          placeholder="Например: придут с ребёнком, оплата на месте"
+          data-testid="input-record-comment"
+        />
       </div>
 
       {/* Channel — always visible */}

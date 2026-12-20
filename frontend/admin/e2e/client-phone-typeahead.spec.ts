@@ -350,13 +350,14 @@ test.describe('Client phone typeahead — record form (GH #221)', () => {
 
       // The phone field offers no re-binding in edit mode: the new-record
       // typeahead is only on the "+" tab; the record tab shows the frozen
-      // client. EXERCISE the edit-save for real: the modal's ClientTab
-      // persists a comment change immediately via PATCH /records/{id}
-      // (updateRecord on change — the edit path's save action).
+      // client. EXERCISE the edit-save for real: since #835 the modal's
+      // ClientTab keeps comment edits local — the explicit «Сохранить»
+      // button fires the PATCH /records/{id} (updateRecord path).
       const comment = `Правка комментарий ${Date.now()}`;
       await page
         .locator('[data-testid="input-comment"]')
         .fill(comment);
+      await page.locator('[data-testid="btn-save-comment"]').click();
       const patchResp = await page.waitForResponse(
         (r) =>
           r.url().includes(`/api/v1/records/${record.id}`) &&

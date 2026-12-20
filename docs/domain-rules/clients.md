@@ -10,6 +10,7 @@ A Client is a customer who books master classes. All fields are nullable — a C
 | phone | string | ❌ | — | 20 | null | Телефон (format not enforced) |
 | email | string | ❌ | — | 255 | null | Email (format not enforced) |
 | channel | enum | ❌ | — | — | null | telegram / whatsapp / max |
+| notification_enabled | boolean | ✅ | — | — | true | Согласие на автоматические оповещения; администратор меняет отдельным PATCH (#592) |
 
 ## Cross-field Rules
 - None. All fields are independent.

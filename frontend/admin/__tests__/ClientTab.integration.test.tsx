@@ -459,5 +459,41 @@ describe('ClientTab — fully hook-driven (#127 Task 7)', () => {
       expect(apiPatchVisit).toHaveBeenCalledWith('v1', expect.objectContaining({ status: 'visited' }));
     });
   });
+
+  // ─── #835: comment — local edits + explicit «Сохранить» ────────────
+
+  it('typing a comment does NOT hit the API (the per-keystroke PATCH is gone)', () => {
+    render(<ClientTab {...newProps} />);
+
+    fireEvent.change(screen.getByTestId('input-comment'), { target: { value: 'придут' } });
+
+    expect(patchRecord).not.toHaveBeenCalled();
+  });
+
+  it('«Сохранить» sends the typed comment once; pristine state keeps it disabled', async () => {
+    render(<ClientTab {...newProps} />);
+    const save = screen.getByTestId('btn-save-comment');
+    expect(save).toBeDisabled(); // pristine: nothing typed yet
+
+    fireEvent.change(screen.getByTestId('input-comment'), { target: { value: 'придут с ребёнком' } });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+
+    await waitFor(() => {
+      expect(patchRecord).toHaveBeenCalledWith('r1', { comment: 'придут с ребёнком' });
+    });
+    expect(patchRecord).toHaveBeenCalledTimes(1);
+  });
+
+  it('a parent rerender (refetch of the same record) does NOT clobber unsaved typing', () => {
+    const { rerender } = render(<ClientTab {...newProps} />);
+    fireEvent.change(screen.getByTestId('input-comment'), { target: { value: 'черновик' } });
+
+    // The canonical mock still serves comment: null — the sync effect must
+    // skip the touched field instead of resetting it.
+    rerender(<ClientTab {...newProps} />);
+
+    expect((screen.getByTestId('input-comment') as HTMLTextAreaElement).value).toBe('черновик');
+  });
 });
 

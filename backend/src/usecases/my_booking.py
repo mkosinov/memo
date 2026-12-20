@@ -61,7 +61,7 @@ from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
 from src.events.emitter import mark_changed
 from src.models.activity import Activity
 from src.models.client import Client
-from src.models.enums import RecordSource
+from src.models.enums import RecordSource, TariffAudience
 from src.models.location import Location
 from src.models.master import Master
 from src.models.record import Record
@@ -80,7 +80,10 @@ from src.schemas.record import RecordCreate, VisitItem
 from src.services.activity import check_master_active
 from src.services.decorators import transactional
 from src.services.my_reads import session_client_id
-from src.services.service import get_individual_bookable_service
+from src.services.service import (
+    cheapest_group_tariff,
+    get_individual_bookable_service,
+)
 from src.usecases.records import add_record
 from src.usecases.records import create_record as create_record_scenario
 from src.util.business_time import business_now
@@ -406,18 +409,41 @@ async def _book_individual(
         raise _booking_error(422, ErrorCode.SERVICE_NOT_BOOKABLE)
     service, tariff = bookable
 
-    # ── 4. The studio is bookable ───────────────────────────────────
+    # ── 4. The studio is bookable (+ its guest ceiling, GH #832) ────
     location = (
         await db_session.execute(
-            select(Location.id).where(
+            select(Location.id, Location.capacity).where(
                 Location.id == location_id,
                 Location.is_active.is_(True),
                 Location.is_public.is_(True),
             )
         )
-    ).scalar_one_or_none()
+    ).one_or_none()
     if location is None:
         raise _booking_error(422, ErrorCode.LOCATION_NOT_BOOKABLE)
+
+    # ── 4b. The additional guests ride the group tariffs (GH #832) ──
+    # The FIRST guest always pays the individual tariff; each extra one
+    # pays the service's group tariff of its audience. The ceiling is the
+    # studio's capacity. A guest kind with no active group tariff cannot
+    # be booked at all — the form hides that counter, a stale tab that
+    # still sends the counts gets the plain refusal.
+    extra_adults = data.additional_adults
+    extra_kids = data.additional_kids
+    total_guests = 1 + extra_adults + extra_kids
+    if total_guests > location.capacity:
+        raise _booking_error(422, ErrorCode.BOOKING_TOO_MANY_GUESTS)
+    adult_tariff = (
+        cheapest_group_tariff(service.tariffs, TariffAudience.ADULT) if extra_adults else None
+    )
+    kid_tariff = (
+        cheapest_group_tariff(service.tariffs, TariffAudience.KID) if extra_kids else None
+    )
+    if (extra_adults and adult_tariff is None) or (extra_kids and kid_tariff is None):
+        raise _booking_error(422, ErrorCode.SERVICE_NOT_BOOKABLE)
+    adults_price = adult_tariff.price if adult_tariff is not None else 0
+    kids_price = kid_tariff.price if kid_tariff is not None else 0
+    total_price = tariff.price + extra_adults * adults_price + extra_kids * kids_price
 
     # ── 5. The time: grid, working hours, lead ──────────────────────
     if not (
@@ -479,7 +505,7 @@ async def _book_individual(
     ):
         raise _booking_error(409, ErrorCode.BOOKING_LOCATION_BUSY)
 
-    # ── The activity: private, one seat, the service's duration ─────
+    # ── The activity: private, 1 + extras seats, the service's duration ──
     # The staff route's own checks, applied explicitly: the wire schema
     # (required fields and bounds) and the "master is schedulable" rule —
     # the latter is already guaranteed by the selection above. The row is
@@ -491,7 +517,7 @@ async def _book_individual(
         location_id=location_id,
         start=data.start,
         duration=service.duration,
-        capacity=1,
+        capacity=total_guests,
         is_private=True,
     )
     await check_master_active(db_session, master_id)
@@ -515,7 +541,7 @@ async def _book_individual(
     # The open admin schedule shows the new activity without a reload.
     mark_changed("activities")
 
-    # ── The record with ONE visit — the creation chain of any record ─
+    # ── The record with 1 + extras visits — the creation chain of any record ─
     record = await add_record(
         db_session,
         RecordCreate(
@@ -533,7 +559,29 @@ async def _book_individual(
                     visitor_id=None,
                     tariff_id=tariff.id,
                     price=tariff.price,
-                )
+                ),
+                # The extras have no names yet — the visitors table is
+                # hidden until v1.2 (#698), so every extra seat is anonymous.
+                *[
+                    VisitItem(
+                        name=None,
+                        age=None,
+                        visitor_id=None,
+                        tariff_id=adult_tariff.id,
+                        price=adult_tariff.price,
+                    )
+                    for _ in range(extra_adults)
+                ],
+                *[
+                    VisitItem(
+                        name=None,
+                        age=None,
+                        visitor_id=None,
+                        tariff_id=kid_tariff.id,
+                        price=kid_tariff.price,
+                    )
+                    for _ in range(extra_kids)
+                ],
             ],
         ),
         source=RecordSource.SITE,
@@ -545,6 +593,6 @@ async def _book_individual(
         location_id=location_id,
         start=activity.start,
         duration_minutes=service.duration,
-        price=tariff.price,
+        price=total_price,
         comment=record.comment,
     )

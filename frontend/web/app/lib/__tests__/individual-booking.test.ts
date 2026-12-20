@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 
+import type { IndividualBookingOptionsResponse } from "@memo/api-client";
+
 import {
   buildIndividualSlots,
   formatDuration,
@@ -110,22 +112,25 @@ describe("individualPriceLabel (GH #761)", () => {
     title: "Услуга",
     duration_minutes: 120,
     tariff: { id: `t-${price}`, price },
+    adult_tariff: null,
+    kid_tariff: null,
   });
   const schedule = SCHEDULE;
+  const locations: IndividualBookingOptionsResponse["locations"] = [];
 
   it("equal prices — one price without «от»", () => {
-    const options = { services: [service(8200), service(8200)], schedule };
+    const options = { services: [service(8200), service(8200)], locations, schedule };
     expect(individualPriceLabel(options)).toBe("8 200 ₽");
   });
 
   it("different prices — the lowest one with «от»", () => {
-    const options = { services: [service(5500), service(3000)], schedule };
+    const options = { services: [service(5500), service(3000)], locations, schedule };
     expect(individualPriceLabel(options)).toBe("от 3 000 ₽");
   });
 
   it("no list, an empty list, a failed list — no line", () => {
     expect(individualPriceLabel(undefined)).toBeUndefined();
     expect(individualPriceLabel(null)).toBeUndefined();
-    expect(individualPriceLabel({ services: [], schedule })).toBeUndefined();
+    expect(individualPriceLabel({ services: [], locations, schedule })).toBeUndefined();
   });
 });

@@ -125,7 +125,6 @@ from src.models.user_profile import UserProfile
 from src.models.user_settings import UserSettings
 from src.models.visit import Visit
 from src.models.visitor import Visitor
-from src.notification.models import NotificationTemplate
 from src.services.user_settings import UserSettingsService
 
 if TYPE_CHECKING:
@@ -629,8 +628,6 @@ FK_MATRIX: dict[type[Base], list[FKDependency]] = {
             allowed_actions=["cascade"],
         ),
     ],
-    # #592: templates have no incoming FK; task payloads keep a frozen copy.
-    NotificationTemplate: [],
 }
 
 

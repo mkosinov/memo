@@ -106,6 +106,7 @@ class ErrorCode(str, Enum):
     LOCATION_NOT_BOOKABLE = "LOCATION_NOT_BOOKABLE"
     BOOKING_TIME_INVALID = "BOOKING_TIME_INVALID"
     MASTER_UNAVAILABLE = "MASTER_UNAVAILABLE"
+    BOOKING_TOO_MANY_GUESTS = "BOOKING_TOO_MANY_GUESTS"  # over the location capacity (GH #832)
 
     # 422 — the site group booking inside the lead window (GH #765)
     BOOKING_TOO_LATE = "BOOKING_TOO_LATE"
@@ -193,6 +194,7 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.LOCATION_NOT_BOOKABLE: "Эта студия не принимает запись",
     ErrorCode.BOOKING_TIME_INVALID: "Это время недоступно для записи",
     ErrorCode.MASTER_UNAVAILABLE: "Запись временно недоступна",
+    ErrorCode.BOOKING_TOO_MANY_GUESTS: "Слишком много гостей для выбранной студии",
     # GH #765 — non-authoritative stub with the default-lead text
     # (SITE_BOOKING_LEAD_MINUTES = 120); the refusal always substitutes
     # the dynamic phrase built by domain.site_booking.lead_window_phrase.

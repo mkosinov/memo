@@ -18,6 +18,7 @@ import type { ScheduleView } from "@/app/lib/model/view/schedule";
 import { AuthScreen } from "./AuthScreen";
 import { Button } from "./Button";
 import { ContactForm, phoneToCompact } from "./ContactForm";
+import { Counter } from "./Counter";
 import { LocationPickerList } from "./LocationPickerList";
 import { Overlay } from "./Overlay";
 
@@ -70,6 +71,11 @@ export function BookingPrivateOverlay({
   const [step, setStep] = useState<Step>("form");
   const [serviceId, setServiceId] = useState("");
   const [locationId, setLocationId] = useState("");
+  // #831: the collapsed studio trigger — the list lives in the sheet overlay.
+  const [locationPickerOpen, setLocationPickerOpen] = useState(false);
+  // #832: the additional guests — adults and kids counters.
+  const [extraAdults, setExtraAdults] = useState(0);
+  const [extraKids, setExtraKids] = useState(0);
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
   const [contactName, setContactName] = useState("");
@@ -103,6 +109,9 @@ export function BookingPrivateOverlay({
     setStep("form");
     setServiceId("");
     setLocationId(preferredLocation ?? "");
+    setLocationPickerOpen(false);
+    setExtraAdults(0);
+    setExtraKids(0);
     setDate(preferredDate && todayKey && preferredDate >= todayKey ? preferredDate : "");
     setTime("");
     setContactName("");
@@ -142,6 +151,27 @@ export function BookingPrivateOverlay({
 
   const schedule = options?.schedule;
   const service = options?.services.find((item) => item.service_id === serviceId);
+  // #832: the guests block — the first guest always rides the individual
+  // tariff, each extra one rides a group tariff; the ceiling is the chosen
+  // studio's capacity (it arrives with the options, never the public
+  // locations dictionary — ADR-015).
+  const adultTariff = service?.adult_tariff ?? null;
+  const kidTariff = service?.kid_tariff ?? null;
+  const locationCapacity =
+    options?.locations.find((item) => item.id === locationId)?.capacity ?? null;
+  const adultsMax =
+    adultTariff !== null && locationCapacity !== null
+      ? Math.max(0, locationCapacity - 1 - extraKids)
+      : 0;
+  const kidsMax =
+    kidTariff !== null && locationCapacity !== null
+      ? Math.max(0, locationCapacity - 1 - extraAdults)
+      : 0;
+  // A smaller studio (or another program) clamps the chosen guest counts.
+  useEffect(() => {
+    setExtraAdults((value) => Math.min(value, adultsMax));
+    setExtraKids((value) => Math.min(value, kidsMax));
+  }, [adultsMax, kidsMax]);
   // A local const of the session client: TS narrows it through the
   // `authenticated` alias only for a plain const reference (the plan's
   // property chain `session.client` does not narrow — GH #761).
@@ -230,6 +260,8 @@ export function BookingPrivateOverlay({
       location_id: locationId,
       // The server's form of the start: a naive studio wall-clock string.
       start: `${date}T${time}:00`,
+      additional_adults: extraAdults,
+      additional_kids: extraKids,
       comment: comment.trim() || null,
     };
     setPendingPayload(payload);
@@ -360,17 +392,18 @@ export function BookingPrivateOverlay({
   }
 
   return (
-    // The private form is the first step — the panel arrow closes the
-    // overlay (= back onto the page).
-    <Overlay
-      isOpen={isOpen}
-      onClose={onClose}
-      size="full"
-      title="Индивидуальный мастер-класс"
-      onBack={onClose}
-      hideClose
-      swipeToClose
-    >
+    <>
+      {/* The private form is the first step — the panel arrow closes the
+          overlay (= back onto the page). */}
+      <Overlay
+        isOpen={isOpen}
+        onClose={onClose}
+        size="full"
+        title="Индивидуальный мастер-класс"
+        onBack={onClose}
+        hideClose
+        swipeToClose
+      >
       {optionsUnavailable ? (
         <p
           data-testid="individual-unavailable"
@@ -409,7 +442,7 @@ export function BookingPrivateOverlay({
           <div className="space-y-4 mb-6">
             <div>
               <label htmlFor="individual-service" className={LABEL_CLASS}>
-                Услуга
+                Мастер-класс
               </label>
               <select
                 id="individual-service"
@@ -422,10 +455,12 @@ export function BookingPrivateOverlay({
                 }}
                 className={INPUT_CLASS}
               >
-                <option value="">{options ? "Выберите услугу" : "…"}</option>
+                <option value="">{options ? "Выберите мастер-класс" : "…"}</option>
                 {options?.services.map((item) => (
                   <option key={item.service_id} value={item.service_id}>
-                    {`${item.title} — ${formatDuration(item.duration_minutes)} — ${formatPrice(item.tariff.price)}`}
+                    {/* #831: without the price — the «Итого» line is the only
+                        price on the form */}
+                    {`${item.title} — ${formatDuration(item.duration_minutes)}`}
                   </option>
                 ))}
               </select>
@@ -434,17 +469,34 @@ export function BookingPrivateOverlay({
 
             <div>
               <span className={LABEL_CLASS}>Студия</span>
-              <div data-testid="individual-location-list">
-                <LocationPickerList
-                  locations={locations}
-                  allSelected={false}
-                  selectedLocation={locationId || null}
-                  onPick={(id) => {
-                    if (id) setLocationId(id);
-                  }}
-                  hideAllRow
-                />
-              </div>
+              {/* #831: collapsed trigger — the full list (with descriptions and
+                  the «О студии» links) lives in the half-screen sheet below,
+                  the home filter's pattern. */}
+              <button
+                type="button"
+                data-testid="individual-location-trigger"
+                aria-haspopup="true"
+                aria-expanded={locationPickerOpen}
+                onClick={() => setLocationPickerOpen(true)}
+                className={`${INPUT_CLASS} flex items-center justify-between gap-2 text-left ${
+                  submitted && !locationId ? "border-[#C8503C]" : ""
+                }`}
+              >
+                <span className={locationId ? "" : "text-[#888888]"}>
+                  {studioTitle || "Выберите студию"}
+                </span>
+                <svg
+                  className="w-3 h-3 flex-shrink-0 opacity-60"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
               {submitted && !locationId && <p className={ERROR_CLASS}>{FIELD_REQUIRED}</p>}
             </div>
 
@@ -493,12 +545,53 @@ export function BookingPrivateOverlay({
                 </p>
               )}
             </div>
+
+            {/* GH #832: the additional guests — the group form's counters; the
+                ceiling is the studio's capacity (a missing group tariff or an
+                unchosen studio parks the counter at zero). */}
+            <div>
+              <span className={LABEL_CLASS}>Дополнительные гости</span>
+              <div className="space-y-2">
+                <Counter
+                  label="Взрослые (доп.)"
+                  subLabel={
+                    adultTariff !== null ? `${formatPrice(adultTariff.price)} / чел.` : "Недоступно"
+                  }
+                  value={extraAdults}
+                  onChange={setExtraAdults}
+                  max={adultsMax}
+                  testId="individual-extra-adults"
+                />
+                <Counter
+                  label="Дети (доп.)"
+                  subLabel={
+                    kidTariff !== null ? `${formatPrice(kidTariff.price)} / чел.` : "Недоступно"
+                  }
+                  value={extraKids}
+                  onChange={setExtraKids}
+                  max={kidsMax}
+                  testId="individual-extra-kids"
+                />
+              </div>
+              {(!service || locationCapacity === null) && (
+                <p className="text-xs text-[#888888] mt-1">
+                  Выберите мастер-класс и студию — от вместимости студии зависит число гостей
+                </p>
+              )}
+            </div>
           </div>
 
-          {/* The price of the chosen service — the server's tariff price */}
+          {/* The price of the chosen service — the individual tariff billed
+              for one guest (#831); the extras add the group tariffs (#832) */}
           {service && (
             <div className="mb-6 text-lg font-semibold text-[#1a1a1a]" data-testid="individual-total">
-              Итого: {formatPrice(service.tariff.price)}
+              Итого:{" "}
+              {formatPrice(
+                service.tariff.price +
+                  extraAdults * (adultTariff?.price ?? 0) +
+                  extraKids * (kidTariff?.price ?? 0),
+              )}
+              {extraAdults === 0 && extraKids === 0 && " · за одного гостя"}
             </div>
           )}
 
@@ -550,7 +643,35 @@ export function BookingPrivateOverlay({
           </Button>
         </>
       )}
-    </Overlay>
+      </Overlay>
+
+      {/* #831: the studio list — the home filter's half-screen sheet; a pick
+          closes it. A SIBLING of the form panel, not a child: the panel is a
+          transformed ancestor, and a `fixed` descendant would position
+          against the panel instead of the viewport. */}
+      <Overlay
+        isOpen={locationPickerOpen}
+        onClose={() => setLocationPickerOpen(false)}
+        size="half"
+        title="Выберите локацию"
+        swipeToClose
+        panelTestId="individual-location-panel"
+      >
+        <div data-testid="individual-location-list">
+          <LocationPickerList
+            locations={locations}
+            allSelected={false}
+            selectedLocation={locationId || null}
+            onPick={(id) => {
+              if (id) setLocationId(id);
+              setLocationPickerOpen(false);
+            }}
+            onNavigate={() => setLocationPickerOpen(false)}
+            hideAllRow
+          />
+        </div>
+      </Overlay>
+    </>
   );
 }
 

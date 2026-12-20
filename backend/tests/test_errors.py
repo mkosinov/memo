@@ -19,11 +19,11 @@ from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
 
 @pytest.mark.pure_unit
 class TestErrorCodeEnum:
-    """Verify ErrorCode includes the four notification-template codes (#592)."""
+    """Verify the complete error-code registry, including #592 and #832."""
 
     def test_total_code_count(self):
-        """All 54 error codes are present (base + auth + staff #266 + files #262 + copy-week #242 + deferred-delete #286 + user-accounts #348 + client-booking #499 + specialty dictionary #599 + location link key #708 + site booking #761 + group-booking lead #765)."""
-        assert len(ErrorCode) == 58
+        """The registry includes the four #592 codes and the #832 code."""
+        assert len(ErrorCode) == 59
 
     def test_expected_codes_exist(self):
         """Every code from spec §5 (plus auth/staff additions) exists."""
@@ -100,6 +100,7 @@ class TestErrorCodeEnum:
             "LOCATION_NOT_BOOKABLE",         # 422 — studio not eligible for the site booking
             "BOOKING_TIME_INVALID",          # 422 — off-grid / outside working hours / inside the lead
             "MASTER_UNAVAILABLE",            # 422 — no active master to assign
+            "BOOKING_TOO_MANY_GUESTS",       # 422 — guests over the location capacity (GH #832)
             "BOOKING_DUPLICATE",             # 409 — same client, service and start
             "BOOKING_LOCATION_BUSY",         # 409 — the studio carries an overlapping activity
             # GH #765 — group booking inside the lead window
@@ -168,8 +169,8 @@ class TestErrorMessages:
             assert code in ERROR_MESSAGES, f"Missing ERROR_MESSAGES entry for {code.value}"
 
     def test_total_count_matches(self):
-        """ERROR_MESSAGES has exactly 54 entries (one per ErrorCode)."""
-        assert len(ERROR_MESSAGES) == 58
+        """ERROR_MESSAGES has exactly one entry per registered code."""
+        assert len(ERROR_MESSAGES) == 59
 
     def test_all_values_are_strings(self):
         """Every message is a non-empty string."""

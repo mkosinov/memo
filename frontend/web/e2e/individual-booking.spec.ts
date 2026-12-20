@@ -16,6 +16,9 @@
  *   second activity.
  * - US-5: the cabinet's «Мои записи» lists the individual booking.
  *
+ * #831: the studio picker is collapsed — the trigger opens the half-screen
+ * location sheet (the home filter's pattern, its own panelTestId).
+ *
  * Dates: every booking is 3 days ahead at 12:00 — away from the lead
  * boundary, so the stand's clocks cannot move a slot in or out. Run (the
  * recipe of e2e/lib/backend-url.ts): `cd frontend/web && bash scripts/test-e2e.sh
@@ -61,11 +64,14 @@ async function openIndividualForm(page: Page): Promise<Locator> {
   return panel;
 }
 
-/** Pick the first service, the studio, the date and a start time. */
-async function fillBooking(panel: Locator, studioTitle: string, date: string, time: string) {
+/** Pick the first service, the studio, the date and a start time. The studio
+ * is a collapsed trigger (#831) — the list opens in its own half-screen sheet
+ * (a distinct panelTestId, since both panels are `overlay-panel`s). */
+async function fillBooking(page: Page, panel: Locator, studioTitle: string, date: string, time: string) {
   await panel.locator('[data-testid="individual-service"]').selectOption({ index: 1 });
-  await panel
-    .locator('[data-testid="individual-location-list"]')
+  await panel.locator('[data-testid="individual-location-trigger"]').click();
+  await page
+    .locator('[data-testid="individual-location-panel"]')
     .getByRole('button', { name: studioTitle })
     .click();
   await panel.locator('[data-testid="individual-date"]').fill(date);
@@ -81,7 +87,7 @@ async function bookThroughForm(
   time: string = TIME,
 ): Promise<Booked> {
   const panel = await openIndividualForm(page);
-  await fillBooking(panel, studio.title, bookingDay(), time);
+  await fillBooking(page, panel, studio.title, bookingDay(), time);
   const created = page.waitForResponse(
     (r) => isBookingPost(r.request()) && r.status() === 201,
   );
@@ -127,7 +133,7 @@ test.describe('#761 — анонимный старт', () => {
     let activityId: string | null = null;
     try {
       const panel = await openIndividualForm(page);
-      await fillBooking(panel, studio.title, bookingDay(), TIME);
+      await fillBooking(page, panel, studio.title, bookingDay(), TIME);
       await panel.locator('#contact-name').fill('Максим');
       await panel.locator('#contact-phone').fill(`8${phone.slice(2)}`);
       await panel.locator('#contact-comment').fill('Позвоните мне заранее');
@@ -212,7 +218,7 @@ async function restoreSeedClientName(page: Page): Promise<void> {
         'aria-label', 'Номер подтверждён',
       );
 
-      await fillBooking(panel, studio.title, bookingDay(), TIME);
+      await fillBooking(page, panel, studio.title, bookingDay(), TIME);
       const created = page.waitForResponse(
         (r) => isBookingPost(r.request()) && r.status() === 201,
       );
@@ -243,8 +249,9 @@ async function restoreSeedClientName(page: Page): Promise<void> {
     try {
       const panel = await openIndividualForm(page);
       await panel.locator('[data-testid="individual-service"]').selectOption({ index: 1 });
-      await panel
-        .locator('[data-testid="individual-location-list"]')
+      await panel.locator('[data-testid="individual-location-trigger"]').click();
+      await page
+        .locator('[data-testid="individual-location-panel"]')
         .getByRole('button', { name: studio.title })
         .click();
       await panel.locator('[data-testid="individual-date"]').fill(day);
@@ -294,7 +301,7 @@ async function restoreSeedClientName(page: Page): Promise<void> {
       // The same booking again, through the form (the success screen closed
       // the first one; a fresh open starts with empty fields).
       const panel = await openIndividualForm(page);
-      await fillBooking(panel, studio.title, bookingDay(), TIME);
+      await fillBooking(page, panel, studio.title, bookingDay(), TIME);
       await panel.locator('[data-testid="individual-submit"]').click();
 
       await expect(page.locator('[data-testid="individual-error"]')).toContainText(
@@ -329,6 +336,65 @@ async function restoreSeedClientName(page: Page): Promise<void> {
       await expect(card).toBeVisible();
       await expect(card).toContainText(serviceTitle);
       await expect(card.locator('[data-testid="my-record-time"]')).toContainText(TIME);
+    } finally {
+      if (booked) {
+        cleanupActivityBookings(booked.activity_id);
+        await deleteTestActivity(booked.activity_id);
+      }
+      removeNewVisitors(visitorsBefore);
+    }
+  });
+
+  test('US-6 (#832): дополнительные гости — места и посещения по тарифам', async ({ page }) => {
+    const studio = await firstPublicStudio();
+    const visitorsBefore = visitorIds();
+    let booked: Booked | null = null;
+    try {
+      const panel = await openIndividualForm(page);
+      await fillBooking(page, panel, studio.title, bookingDay(), TIME);
+      // +1 adult extra: the first guest rides the individual tariff, the
+      // extra one rides the service's cheapest group adult tariff.
+      await panel
+        .locator('[data-testid="individual-extra-adults"]')
+        .getByRole('button', { name: 'Increase' })
+        .click();
+
+      const created = page.waitForResponse(
+        (r) => isBookingPost(r.request()) && r.status() === 201,
+      );
+      await panel.locator('[data-testid="individual-submit"]').click();
+      booked = (await (await created).json()) as Booked;
+      await expect(page.locator('[data-testid="individual-success"]')).toBeVisible();
+
+      // Two seats, two visits.
+      const activityId = booked.activity_id;
+      const recordId = booked.record_id;
+      const activity = queryDBRow(
+        `SELECT capacity FROM activities WHERE id = '${activityId}'`,
+      );
+      expect(activity).toMatchObject({ capacity: 2 });
+      const record = queryDBRow(
+        `SELECT seats FROM records WHERE id = '${recordId}'`,
+      );
+      expect(record).toMatchObject({ seats: 2 });
+      const visitPrices = queryDBRows(
+        `SELECT price FROM visits WHERE record_id = '${recordId}'`,
+      )
+        .map((row) => Number(row.price))
+        .sort((a, b) => a - b);
+      const tariffPrices = (where: string) =>
+        queryDBRows(
+          `SELECT t.price FROM tariffs t` +
+            ` JOIN activities a ON a.service_id = t.service_id` +
+            ` WHERE a.id = '${activityId}' AND t.is_active = 1 AND ${where}`,
+        ).map((row) => Number(row.price));
+      // The multiset {cheapest individual, cheapest group adult} — the
+      // visitors table is hidden (#698), so the extra seat is anonymous.
+      const expected = [
+        Math.min(...tariffPrices(`t.tariff_type = 'individual'`)),
+        Math.min(...tariffPrices(`t.tariff_type = 'group' AND t.audience = 'adult'`)),
+      ].sort((a, b) => a - b);
+      expect(visitPrices).toEqual(expected);
     } finally {
       if (booked) {
         cleanupActivityBookings(booked.activity_id);

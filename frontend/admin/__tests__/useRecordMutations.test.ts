@@ -615,6 +615,53 @@ describe('useRecordMutations', () => {
     });
   });
 
+  describe('createRecord — comment from the creation form (#834)', () => {
+    it('sends the typed comment in the createRecord body (trimmed)', async () => {
+      const { wrapper } = createQueryClientWrapper();
+      const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });
+
+      await act(async () => {
+        await result.current.createRecord(
+          { ...baseCreateRecordInput, comment: '  придут с ребёнком  ' },
+          serviceTariffs,
+        );
+      });
+
+      expect(mockCreateRecord).toHaveBeenCalledWith(
+        expect.objectContaining({ comment: 'придут с ребёнком' }),
+      );
+    });
+
+    it('normalizes an empty/whitespace comment to null (never \'\')', async () => {
+      const { wrapper } = createQueryClientWrapper();
+      const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });
+
+      await act(async () => {
+        await result.current.createRecord(
+          { ...baseCreateRecordInput, comment: '   ' },
+          serviceTariffs,
+        );
+      });
+
+      expect(mockCreateRecord).toHaveBeenCalledWith(
+        expect.objectContaining({ comment: null }),
+      );
+    });
+
+    it('a comment-less save keeps the body without the field → null', async () => {
+      const { wrapper } = createQueryClientWrapper();
+      const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });
+
+      await act(async () => {
+        await result.current.createRecord(baseCreateRecordInput, serviceTariffs);
+      });
+
+      expect(mockCreateRecord).toHaveBeenCalledWith(
+        expect.objectContaining({ comment: null }),
+      );
+    });
+  });
+
   describe('saveRecord', () => {
     it('calls patchRecord with the provided data', async () => {
       const { wrapper } = createQueryClientWrapper();
@@ -891,6 +938,55 @@ describe('useRecordMutations', () => {
       expect(returned).toEqual(mockVisitResponse);
     });
 
+    // #828: the booking created 1 anonymous seat, the operator then names the
+    // visitor — the name must FILL that seat: no second visit, no seat growth.
+    it('record has an anonymous visit → fills it (createVisitor + one point PATCH), no createVisit', async () => {
+      const { queryClient, wrapper } = createQueryClientWrapper();
+      queryClient.setQueryData(['record', recordId], {
+        ...mockRecordResponse,
+        visits: [
+          {
+            id: 'visit-anon',
+            record_id: recordId,
+            visitor_id: null,
+            tariff_id: 't1',
+            price: 3500,
+            custom_price: null,
+            status: 'waiting',
+            created_at: '',
+            updated_at: '',
+          },
+        ],
+      });
+      const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });
+
+      let returned: unknown;
+      await act(async () => {
+        returned = await result.current.addVisit({
+          client_id: 'c1',
+          name: 'Новый гость',
+          age: 10,
+          tariff_id: 't2',
+          price: 4000,
+        });
+      });
+
+      expect(mockCreateVisitor).toHaveBeenCalledWith({
+        client_id: 'c1',
+        name: 'Новый гость',
+        age: 10,
+      });
+      // The anonymous seat is bound AND re-tariffed in ONE point PATCH
+      expect(mockPatchVisit).toHaveBeenCalledWith('visit-anon', {
+        visitor_id: 'vis-new',
+        tariff_id: 't2',
+        price: 4000,
+      });
+      // Seats do not grow
+      expect(mockCreateVisit).not.toHaveBeenCalled();
+      expect(returned).toEqual(mockVisitResponse);
+    });
+
     it('syncs new visit into canonical AND list caches via upsertVisit helper', async () => {
       const { queryClient, wrapper } = createQueryClientWrapper();
       // Seed both canonical and date-bounded list so the helper can mirror the new visit
@@ -967,8 +1063,10 @@ describe('useRecordMutations', () => {
 
       // Reader: ClientInfoTab visitors list uses ['visitors', clientId]
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['visitors', 'c1'] });
-      // No blanket
-      expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['activities'] });
+      // Seats grew server-side (#829 family): the targeted records-family
+      // invalidation — including ['activities'] (GH #680: занятые места на
+      // карточке считаются из записей) — is expected now, same as
+      // addAnonymousVisit. Still no unrelated blanket.
       expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['clients'] });
       expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['payments'] });
     });

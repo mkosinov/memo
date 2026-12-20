@@ -61,7 +61,15 @@ const OPTIONS = {
       title: "Керамика",
       duration_minutes: 120,
       tariff: { id: "t1", price: 4500 },
+      adult_tariff: { id: "t2", price: 3500 },
+      kid_tariff: { id: "t3", price: 2500 },
     },
+  ],
+  // GH #832: the guest ceilings ride the options (never the public
+  // locations dictionary — ADR-015).
+  locations: [
+    { id: "loc1", capacity: 6 },
+    { id: "loc2", capacity: 4 },
   ],
   schedule: SCHEDULE,
 };
@@ -85,6 +93,8 @@ const PAYLOAD = {
   service_id: "s1",
   location_id: "loc1",
   start: `${DAY}T12:00:00`,
+  additional_adults: 0,
+  additional_kids: 0,
   comment: null,
 };
 
@@ -128,6 +138,7 @@ function renderOverlay(props: Partial<Props> = {}) {
 async function fillBooking(time = "12:00") {
   await waitFor(() => expect(screen.getByTestId("individual-service")).not.toBeDisabled());
   fireEvent.change(screen.getByTestId("individual-service"), { target: { value: "s1" } });
+  fireEvent.click(screen.getByTestId("individual-location-trigger"));
   fireEvent.click(
     within(screen.getByTestId("individual-location-list")).getByRole("button", {
       name: LOCATIONS[0].title,
@@ -308,6 +319,7 @@ describe("BookingPrivateOverlay — the start list (GH #761)", () => {
     renderOverlay({ schedules: [groupActivity({ time: "10:30", durationMinutes: 630 })] });
     await waitFor(() => expect(screen.getByTestId("individual-service")).not.toBeDisabled());
     fireEvent.change(screen.getByTestId("individual-service"), { target: { value: "s1" } });
+    fireEvent.click(screen.getByTestId("individual-location-trigger"));
     fireEvent.click(
       within(screen.getByTestId("individual-location-list")).getByRole("button", {
         name: LOCATIONS[0].title,
@@ -330,7 +342,7 @@ describe("BookingPrivateOverlay — the fields (GH #761)", () => {
 
     const sequence = [
       screen.getByTestId("individual-service"),
-      screen.getByTestId("individual-location-list"),
+      screen.getByTestId("individual-location-trigger"),
       screen.getByTestId("individual-date"),
       screen.getByTestId("individual-time"),
       screen.getByLabelText("Имя"),
@@ -353,6 +365,9 @@ describe("BookingPrivateOverlay — the fields (GH #761)", () => {
     fireEvent.change(screen.getByTestId("individual-service"), { target: { value: "s1" } });
     fireEvent.change(screen.getByTestId("individual-date"), { target: { value: DAY } });
     fireEvent.change(screen.getByTestId("individual-time"), { target: { value: "12:00" } });
+    // #831: the collapsed trigger opens the sheet; the «Все локации» row is
+    // still absent from the list.
+    fireEvent.click(screen.getByTestId("individual-location-trigger"));
     expect(
       within(screen.getByTestId("individual-location-list")).queryByRole("button", {
         name: LOCATION_FILTER_LABEL_ALL,
@@ -366,7 +381,7 @@ describe("BookingPrivateOverlay — the fields (GH #761)", () => {
   it("the studio picked on the home page is preselected — its title is the form's third line", async () => {
     renderOverlay({ preferredLocation: "loc2" });
 
-    // Twice: the picker row and the summary line under the form title.
+    // Twice: the collapsed trigger and the summary line under the form title.
     expect(await screen.findAllByText(LOCATIONS[1].title)).toHaveLength(2);
   });
 
@@ -467,7 +482,11 @@ describe("BookingPrivateOverlay — refusals and states (GH #761)", () => {
   });
 
   it("an empty list — the same line", async () => {
-    mocked.options.mockResolvedValueOnce({ services: [], schedule: SCHEDULE });
+    mocked.options.mockResolvedValueOnce({
+      services: [],
+      locations: [],
+      schedule: SCHEDULE,
+    });
     renderOverlay();
 
     expect(await screen.findByTestId("individual-unavailable")).toBeInTheDocument();
@@ -499,7 +518,7 @@ describe("BookingPrivateOverlay — refusals and states (GH #761)", () => {
           locations={LOCATIONS}
           schedules={[]}
         />
-      </Wrapper>,
+      </Wrapper>
     );
 
     await waitFor(() => expect(screen.getByTestId("individual-service")).not.toBeDisabled());
@@ -507,5 +526,83 @@ describe("BookingPrivateOverlay — refusals and states (GH #761)", () => {
     expect(screen.getByTestId("individual-date")).toHaveValue("");
     expect(screen.getByTestId("individual-time")).toHaveValue("");
     expect(screen.queryByTestId("individual-success")).not.toBeInTheDocument();
+  });
+});
+
+describe("BookingPrivateOverlay — additional guests (GH #832)", () => {
+  it("+1 adult: the total recomputes, the «за одного гостя» line drops, the payload carries the count", async () => {
+    renderOverlay();
+    await fillBooking();
+    expect(screen.getByTestId("individual-total")).toHaveTextContent(
+      "Итого: 4 500 ₽ · за одного гостя",
+    );
+
+    fireEvent.click(
+      within(screen.getByTestId("individual-extra-adults")).getByRole("button", {
+        name: "Increase",
+      }),
+    );
+
+    expect(screen.getByTestId("individual-total")).toHaveTextContent("Итого: 8 000 ₽");
+    expect(screen.getByTestId("individual-total")).not.toHaveTextContent("за одного гостя");
+
+    await submit();
+    await waitFor(() => expect(mocked.create).toHaveBeenCalledTimes(1));
+    expect(mocked.create.mock.calls[0][0]).toEqual({ ...PAYLOAD, additional_adults: 1 });
+  });
+
+  it("the studio capacity caps the extras: 6 seats → at most 5", async () => {
+    renderOverlay({ preferredLocation: "loc1" });
+    await fillBooking();
+
+    const increase = within(screen.getByTestId("individual-extra-adults")).getByRole("button", {
+      name: "Increase",
+    });
+    for (let i = 0; i < 8; i += 1) fireEvent.click(increase);
+
+    expect(within(screen.getByTestId("individual-extra-adults")).getByText("5")).toBeInTheDocument();
+    expect(increase).toBeDisabled();
+  });
+
+  it("no studio chosen — the counters are parked at zero with the hint", async () => {
+    renderOverlay();
+    await waitFor(() => expect(screen.getByTestId("individual-extra-adults")).toBeInTheDocument());
+
+    expect(
+      within(screen.getByTestId("individual-extra-adults")).getByRole("button", {
+        name: "Increase",
+      }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText(
+        "Выберите мастер-класс и студию — от вместимости студии зависит число гостей",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("a missing group tariff parks its counter and marks «Недоступно»", async () => {
+    mocked.options.mockResolvedValue({
+      services: [
+        {
+          service_id: "s1",
+          title: "Керамика",
+          duration_minutes: 120,
+          tariff: { id: "t1", price: 4500 },
+          adult_tariff: { id: "t2", price: 3500 },
+          kid_tariff: null,
+        },
+      ],
+      locations: [{ id: "loc1", capacity: 6 }],
+      schedule: SCHEDULE,
+    });
+    renderOverlay({ preferredLocation: "loc1" });
+    await waitFor(() => expect(screen.getByTestId("individual-extra-kids")).toBeInTheDocument());
+
+    expect(
+      within(screen.getByTestId("individual-extra-kids")).getByRole("button", {
+        name: "Increase",
+      }),
+    ).toBeDisabled();
+    expect(within(screen.getByTestId("individual-extra-kids")).getByText("Недоступно")).toBeInTheDocument();
   });
 });

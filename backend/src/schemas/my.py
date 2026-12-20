@@ -252,9 +252,9 @@ class MyIndividualBookingCreate(BaseModel):
     From the wire there is deliberately NO ``master_id`` / ``capacity`` /
     ``is_private`` / ``duration`` / ``price`` / ``name`` / ``phone`` /
     ``notify`` / ``source``: the master is picked by the server (the first
-    active one in roster order), the activity is always private with one
-    seat, duration and price come from the service and its individual
-    tariff, the client is fixed by the session.
+    active one in roster order), the activity is always private with
+    ``1 + additional_*`` seats (GH #832), duration and price come from the
+    service's tariffs, the client is fixed by the session.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -262,6 +262,10 @@ class MyIndividualBookingCreate(BaseModel):
     service_id: UUID
     location_id: UUID
     start: datetime
+    # GH #832: the additional guests — the FIRST guest rides the service's
+    # individual tariff, each extra one rides a group tariff (adult/kid).
+    additional_adults: int = Field(default=0, ge=0)
+    additional_kids: int = Field(default=0, ge=0)
     comment: str | None = None
 
     @field_validator("start")

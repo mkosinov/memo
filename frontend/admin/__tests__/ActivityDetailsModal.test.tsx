@@ -1236,6 +1236,19 @@ describe('NewRecordTab — visitor optional, tariff required; typed phone must b
     );
   });
 
+  it('submits the typed comment with the new record (#834)', () => {
+    render(<NewRecordTab {...defaultProps} />);
+    fireEvent.change(screen.getByTestId('input-client-name'), { target: { value: 'Test' } });
+    fireEvent.change(screen.getByTestId('input-record-comment'), {
+      target: { value: 'придут с ребёнком' },
+    });
+    fireEvent.click(screen.getByTestId('btn-create-record'));
+    expect(defaultProps.onSubmit).toHaveBeenCalledTimes(1);
+    expect(defaultProps.onSubmit.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ comment: 'придут с ребёнком' }),
+    );
+  });
+
   it('validates tariff is selected before submit when visitors exist', () => {
     render(<NewRecordTab {...defaultProps} serviceTariffs={[]} />);
     fireEvent.change(screen.getByTestId('input-client-name'), { target: { value: 'Test' } });
@@ -1360,6 +1373,7 @@ describe('NewRecordTab — picked client (GH #221)', () => {
     expect(defaultProps2.onSubmit).toHaveBeenCalledTimes(1);
     const payload = defaultProps2.onSubmit.mock.calls[0][0];
     // Disjoint union: the picked branch carries the id, no phone/name keys.
+    // #834: comment rides both branches (empty until typed).
     expect(payload).toEqual({
       kind: 'picked',
       client_id: 'c1',
@@ -1367,6 +1381,7 @@ describe('NewRecordTab — picked client (GH #221)', () => {
       notify: false,
       channel: 'telegram',
       seats: 1,
+      comment: '',
     });
   });
 
@@ -1389,6 +1404,7 @@ describe('NewRecordTab — picked client (GH #221)', () => {
       notify: false,
       channel: 'telegram',
       seats: 1,
+      comment: '',
     });
   });
 

@@ -72,6 +72,10 @@ interface CreateRecordBase {
   notify: boolean;
   channel: string;
   seats: number;
+  /** #834: the record note typed in the creation form — the backend
+   *  RecordCreate has always carried `comment`; normalized (trimmed,
+   *  empty → null) in the create body. */
+  comment?: string;
   visitors: Array<{ name: string; age?: string; tariffId: string }>;
 }
 
@@ -243,6 +247,9 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
         // must reach the backend — before, the flag died here (spec §5);
         // RecordCreate declares it, so it belongs in the body verbatim.
         notify: input.notify,
+        // #834: the creation-form note — same normalization as the edit
+        // path (saveRecord): a trimmed string or null, never ''.
+        comment: input.comment?.trim() || null,
         visits: [
           ...visitData.map((vd) => {
             // Lookup tariff price by id; fall back to the resolver default
@@ -411,30 +418,6 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
 
   // ── Fine-grained visit mutations (use cacheSync helpers) ─────────────
 
-  /**
-   * Two-step flow: create the Visitor, then create the Visit referencing it.
-   * Returns the saved VisitResponse for replace-in-place UI updates (no blink).
-   */
-  const addVisit = useCallback(
-    async (data: { client_id: string; name: string; age?: number; tariff_id?: string | null; price: number }) => {
-      const visitor = await createVisitor({ client_id: data.client_id, name: data.name, age: data.age });
-      const visit = await createVisit({
-        record_id: recordId,
-        visitor_id: visitor.id,
-        tariff_id: data.tariff_id ?? null,
-        price: data.price,
-      });
-      // Optimistic cache update — helper syncs canonical ['record',id] + every ['records',...] list.
-      // Reader: ScheduleActivityCard (['records',df,dt]) + RecordModal (['record',id])
-      upsertVisit(queryClient, recordId, visit);
-      // Regression fix: invalidate visitors cache using direct client_id
-      // Reader: ClientInfoTab visitors list (['visitors', clientId])
-      queryClient.invalidateQueries({ queryKey: qk.visitors(data.client_id) });
-      return visit;
-    },
-    [recordId, queryClient],
-  );
-
   const patchVisit = useCallback(
     async (visitId: string, data: VisitPatch) => {
       // #359: fields = keys of the SERIALIZED body — an undefined-valued key
@@ -491,7 +474,15 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
    * masking the original error).
    */
   const convertAnonymousVisit = useCallback(
-    async (visitId: string, name: string, age: number | null) => {
+    async (
+      visitId: string,
+      name: string,
+      age: number | null,
+      // #828: optional tariff/price carried by the add-visitor form — applied
+      // in the SAME single point PATCH (one request, one rollback story).
+      // Omitted → the body stays { visitor_id } only (existing callers).
+      extras?: { tariff_id?: string | null; price?: number },
+    ) => {
       const record = await queryClient.fetchQuery({
         queryKey: qk.record(recordId),
         queryFn: () => import('@memo/api-client').then((m) => m.getRecord(recordId)),
@@ -501,7 +492,11 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
 
       const visitor = await createVisitor({ client_id: clientId, name, age: age ?? undefined });
       try {
-        const visit = await patchVisit(visitId, { visitor_id: visitor.id });
+        const visit = await patchVisit(visitId, {
+          visitor_id: visitor.id,
+          tariff_id: extras?.tariff_id,
+          price: extras?.price,
+        });
         // Reader: ClientInfoTab visitors list (['visitors', clientId]) — pattern of addVisit.
         queryClient.invalidateQueries({ queryKey: qk.visitors(clientId) });
         return visit;
@@ -541,6 +536,53 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
       }
     },
     [recordId, queryClient, patchVisit],
+  );
+
+  /**
+   * Two-step flow: create the Visitor, then create the Visit referencing it.
+   * Returns the saved VisitResponse for replace-in-place UI updates (no blink).
+   *
+   * #828: a named visitor first FILLS an existing anonymous seat of this
+   * record (one point PATCH {visitor_id} — the booked place gets its name,
+   * seats do not grow). Only a record with NO anonymous seats grows by one
+   * visit. Without this, booking 1 anonymous seat and then naming the
+   * visitor produced 2 seats: «именной посетитель и аноним».
+   */
+  const addVisit = useCallback(
+    async (data: { client_id: string; name: string; age?: number; tariff_id?: string | null; price: number }) => {
+      const record = queryClient.getQueryData<RecordResponse>(qk.record(recordId));
+      const anonymousVisit = record?.visits.find((v) => !v.visitor_id);
+      if (anonymousVisit) {
+        const visit = await convertAnonymousVisit(
+          anonymousVisit.id,
+          data.name,
+          data.age ?? null,
+          { tariff_id: data.tariff_id ?? null, price: data.price },
+        );
+        // Reader: ScheduleActivityCard (['records',df,dt]) + RecordModal (['record',id])
+        // — deterministic refresh alongside the SSE push (the #829 family:
+        // the counter must not depend on the push channel alone).
+        invalidateRecordAndLists();
+        return visit;
+      }
+      const visitor = await createVisitor({ client_id: data.client_id, name: data.name, age: data.age });
+      const visit = await createVisit({
+        record_id: recordId,
+        visitor_id: visitor.id,
+        tariff_id: data.tariff_id ?? null,
+        price: data.price,
+      });
+      // Optimistic cache update — helper syncs canonical ['record',id] + every ['records',...] list.
+      // Reader: ScheduleActivityCard (['records',df,dt]) + RecordModal (['record',id])
+      upsertVisit(queryClient, recordId, visit);
+      // Regression fix: invalidate visitors cache using direct client_id
+      // Reader: ClientInfoTab visitors list (['visitors', clientId])
+      queryClient.invalidateQueries({ queryKey: qk.visitors(data.client_id) });
+      // Seats grew server-side — same #829-family refresh as delete below.
+      invalidateRecordAndLists();
+      return visit;
+    },
+    [recordId, queryClient, convertAnonymousVisit, invalidateRecordAndLists],
   );
 
   const patchPayment = useCallback(
@@ -605,10 +647,15 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
           // Targeted reconcile: a failed optimistic remove or stale cache
           // would be re-aligned by re-running the helper.
           removeVisit(queryClient, recordId, visitId);
+          // #829: seats shrank server-side — refresh the record AND the
+          // schedule counter deterministically (['records'] → ['activities']
+          // family). The SSE push stays as the second layer, not the only
+          // one: with the push channel down the counter used to freeze.
+          invalidateRecordAndLists();
         },
       });
     },
-    [recordId, queryClient, enqueuePendingAction],
+    [recordId, queryClient, enqueuePendingAction, invalidateRecordAndLists],
   );
 
   const deletePaymentDeferred = useCallback(

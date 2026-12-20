@@ -15,7 +15,8 @@ from src.domain.errors import BareListLimitExceededError
 from src.domain.site_booking import SITE_BOOKING_SLOT_MINUTES, slot_times
 from src.domain.sorting import services_specialty_join
 from src.errors import ErrorCode, ErrorDetail
-from src.models.enums import ArchiveStatus, TariffType
+from src.models.enums import ArchiveStatus, TariffAudience, TariffType
+from src.models.location import Location
 from src.models.material import Material
 from src.models.service import Service
 from src.models.service_material import ServiceMaterial
@@ -26,6 +27,7 @@ from src.repositories.generic import ArchiveRepository, get_archive_repository
 from src.repositories.search import SearchField, ids_in_predicate, search_predicate
 from src.schemas.common import PaginatedResponse
 from src.schemas.service import (
+    IndividualBookingLocation,
     IndividualBookingOptionsResponse,
     IndividualBookingSchedule,
     IndividualBookingService,
@@ -743,6 +745,25 @@ def cheapest_individual_tariff(tariffs: Sequence[Tariff]) -> Tariff | None:
     return min(individual, key=lambda t: (t.price, t.id)) if individual else None
 
 
+def cheapest_group_tariff(tariffs: Sequence[Tariff], audience: TariffAudience) -> Tariff | None:
+    """The service's active ``group`` tariff of the audience with the lowest
+    price; a tie goes to the smaller id (the ``individual`` sibling's rule,
+    GH #832)."""
+    group = [
+        t
+        for t in tariffs
+        if t.is_active
+        and TariffType(t.tariff_type) is TariffType.GROUP
+        and TariffAudience(t.audience) is audience
+    ]
+    return min(group, key=lambda t: (t.price, t.id)) if group else None
+
+
+def _option_tariff(tariff: Tariff | None) -> IndividualBookingTariff | None:
+    """The wire form of an optional tariff (GH #832)."""
+    return None if tariff is None else IndividualBookingTariff(id=tariff.id, price=tariff.price)
+
+
 async def list_individual_booking_options_view(
     db_session: AsyncSession,
 ) -> IndividualBookingOptionsResponse:
@@ -782,10 +803,31 @@ async def list_individual_booking_options_view(
                 title=service.title,
                 duration_minutes=service.duration,
                 tariff=IndividualBookingTariff(id=tariff.id, price=tariff.price),
+                adult_tariff=_option_tariff(
+                    cheapest_group_tariff(service.tariffs, TariffAudience.ADULT)
+                ),
+                kid_tariff=_option_tariff(
+                    cheapest_group_tariff(service.tariffs, TariffAudience.KID)
+                ),
             )
         )
+
+    # GH #832: the guest ceiling of every studio — the public locations
+    # dictionary deliberately leaves capacity out (ADR-015, the 5-field
+    # rows), so the booking's own read model carries it.
+    location_rows = (
+        await db_session.execute(
+            select(Location.id, Location.capacity)
+            .where(Location.is_active.is_(True), Location.is_public.is_(True))
+            .order_by(asc(Location.title), asc(Location.id))
+        )
+    ).all()
     return IndividualBookingOptionsResponse(
         services=services,
+        locations=[
+            IndividualBookingLocation(id=row.id, capacity=row.capacity)
+            for row in location_rows
+        ],
         schedule=IndividualBookingSchedule(
             # The settings are time values; the wire carries "HH:MM".
             work_start=settings.SITE_BOOKING_WORK_START.strftime("%H:%M"),

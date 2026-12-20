@@ -1128,6 +1128,11 @@ describe('ServicesTable', () => {
     });
     fireEvent.change(screen.getByLabelText(/Длительность/), { target: { value: '90' } });
     // GH #599: the direction select is required — pick a dictionary entry.
+    // GH #599: the direction select loads its options via the REAL query —
+    // await the option before firing the change (GH #840: the memoized modal
+    // no longer repaints the whole form on every parent render, so the old
+    // rely-on-a-full-repaint timing is gone).
+    await screen.findByTestId('specialty-option-spec-painting');
     fireEvent.change(screen.getByLabelText(/^Направление/), { target: { value: 'spec-painting' } });
     await screen.findByRole('checkbox', { name: 'Акварель' });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Акварель' }));

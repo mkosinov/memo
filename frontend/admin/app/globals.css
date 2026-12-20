@@ -115,6 +115,28 @@ body {
   animation: slide-up 200ms ease-out;
 }
 
+/* ===== Error Shake (GH #839) ===== */
+
+/* Paired with revealFirstInvalid() (app/components/shared/errorReveal.ts):
+   draw the eye to the errored field after a failed save. */
+@keyframes shake-error {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+
+.shake-error {
+  animation: shake-error 400ms ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shake-error {
+    animation: none;
+  }
+}
+
 /* ===== Delete Mode ===== */
 
 body.delete-mode [data-testid^="activity-"] {

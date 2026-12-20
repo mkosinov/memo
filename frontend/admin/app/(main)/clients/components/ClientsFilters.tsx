@@ -1,40 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useClientsTable } from '@/contexts/ClientsContext';
+import { useDebouncedCallback } from '@/hooks/useDebouncedCallback';
 import type { ArchiveFilter } from '@/contexts/createPagedListContext';
 
-function useDebouncedCallback(
-  callback: (value: string) => void,
-  delay: number,
-): { debounced: (value: string) => void; cancel: () => void } {
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const debounced = useCallback(
-    (value: string) => {
-      if (timeoutRef.current !== null) {
-        clearTimeout(timeoutRef.current);
-      }
-      timeoutRef.current = setTimeout(() => {
-        callback(value);
-        timeoutRef.current = null; // fired id must not linger
-      }, delay);
-    },
-    [callback, delay],
-  );
-
-  const cancel = useCallback(() => {
-    if (timeoutRef.current !== null) {
-      clearTimeout(timeoutRef.current);
-      timeoutRef.current = null;
-    }
-  }, []);
-
-  // GH #216: no setState-after-unmount from an armed timer
-  useEffect(() => cancel, [cancel]);
-
-  return { debounced, cancel };
-}
+// GH #840: the debounce hook moved to hooks/useDebouncedCallback.ts — shared
+// with the services filters bar (same 300 мс mechanics, verbatim).
 
 /**
  * Clients filters bar. #349 Task 4: the search input and the status select

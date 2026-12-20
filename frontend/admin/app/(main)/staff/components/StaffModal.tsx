@@ -15,6 +15,7 @@ import {
   formatLinkExpiry,
   type IssuedPasswordLink,
 } from './PasswordLinkDialog';
+import { useErrorReveal } from '@/app/components/shared/errorReveal';
 
 /**
  * Structured form payload the StaffModal hands to its parent (StaffTable),
@@ -269,6 +270,8 @@ export function StaffModal({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isDirty, setIsDirty] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // GH #839: failed save → scroll to the first errored field + shake it.
+  const { ref: dialogRef, revealAfterSubmit } = useErrorReveal();
 
   const markDirty = useCallback(() => setIsDirty(true), []);
 
@@ -395,7 +398,10 @@ export function StaffModal({
   ]);
 
   const handleSubmit = async () => {
-    if (!validate()) return;
+    if (!validate()) {
+      revealAfterSubmit();
+      return;
+    }
     setIsSubmitting(true);
     try {
       // #348 (S5): the account phone is a SEPARATE write — PATCH /users/:id,
@@ -423,10 +429,12 @@ export function StaffModal({
           const code = (err as { code?: string }).code;
           if (code === 'PHONE_TAKEN') {
             setPhoneError('Этот телефон уже занят');
+            revealAfterSubmit(); // §5: inline error — reveal the phone field
             return; // modal stays open, inline error
           }
           if (code === 'PHONE_INVALID') {
             setPhoneError('Некорректный номер телефона');
+            revealAfterSubmit();
             return;
           }
           setPhoneError(null);
@@ -496,7 +504,7 @@ export function StaffModal({
     ) : null;
 
   return (
-    <div className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center" role="dialog" aria-modal="true">
+    <div ref={dialogRef} className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center" role="dialog" aria-modal="true">
       <div className="absolute inset-0 bg-black/30 backdrop-blur-sm" onClick={handleClose} />
       <Modal
         title={title}
@@ -537,6 +545,7 @@ export function StaffModal({
                 placeholder="Иван"
                 className={TEXT_INPUT}
                 style={{ borderColor: errors.first_name ? 'var(--danger)' : 'var(--line)', color: 'var(--ink)' }}
+                aria-invalid={errors.first_name ? true : undefined}
               />
               {errorEl('first_name')}
             </div>
@@ -550,6 +559,7 @@ export function StaffModal({
                 placeholder="Иванов"
                 className={TEXT_INPUT}
                 style={{ borderColor: errors.last_name ? 'var(--danger)' : 'var(--line)', color: 'var(--ink)' }}
+                aria-invalid={errors.last_name ? true : undefined}
               />
               {errorEl('last_name')}
             </div>
@@ -631,7 +641,9 @@ export function StaffModal({
               <div className="mt-3 space-y-3 pl-6">
                 {/* GH #599: directions — dictionary checkboxes (positions
                     pattern); manual input impossible. D5: ≥1 required. */}
-                <div className="flex flex-col gap-1">
+                {/* GH #839: the checkbox GROUP is the errored field — the
+                    wrapper carries the aria-invalid anchor. */}
+                <div className="flex flex-col gap-1" aria-invalid={errors.specialty ? true : undefined}>
                   <span className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>
                     Направления *
                   </span>
@@ -700,6 +712,7 @@ export function StaffModal({
                     placeholder="#5B8C7A"
                     className={TEXT_INPUT}
                     style={{ borderColor: errors.color ? 'var(--danger)' : 'var(--line)', color: 'var(--ink)' }}
+                    aria-invalid={errors.color ? true : undefined}
                   />
                   {errorEl('color')}
                 </div>
@@ -747,7 +760,7 @@ export function StaffModal({
               </label>
               {createUserEnabled && (
                 <div className="mt-3 space-y-3 pl-6">
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-1" aria-invalid={errors.phone ? true : undefined}>
                     <Label htmlFor={`${baseId}-phone`}>Телефон *</Label>
                     {/* GH #414: PhoneField composite — country selector +
                         grouped national remainder; the completeness error
@@ -778,7 +791,12 @@ export function StaffModal({
 
               {account.is_active ? (
                 <div className="space-y-3">
-                  <div className="flex flex-col gap-1">
+                  {/* GH #839: wrapper carries the anchor — the slot holds the
+                      validate() completeness message OR the §5 server codes. */}
+                  <div
+                    className="flex flex-col gap-1"
+                    aria-invalid={phoneError ?? errors.account_phone ? true : undefined}
+                  >
                     <Label htmlFor={`${baseId}-account-phone`}>Телефон *</Label>
                     {/* GH #414: PhoneField widget; ONE inline error slot —
                         the completeness message from validate() or the §5

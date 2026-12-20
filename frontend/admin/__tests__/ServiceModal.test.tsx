@@ -893,3 +893,30 @@ describe('ServiceModal — «Видно клиентам» switch (GH #606)', ()
     expect(payload.is_public).toBe(false);
   });
 });
+describe('ServiceModal — scroll-to-error reveal (GH #839)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('failed save marks the errored field aria-invalid + shake; fixing clears the attribute', () => {
+    renderModal({ service: null, title: 'Новая услуга' });
+
+    clickSave();
+
+    const titleInput = inputByLabel(/^Название/);
+    expect(titleInput).toHaveAttribute('aria-invalid', 'true');
+    expect(titleInput).toHaveClass('shake-error');
+    expect(errorTextFor(titleInput)).toBe('Обязательное поле');
+
+    // Fixing the field clears the React-driven error state; the shake class
+    // is transient DOM state removed by the helper's cleanup timer — its
+    // lifecycle is covered in errorReveal.test.tsx.
+    changeValue(titleInput, 'Новая услуга');
+    expect(titleInput).not.toHaveAttribute('aria-invalid');
+    expect(errorTextFor(titleInput)).toBeNull();
+  });
+});

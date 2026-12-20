@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useId } from 'react';
 import { SPECIALTY_FIELDS, type SpecialtyFieldConfig } from './specialtyFields';
 import { Modal } from '@/app/components/shared/modal/Modal';
+import { useErrorReveal } from '@/app/components/shared/errorReveal';
 
 export interface SpecialtyModalProps {
   /** The row being edited (null in create mode). */
@@ -59,6 +60,7 @@ function FieldRenderer({ field, value, onChange, error }: FieldRendererProps) {
           backgroundColor: 'var(--white)',
           color: 'var(--ink)',
         }}
+        aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
       />
       {errorEl}
@@ -86,6 +88,8 @@ export function SpecialtyModal({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isDirty, setIsDirty] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // GH #839: failed save → scroll to the first errored field + shake it.
+  const { ref: dialogRef, revealAfterSubmit } = useErrorReveal();
 
   const handleChange = useCallback((key: string, value: unknown) => {
     setFormData((prev) => ({ ...prev, [key]: value }));
@@ -112,7 +116,10 @@ export function SpecialtyModal({
   }, [formData]);
 
   const handleSubmit = async () => {
-    if (!validate()) return;
+    if (!validate()) {
+      revealAfterSubmit();
+      return;
+    }
     setIsSubmitting(true);
     try {
       await onSubmit(formData);
@@ -141,6 +148,7 @@ export function SpecialtyModal({
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center"
       role="dialog"
       aria-modal="true"

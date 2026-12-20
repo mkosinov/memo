@@ -34,6 +34,7 @@ import { useUI } from '@/contexts/UIContext';
 import { parseApiError } from '@/app/lib/api/parseApiError';
 import { toISODate } from '@/lib/datetime';
 import { toAvatarSrc } from '@/lib/avatar';
+import { useErrorReveal } from '@/app/components/shared/errorReveal';
 import type { MyProfile, MyProfileUpdate } from '@memo/api-client';
 import {
   MYDATA_MAIN_FIELDS,
@@ -126,6 +127,8 @@ function MyDataForm({ profile, onClose }: { profile: MyProfile; onClose: () => v
   const [calendarOpen, setCalendarOpen] = useState(false);
   const calendarOpenRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // GH #839: failed save → scroll to the first errored field + shake it.
+  const { ref: dialogRef, revealAfterSubmit } = useErrorReveal();
 
   // Effect-synced ref: when Escape fires, the CalendarPopover's own document
   // handler closes the popover first — this ref still reads "open" inside the
@@ -189,7 +192,10 @@ function MyDataForm({ profile, onClose }: { profile: MyProfile; onClose: () => v
   }, [handleClose]);
 
   const handleSubmit = useCallback(async () => {
-    if (!validate()) return;
+    if (!validate()) {
+      revealAfterSubmit();
+      return;
+    }
     try {
       await updateProfile.mutateAsync(buildPayload());
       // Pinned T7 decision: the plate reads the snapshot STATE — refresh it
@@ -201,7 +207,7 @@ function MyDataForm({ profile, onClose }: { profile: MyProfile; onClose: () => v
       // Modal stays open so the error is actionable (PhotoModal pattern).
       showToast(parseApiError(err).message, 'error');
     }
-  }, [validate, updateProfile, buildPayload, refresh, showToast, onClose]);
+  }, [validate, revealAfterSubmit, updateProfile, buildPayload, refresh, showToast, onClose]);
 
   const handleFileChange = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -304,7 +310,7 @@ function MyDataForm({ profile, onClose }: { profile: MyProfile; onClose: () => v
   };
 
   return (
-    <div className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center" role="dialog" aria-modal="true">
+    <div ref={dialogRef} className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center" role="dialog" aria-modal="true">
       <div className="absolute inset-0 bg-black/30 backdrop-blur-sm" onClick={handleClose} />
       <Modal
         title="Мои данные"

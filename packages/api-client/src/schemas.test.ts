@@ -3598,24 +3598,52 @@ describe('GH #761 — individual booking schemas', () => {
   it('IndividualBookingOptionsResponseSchema parses the public options', () => {
     const options = {
       services: [
+        {
+          service_id: 's1', title: 'Керамика', duration_minutes: 120,
+          tariff: { id: 't1', price: 4500 },
+          adult_tariff: { id: 't2', price: 3500 },
+          kid_tariff: null,
+        },
+      ],
+      locations: [{ id: 'loc1', capacity: 6 }],
+      schedule,
+    };
+    expect(IndividualBookingOptionsResponseSchema.parse(options)).toEqual(options);
+  });
+
+  it('GH #832: a stale options payload without the guests data parses with empty defaults', () => {
+    const stale = {
+      services: [
         { service_id: 's1', title: 'Керамика', duration_minutes: 120, tariff: { id: 't1', price: 4500 } },
       ],
       schedule,
     };
-    expect(IndividualBookingOptionsResponseSchema.parse(options)).toEqual(options);
+    expect(IndividualBookingOptionsResponseSchema.parse(stale)).toEqual({
+      services: [{ ...stale.services[0], adult_tariff: null, kid_tariff: null }],
+      locations: [],
+      schedule,
+    });
   });
 
   it('MyIndividualBookingCreateSchema accepts the wire and rejects an extra field', () => {
     const body = {
       service_id: 's1', location_id: 'l1', start: '2026-12-11T14:00:00', comment: null,
     };
-    expect(MyIndividualBookingCreateSchema.parse(body)).toEqual(body);
+    expect(MyIndividualBookingCreateSchema.parse(body)).toEqual({
+      ...body,
+      additional_adults: 0,
+      additional_kids: 0,
+    });
     expectZodError(MyIndividualBookingCreateSchema, { ...body, master_id: 'm1' });
   });
 
   it('MyIndividualBookingCreateSchema — comment is optional', () => {
     const body = { service_id: 's1', location_id: 'l1', start: '2026-12-11T14:00:00' };
-    expect(MyIndividualBookingCreateSchema.parse(body)).toEqual(body);
+    expect(MyIndividualBookingCreateSchema.parse(body)).toEqual({
+      ...body,
+      additional_adults: 0,
+      additional_kids: 0,
+    });
   });
 
   it('MyIndividualBookingResponseSchema parses the 201 body', () => {

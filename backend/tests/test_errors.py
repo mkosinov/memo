@@ -19,11 +19,11 @@ from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
 
 @pytest.mark.pure_unit
 class TestErrorCodeEnum:
-    """Verify ErrorCode has all 54 codes (18 base + 5 GH #247 auth + 6 GH #266 staff + 2 GH #262 files + 3 GH #242 copy-week + 2 GH #286 deferred-delete + 2 GH #348 user accounts + 3 GH #499 client booking + 2 GH #599 specialty dictionary + 1 GH #708 location link key + 6 GH #761 site booking + 1 GH #765 group-booking lead)."""
+    """Verify ErrorCode has all 55 codes (18 base + 5 GH #247 auth + 6 GH #266 staff + 2 GH #262 files + 3 GH #242 copy-week + 2 GH #286 deferred-delete + 2 GH #348 user accounts + 3 GH #499 client booking + 2 GH #599 specialty dictionary + 1 GH #708 location link key + 6 GH #761 site booking + 1 GH #765 group-booking lead + 1 GH #832 individual guests)."""
 
     def test_total_code_count(self):
-        """All 54 error codes are present (base + auth + staff #266 + files #262 + copy-week #242 + deferred-delete #286 + user-accounts #348 + client-booking #499 + specialty dictionary #599 + location link key #708 + site booking #761 + group-booking lead #765)."""
-        assert len(ErrorCode) == 54
+        """All 55 error codes are present (base + auth + staff #266 + files #262 + copy-week #242 + deferred-delete #286 + user-accounts #348 + client-booking #499 + specialty dictionary #599 + location link key #708 + site booking #761 + group-booking lead #765 + individual guests #832)."""
+        assert len(ErrorCode) == 55
 
     def test_expected_codes_exist(self):
         """Every code from spec §5 (plus auth/staff additions) exists."""
@@ -96,6 +96,7 @@ class TestErrorCodeEnum:
             "LOCATION_NOT_BOOKABLE",         # 422 — studio not eligible for the site booking
             "BOOKING_TIME_INVALID",          # 422 — off-grid / outside working hours / inside the lead
             "MASTER_UNAVAILABLE",            # 422 — no active master to assign
+            "BOOKING_TOO_MANY_GUESTS",       # 422 — guests over the location capacity (GH #832)
             "BOOKING_DUPLICATE",             # 409 — same client, service and start
             "BOOKING_LOCATION_BUSY",         # 409 — the studio carries an overlapping activity
             # GH #765 — group booking inside the lead window
@@ -164,8 +165,8 @@ class TestErrorMessages:
             assert code in ERROR_MESSAGES, f"Missing ERROR_MESSAGES entry for {code.value}"
 
     def test_total_count_matches(self):
-        """ERROR_MESSAGES has exactly 54 entries (one per ErrorCode)."""
-        assert len(ERROR_MESSAGES) == 54
+        """ERROR_MESSAGES has exactly 55 entries (one per ErrorCode)."""
+        assert len(ERROR_MESSAGES) == 55
 
     def test_all_values_are_strings(self):
         """Every message is a non-empty string."""

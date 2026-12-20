@@ -564,3 +564,85 @@ class TestWire:
         assert service_module._FAILURE_COUNTERS[key][0] == 1
         neighbours = [k for k in service_module._FAILURE_COUNTERS if not k.startswith("mybook:individual:")]
         assert neighbours == []
+
+
+# ─── GH #832: the additional guests ───────────────────────────────────────────
+
+
+def _group_tariff(service_id: str, price: int, audience: str) -> str:
+    """An active group tariff of the service («Взрослый»/«Детский»)."""
+    tariff_id = f"tariff-{secrets.token_hex(8)}"
+    query_db_params(
+        "INSERT INTO tariffs (id, service_id, title, price, tariff_type, audience,"
+        " is_active, created_at, updated_at) VALUES"
+        " (:id, :svc, :title, :price, 'group', :aud, 1,"
+        " datetime('now'), datetime('now'))",
+        {
+            "id": tariff_id,
+            "svc": service_id,
+            "title": "Взрослый" if audience == "adult" else "Детский",
+            "price": price,
+            "aud": audience,
+        },
+    )
+    return tariff_id
+
+
+class TestAdditionalGuests:
+    def test_extras_ride_the_group_tariffs(self, api_client, bookable, owner) -> None:
+        adult = _group_tariff(bookable["service_id"], 3500, "adult")
+        kid = _group_tariff(bookable["service_id"], 2500, "kid")
+
+        resp = api_client.post(
+            URL, json=_payload(bookable, additional_adults=2, additional_kids=1)
+        )
+
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        # 4500 (individual) + 2×3500 (adults) + 1×2500 (kid)
+        assert body["price"] == 14000
+        activity = query_db(
+            f"SELECT capacity FROM activities WHERE id = '{body['activity_id']}'"
+        )[0]
+        assert activity["capacity"] == 4
+        record = query_db(
+            f"SELECT seats FROM records WHERE id = '{body['record_id']}'"
+        )[0]
+        assert record["seats"] == 4
+        visit_rows = query_db(
+            f"SELECT tariff_id, price FROM visits WHERE record_id = '{body['record_id']}'"
+        )
+        assert sorted(row["price"] for row in visit_rows) == [2500, 3500, 3500, 4500]
+        assert {row["tariff_id"] for row in visit_rows} == {
+            bookable["tariff_id"],
+            adult,
+            kid,
+        }
+
+    def test_capacity_is_the_ceiling_and_boundary_passes(
+        self, api_client, bookable, owner
+    ) -> None:
+        _group_tariff(bookable["service_id"], 3500, "adult")
+        _group_tariff(bookable["service_id"], 2500, "kid")
+        # The fixture studio holds 20: 1 + 19 extras = 20 passes.
+        resp = api_client.post(
+            URL, json=_payload(bookable, additional_adults=19)
+        )
+        assert resp.status_code == 201, resp.text
+        assert query_db(
+            f"SELECT capacity FROM activities WHERE id = '{resp.json()['activity_id']}'"
+        )[0]["capacity"] == 20
+        # One more guest over the ceiling — the plain refusal, nothing written.
+        status, code = _refusal(api_client, bookable, additional_adults=99)
+        assert (status, code) == (422, ErrorCode.BOOKING_TOO_MANY_GUESTS)
+
+    def test_a_guest_kind_without_a_group_tariff_is_refused(
+        self, api_client, bookable, owner
+    ) -> None:
+        # No group tariffs at all — the kids' extras cannot be hosted.
+        status, code = _refusal(api_client, bookable, additional_kids=1)
+        assert (status, code) == (422, ErrorCode.SERVICE_NOT_BOOKABLE)
+
+    def test_negative_counts_are_a_plain_422(self, api_client, bookable, owner) -> None:
+        resp = api_client.post(URL, json=_payload(bookable, additional_adults=-1))
+        assert resp.status_code == 422

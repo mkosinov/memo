@@ -399,7 +399,8 @@ describe('GH #761 — individual booking endpoints', () => {
 
   it('createMyIndividualBooking — POST, path, body, response schema', async () => {
     const body = {
-      service_id: 's1', location_id: 'l1', start: '2026-12-11T14:00:00', comment: null,
+      service_id: 's1', location_id: 'l1', start: '2026-12-11T14:00:00',
+      additional_adults: 0, additional_kids: 0, comment: null,
     };
     vi.mocked(api).mockResolvedValueOnce({
       record_id: 'r1', activity_id: 'a1', service_id: 's1', location_id: 'l1',

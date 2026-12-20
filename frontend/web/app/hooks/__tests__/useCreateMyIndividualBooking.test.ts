@@ -21,7 +21,8 @@ import { useCreateMyIndividualBooking } from "../useCreateMyIndividualBooking";
 
 const mockedCreate = createMyIndividualBooking as unknown as Mock;
 const PAYLOAD = {
-  service_id: "s1", location_id: "l1", start: "2030-01-15T12:00:00", comment: null,
+  service_id: "s1", location_id: "l1", start: "2030-01-15T12:00:00",
+  additional_adults: 0, additional_kids: 0, comment: null,
 };
 const CREATED = {
   record_id: "r1", activity_id: "a1", service_id: "s1", location_id: "l1",

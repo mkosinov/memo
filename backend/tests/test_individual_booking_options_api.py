@@ -120,16 +120,22 @@ class TestComposition:
 
 
 class TestShape:
-    def test_field_sets(self, api_client, anon_client, create_service) -> None:
+    def test_field_sets(self, api_client, anon_client, create_service, create_location) -> None:
+        create_location(title="Альпика", capacity=30)
         service = create_service(title="А форма", duration=120)
         _tariff(service["id"], 4500)
 
         body = anon_client.get(URL).json()
 
-        assert set(body) == {"services", "schedule"}
+        assert set(body) == {"services", "locations", "schedule"}
         item = body["services"][0]
-        assert set(item) == {"service_id", "title", "duration_minutes", "tariff"}
+        assert set(item) == {
+            "service_id", "title", "duration_minutes", "tariff",
+            "adult_tariff", "kid_tariff",  # GH #832
+        }
         assert set(item["tariff"]) == {"id", "price"}
+        assert set(body["locations"][0]) == {"id", "capacity"}  # GH #832
+        assert body["locations"][0]["capacity"] == 30
         assert set(body["schedule"]) == {
             "work_start", "work_end", "slot_minutes", "lead_minutes",
         }

@@ -58,7 +58,7 @@ const clientId = 'c1';
 
 const mockClient: ClientWithStats = {
   id: clientId, name: 'Анна Иванова', phone: '+7 (900) 123-45-67', email: null,
-  channel: 'telegram', created_at: '', updated_at: '', archived: false,
+  channel: 'telegram', created_at: '', updated_at: '', archived: false, notification_enabled: true,
   records_count: 2, last_record: null, total_paid: 0, missed_records: 0,
 };
 const otherClient: ClientWithStats = { ...mockClient, id: 'c2', name: 'Борис Петров' };

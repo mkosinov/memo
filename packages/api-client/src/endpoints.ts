@@ -126,6 +126,15 @@ import {
   NotificationDeliveryDetailSchema,
   NotificationResendResponseSchema,
   NotificationDeliveryStateSchema,
+  NotificationTemplateSchema,
+  NotificationTemplateListSchema,
+  NotificationTemplateInputSchema,
+  NotificationTemplatePreviewInputSchema,
+  NotificationTemplatePreviewSchema,
+  type NotificationTemplate,
+  type NotificationTemplateInput,
+  type NotificationTemplatePreviewInput,
+  type NotificationTemplatePreview,
   type NotificationDelivery,
   type NotificationDeliveryDetail,
   type NotificationDeliveryState,
@@ -862,7 +871,7 @@ export async function updateClient(id: string, data: ClientUpdate): Promise<Clie
 
 export async function patchClient(
   id: string,
-  data: Partial<Pick<ClientResponse, 'name' | 'phone' | 'email' | 'channel'>>,
+  data: Partial<Pick<ClientResponse, 'name' | 'phone' | 'email' | 'channel' | 'notification_enabled'>>,
 ): Promise<ClientResponse> {
   return api(`/api/v1/clients/${id}`, ClientResponseSchema, {
     method: 'PATCH',
@@ -1479,6 +1488,45 @@ export async function resendNotification(deliveryId: string): Promise<{ id: stri
   const delivery_id = z.string().uuid().parse(deliveryId);
   return api('/api/v1/notifications/send', NotificationResendResponseSchema, {
     method: 'POST', body: JSON.stringify({ delivery_id }),
+  });
+}
+
+export async function listNotificationTemplates(params: {
+  event?: 'new_record'; channel?: 'telegram' | 'universal'; page?: number; per_page?: number;
+} = {}): Promise<PaginatedResponse<NotificationTemplate>> {
+  const validated = z.object({
+    event: z.literal('new_record').optional(),
+    channel: z.enum(['telegram', 'universal']).optional(),
+    page: z.number().int().min(1).optional(),
+    per_page: z.number().int().min(1).max(100).optional(),
+  }).strict().parse(params);
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(validated)) {
+    if (value !== undefined) search.set(key, String(value));
+  }
+  const query = search.toString();
+  return api(`/api/v1/notifications/templates${query ? `?${query}` : ''}`, NotificationTemplateListSchema);
+}
+
+export async function createNotificationTemplate(data: NotificationTemplateInput): Promise<NotificationTemplate> {
+  return api('/api/v1/notifications/templates', NotificationTemplateSchema, {
+    method: 'POST', body: JSON.stringify(NotificationTemplateInputSchema.parse(data)),
+  });
+}
+
+export async function updateNotificationTemplate(id: string, data: NotificationTemplateInput): Promise<NotificationTemplate> {
+  return api(`/api/v1/notifications/templates/${encodeURIComponent(z.string().uuid().parse(id))}`, NotificationTemplateSchema, {
+    method: 'PUT', body: JSON.stringify(NotificationTemplateInputSchema.parse(data)),
+  });
+}
+
+export async function deleteNotificationTemplate(id: string): Promise<void> {
+  await api(`/api/v1/notifications/templates/${encodeURIComponent(z.string().uuid().parse(id))}`, z.any(), { method: 'DELETE' });
+}
+
+export async function previewNotificationTemplate(data: NotificationTemplatePreviewInput): Promise<NotificationTemplatePreview> {
+  return api('/api/v1/notifications/templates/preview', NotificationTemplatePreviewSchema, {
+    method: 'POST', body: JSON.stringify(NotificationTemplatePreviewInputSchema.parse(data)),
   });
 }
 

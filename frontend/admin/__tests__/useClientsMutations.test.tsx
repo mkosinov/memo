@@ -56,7 +56,7 @@ const mockRestoreClient = vi.mocked(restoreClient);
 
 const clientResponse = {
   id: 'c1', name: 'Анна Иванова', phone: '+7 (900) 123-45-67', email: null,
-  channel: 'telegram', created_at: '', updated_at: '', archived: false,
+  channel: 'telegram', created_at: '', updated_at: '', archived: false, notification_enabled: true,
 };
 
 const clientWithStats = {

@@ -33,6 +33,7 @@ function makeClient(overrides: Partial<ClientResponse> = {}): ClientResponse {
     created_at: '',
     updated_at: '',
     archived: false,
+    notification_enabled: true,
     ...overrides,
   };
 }

@@ -5,12 +5,18 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
-from src.auth.permissions import require_admin
+from src.auth.permissions import require_admin, verify_fetch_metadata
 from src.core.config import settings
 from src.db import SessionDep
-from src.errors import ErrorDetail
+from src.errors import ErrorCode, ErrorDetail
+from src.events.audit import current_actor
+from src.models.audit_log import AuditLog
+from src.notification.assembly import RenderError, preview_template
 from src.notification.deliveries import get_delivery, list_deliveries
+from src.notification.models import NotificationTemplate
 from src.notification.queue import FakeQueue, NotificationQueue, TaskPayload
 from src.notification.redis_queue import RedisQueue
 from src.notification.scenarios import ManualResendError, resend_notification
@@ -22,12 +28,22 @@ from src.schemas.notification_delivery import (
     ResendBody,
     ResendResult,
 )
+from src.schemas.notification_template import (
+    TemplateListParams,
+    TemplatePreviewBody,
+    TemplatePreviewResponse,
+    TemplateResponse,
+    TemplateSample,
+    TemplateWriteBody,
+)
 
 router = APIRouter(tags=["notifications"], dependencies=[Depends(require_admin)])
 
 
 def _error(status: int, code: str, message: str) -> HTTPException:
-    return HTTPException(status_code=status, detail=ErrorDetail(code=code, message=message).model_dump())
+    return HTTPException(
+        status_code=status, detail=ErrorDetail(code=code, message=message).model_dump()
+    )
 
 
 class _LazyRedisQueue:
@@ -60,6 +76,159 @@ def notification_queue() -> Iterator[NotificationQueue]:
         queue.close()
 
 
+def _template_error(status: int, code: ErrorCode) -> HTTPException:
+    messages = {
+        ErrorCode.NOTIFICATION_TEMPLATE_NOT_FOUND: "Шаблон не найден",
+        ErrorCode.NOTIFICATION_TEMPLATE_EXISTS: "Шаблон для этой пары уже существует",
+        ErrorCode.NOTIFICATION_DEFAULT_TEMPLATE_PROTECTED: "Дефолтный шаблон защищён",
+        ErrorCode.NOTIFICATION_TEMPLATE_RENDER_ERROR: "Не удалось проверить текст шаблона",  # noqa: RUF001
+    }
+    return _error(status, code.value, messages[code])
+
+
+def _check_template(body: str, channel: str | None) -> list[dict[str, str]]:
+    try:
+        return preview_template(body, channel)
+    except RenderError as exc:
+        raise _template_error(422, ErrorCode.NOTIFICATION_TEMPLATE_RENDER_ERROR) from exc
+
+
+def _is_template_pair_conflict(exc: IntegrityError) -> bool:
+    cause = exc.orig
+    diagnostic = getattr(cause, "diag", None)
+    if getattr(diagnostic, "constraint_name", None) == "uq_notification_templates_event_channel":
+        return True
+    return "uq_notification_templates_event_channel" in str(cause)
+
+
+def _audit_template(session: SessionDep, action: str, row: NotificationTemplate) -> None:
+    actor = current_actor()
+    if actor is None:
+        return
+    session.add(
+        AuditLog(
+            user_id=actor.user_id,
+            user_role=actor.roles[0] if actor.roles else None,
+            action=action,
+            entity="notification_templates",
+            entity_id=row.id,
+            entity_label=row.title[:255],
+            changes={"event_type": row.event_type, "channel": row.channel},
+        )
+    )
+
+
+@router.get("/templates", response_model=PaginatedResponse[TemplateResponse])
+async def get_templates(
+    session: SessionDep,
+    params: Annotated[TemplateListParams, Query()],
+) -> PaginatedResponse[TemplateResponse]:
+    stmt = select(NotificationTemplate)
+    if params.id is not None:
+        stmt = stmt.where(NotificationTemplate.id.in_([str(value) for value in params.id]))
+    if params.event is not None:
+        stmt = stmt.where(NotificationTemplate.event_type == params.event)
+    if params.channel == "universal":
+        stmt = stmt.where(NotificationTemplate.channel.is_(None))
+    elif params.channel is not None:
+        stmt = stmt.where(NotificationTemplate.channel == params.channel)
+    total = (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
+    rows = (
+        (
+            await session.execute(
+                stmt.order_by(
+                    NotificationTemplate.event_type,
+                    NotificationTemplate.channel,
+                    NotificationTemplate.created_at,
+                    NotificationTemplate.id,
+                )
+                .limit(params.per_page)
+                .offset((params.page - 1) * params.per_page)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return PaginatedResponse(
+        items=[TemplateResponse.model_validate(row) for row in rows],
+        total=total,
+        page=params.page,
+        per_page=params.per_page,
+    )
+
+
+@router.post("/templates/preview", response_model=TemplatePreviewResponse)
+async def preview_template_route(body: TemplatePreviewBody) -> TemplatePreviewResponse:
+    samples = _check_template(body.body, body.channel)
+    return TemplatePreviewResponse(
+        samples=[TemplateSample.model_validate(sample) for sample in samples]
+    )
+
+
+@router.post(
+    "/templates",
+    status_code=201,
+    response_model=TemplateResponse,
+    dependencies=[Depends(verify_fetch_metadata)],
+)
+async def create_template(body: TemplateWriteBody, session: SessionDep) -> TemplateResponse:
+    _check_template(body.body, body.channel)
+    row = NotificationTemplate(**body.model_dump(), is_default=False)
+    session.add(row)
+    try:
+        await session.flush()
+        _audit_template(session, "create", row)
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        if _is_template_pair_conflict(exc):
+            raise _template_error(409, ErrorCode.NOTIFICATION_TEMPLATE_EXISTS) from exc
+        raise
+    return TemplateResponse.model_validate(row)
+
+
+@router.put(
+    "/templates/{template_id}",
+    response_model=TemplateResponse,
+    dependencies=[Depends(verify_fetch_metadata)],
+)
+async def update_template(
+    template_id: UUID, body: TemplateWriteBody, session: SessionDep
+) -> TemplateResponse:
+    row = await session.get(NotificationTemplate, str(template_id))
+    if row is None:
+        raise _template_error(404, ErrorCode.NOTIFICATION_TEMPLATE_NOT_FOUND)
+    if row.is_default and (body.event_type != row.event_type or body.channel != row.channel):
+        raise _template_error(409, ErrorCode.NOTIFICATION_DEFAULT_TEMPLATE_PROTECTED)
+    _check_template(body.body, body.channel)
+    for key, value in body.model_dump().items():
+        setattr(row, key, value)
+    try:
+        await session.flush()
+        _audit_template(session, "update", row)
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        if _is_template_pair_conflict(exc):
+            raise _template_error(409, ErrorCode.NOTIFICATION_TEMPLATE_EXISTS) from exc
+        raise
+    return TemplateResponse.model_validate(row)
+
+
+@router.delete(
+    "/templates/{template_id}", status_code=204, dependencies=[Depends(verify_fetch_metadata)]
+)
+async def delete_template(template_id: UUID, session: SessionDep) -> None:
+    row = await session.get(NotificationTemplate, str(template_id))
+    if row is None:
+        raise _template_error(404, ErrorCode.NOTIFICATION_TEMPLATE_NOT_FOUND)
+    if row.is_default:
+        raise _template_error(409, ErrorCode.NOTIFICATION_DEFAULT_TEMPLATE_PROTECTED)
+    _audit_template(session, "delete", row)
+    await session.delete(row)
+    await session.commit()
+
+
 @router.get("/deliveries", response_model=PaginatedResponse[DeliveryItem])
 async def get_deliveries(
     session: SessionDep,
@@ -68,12 +237,20 @@ async def get_deliveries(
     if params.date_from and params.date_to and params.date_from > params.date_to:
         raise _error(422, "VALIDATION_ERROR", "date_from must not be after date_to")
     items, total = await list_deliveries(
-        session, page=params.page, per_page=params.per_page,
-        state=params.state, event_type=params.event,
-        date_from=params.date_from, date_to=params.date_to,
+        session,
+        page=params.page,
+        per_page=params.per_page,
+        state=params.state,
+        event_type=params.event,
+        date_from=params.date_from,
+        date_to=params.date_to,
     )
-    return PaginatedResponse(items=[DeliveryItem.model_validate(item) for item in items],
-                             total=total, page=params.page, per_page=params.per_page)
+    return PaginatedResponse(
+        items=[DeliveryItem.model_validate(item) for item in items],
+        total=total,
+        page=params.page,
+        per_page=params.per_page,
+    )
 
 
 @router.get("/deliveries/{root_id}", response_model=DeliveryDetail)

@@ -218,7 +218,8 @@
       "channel": "telegram",
       "created_at": "2024-01-15T10:00:00",
       "updated_at": "2024-06-01T12:00:00",
-      "archived": false
+      "archived": false,
+      "notification_enabled": true
     },
     "archived": {
       "id": "5f8a1c2d-0005-4000-8000-000000000005",
@@ -228,7 +229,8 @@
       "channel": "telegram",
       "created_at": "2024-01-15T10:00:00",
       "updated_at": "2024-06-01T12:00:00",
-      "archived": true
+      "archived": true,
+      "notification_enabled": true
     }
   },
   "client_with_stats": {
@@ -244,7 +246,8 @@
       "last_record": "2026-08-01",
       "total_paid": 7500,
       "missed_records": 1,
-      "archived": false
+      "archived": false,
+      "notification_enabled": true
     },
     "archived": {
       "id": "5f8a1c2d-0006-4000-8000-000000000006",
@@ -258,7 +261,8 @@
       "last_record": null,
       "total_paid": 0,
       "missed_records": 0,
-      "archived": true
+      "archived": true,
+      "notification_enabled": true
     }
   }
 }

@@ -142,6 +142,10 @@ _PREFIX_TO_SUBJECT: dict[str, type[Base]] = {
     "my/client/settings": UserSettings,
 }
 
+# #592 templates use a direct admin-only DELETE. No table references the
+# template row: notification tasks keep their own frozen text and template id.
+_DIRECT_DELETE_ROUTES = {"/api/v1/notifications/templates/{template_id}"}
+
 
 def _static_prefix(path: str) -> str:
     """``/api/v1/staff/{staff_id}`` → ``staff``;
@@ -158,8 +162,12 @@ class TestRoutesToMatrix:
         (or whose subject is not an ``FK_MATRIX`` key) → red."""
         violations: list[str] = []
         mapped = 0
+        direct_routes: set[str] = set()
         for route in _api_v1_routes(app):
             if "DELETE" not in (route.methods or set()):
+                continue
+            if route.path in _DIRECT_DELETE_ROUTES:
+                direct_routes.add(route.path)
                 continue
             prefix = _static_prefix(route.path)
             subject = _PREFIX_TO_SUBJECT.get(prefix)
@@ -179,6 +187,7 @@ class TestRoutesToMatrix:
         assert not violations, (
             f"DELETE routes outside the FK_MATRIX contract (spec §7 side 2): {violations}"
         )
+        assert direct_routes == _DIRECT_DELETE_ROUTES
         # Walker liveness: if the app/walker shape changes and the DELETE
         # surface silently empties, this fires instead of a vacuous green
         # (same purpose as test_auth_contract's nonempty-surface sanity).

@@ -164,6 +164,7 @@ const mockClientWithStats: ClientWithStats = {
   created_at: '2026-01-01T00:00:00',
   updated_at: '2026-01-01T00:00:00',
   archived: false,
+  notification_enabled: true,
   records_count: 5,
   last_record: '2026-05-10',
   total_paid: 17500,

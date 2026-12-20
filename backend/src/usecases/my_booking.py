@@ -562,26 +562,34 @@ async def _book_individual(
                 ),
                 # The extras have no names yet — the visitors table is
                 # hidden until v1.2 (#698), so every extra seat is anonymous.
-                *[
-                    VisitItem(
-                        name=None,
-                        age=None,
-                        visitor_id=None,
-                        tariff_id=adult_tariff.id,
-                        price=adult_tariff.price,
-                    )
-                    for _ in range(extra_adults)
-                ],
-                *[
-                    VisitItem(
-                        name=None,
-                        age=None,
-                        visitor_id=None,
-                        tariff_id=kid_tariff.id,
-                        price=kid_tariff.price,
-                    )
-                    for _ in range(extra_kids)
-                ],
+                *(
+                    [
+                        VisitItem(
+                            name=None,
+                            age=None,
+                            visitor_id=None,
+                            tariff_id=adult_tariff.id,
+                            price=adult_tariff.price,
+                        )
+                        for _ in range(extra_adults)
+                    ]
+                    if adult_tariff is not None
+                    else []
+                ),
+                *(
+                    [
+                        VisitItem(
+                            name=None,
+                            age=None,
+                            visitor_id=None,
+                            tariff_id=kid_tariff.id,
+                            price=kid_tariff.price,
+                        )
+                        for _ in range(extra_kids)
+                    ]
+                    if kid_tariff is not None
+                    else []
+                ),
             ],
         ),
         source=RecordSource.SITE,

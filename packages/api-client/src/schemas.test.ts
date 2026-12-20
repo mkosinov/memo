@@ -401,6 +401,7 @@ describe('Strict response fields (#480 §3.3)', () => {
     created_at: '2026-01-01T10:00:00Z',
     updated_at: '2026-01-01T10:00:00Z',
     archived: false,
+    notification_enabled: true,
   };
 
   /** Run a parse expecting it to throw a ZodError (the fail-closed escape
@@ -2244,6 +2245,7 @@ const validClient = {
   created_at: '2024-06-01T12:00:00Z',
   updated_at: '2024-06-01T12:00:00Z',
   archived: false,
+  notification_enabled: true,
 };
 
 describe('ClientResponseSchema', () => {

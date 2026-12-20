@@ -55,7 +55,7 @@ SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 # 22 → 24: GH #809 adds the master-contract lists GET /api/v1/my/master/
 # activities and GET /api/v1/my/master/records (both PaginatedResponse).
 # GH #486 adds GET /api/v1/notifications/deliveries.
-EXPECTED_PAGINATED_LISTS = 25
+EXPECTED_PAGINATED_LISTS = 26  # #592 adds notification templates.
 
 # Spec §4.4: deleted shapes — zero occurrences allowed anywhere in
 # src (code, comments, docstrings).

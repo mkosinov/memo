@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, forwardRef, useImperativeHandle } fro
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChannelSchema } from '@memo/api-client';
 import type { Channel, ClientWithStats, ClientUpdate, DependencyNode, VisitorResponse } from '@memo/api-client';
-import { ApiError, getClientVisitors, createVisitor } from '@memo/api-client';
+import { ApiError, getClientVisitors, createVisitor, patchClient } from '@memo/api-client';
 import { useDeleteVisitor } from '@/hooks/useVisitorsMutations';
 import { DeleteDialog } from '@/app/components/DeleteDialog';
 import { parseApiError } from '@/app/lib/api/parseApiError';
@@ -79,6 +79,9 @@ export const ClientInfoTab = forwardRef<ClientInfoTabHandle, ClientInfoTabProps>
   const [email, setEmail] = useState(client?.email || '');
   const [channel, setChannel] = useState<Channel | ''>(() => channelToState(client?.channel));
   const [hasChanges, setHasChanges] = useState(false);
+  const [notificationEnabled, setNotificationEnabled] = useState(client?.notification_enabled ?? true);
+  const [notificationSaving, setNotificationSaving] = useState(false);
+  const [notificationError, setNotificationError] = useState('');
 
   // ── Visitors render source — #324 Task 8 review fix ───────────────────
   // The list now renders FROM REACT-QUERY (the ['visitors', clientId] family
@@ -105,7 +108,28 @@ export const ClientInfoTab = forwardRef<ClientInfoTabHandle, ClientInfoTabProps>
     setEmail(client?.email || '');
     setChannel(channelToState(client?.channel));
     setHasChanges(false);
+    setNotificationEnabled(client?.notification_enabled ?? true);
+    setNotificationError('');
   }, [client]);
+
+  const changeNotificationEnabled = async (enabled: boolean) => {
+    if (!client || notificationSaving) return;
+    const previous = notificationEnabled;
+    setNotificationEnabled(enabled);
+    setNotificationSaving(true);
+    setNotificationError('');
+    try {
+      const saved = await patchClient(client.id, { notification_enabled: enabled });
+      setNotificationEnabled(saved.notification_enabled);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: qk.client(client.id) }),
+        queryClient.invalidateQueries({ queryKey: qk.clients }),
+      ]);
+    } catch (error) {
+      setNotificationEnabled(previous);
+      setNotificationError(parseApiError(error).message);
+    } finally { setNotificationSaving(false); }
+  };
 
   // (Visitors need no reset effect — the query key swap refetches on its own.)
 
@@ -222,6 +246,15 @@ export const ClientInfoTab = forwardRef<ClientInfoTabHandle, ClientInfoTabProps>
 
   return (
     <div className="space-y-4 p-4">
+      {mode === 'view' && client && <section className="rounded border p-3">
+        <label className="flex items-center justify-between gap-3 text-sm">
+          <span>Автоматические уведомления</span>
+          <input type="checkbox" role="switch" data-testid="client-notification-enabled"
+            checked={notificationEnabled} disabled={notificationSaving}
+            onChange={event => void changeNotificationEnabled(event.target.checked)} />
+        </label>
+        {notificationError && <p role="alert" className="mt-2 text-sm text-red-600">{notificationError}</p>}
+      </section>}
       {/* Contact data group */}
       <div>
         <h4 className="text-xs font-medium text-ink-mid mb-2">Контактные данные</h4>

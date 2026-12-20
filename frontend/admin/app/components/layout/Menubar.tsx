@@ -659,6 +659,17 @@ export function Menubar() {
             </Link>
           )}
           {isAdmin && (
+            <Link
+              data-testid="nav-notification-templates"
+              href="/notifications/templates"
+              className={`w-full flex items-center rounded-lg px-3 py-2 text-sm ${isActive('/notifications/templates') ? 'bg-brand text-white font-medium' : 'text-white/60 hover:text-white/90'} ${sidebarCollapsed ? 'justify-center px-1' : 'pl-10'}`}
+              aria-label="Шаблоны уведомлений"
+              title={sidebarCollapsed ? 'Шаблоны уведомлений' : undefined}
+            >
+              {sidebarCollapsed ? 'Ш' : 'Шаблоны'}
+            </Link>
+          )}
+          {isAdmin && (
             (() => {
               const active = isActive(AUDIT_ITEM.href);
               return (

@@ -39,8 +39,8 @@ from datetime import datetime
 from typing import Any, Literal
 
 import jinja2
-from jinja2 import StrictUndefined
-from jinja2.sandbox import SandboxedEnvironment
+from jinja2 import StrictUndefined, nodes
+from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 #: The escape mode a CHANNEL declares (spec §6.1) and the worker keys
 #: the assembly environment by: ``html`` — payload values are
@@ -105,11 +105,11 @@ def money(value: int | float) -> str:
     return f"{value:,}".replace(",", "\u00a0") + " ₽"
 
 
-def _build_environment(*, autoescape: bool) -> SandboxedEnvironment:
+def _build_environment(*, autoescape: bool) -> ImmutableSandboxedEnvironment:
     """One sandbox environment variant: the SAME strict undefineds and
     filters everywhere; ``autoescape`` is the ONLY axis (spec §5.2 — a
     per-FORMAT variant, not a new sandbox)."""
-    env = SandboxedEnvironment(undefined=StrictUndefined, autoescape=autoescape)
+    env = ImmutableSandboxedEnvironment(undefined=StrictUndefined, autoescape=autoescape)
     env.filters["fmt_dt"] = fmt_dt
     env.filters["money"] = money
     return env
@@ -119,6 +119,122 @@ def _build_environment(*, autoescape: bool) -> SandboxedEnvironment:
 # and the filter registration happens exactly once per variant.
 _ENV_PLAIN = _build_environment(autoescape=False)
 _ENV_HTML = _build_environment(autoescape=True)
+
+_PATHS = {
+    "event": {"type", "occurred_at", "record_id"},
+    "client": {"id", "name", "phone"},
+    "activity": {"start", "duration"},
+    "service": {"title"},
+    "location": {"title", "address", "map_url"},
+    "master": {"name"},
+}
+_SCALARS = {"total_price", "tariffs"}
+
+
+def validate_template_body(body: str) -> None:
+    """Accept only the small, fixed new_record template grammar."""
+    try:
+        tree = _ENV_PLAIN.parse(body)
+    except jinja2.TemplateError as exc:
+        raise RenderError("invalid notification template") from exc
+
+    loop_count = 0
+
+    def expression(node: nodes.Node, local: str | None) -> None:
+        if isinstance(node, nodes.Name):
+            if node.name not in {"total_price", "tariffs"}:
+                raise RenderError("invalid notification template")
+            return
+        if isinstance(node, nodes.Getattr):
+            if node.attr.startswith("_"):
+                raise RenderError("invalid notification template")
+            root = node.node
+            if not isinstance(root, nodes.Name):
+                raise RenderError("invalid notification template")
+            if root.name == local and node.attr in {"title", "price"}:
+                return
+            if node.attr in _PATHS.get(root.name, set()):
+                return
+            raise RenderError("invalid notification template")
+        if isinstance(node, nodes.Filter):
+            if (
+                node.name not in {"fmt_dt", "money"}
+                or node.args
+                or node.kwargs
+                or node.dyn_args
+                or node.dyn_kwargs
+                or node.node is None
+            ):
+                raise RenderError("invalid notification template")
+            expression(node.node, local)
+            return
+        raise RenderError("invalid notification template")
+
+    def statements(items: list[nodes.Node], local: str | None) -> None:
+        nonlocal loop_count
+        for node in items:
+            if isinstance(node, nodes.Output):
+                for child in node.nodes:
+                    if not isinstance(child, nodes.TemplateData):
+                        expression(child, local)
+            elif isinstance(node, nodes.If):
+                test = node.test.node if isinstance(node.test, nodes.Not) else node.test
+                if not isinstance(test, (nodes.Name, nodes.Getattr)):
+                    raise RenderError("invalid notification template")
+                expression(test, local)
+                if node.elif_:
+                    raise RenderError("invalid notification template")
+                statements(node.body, local)
+                statements(node.else_, local)
+            elif isinstance(node, nodes.For):
+                loop_count += 1
+                if (
+                    loop_count > 1
+                    or local is not None
+                    or not isinstance(node.target, nodes.Name)
+                    or not isinstance(node.iter, nodes.Name)
+                    or node.iter.name != "tariffs"
+                    or node.test is not None
+                    or node.recursive
+                    or node.else_
+                ):
+                    raise RenderError("invalid notification template")
+                if (
+                    node.target.name in _PATHS
+                    or node.target.name in _SCALARS
+                    or node.target.name.startswith("_")
+                ):
+                    raise RenderError("invalid notification template")
+                statements(node.body, node.target.name)
+            else:
+                raise RenderError("invalid notification template")
+
+    statements(tree.body, None)
+
+
+PREVIEW_SNAPSHOT: dict[str, Any] = {
+    "event": {"type": "new_record", "occurred_at": "2026-12-20T12:00:00Z", "record_id": "sample"},
+    "client": {"id": "sample", "name": "Анна <тест>", "phone": "+79990000000"},
+    "activity": {"start": "2026-12-21T15:00:00", "duration": 60},
+    "service": {"title": "Занятие"},
+    "tariffs": [{"title": "Разовое", "price": 1500}],
+    "total_price": 1500,
+    "location": {"title": "Студия", "address": "Центр", "map_url": "https://example.test"},
+    "master": {"name": "Иванова Мария"},
+}
+
+
+def preview_template(body: str, channel: str | None) -> list[dict[str, str]]:
+    """Render the same fixed snapshot in the modes used by live tasks."""
+    validate_template_body(body)
+    modes: list[EscapeMode] = ["html"] if channel == "telegram" else ["none", "html"]
+    samples = []
+    for mode in modes:
+        result = assemble_text(body, PREVIEW_SNAPSHOT, escape_mode=mode)
+        if len(result) > 16_384:
+            raise RenderError("notification preview is too long")
+        samples.append({"render_mode": mode, "rendered_text": result})
+    return samples
 
 
 def assemble_text(

@@ -75,6 +75,26 @@ export interface StaffModalProps {
 const TEXT_INPUT =
   'w-full rounded-lg border px-3 py-2 text-sm transition-colors';
 
+/** #833: one-click schedule colours — the same six colours the seed hands
+ *  to masters (backend/src/seed/seed.py `_MASTER_COLORS`). The manual hex
+ *  input and the native colour picker stay for off-palette values. */
+const MASTER_COLOR_PALETTE: readonly string[] = [
+  '#5B8C7A',
+  '#6B7E9C',
+  '#7A6E9C',
+  '#8A7840',
+  '#9A5870',
+  '#A07060',
+];
+
+/** A complete #rrggbb string for the native colour picker's value — it
+ *  rejects anything else. While the manual input holds a partial/invalid
+ *  string the picker falls back to the default. */
+function colorPickerValue(color: string): string {
+  const trimmed = color.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed : '#5B8C7A';
+}
+
 // GH #414 (spec §Форматирование, валидация, хранение): the two messages of
 // the completeness validator — applied to a CHANGED number only. Here they
 // ride the shared validate() (the #348 bullet): validate() runs FIRST in
@@ -644,6 +664,34 @@ export function StaffModal({
                 </div>
                 <div className="flex flex-col gap-1">
                   <Label htmlFor={`${baseId}-color`}>Цвет *</Label>
+                  {/* #833: palette swatches (seed colours, the selected one
+                      is ringed) + the native colour picker; the manual hex
+                      input below stays the source of truth. */}
+                  <div className="flex items-center gap-2">
+                    {MASTER_COLOR_PALETTE.map((c) => {
+                      const selected = color.trim().toUpperCase() === c.toUpperCase();
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          data-testid={`master-color-swatch-${c.slice(1).toLowerCase()}`}
+                          onClick={() => { setColor(c); markDirty(); }}
+                          className={`h-7 w-7 shrink-0 rounded-full border-2 transition-transform ${selected ? 'scale-110' : ''}`}
+                          style={{ backgroundColor: c, borderColor: selected ? 'var(--ink)' : 'transparent' }}
+                          aria-label={`Цвет ${c}`}
+                          aria-pressed={selected}
+                        />
+                      );
+                    })}
+                    <input
+                      type="color"
+                      data-testid="master-color-picker"
+                      value={colorPickerValue(color)}
+                      onChange={(e) => { setColor(e.target.value); markDirty(); }}
+                      className="h-7 w-7 shrink-0 cursor-pointer"
+                      title="Свой цвет (системная палитра)"
+                    />
+                  </div>
                   <input
                     id={`${baseId}-color`}
                     type="text"

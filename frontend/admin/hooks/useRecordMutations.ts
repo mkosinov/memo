@@ -72,6 +72,10 @@ interface CreateRecordBase {
   notify: boolean;
   channel: string;
   seats: number;
+  /** #834: the record note typed in the creation form — the backend
+   *  RecordCreate has always carried `comment`; normalized (trimmed,
+   *  empty → null) in the create body. */
+  comment?: string;
   visitors: Array<{ name: string; age?: string; tariffId: string }>;
 }
 
@@ -243,6 +247,9 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
         // must reach the backend — before, the flag died here (spec §5);
         // RecordCreate declares it, so it belongs in the body verbatim.
         notify: input.notify,
+        // #834: the creation-form note — same normalization as the edit
+        // path (saveRecord): a trimmed string or null, never ''.
+        comment: input.comment?.trim() || null,
         visits: [
           ...visitData.map((vd) => {
             // Lookup tariff price by id; fall back to the resolver default

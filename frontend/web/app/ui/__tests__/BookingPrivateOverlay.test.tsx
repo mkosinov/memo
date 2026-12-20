@@ -128,6 +128,7 @@ function renderOverlay(props: Partial<Props> = {}) {
 async function fillBooking(time = "12:00") {
   await waitFor(() => expect(screen.getByTestId("individual-service")).not.toBeDisabled());
   fireEvent.change(screen.getByTestId("individual-service"), { target: { value: "s1" } });
+  fireEvent.click(screen.getByTestId("individual-location-trigger"));
   fireEvent.click(
     within(screen.getByTestId("individual-location-list")).getByRole("button", {
       name: LOCATIONS[0].title,
@@ -308,6 +309,7 @@ describe("BookingPrivateOverlay — the start list (GH #761)", () => {
     renderOverlay({ schedules: [groupActivity({ time: "10:30", durationMinutes: 630 })] });
     await waitFor(() => expect(screen.getByTestId("individual-service")).not.toBeDisabled());
     fireEvent.change(screen.getByTestId("individual-service"), { target: { value: "s1" } });
+    fireEvent.click(screen.getByTestId("individual-location-trigger"));
     fireEvent.click(
       within(screen.getByTestId("individual-location-list")).getByRole("button", {
         name: LOCATIONS[0].title,
@@ -330,7 +332,7 @@ describe("BookingPrivateOverlay — the fields (GH #761)", () => {
 
     const sequence = [
       screen.getByTestId("individual-service"),
-      screen.getByTestId("individual-location-list"),
+      screen.getByTestId("individual-location-trigger"),
       screen.getByTestId("individual-date"),
       screen.getByTestId("individual-time"),
       screen.getByLabelText("Имя"),
@@ -353,6 +355,9 @@ describe("BookingPrivateOverlay — the fields (GH #761)", () => {
     fireEvent.change(screen.getByTestId("individual-service"), { target: { value: "s1" } });
     fireEvent.change(screen.getByTestId("individual-date"), { target: { value: DAY } });
     fireEvent.change(screen.getByTestId("individual-time"), { target: { value: "12:00" } });
+    // #831: the collapsed trigger opens the sheet; the «Все локации» row is
+    // still absent from the list.
+    fireEvent.click(screen.getByTestId("individual-location-trigger"));
     expect(
       within(screen.getByTestId("individual-location-list")).queryByRole("button", {
         name: LOCATION_FILTER_LABEL_ALL,
@@ -366,7 +371,7 @@ describe("BookingPrivateOverlay — the fields (GH #761)", () => {
   it("the studio picked on the home page is preselected — its title is the form's third line", async () => {
     renderOverlay({ preferredLocation: "loc2" });
 
-    // Twice: the picker row and the summary line under the form title.
+    // Twice: the collapsed trigger and the summary line under the form title.
     expect(await screen.findAllByText(LOCATIONS[1].title)).toHaveLength(2);
   });
 

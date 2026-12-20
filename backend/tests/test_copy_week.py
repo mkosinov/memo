@@ -329,14 +329,13 @@ class TestCopyWeekPipeline:
         ]
 
     async def test_in_run_dedup_parallel_rows(self, db_session) -> None:
-        """Two source candidates converging on one key (parallel rows in
-        different locations — legal per #258/#259) → second is a duplicate."""
+        """Parallel rows — same master+service+slot in different locations
+        (legal per #258/#259) — must ALL copy (#827): the in-run key carries
+        the location, so the rows do not collapse onto the first one."""
         master_id = await _make_master(db_session)
         service = await _make_service(db_session)
         loc_a = await _make_location(db_session)
         loc_b = await _make_location(db_session)
-        # Same master+service+start+duration, different locations → same key
-        # after the +7d shift (location is NOT part of the key, spec §5.2).
         await _make_activity(
             db_session, master_id=master_id, service_id=service.id,
             location_id=loc_a.id, start=SRC_TUE,
@@ -351,8 +350,40 @@ class TestCopyWeekPipeline:
             db_session=db_session, week_start=WEEK_MONDAY,
             locations=[loc_a.id, loc_b.id],
         )
-        assert result.copied == 1
-        assert result.skipped_duplicates == 1
+        assert result.copied == 2
+        assert result.skipped_duplicates == 0
+        assert len(await _target_week_activities(db_session)) == 2
+
+    async def test_repeat_click_after_manual_location_move(self, db_session) -> None:
+        """Target-side dedup key stays location-LESS (spec §5.2, #827): after
+        the user moves a copied event to another location, a repeat click
+        still skips the source slot — no duplicate generation."""
+        master_id = await _make_master(db_session)
+        service = await _make_service(db_session)
+        loc_a = await _make_location(db_session)
+        loc_b = await _make_location(db_session)
+        await _make_activity(
+            db_session, master_id=master_id, service_id=service.id,
+            location_id=loc_a.id, start=SRC_TUE,
+        )
+        await db_session.commit()
+        svc = get_activity_service()
+
+        first = await svc.copy_week(
+            db_session=db_session, week_start=WEEK_MONDAY, locations=[loc_a.id]
+        )
+        assert first.copied == 1
+
+        # The user moved the copy to loc_b, then re-clicks «Копировать».
+        copies = await _target_week_activities(db_session)
+        copies[0].location_id = loc_b.id
+        await db_session.commit()
+
+        second = await svc.copy_week(
+            db_session=db_session, week_start=WEEK_MONDAY, locations=[loc_a.id]
+        )
+        assert second.copied == 0
+        assert second.skipped_duplicates == 1
         assert len(await _target_week_activities(db_session)) == 1
 
 

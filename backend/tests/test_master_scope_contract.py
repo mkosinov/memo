@@ -142,6 +142,11 @@ ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/notifications/deliveries"): "administrator-only delivery journal (#486)",
     ("GET", "/api/v1/notifications/deliveries/{id}"): "administrator-only delivery detail (#486)",
     ("POST", "/api/v1/notifications/send"): "administrator-only manual send (#486)",
+    ("GET", "/api/v1/notifications/templates"): "administrator-only template list (#592)",
+    ("POST", "/api/v1/notifications/templates/preview"): "administrator-only template preview (#592)",
+    ("POST", "/api/v1/notifications/templates"): "administrator-only template create (#592)",
+    ("PUT", "/api/v1/notifications/templates/{id}"): "administrator-only template update (#592)",
+    ("DELETE", "/api/v1/notifications/templates/{id}"): "administrator-only template delete (#592)",
     # ── Dictionary reads: reference data, no master-owned rows ──
     ("GET", "/api/v1/masters"): "dictionary read (acting masters, masters:read)",
     ("GET", "/api/v1/masters/all"): "dictionary read (masters:read)",

@@ -163,6 +163,7 @@ def validate_template_body(body: str) -> None:
                 or node.kwargs
                 or node.dyn_args
                 or node.dyn_kwargs
+                or node.node is None
             ):
                 raise RenderError("invalid notification template")
             expression(node.node, local)

@@ -45,8 +45,9 @@ test('US-2: the open menu shows «Всегда на связи:» with the four 
     // The whole link is the touch target — at least 44×44 px.
     const box = await link.boundingBox();
     expect(box).not.toBeNull();
-    expect(box!.width).toBeGreaterThanOrEqual(44);
-    expect(box!.height).toBeGreaterThanOrEqual(44);
+    // Chromium can report 43.99994 px for a CSS 44 px target.
+    expect(box!.width).toBeGreaterThanOrEqual(43.99);
+    expect(box!.height).toBeGreaterThanOrEqual(43.99);
   }
   for (const caption of NEW_TAB) {
     const link = block.getByRole('link', { name: new RegExp(`^${caption}`) });

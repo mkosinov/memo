@@ -48,6 +48,7 @@ def test_client_view_response_extends_client_response() -> None:
         created_at="2025-01-01T00:00:00",
         updated_at="2025-01-01T00:00:00",
         is_active=True,
+        notification_enabled=True,
     )
     assert item.records_count == 0
     assert item.last_record is None

@@ -216,6 +216,7 @@ class TestClientViewResponse:
             created_at="2025-01-01T00:00:00",
             updated_at="2025-01-01T00:00:00",
             is_active=True,
+            notification_enabled=True,
             records_count=5,
             last_record="2025-06-01",
             total_paid=15000,
@@ -238,6 +239,7 @@ class TestClientViewResponse:
             created_at="2025-01-01T00:00:00",
             updated_at="2025-01-01T00:00:00",
             is_active=True,
+            notification_enabled=True,
         )
         assert cws.records_count == 0
         assert cws.last_record is None
@@ -256,6 +258,7 @@ class TestClientViewResponse:
             created_at="2025-01-01T00:00:00",
             updated_at="2025-01-01T00:00:00",
             is_active=True,
+            notification_enabled=True,
         )
         assert cws.name is None
         assert cws.phone is None
@@ -277,6 +280,7 @@ class TestClientResponseNullableFields:
             created_at="2025-01-01T00:00:00",
             updated_at="2025-01-01T00:00:00",
             is_active=True,
+            notification_enabled=True,
         )
         assert cr.name is None
         assert cr.phone is None
@@ -296,6 +300,7 @@ def _client_kwargs(**overrides) -> dict:
         created_at=datetime(2025, 1, 1, tzinfo=UTC),
         updated_at=datetime(2025, 1, 1, tzinfo=UTC),
         is_active=True,
+        notification_enabled=True,
     )
     base.update(overrides)
     return base

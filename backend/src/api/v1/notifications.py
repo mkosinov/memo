@@ -33,6 +33,7 @@ from src.schemas.notification_template import (
     TemplatePreviewBody,
     TemplatePreviewResponse,
     TemplateResponse,
+    TemplateSample,
     TemplateWriteBody,
 )
 
@@ -158,7 +159,10 @@ async def get_templates(
 
 @router.post("/templates/preview", response_model=TemplatePreviewResponse)
 async def preview_template_route(body: TemplatePreviewBody) -> TemplatePreviewResponse:
-    return TemplatePreviewResponse(samples=_check_template(body.body, body.channel))
+    samples = _check_template(body.body, body.channel)
+    return TemplatePreviewResponse(
+        samples=[TemplateSample.model_validate(sample) for sample in samples]
+    )
 
 
 @router.post(

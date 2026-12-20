@@ -60,38 +60,46 @@ class ErrorCode(str, Enum):
     PASSWORD_POLICY = "PASSWORD_POLICY"
 
     # 422 — user accounts (GH #348, spec §5)
-    ACCOUNT_DEACTIVATED = "ACCOUNT_DEACTIVATED"            # issue link for an archived account
-    PASSWORD_LINK_INVALID = "PASSWORD_LINK_INVALID"        # public setup: unknown/expired/used/inactive — one answer
-    PHONE_TAKEN = "PHONE_TAKEN"                            # create/edit: another account holds the exact string
-    PHONE_INVALID = "PHONE_INVALID"                        # create/edit: blank or over 20 chars after trim
+    ACCOUNT_DEACTIVATED = "ACCOUNT_DEACTIVATED"  # issue link for an archived account
+    PASSWORD_LINK_INVALID = (
+        "PASSWORD_LINK_INVALID"  # public setup: unknown/expired/used/inactive — one answer
+    )
+    PHONE_TAKEN = "PHONE_TAKEN"  # create/edit: another account holds the exact string
+    PHONE_INVALID = "PHONE_INVALID"  # create/edit: blank or over 20 chars after trim
 
     # 404 / 422 — staff restructuring (GH #266 «Контракты ошибок»)
-    STAFF_NOT_FOUND = "STAFF_NOT_FOUND"          # 404 — /staff/{id} отсутствует
-    MASTER_NOT_ACTIVE = "MASTER_NOT_ACTIVE"      # 422 — занятие на неактивного мастера (TOCTOU-защита)
-    POSITION_NOT_FOUND = "POSITION_NOT_FOUND"    # 404 — /positions/{id} отсутствует
-    POSITION_IS_SYSTEM = "POSITION_IS_SYSTEM"    # 422 — удаление/системное изменение встроенной должности
-    SPECIALTY_REQUIRED = "SPECIALTY_REQUIRED"    # 422 — мастер-секция без специальности
-    COLOR_REQUIRED = "COLOR_REQUIRED"            # 422 — мастер-секция без цвета
+    STAFF_NOT_FOUND = "STAFF_NOT_FOUND"  # 404 — /staff/{id} отсутствует
+    MASTER_NOT_ACTIVE = "MASTER_NOT_ACTIVE"  # 422 — занятие на неактивного мастера (TOCTOU-защита)
+    POSITION_NOT_FOUND = "POSITION_NOT_FOUND"  # 404 — /positions/{id} отсутствует
+    POSITION_IS_SYSTEM = (
+        "POSITION_IS_SYSTEM"  # 422 — удаление/системное изменение встроенной должности
+    )
+    SPECIALTY_REQUIRED = "SPECIALTY_REQUIRED"  # 422 — мастер-секция без специальности
+    COLOR_REQUIRED = "COLOR_REQUIRED"  # 422 — мастер-секция без цвета
 
     # 404 / 409 — specialty dictionary (GH #599)
     SPECIALTY_NOT_FOUND = "SPECIALTY_NOT_FOUND"  # 404 — /specialties/{id} отсутствует
-    SPECIALTY_TITLE_TAKEN = "SPECIALTY_TITLE_TAKEN"  # 409 — коллизия lower(title) уникального индекса
+    SPECIALTY_TITLE_TAKEN = (
+        "SPECIALTY_TITLE_TAKEN"  # 409 — коллизия lower(title) уникального индекса
+    )
 
     # 409 — location link key (GH #708)
     LOCATION_SHORT_TITLE_TAKEN = "LOCATION_SHORT_TITLE_TAKEN"  # 409 — ключ ссылки занят
 
     # 413 / 415 — avatar uploads (GH #262 Task 2, spec §3.4)
-    FILE_TOO_LARGE = "FILE_TOO_LARGE"            # 413 — over the 5 MB limit
-    FILE_INVALID_TYPE = "FILE_INVALID_TYPE"      # 415 — not JPEG/PNG/WebP
+    FILE_TOO_LARGE = "FILE_TOO_LARGE"  # 413 — over the 5 MB limit
+    FILE_INVALID_TYPE = "FILE_INVALID_TYPE"  # 415 — not JPEG/PNG/WebP
 
     # 422 — schedule copy-week (GH #242, spec §4)
     COPY_WEEK_START_NOT_MONDAY = "COPY_WEEK_START_NOT_MONDAY"  # week_start is not a Monday
     COPY_WEEK_INVALID_LOCATION = "COPY_WEEK_INVALID_LOCATION"  # unknown location id in the request
-    COPY_WEEK_SOURCE_TOO_LARGE = "COPY_WEEK_SOURCE_TOO_LARGE"  # > 100 rows to insert — copy in passes
+    COPY_WEEK_SOURCE_TOO_LARGE = (
+        "COPY_WEEK_SOURCE_TOO_LARGE"  # > 100 rows to insert — copy in passes
+    )
 
     # 422 — client booking (#499 §5): server-side price from tariffs
-    TARIFF_REQUIRED = "TARIFF_REQUIRED"      # paid service, visit without tariff_id
-    TARIFF_NOT_FOUND = "TARIFF_NOT_FOUND"    # tariff_id foreign to the activity's service
+    TARIFF_REQUIRED = "TARIFF_REQUIRED"  # paid service, visit without tariff_id
+    TARIFF_NOT_FOUND = "TARIFF_NOT_FOUND"  # tariff_id foreign to the activity's service
 
     # 422 — the site individual booking is not possible (GH #761)
     SERVICE_NOT_BOOKABLE = "SERVICE_NOT_BOOKABLE"
@@ -108,7 +116,7 @@ class ErrorCode(str, Enum):
 
     # 422 — unified deferred-delete contract (#285 rev7 / #286 D2)
     EXPECTED_STATE_REQUIRED = "EXPECTED_STATE_REQUIRED"  # bare DELETE without the flag
-    INVALID_DELETE_REQUEST = "INVALID_DELETE_REQUEST"    # dry_run + body combo
+    INVALID_DELETE_REQUEST = "INVALID_DELETE_REQUEST"  # dry_run + body combo
 
     # 500 — internal
     INTERNAL_ERROR = "INTERNAL_ERROR"
@@ -155,7 +163,7 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.NOTIFICATION_TEMPLATE_NOT_FOUND: "Шаблон не найден",
     ErrorCode.NOTIFICATION_TEMPLATE_EXISTS: "Шаблон для этой пары уже существует",
     ErrorCode.NOTIFICATION_DEFAULT_TEMPLATE_PROTECTED: "Дефолтный шаблон защищён",
-    ErrorCode.NOTIFICATION_TEMPLATE_RENDER_ERROR: "Не удалось проверить текст шаблона",
+    ErrorCode.NOTIFICATION_TEMPLATE_RENDER_ERROR: "Не удалось проверить текст шаблона",  # noqa: RUF001
     ErrorCode.PASSWORD_POLICY: "Пароль: от 8 до 64 символов, пробелы по краям обрезаются",
     ErrorCode.ACCOUNT_DEACTIVATED: "Учётка деактивирована",
     ErrorCode.PASSWORD_LINK_INVALID: "Ссылка недействительна или истекла",
@@ -188,15 +196,9 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     # GH #765 — non-authoritative stub with the default-lead text
     # (SITE_BOOKING_LEAD_MINUTES = 120); the refusal always substitutes
     # the dynamic phrase built by domain.site_booking.lead_window_phrase.
-    ErrorCode.BOOKING_TOO_LATE: (
-        "До начала занятия осталось менее 2 часов"
-    ),
+    ErrorCode.BOOKING_TOO_LATE: ("До начала занятия осталось менее 2 часов"),
     ErrorCode.INTEGRITY_VIOLATION: "Нарушение целостности данных",
-    ErrorCode.EXPECTED_STATE_REQUIRED: (
-        "Не указано ожидаемое состояние зависимостей"
-    ),
-    ErrorCode.INVALID_DELETE_REQUEST: (
-        "Предпросмотр удаления не может нести тело запроса"
-    ),
+    ErrorCode.EXPECTED_STATE_REQUIRED: ("Не указано ожидаемое состояние зависимостей"),
+    ErrorCode.INVALID_DELETE_REQUEST: ("Предпросмотр удаления не может нести тело запроса"),
     ErrorCode.INTERNAL_ERROR: "Ошибка сервера",
 }

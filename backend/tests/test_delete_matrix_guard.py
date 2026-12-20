@@ -60,6 +60,7 @@ from src.models import (
     Visit,
     Visitor,
 )
+from src.notification.models import NotificationTemplate
 from tests.test_auth_contract import _api_v1_routes
 
 pytestmark = pytest.mark.misc
@@ -137,6 +138,7 @@ _PREFIX_TO_SUBJECT: dict[str, type[Base]] = {
     "visits": Visit,
     "payments": Payment,
     "materials": Material,
+    "notifications/templates": NotificationTemplate,
     "my/master/settings": UserSettings,
     "my/admin/settings": UserSettings,
     "my/client/settings": UserSettings,

@@ -314,7 +314,9 @@ async def _create_manual_root(
         raise ManualResendError("NOTIFICATION_RESEND_STATE_INVALID")
 
     event = await session.get(DomainEvent, source.event_id)
-    record_id = (event.snapshot.get("event") or {}).get("record_id") if event else None
+    if event is None:
+        raise ManualResendError("NOTIFICATION_RECORD_MISSING")
+    record_id = (event.snapshot.get("event") or {}).get("record_id")
     record = await session.get(Record, record_id) if record_id else None
     if record is None:
         raise ManualResendError("NOTIFICATION_RECORD_MISSING")

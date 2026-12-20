@@ -99,7 +99,7 @@ function Detail({
   return (
     <aside
       data-testid="notifications-detail-panel"
-      className="fixed inset-0 z-30 overflow-y-auto border-l p-4 shadow-xl md:static md:z-auto md:w-[360px] md:min-w-[360px] md:shadow-none"
+      className="fixed inset-0 z-[var(--z-popover)] overflow-y-auto border-l p-4 shadow-xl md:static md:z-auto md:w-[360px] md:min-w-[360px] md:shadow-none"
       style={{ backgroundColor: "var(--white)", borderColor: "var(--line)" }}
     >
       <div className="flex items-center justify-between gap-2">
@@ -491,7 +491,7 @@ function DeliveriesContent() {
           role="dialog"
           aria-modal="true"
           aria-label="Подтвердить повтор"
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/50 p-4"
         >
           <div
             className="w-full max-w-md space-y-4 rounded-xl p-5"

@@ -62,13 +62,14 @@ async def _build_items(
         return []
     roots = [root for root, _, _ in rows]
     root_ids = [root.id for root in roots]
-    tasks = (await session.scalars(
+    tasks = list((await session.scalars(
         select(NotificationTask).where(NotificationTask.root_task_id.in_(root_ids))
         .order_by(NotificationTask.created_at, NotificationTask.id)
-    )).all()
+    )).all())
     by_root: dict[str, list[NotificationTask]] = defaultdict(list)
     for task in tasks:
-        by_root[task.root_task_id].append(task)
+        if task.root_task_id is not None:
+            by_root[task.root_task_id].append(task)
     # Historical roots always have their own root id after ADR 014, but
     # tolerate an older row whose root pointer was left NULL.
     for root in roots:
@@ -190,7 +191,7 @@ async def list_deliveries(
         .order_by(NotificationTask.created_at.desc(), NotificationTask.id.desc())
         .limit(per_page).offset((page - 1) * per_page)
     )).all()
-    return await _build_items(session, rows, detail=False), total
+    return await _build_items(session, [tuple(row) for row in rows], detail=False), total
 
 
 async def get_delivery(session: AsyncSession, root_id: str) -> dict[str, Any] | None:
@@ -202,4 +203,4 @@ async def get_delivery(session: AsyncSession, root_id: str) -> dict[str, Any] | 
     )).first()
     if row is None:
         return None
-    return (await _build_items(session, [row], detail=True))[0]
+    return (await _build_items(session, [tuple(row)], detail=True))[0]

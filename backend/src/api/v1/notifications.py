@@ -55,7 +55,7 @@ def notification_queue() -> Iterator[NotificationQueue]:
         return
     queue = _LazyRedisQueue()
     try:
-        yield queue
+        yield queue  # type: ignore[misc]  # Producer needs only enqueue_task.
     finally:
         queue.close()
 
@@ -97,4 +97,4 @@ async def send_again(
     except ManualResendError as exc:
         status = 404 if exc.code == "NOTIFICATION_DELIVERY_NOT_FOUND" else 409
         raise _error(status, exc.code, exc.code) from exc
-    return ResendResult(id=task.id)
+    return ResendResult(id=UUID(task.id))

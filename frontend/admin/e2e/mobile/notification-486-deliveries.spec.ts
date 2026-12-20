@@ -48,8 +48,9 @@ test("notification-486-mobile-panel-and-menu", async ({ page }) => {
   });
   await page.goto("/notifications/deliveries");
   await page.getByTestId("mobile-menu-btn").click();
-  await expect(page.getByTestId("nav-notifications")).toBeVisible();
-  await page.getByTestId("nav-notifications").click();
+  const notificationsLink = page.locator('[data-testid="nav-notifications"]:visible');
+  await expect(notificationsLink).toBeVisible();
+  await notificationsLink.click();
   await page.getByTestId("notifications-delivery-row").click();
   const panel = page.getByTestId("notifications-detail-panel");
   await expect(panel).toBeVisible();

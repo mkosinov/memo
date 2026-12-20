@@ -39,6 +39,7 @@ CANONICAL_ENTITIES = {
     "locations",
     "masters",
     "materials",
+    "notification_tasks",
     "payments",
     "photos",
     "positions",

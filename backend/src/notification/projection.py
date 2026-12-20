@@ -15,6 +15,7 @@ from src.notification.models import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from datetime import datetime
 
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,8 +58,8 @@ class NotificationView:
 
 def project_loaded_chain(
     root: NotificationTask,
-    attempts: list[NotificationTaskAttempt],
-    messages: list[NotificationProviderMessage],
+    attempts: Sequence[NotificationTaskAttempt],
+    messages: Sequence[NotificationProviderMessage],
     facts_by_message: dict[str, list[NotificationProviderFact]],
 ) -> NotificationView:
     """Pure receipt/text projection shared by one-row and batched readers."""

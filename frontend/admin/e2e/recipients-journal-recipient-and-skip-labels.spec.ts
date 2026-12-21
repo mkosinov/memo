@@ -445,12 +445,11 @@ test.describe("Notification #817 — US-6 journal recipient and skip labels", ()
       //      is FEATURE-scoped: among the matching skip candidates at
       //      least one row must carry the type label WITHOUT a name, and
       //      that row is the one verified and clicked.
-      const adminSkipCandidates = rows.filter({
-        hasText: "Администратор",
-        hasText: "Пропущено",
-        hasText: "Нет получателя",
-        hasNotText: adminLastName,
-      });
+      const adminSkipCandidates = rows
+        .filter({ hasText: "Администратор" })
+        .filter({ hasText: "Пропущено" })
+        .filter({ hasText: "Нет получателя" })
+        .filter({ hasNotText: adminLastName });
       const candidateCount = await adminSkipCandidates.count();
       expect(candidateCount).toBeGreaterThanOrEqual(1);
       let emptyNameIndex = -1;

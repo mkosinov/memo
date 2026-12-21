@@ -39,11 +39,16 @@ test.describe("Notification #486 live resend through the enabled mock stack", ()
         notify: true,
       });
       let source: Record<string, any> | null = null;
+      // #817: one event fans out to PER-RECIPIENT task codes (the seed
+      // master has a linked account, so a staff booking creates the
+      // client task AND the master task). The resend flow below drives
+      // the CLIENT delivery, so this poll keys the client code; the
+      // frozen address (oldPhone) proves it is the client root.
       await expect
         .poll(
           () => {
             source = queryDBRow(
-              `SELECT id, status, send_outcome, address FROM notification_tasks WHERE client_id='${client.id}' AND scenario='new_record' AND parent_task_id IS NULL`,
+              `SELECT id, status, send_outcome, address FROM notification_tasks WHERE client_id='${client.id}' AND scenario='new_record_client' AND parent_task_id IS NULL`,
             );
             return source?.send_outcome;
           },

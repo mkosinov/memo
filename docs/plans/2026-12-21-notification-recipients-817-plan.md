@@ -80,4 +80,4 @@
 2. `@tester`: E2E US-6–US-7 (колонка получателя, подписи, повтор) + desktop/mobile визуальные проверки и парсер чек-листа.
 3. `@tester`: полный suite/e2e — владелец подтверждения зелёного CI по PR и диагностики красных проверок до зелёного результата.
 4. `@executor`: интеграция результатов, регрессии #486/#592, область PR и подготовка.
-5. `@impl-host`: по `.agents/skills/impl-phase/SKILL.md` после подтверждения `@tester` о зелёном CI выполнить merge gate (`gh pr checks --watch` → exit 0 → squash). Контейнерный `@manager` в этой host-задаче не участвует.
+5. `@impl-host`: по скиллу impl-phase — в zcode-сессии `.zcode/skills/impl-phase/SKILL.md`, в Codex-задаче `.agents/skills/impl-phase/SKILL.md` — после подтверждения `@tester` о зелёном CI выполнить merge gate (`gh pr checks --watch` → exit 0 → squash). Контейнерный `@manager` в этой host-задаче не участвует.

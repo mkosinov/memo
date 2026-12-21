@@ -1,6 +1,7 @@
 'use client';
 
-import React from 'react';
+import React, { useCallback, useRef, useState } from 'react';
+import { useDebouncedCallback } from '@/hooks/useDebouncedCallback';
 import type { MaterialResponse } from '@memo/api-client';
 
 interface ServiceFiltersProps {
@@ -39,6 +40,41 @@ export function ServiceFilters({
   // cleared (the '' value always matches the «все» option).
   const selectedMissing =
     !!materialFilter && !(materials ?? []).some((m) => m.id === materialFilter);
+
+  // GH #840: local draft echoes keystrokes instantly while the send to
+  // onSearchChange (→ URL ?q= → GET) is debounced 300 мс — the clients /
+  // records filters precedent. Every letter used to navigate the URL and
+  // refetch immediately. dirtyRef: while the user typed ahead, the armed
+  // send is authoritative over an externally-changed committed value.
+  const [draft, setDraft] = useState(search);
+  const [prevCommitted, setPrevCommitted] = useState(search);
+  const dirtyRef = useRef(false);
+  const { debounced: debouncedSearch, cancel: cancelSearch } = useDebouncedCallback(
+    (value: string) => {
+      dirtyRef.current = false; // our send fired — the landing commit is expected
+      onSearchChange(value);
+    },
+    300,
+  );
+
+  // Render-adjust (react.dev "adjust state during render"): a committed
+  // search changed externally (reset, URL ?q=, restore) and the user has NOT
+  // typed since our last send → sync the draft and cancel the armed timer.
+  if (search !== prevCommitted) {
+    setPrevCommitted(search);
+    if (!dirtyRef.current) {
+      setDraft(search);
+      cancelSearch();
+    }
+  }
+
+  const handleReset = useCallback(() => {
+    cancelSearch();
+    dirtyRef.current = false;
+    setDraft('');
+    onReset();
+  }, [cancelSearch, onReset]);
+
   return (
     <div className="flex flex-wrap items-end gap-3">
       <div className="flex flex-col gap-1">
@@ -50,8 +86,13 @@ export function ServiceFilters({
         </label>
         <input
           type="text"
-          value={search}
-          onChange={(e) => onSearchChange(e.target.value)}
+          value={draft}
+          onChange={(e) => {
+            const value = e.target.value;
+            setDraft(value);
+            dirtyRef.current = true;
+            debouncedSearch(value);
+          }}
           placeholder="Название..."
           className="rounded-lg border px-2 py-1.5 text-xs"
           style={{
@@ -117,7 +158,7 @@ export function ServiceFilters({
         </select>
       </div>
       <button
-        onClick={onReset}
+        onClick={handleReset}
         className="px-3 py-1.5 text-xs font-medium transition-colors rounded-lg"
         style={{ color: 'var(--brand)', border: '1px solid var(--brand)' }}
       >

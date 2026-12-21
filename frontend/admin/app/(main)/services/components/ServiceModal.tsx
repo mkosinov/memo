@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useId } from 'react';
+import React, { memo, useState, useEffect, useCallback, useId, useMemo } from 'react';
 import {
   SERVICE_FIELDS,
   type ServiceFieldConfig,
 } from './serviceFields';
 import { Modal } from '@/app/components/shared/modal/Modal';
 import RemoteSearchSelect from '@/app/components/shared/RemoteSearchSelect';
+import { useErrorReveal } from '@/app/components/shared/errorReveal';
 import { useMaterialsRaw } from '@/hooks/useMaterials';
 import { useSpecialtiesRaw } from '@/hooks/useSpecialties';
 import { getTags } from '@memo/api-client';
@@ -42,7 +43,11 @@ interface FieldRendererProps {
   selectAriaLabel?: string;
 }
 
-function FieldRenderer({ field, value, onChange, error, selectAriaLabel }: FieldRendererProps) {
+// GH #840: memoized — the modal's per-keystroke re-render must not walk every
+// field. Props are memo-friendly: the field config is a module constant,
+// value/error are primitives (or stable arrays), onChange is the stable
+// handleChange of ServiceModal.
+const FieldRenderer = memo(function FieldRenderer({ field, value, onChange, error, selectAriaLabel }: FieldRendererProps) {
   const { baseId } = useBaseInputClasses();
   const inputId = `${baseId}-${field.key}`;
   const errorId = `${baseId}-${field.key}-error`;
@@ -89,6 +94,7 @@ function FieldRenderer({ field, value, onChange, error, selectAriaLabel }: Field
             disabled={field.disabled}
             className={baseInputClasses}
             style={baseStyle}
+            aria-invalid={error ? true : undefined}
             aria-describedby={ariaDescribedBy}
           />
           {errorEl}
@@ -112,6 +118,7 @@ function FieldRenderer({ field, value, onChange, error, selectAriaLabel }: Field
               placeholder={field.placeholder}
               className={baseInputClasses}
               style={{ ...baseStyle, width: '120px' }}
+              aria-invalid={error ? true : undefined}
               aria-describedby={ariaDescribedBy}
             />
             {field.suffix && (
@@ -136,6 +143,7 @@ function FieldRenderer({ field, value, onChange, error, selectAriaLabel }: Field
             rows={field.rows ?? 3}
             className={baseInputClasses}
             style={{ ...baseStyle, resize: 'vertical' }}
+            aria-invalid={error ? true : undefined}
             aria-describedby={ariaDescribedBy}
           />
           {errorEl}
@@ -158,6 +166,7 @@ function FieldRenderer({ field, value, onChange, error, selectAriaLabel }: Field
             aria-label={selectAriaLabel ?? field.label}
             className={baseInputClasses}
             style={baseStyle}
+            aria-invalid={error ? true : undefined}
             aria-describedby={ariaDescribedBy}
           >
             {field.options.map((opt) => (
@@ -177,7 +186,9 @@ function FieldRenderer({ field, value, onChange, error, selectAriaLabel }: Field
       const selectedTags = (value as { id: string; title: string }[]) ?? [];
       const searchId = `${baseId}-${field.key}-search`;
       return (
-        <div className="flex flex-col gap-1">
+        // GH #839: composite widget — the wrapper carries the aria-invalid
+        // anchor (revealFirstInvalid scrolls to the first match).
+        <div className="flex flex-col gap-1" aria-invalid={error ? true : undefined}>
           <label
             htmlFor={searchId}
             className="text-xs font-medium"
@@ -238,6 +249,7 @@ function FieldRenderer({ field, value, onChange, error, selectAriaLabel }: Field
             className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
               checked ? 'bg-brand' : 'bg-ink-faint'
             }`}
+            aria-invalid={error ? true : undefined}
             data-testid={field.testId ?? `toggle-${field.key}`}
           >
             <span
@@ -254,7 +266,7 @@ function FieldRenderer({ field, value, onChange, error, selectAriaLabel }: Field
     default:
       return null;
   }
-}
+});
 
 /* ── Local specialty dictionary select (GH #599) ──────────────────── */
 
@@ -273,7 +285,8 @@ interface SpecialtyFieldProps {
  * («Выберите направление...»); required validation lives in the modal's
  * shared validate() (the field config carries required: true).
  */
-function SpecialtyField({ field, value, onChange, error }: SpecialtyFieldProps) {
+// GH #840: memoized — skipped while unrelated fields are typed into.
+const SpecialtyField = memo(function SpecialtyField({ field, value, onChange, error }: SpecialtyFieldProps) {
   const { baseId } = useBaseInputClasses();
   const { data: specialties = [] } = useSpecialtiesRaw();
   const selectId = `${baseId}-${field.key}`;
@@ -293,6 +306,7 @@ function SpecialtyField({ field, value, onChange, error }: SpecialtyFieldProps) 
         id={selectId}
         value={value ?? ''}
         onChange={(e) => onChange(e.target.value)}
+        aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
         data-testid="service-specialty-select"
         className="w-full rounded-lg border px-3 py-2 text-sm transition-colors"
@@ -316,7 +330,7 @@ function SpecialtyField({ field, value, onChange, error }: SpecialtyFieldProps) 
       ) : null}
     </div>
   );
-}
+});
 
 /* ── Local nested list for tariffs ───────────────────────────────── */
 
@@ -328,7 +342,9 @@ interface NestedListProps {
   itemErrors?: Record<string, string>;
 }
 
-function NestedList({ field, items, onChange, itemErrors }: NestedListProps) {
+// GH #840: memoized — with stable onChange + memoized itemErrors the tariff
+// cards are skipped while the modal's other fields are typed into.
+const NestedList = memo(function NestedList({ field, items, onChange, itemErrors }: NestedListProps) {
   const addItem = () => {
     const newItem: Record<string, unknown> = {};
     field.itemFields.forEach((f) => {
@@ -409,7 +425,7 @@ function NestedList({ field, items, onChange, itemErrors }: NestedListProps) {
       </button>
     </div>
   );
-}
+});
 
 /* ── Local materials multi-list (GH #223 spec §8) ───────────────── */
 
@@ -426,7 +442,8 @@ interface MaterialsFieldProps {
  * the picker order (server: title ASC, id ASC) — the backend re-orders on
  * read anyway (spec §3.3), so no client-side sorting is needed.
  */
-function MaterialsField({ field, value, onChange }: MaterialsFieldProps) {
+// GH #840: memoized — skipped while unrelated fields are typed into.
+const MaterialsField = memo(function MaterialsField({ field, value, onChange }: MaterialsFieldProps) {
   const baseId = useId();
   const { data: materials = [] } = useMaterialsRaw();
 
@@ -507,7 +524,7 @@ function MaterialsField({ field, value, onChange }: MaterialsFieldProps) {
       </div>
     </div>
   );
-}
+});
 
 /* ── ServiceModal ────────────────────────────────────────────────── */
 
@@ -562,6 +579,19 @@ function errorsFrom(
   });
   return result;
 }
+
+/** The single 'specialty' / 'nested-list' / 'materials' config keys —
+ *  resolved at module scope so the stable change handlers below (GH #840
+ *  memoization) can reference them without per-render closures. */
+const SPECIALTY_FIELD = SERVICE_FIELDS.find(
+  (f): f is Extract<ServiceFieldConfig, { type: 'specialty' }> => f.type === 'specialty',
+);
+const NESTED_LIST_FIELD = SERVICE_FIELDS.find(
+  (f): f is Extract<ServiceFieldConfig, { type: 'nested-list' }> => f.type === 'nested-list',
+);
+const MATERIALS_FIELD = SERVICE_FIELDS.find(
+  (f): f is Extract<ServiceFieldConfig, { type: 'materials' }> => f.type === 'materials',
+);
 
 export function ServiceModal({
   service,
@@ -628,16 +658,49 @@ export function ServiceModal({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isDirty, setIsDirty] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // GH #839: failed save → scroll to the first errored field + shake it.
+  const { ref: dialogRef, revealAfterSubmit } = useErrorReveal();
 
   const handleChange = useCallback((key: string, value: unknown) => {
     setFormData((prev) => ({ ...prev, [key]: value }));
     setIsDirty(true);
     setErrors((prev) => {
+      // GH #840: no new object when there is nothing to clear — the memoized
+      // children compare props by identity, and a fresh errors object on
+      // every keystroke would defeat that.
+      if (!(key in prev)) return prev;
       const next = { ...prev };
       delete next[key];
       return next;
     });
   }, []);
+
+  // GH #840: stable per-section handlers — the memoized SpecialtyField /
+  // NestedList / MaterialsField compare props by identity.
+  const handleSpecialtyChange = useCallback(
+    (v: string) => {
+      if (SPECIALTY_FIELD) handleChange(SPECIALTY_FIELD.key, v);
+    },
+    [handleChange],
+  );
+  const handleTariffsChange = useCallback(
+    (items: Record<string, unknown>[]) => {
+      if (NESTED_LIST_FIELD) handleChange(NESTED_LIST_FIELD.key, items);
+    },
+    [handleChange],
+  );
+  const handleMaterialsChange = useCallback(
+    (links: MaterialLinkState[]) => {
+      if (MATERIALS_FIELD) handleChange(MATERIALS_FIELD.key, links);
+    },
+    [handleChange],
+  );
+
+  const tariffsValue = NESTED_LIST_FIELD ? formData[NESTED_LIST_FIELD.key] : undefined;
+  const tariffsItemErrors = useMemo(
+    () => (NESTED_LIST_FIELD ? errorsFrom(tariffsValue, errors, NESTED_LIST_FIELD.key) : {}),
+    [tariffsValue, errors],
+  );
 
   const validate = useCallback((): boolean => {
     const newErrors: Record<string, string> = {};
@@ -694,7 +757,10 @@ export function ServiceModal({
   }, [formData]);
 
   const handleSubmit = async () => {
-    if (!validate()) return;
+    if (!validate()) {
+      revealAfterSubmit();
+      return;
+    }
     setIsSubmitting(true);
     try {
       // GH #223 T5: checkbox state → wire links ({material_id, note?}).
@@ -734,7 +800,7 @@ export function ServiceModal({
   }, [handleClose]);
 
   return (
-    <div className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center" role="dialog" aria-modal="true">
+    <div ref={dialogRef} className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center" role="dialog" aria-modal="true">
       <div
         className="absolute inset-0 bg-black/30 backdrop-blur-sm"
         onClick={handleClose}
@@ -772,8 +838,8 @@ export function ServiceModal({
                   key={field.key}
                   field={field}
                   items={(formData[field.key] as Record<string, unknown>[]) ?? []}
-                  onChange={(items) => handleChange(field.key, items)}
-                  itemErrors={errorsFrom(formData[field.key] as unknown, errors, field.key)}
+                  onChange={handleTariffsChange}
+                  itemErrors={tariffsItemErrors}
                 />
               );
             }
@@ -783,7 +849,7 @@ export function ServiceModal({
                   key={field.key}
                   field={field}
                   value={(formData[field.key] as MaterialLinkState[]) ?? []}
-                  onChange={(links) => handleChange(field.key, links)}
+                  onChange={handleMaterialsChange}
                 />
               );
             }
@@ -793,7 +859,7 @@ export function ServiceModal({
                   key={field.key}
                   field={field}
                   value={(formData[field.key] as string) ?? ''}
-                  onChange={(v) => handleChange(field.key, v)}
+                  onChange={handleSpecialtyChange}
                   error={errors[field.key]}
                 />
               );

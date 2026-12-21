@@ -6,6 +6,7 @@ import {
   type LocationFieldConfig,
 } from './locationFields';
 import { Modal } from '@/app/components/shared/modal/Modal';
+import { useErrorReveal } from '@/app/components/shared/errorReveal';
 
 export interface LocationModalProps {
   location: Record<string, unknown> | null;
@@ -71,6 +72,7 @@ function FieldRenderer({ field, value, onChange, error }: FieldRendererProps) {
             disabled={field.disabled}
             className={baseInputClasses}
             style={baseStyle}
+            aria-invalid={error ? true : undefined}
             aria-describedby={ariaDescribedBy}
           />
           {errorEl}
@@ -93,6 +95,7 @@ function FieldRenderer({ field, value, onChange, error }: FieldRendererProps) {
               max={field.max}
               className={baseInputClasses}
               style={{ ...baseStyle, width: '120px' }}
+              aria-invalid={error ? true : undefined}
               aria-describedby={ariaDescribedBy}
             />
             {field.suffix && (
@@ -117,6 +120,7 @@ function FieldRenderer({ field, value, onChange, error }: FieldRendererProps) {
             rows={field.rows ?? 3}
             className={baseInputClasses}
             style={{ ...baseStyle, resize: 'vertical' }}
+            aria-invalid={error ? true : undefined}
             aria-describedby={ariaDescribedBy}
           />
           {errorEl}
@@ -139,6 +143,7 @@ function FieldRenderer({ field, value, onChange, error }: FieldRendererProps) {
             className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
               checked ? 'bg-brand' : 'bg-ink-faint'
             }`}
+            aria-invalid={error ? true : undefined}
             data-testid={field.testId ?? `toggle-${field.key}`}
           >
             <span
@@ -187,6 +192,8 @@ export function LocationModal({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isDirty, setIsDirty] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // GH #839: failed save → scroll to the first errored field + shake it.
+  const { ref: dialogRef, revealAfterSubmit } = useErrorReveal();
 
   const handleChange = useCallback((key: string, value: unknown) => {
     setFormData((prev) => ({ ...prev, [key]: value }));
@@ -237,7 +244,10 @@ export function LocationModal({
   }, [formData]);
 
   const handleSubmit = async () => {
-    if (!validate()) return;
+    if (!validate()) {
+      revealAfterSubmit();
+      return;
+    }
     setIsSubmitting(true);
     try {
       await onSubmit(formData);
@@ -265,7 +275,7 @@ export function LocationModal({
   }, [handleClose]);
 
   return (
-    <div className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center" role="dialog" aria-modal="true">
+    <div ref={dialogRef} className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center" role="dialog" aria-modal="true">
       <div
         className="absolute inset-0 bg-black/30 backdrop-blur-sm"
         onClick={handleClose}

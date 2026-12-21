@@ -14,6 +14,7 @@ import {
 import type { PhotoResponse } from '@memo/api-client';
 import { useLocationsRaw } from '@/hooks/useLocations';
 import { formatActivityLabel } from '@/lib/utils';
+import { useErrorReveal } from '@/app/components/shared/errorReveal';
 
 export interface PhotoModalProps {
   mode: 'create' | 'edit';
@@ -75,9 +76,11 @@ function FieldRenderer({
     // Tags field - multi-select with search
     const selectedTags = (value as Array<{ id: string; title: string }>) || [];
     const selectedTagIds = selectedTags.map(t => t.id);
-    
+
     return (
-      <div className="flex flex-col gap-1">
+      // GH #839: composite widget — the wrapper carries the aria-invalid
+      // anchor (revealFirstInvalid scrolls to the first match).
+      <div className="flex flex-col gap-1" aria-invalid={error ? true : undefined}>
         <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>
           {field.label}
         </label>
@@ -146,7 +149,9 @@ function FieldRenderer({
     }
 
     return (
-      <div className="flex flex-col gap-1">
+      // GH #839: composite widget — the wrapper carries the aria-invalid
+      // anchor (revealFirstInvalid scrolls to the first match).
+      <div className="flex flex-col gap-1" aria-invalid={error ? true : undefined}>
         <RemoteSearchSelect
           key={remountKey ?? 0}
           onChange={(uuid) => onChange(field.key, uuid)}
@@ -166,7 +171,9 @@ function FieldRenderer({
     // GH #214 row 9: native <select> → Combobox. Keeps today's exact
     // '' → null boundary mapping (`e.target.value || null` → `v || null`).
     return (
-      <div className="flex flex-col gap-1">
+      // GH #839: composite widget — the wrapper carries the aria-invalid
+      // anchor (revealFirstInvalid scrolls to the first match).
+      <div className="flex flex-col gap-1" aria-invalid={error ? true : undefined}>
         <label className="text-xs font-medium" style={{ color: 'var(--ink-light)' }}>
           {field.label}
           {field.required && <span className="text-red-500 ml-0.5">*</span>}
@@ -206,6 +213,7 @@ function FieldRenderer({
         placeholder={field.placeholder}
         className={baseInputClasses}
         style={baseStyle}
+        aria-invalid={error ? true : undefined}
         aria-describedby={ariaDescribedBy}
       />
       {errorEl}
@@ -239,6 +247,8 @@ export function PhotoModal({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isDirty, setIsDirty] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // GH #839: failed save → scroll to the first errored field + shake it.
+  const { ref: dialogRef, revealAfterSubmit } = useErrorReveal();
   // Remount counters for the searchable owner fields — bumped when the
   // mutually-exclusive pair clears a selection, so the typeahead re-renders
   // without its stale selectedLabel (PhotosFilters resetKey precedent).
@@ -311,7 +321,10 @@ export function PhotoModal({
   }, [formData]);
 
   const handleSubmit = async () => {
-    if (!validate()) return;
+    if (!validate()) {
+      revealAfterSubmit();
+      return;
+    }
     setIsSubmitting(true);
     // Owners travel as null (never '') — matches PhotoCreate/PhotoUpdate and
     // lets the server's ≥2-owner 422 surface through the existing catch.
@@ -345,7 +358,7 @@ export function PhotoModal({
   }, [handleClose]);
 
   return (
-    <div className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center" role="dialog" aria-modal="true">
+    <div ref={dialogRef} className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center" role="dialog" aria-modal="true">
       <div
         className="absolute inset-0 bg-black/30 backdrop-blur-sm"
         onClick={handleClose}

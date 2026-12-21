@@ -10,6 +10,7 @@ from sqlalchemy import case, exists, func, or_, select
 from src.domain.dates import day_range
 from src.domain_events.models import DomainEvent
 from src.models.client import Client
+from src.models.staff import Staff
 from src.notification.models import (
     NotificationProviderFact,
     NotificationProviderMessage,
@@ -52,15 +53,32 @@ def state_for_chain(root: NotificationTask, tasks: list[NotificationTask]) -> st
     return root.send_outcome if root.send_outcome in {"sent", "not_sent", "unknown"} else "unknown"
 
 
+def _recipient(recipient_type: str, client: Client | None, staff: Staff | None) -> dict[str, str]:
+    """Journal recipient projection (#817): WHO this delivery is for.
+
+    ``type`` is the raw ``recipient_type`` value; ``name`` is the client's
+    name on client rows and the staff card's «Фамилия Имя» composite on
+    master/admin rows — the SAME display composition the new_record
+    snapshot builder uses (``build_new_record_snapshot``). A task without
+    its card (skip tasks, or the card hard-deleted — FK SET NULL) carries
+    an empty name.
+    """
+    if recipient_type == "client":
+        name = (client.name or "") if client else ""
+    else:
+        name = f"{staff.last_name} {staff.first_name}" if staff else ""
+    return {"type": recipient_type, "name": name}
+
+
 async def _build_items(
     session: AsyncSession,
-    rows: list[tuple[NotificationTask, DomainEvent, Client | None]],
+    rows: list[tuple[NotificationTask, DomainEvent, Client | None, Staff | None]],
     *,
     detail: bool,
 ) -> list[dict[str, Any]]:
     if not rows:
         return []
-    roots = [root for root, _, _ in rows]
+    roots = [root for root, _, _, _ in rows]
     root_ids = [root.id for root in roots]
     tasks = list((await session.scalars(
         select(NotificationTask).where(NotificationTask.root_task_id.in_(root_ids))
@@ -101,7 +119,7 @@ async def _build_items(
         facts_by_message[fact.message_id].append(fact)
 
     result: list[dict[str, Any]] = []
-    for root, event, client in rows:
+    for root, event, client, staff in rows:
         chain = by_root[root.id]
         chain_attempts = sorted(
             (attempt for task in chain for attempt in attempts_by_task[task.id]),
@@ -118,6 +136,7 @@ async def _build_items(
             "created_at": root.created_at,
             "event": {"type": event.type, "occurred_at": event.occurred_at},
             "client": {"id": client.id, "name": client.name, "phone": client.phone} if client else None,
+            "recipient": _recipient(root.recipient_type, client, staff),
             "address": root.address,
             "channels": list(dict.fromkeys(task.channel for task in chain if task.channel)),
             "state": state_for_chain(root, chain),
@@ -184,9 +203,10 @@ async def list_deliveries(
         .join(DomainEvent, DomainEvent.id == NotificationTask.event_id).where(*conditions)
     ) or 0
     rows = (await session.execute(
-        select(NotificationTask, DomainEvent, Client)
+        select(NotificationTask, DomainEvent, Client, Staff)
         .join(DomainEvent, DomainEvent.id == NotificationTask.event_id)
         .outerjoin(Client, Client.id == NotificationTask.client_id)
+        .outerjoin(Staff, Staff.id == NotificationTask.staff_id)
         .where(*conditions)
         .order_by(NotificationTask.created_at.desc(), NotificationTask.id.desc())
         .limit(per_page).offset((page - 1) * per_page)
@@ -196,9 +216,10 @@ async def list_deliveries(
 
 async def get_delivery(session: AsyncSession, root_id: str) -> dict[str, Any] | None:
     row = (await session.execute(
-        select(NotificationTask, DomainEvent, Client)
+        select(NotificationTask, DomainEvent, Client, Staff)
         .join(DomainEvent, DomainEvent.id == NotificationTask.event_id)
         .outerjoin(Client, Client.id == NotificationTask.client_id)
+        .outerjoin(Staff, Staff.id == NotificationTask.staff_id)
         .where(NotificationTask.id == root_id, NotificationTask.parent_task_id.is_(None))
     )).first()
     if row is None:

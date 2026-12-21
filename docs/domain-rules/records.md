@@ -12,7 +12,7 @@ A Record is data that comes from the booking flow. It links a Client to an Activ
 | seats | integer | ✅ | — | — | — | Computed: len(visits), never set by user |
 | comment | string | ❌ | — | — | null | Комментарий |
 | custom_price | integer | ❌ | — | — | null | Override price (replaces sum of visit prices) |
-| notify | boolean | ❌ | — | — | false | «отправлять оповещения» (#482): fixed at creation — saved as `true` ONLY when an audit actor is in context (anonymous booking → `false`); never edited after creation; read live by the notification dispatcher. Internal state: not exposed in API responses |
+| notify | boolean | ❌ | — | — | false | «отправлять оповещения» (#482): fixed at creation — saved as `true` ONLY when an audit actor is in context (anonymous booking → `false`); never edited after creation; read live by the notification dispatcher. #817: the dispatcher's `notify_off` gate applies ONLY to `source=staff` records — `source=site` records bypass the flag check (the booking is the client's own action); phone/consent/future gates still apply. Internal state: not exposed in API responses |
 | source | enum | ✅ | — | — | staff | Откуда запись (GH #761): `staff` / `site`. Ставится ТОЛЬКО при создании — внутренним аргументом сценария (`create_record(..., source=…)` или в `add_record` — тело сценария, когда транзакцией владеет более широкий сценарий (GH #761)), не полем договора; `site` — оба клиентских маршрута. После создания не меняется; в договорах создания и правки поля нет (строгие схемы → 422) |
 | visits | array | ✅ | — | — | — | List of VisitItems |
 
@@ -128,7 +128,7 @@ An **anonymous visit** is a VisitItem with neither `name` nor `visitor_id`: it i
   - Anonymous: no Visitor linked — the Visit row is created with `visitor_id = NULL` and still carries a real tariff/price/status (#257)
 - **Seats = len(visits):** Always recomputed by `recompute_record_seats()` — recalculates on record create/update/patch and on `VisitService.create/delete`; never user-set
 - **Create sequence:** check capacity → resolve client → resolve visitors → create Record → create Visits → recompute seats/status → mark the `new_record` domain event (#482: the `@transactional` wrapper inserts the journal row in the same commit)
-- **notify flag gate (#482):** `RecordCreate.notify` (default `false`) is saved into the column as `true` ONLY when `audit.current_actor()` is not None — the booking route is public, so an anonymous call with `notify: true` is recorded as `false`
+- **notify flag gate (#482):** `RecordCreate.notify` (default `false`) is saved into the column as `true` ONLY when `audit.current_actor()` is not None — the booking route is public, so an anonymous call with `notify: true` is recorded as `false`. **Dispatcher gate (#817):** the `notify_off` skip applies only to `source=staff` records; `source=site` records bypass the notify check (the booking is the client's own action) — phone, consent and future-event gates still apply
 - **Update (PUT):** Full replacement — record's own visit rows hard-deleted, new Visits created, seats recomputed; capacity re-checked (409 when over)
 - **Patch:** Partial update. If `visits` in payload → old visit rows hard-deleted, new created, seats recomputed and capacity re-checked (409). A comment/custom_price-only patch skips the capacity query.
 - **Delete (unified contract, #285 rev7/rev8, GH #139):**

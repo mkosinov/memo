@@ -16,6 +16,9 @@ import {
   type IssuedPasswordLink,
 } from './PasswordLinkDialog';
 import { useErrorReveal } from '@/app/components/shared/errorReveal';
+import { StaffModalTabs } from './StaffModalTabs';
+import type { StaffTab } from './StaffModalTabs';
+import { StaffAccountPanel } from './StaffAccountPanel';
 
 /**
  * Structured form payload the StaffModal hands to its parent (StaffTable),
@@ -71,6 +74,7 @@ export interface StaffModalProps {
    * the post-create handover (the retry of a failed first issuance).
    */
   onIssueLink?: (userId: string) => Promise<IssuedPasswordLink>;
+  onAccountAttached?: (staff: StaffResponse) => void;
 }
 
 const TEXT_INPUT =
@@ -202,6 +206,7 @@ export function StaffModal({
   onSubmit,
   onPatchPhone,
   onIssueLink,
+  onAccountAttached,
   onClose,
   title,
   subtitle,
@@ -270,6 +275,12 @@ export function StaffModal({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isDirty, setIsDirty] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [activeTab, setActiveTab] = useState<StaffTab>('staff');
+  const [accountDraftDirty, setAccountDraftDirty] = useState(false);
+
+  useEffect(() => {
+    setAccountPhone(storedToPhoneValue(account?.phone));
+  }, [account?.id, account?.phone]);
   // GH #839: failed save → scroll to the first errored field + shake it.
   const { ref: dialogRef, revealAfterSubmit } = useErrorReveal();
 
@@ -355,6 +366,12 @@ export function StaffModal({
     void issueFor(account.id);
   }, [account, issueFor]);
 
+  const handleAccountAttached = useCallback((updated: StaffResponse) => {
+    setRole((updated.account?.role as UserRole | null) ?? '');
+    setRoleDirty(true);
+    onAccountAttached?.(updated);
+  }, [onAccountAttached]);
+
   const validate = useCallback((): boolean => {
     const next: Record<string, string> = {};
     if (!firstName.trim()) next.first_name = 'Обязательное поле';
@@ -383,6 +400,9 @@ export function StaffModal({
       else if (!phoneIsComplete(accountPhone)) next.account_phone = PHONE_INCOMPLETE_ERROR;
     }
     setErrors(next);
+    if (next.first_name || next.last_name) setActiveTab('staff');
+    else if (next.specialty || next.color) setActiveTab('master');
+    else if (next.phone || next.account_phone) setActiveTab('access');
     return Object.keys(next).length === 0;
   }, [
     firstName,
@@ -398,6 +418,10 @@ export function StaffModal({
   ]);
 
   const handleSubmit = async () => {
+    if (accountDraftDirty) {
+      setActiveTab('access');
+      return;
+    }
     if (!validate()) {
       revealAfterSubmit();
       return;
@@ -484,9 +508,9 @@ export function StaffModal({
   };
 
   const handleClose = useCallback(() => {
-    if (isDirty && !window.confirm('Есть несохранённые изменения. Закрыть?')) return;
+    if ((isDirty || accountDraftDirty) && !window.confirm('Есть несохранённые изменения. Закрыть?')) return;
     onClose();
-  }, [isDirty, onClose]);
+  }, [isDirty, accountDraftDirty, onClose]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -510,6 +534,7 @@ export function StaffModal({
         title={title}
         context={subtitle}
         onClose={handleClose}
+        fullScreenOnMobile
         footer={
           <div className="flex justify-end gap-2">
             <button
@@ -532,7 +557,9 @@ export function StaffModal({
           </div>
         }
       >
+        <StaffModalTabs active={activeTab} onChange={setActiveTab} />
         <div className="flex-1 overflow-y-auto px-6 pb-4 space-y-5">
+          <section id="staff-panel-staff" role="tabpanel" aria-labelledby="staff-tab-staff" tabIndex={activeTab === 'staff' ? 0 : -1} hidden={activeTab !== 'staff'} className="space-y-5">
           {/* ── Основные данные ── */}
           <section className="space-y-3">
             <div className="flex flex-col gap-1">
@@ -610,6 +637,8 @@ export function StaffModal({
             )}
           </section>
 
+          </section>
+          <section id="staff-panel-access" role="tabpanel" aria-labelledby="staff-tab-access" tabIndex={activeTab === 'access' ? 0 : -1} hidden={activeTab !== 'access'} className="space-y-5">
           {/* ── Роль учётки (GH #263 D10, edit) ── */}
           {/* Edit mode: the account block is create-only (D6), but the role
               override still applies — PUT carries `role` and the backend
@@ -620,7 +649,9 @@ export function StaffModal({
               <RoleField baseId={baseId} role={role} onChange={handleRoleChange} />
             </section>
           )}
+          </section>
 
+          <section id="staff-panel-master" role="tabpanel" aria-labelledby="staff-tab-master" tabIndex={activeTab === 'master' ? 0 : -1} hidden={activeTab !== 'master'} className="space-y-5">
           {/* ── Мастер-секция (D5) ── */}
           <section className="rounded-lg border px-3 py-2" style={{ borderColor: 'var(--line)' }}>
             <label className="flex items-center gap-2 cursor-pointer">
@@ -737,7 +768,9 @@ export function StaffModal({
               </div>
             )}
           </section>
+          </section>
 
+          <section id="staff-panel-access-account" hidden={activeTab !== 'access'} className="space-y-5">
           {/* ── Учётка (D6, create — passwordless #348) ── */}
           {mode === 'create' && (
             <section className="rounded-lg border px-3 py-2" style={{ borderColor: 'var(--line)' }}>
@@ -786,7 +819,7 @@ export function StaffModal({
           {mode === 'edit' && account !== null && (
             <section className="rounded-lg border px-3 py-2" style={{ borderColor: 'var(--line)' }}>
               <div className="text-xs font-semibold uppercase tracking-wider mb-2" style={{ color: 'var(--ink-light)' }}>
-                Учётка
+                Учётная запись
               </div>
 
               {account.is_active ? (
@@ -864,6 +897,10 @@ export function StaffModal({
               К карточке привязана учётка входа.
             </p>
           )}
+          {mode === 'edit' && account === null && staff && onAccountAttached && (
+            <StaffAccountPanel staff={staff} disabled={isDirty} onAttached={handleAccountAttached} onIssueLink={issueFor} onDirtyChange={setAccountDraftDirty} />
+          )}
+          </section>
         </div>
       </Modal>
 

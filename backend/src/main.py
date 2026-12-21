@@ -119,6 +119,12 @@ class EventOriginMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        no_store = (
+            scope["type"] == "http"
+            and scope.get("method") == "POST"
+            and scope.get("path", "").startswith("/api/v1/staff/")
+            and scope.get("path", "").endswith(("/account", "/account/preview"))
+        )
         if scope["type"] == "http" and scope.get("method") in _MUTATING_METHODS:
             headers = {
                 k.decode("latin-1").lower(): v.decode("latin-1")
@@ -126,7 +132,15 @@ class EventOriginMiddleware:
             }
             tab_id = headers.get("x-memo-tab-id")
             emitter.set_origin({"type": "tab", "id": tab_id} if tab_id else None)
-        await self.app(scope, receive, send)
+
+        async def send_with_account_headers(message: Message) -> None:
+            if no_store and message.get("type") == "http.response.start":
+                message["headers"] = list(message.get("headers", [])) + [
+                    (b"cache-control", b"no-store")
+                ]
+            await send(message)
+
+        await self.app(scope, receive, send_with_account_headers)
 
 
 def create_app() -> FastAPI:

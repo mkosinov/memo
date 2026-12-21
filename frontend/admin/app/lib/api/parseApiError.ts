@@ -51,6 +51,10 @@ const CODE_DEFAULTS: Record<string, string> = {
   // PATCH /users/:id; PHONE_TAKEN doubles as the modal's INLINE error text.
   PHONE_TAKEN: 'Этот телефон уже занят',
   PHONE_INVALID: 'Некорректный номер телефона',
+  STAFF_ARCHIVED: 'Сначала восстановите сотрудника',
+  STAFF_ACCOUNT_CONFLICT: 'Учётная запись уже подключена к другой карточке',
+  STAFF_ACCOUNT_STALE: 'Данные изменились. Проверьте телефон ещё раз',
+  STAFF_ACCOUNT_BUSY: 'Не удалось сохранить связь. Повторите подключение',
 };
 
 /**

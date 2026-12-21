@@ -2,7 +2,11 @@ import { z } from 'zod';
 import { api } from './client';
 import {
   StaffResponseSchema,
+  StaffAccountPreviewSchema,
+  StaffAccountAttachSchema,
   type StaffResponse,
+  type StaffAccountPreview,
+  type StaffAccountAttach,
   type StaffCreate,
   type StaffUpdate,
   type StaffPatch,
@@ -273,6 +277,26 @@ export async function getStaff(params?: ListParams & { sort_by?: StaffSortBy }):
 
 export async function getStaffById(id: string): Promise<StaffResponse> {
   return api(`/api/v1/staff/${id}`, StaffResponseSchema);
+}
+
+export async function previewStaffAccount(
+  id: string,
+  phone: string,
+): Promise<StaffAccountPreview> {
+  return api(`/api/v1/staff/${id}/account/preview`, StaffAccountPreviewSchema, {
+    method: 'POST',
+    body: JSON.stringify({ phone }),
+  });
+}
+
+export async function attachStaffAccount(
+  id: string,
+  data: StaffAccountAttach,
+): Promise<StaffResponse> {
+  return api(`/api/v1/staff/${id}/account`, StaffResponseSchema, {
+    method: 'POST',
+    body: JSON.stringify(StaffAccountAttachSchema.parse(data)),
+  });
 }
 
 // Create a card — one transaction: person + optional master section (D5),

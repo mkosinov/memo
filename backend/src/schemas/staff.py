@@ -16,7 +16,7 @@ from datetime import datetime  # noqa: TC003 — pydantic resolves field types a
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 from src.models.enums import ArchiveStatus, UserRole
 from src.schemas.common import SortParams
@@ -114,6 +114,49 @@ class CreateUserSection(BaseModel):
 
     phone: str = Field(min_length=1, max_length=20)
     role: UserRole | None = None
+
+
+class StaffAccountPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    phone: str = Field(min_length=1, max_length=20)
+
+
+class StaffAccountCandidate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    phone: str
+    role: UserRole | None
+    is_active: bool
+    password_is_set: bool
+    staff_id: str | None
+    staff_name: str | None
+    client_name: str | None
+
+
+class StaffAccountPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    suggested_role: UserRole
+    candidate: StaffAccountCandidate | None
+
+
+class StaffAccountAttachRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    phone: str = Field(min_length=1, max_length=20)
+    role: UserRole
+    expected_user_id: str | None
+    expected_role: UserRole | None
+
+    @model_validator(mode="after")
+    def validate_expectations(self) -> StaffAccountAttachRequest:
+        if self.expected_user_id is None and self.expected_role is not None:
+            raise ValueError("expected_role должен быть null без expected_user_id")
+        if self.expected_role is not None and self.role != self.expected_role:
+            raise ValueError("role должен совпадать с непустым expected_role")
+        return self
 
 
 class StaffBase(BaseModel):

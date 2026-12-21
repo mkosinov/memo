@@ -6,6 +6,8 @@ import type { QueryClient } from '@tanstack/react-query';
 import {
   createStaff,
   updateStaff,
+  previewStaffAccount,
+  attachStaffAccount,
   archiveStaff,
   restoreStaff,
   patchUser,
@@ -23,6 +25,7 @@ import type {
   PasswordLinkResponse,
   PaginatedResponse,
   StaffResponse,
+  StaffAccountAttach,
   ResolveDeleteEntityPayload,
 } from '@memo/api-client';
 import {
@@ -56,6 +59,20 @@ export function useUpdateStaff() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: StaffUpdate }) => updateStaff(id, data),
+    onSuccess: () => invalidateEntities(queryClient, ['staff']),
+  });
+}
+
+export function usePreviewStaffAccount() {
+  return useMutation({
+    mutationFn: ({ id, phone }: { id: string; phone: string }) => previewStaffAccount(id, phone),
+  });
+}
+
+export function useAttachStaffAccount() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: StaffAccountAttach }) => attachStaffAccount(id, data),
     onSuccess: () => invalidateEntities(queryClient, ['staff']),
   });
 }

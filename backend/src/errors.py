@@ -69,6 +69,10 @@ class ErrorCode(str, Enum):
 
     # 404 / 422 — staff restructuring (GH #266 «Контракты ошибок»)
     STAFF_NOT_FOUND = "STAFF_NOT_FOUND"  # 404 — /staff/{id} отсутствует
+    STAFF_ARCHIVED = "STAFF_ARCHIVED"
+    STAFF_ACCOUNT_CONFLICT = "STAFF_ACCOUNT_CONFLICT"
+    STAFF_ACCOUNT_STALE = "STAFF_ACCOUNT_STALE"
+    STAFF_ACCOUNT_BUSY = "STAFF_ACCOUNT_BUSY"
     MASTER_NOT_ACTIVE = "MASTER_NOT_ACTIVE"  # 422 — занятие на неактивного мастера (TOCTOU-защита)
     POSITION_NOT_FOUND = "POSITION_NOT_FOUND"  # 404 — /positions/{id} отсутствует
     POSITION_IS_SYSTEM = (
@@ -171,6 +175,10 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.PHONE_TAKEN: "Этот телефон уже занят",
     ErrorCode.PHONE_INVALID: "Телефон учётки: от 1 до 20 символов",
     ErrorCode.STAFF_NOT_FOUND: "Сотрудник не найден",
+    ErrorCode.STAFF_ARCHIVED: "Сначала восстановите сотрудника",
+    ErrorCode.STAFF_ACCOUNT_CONFLICT: "Учётная запись уже связана с другим сотрудником",
+    ErrorCode.STAFF_ACCOUNT_STALE: "Данные изменились. Проверьте телефон ещё раз",
+    ErrorCode.STAFF_ACCOUNT_BUSY: "Не удалось сохранить связь. Повторите подключение",
     ErrorCode.MASTER_NOT_ACTIVE: "Мастер недоступен для расписания",
     ErrorCode.POSITION_NOT_FOUND: "Должность не найдена",
     ErrorCode.POSITION_IS_SYSTEM: "Встроенная должность не удаляется",

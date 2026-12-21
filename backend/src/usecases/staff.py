@@ -91,7 +91,7 @@ def _account_section(data: StaffCreate) -> CreateUserSection | None:
 # GH #344: journaled card fields for an explicit staff mark (§5.1) — the
 # ENTITY_SIGNATURES snapshot set plus ``avatar_url`` (a real user-facing
 # card column); sort_order is dictionary bookkeeping.
-_STAFF_MARK_FIELDS = ("first_name", "last_name", "avatar_url")
+_STAFF_MARK_FIELDS = ("first_name", "last_name", "avatar_url", "user_id")
 
 
 def _mark_staff_audit(
@@ -602,4 +602,3 @@ async def delete_staff(
     return await get_staff_service()._resolve_delete_core(
         db_session, id, resolutions
     )
-

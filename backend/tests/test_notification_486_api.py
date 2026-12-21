@@ -239,6 +239,34 @@ async def test_api_deliveries_carry_recipient_in_list_and_detail(api_client, db_
     assert body["client"]["id"] == client.id
 
 
+async def test_api_admin_and_skip_rows_project_recipient_through_http(api_client, db_session):
+    # Matrix cells behind the service-level projection tests: the admin
+    # type and both skip shapes survive the HTTP response serialization
+    # (DeliveryRecipient keeps an empty name as "" — not null, not dropped).
+    admin = await _seed_staff(db_session, first_name="Ольга", last_name="Админова")
+    card_skip = await _root(
+        db_session, status="skipped", outcome=None,
+        recipient_type="admin", staff_id=admin.id,
+    )
+    bare_skip = await _root(
+        db_session, status="skipped", outcome=None, recipient_type="master"
+    )
+
+    listing = api_client.get("/api/v1/notifications/deliveries?state=skipped")
+    assert listing.status_code == 200
+    items = {item["id"]: item for item in listing.json()["items"]}
+    assert items[card_skip.id]["recipient"] == {"type": "admin", "name": "Админова Ольга"}
+    assert items[bare_skip.id]["recipient"] == {"type": "master", "name": ""}
+
+    for root, expected in (
+        (card_skip, {"type": "admin", "name": "Админова Ольга"}),
+        (bare_skip, {"type": "master", "name": ""}),
+    ):
+        detail = api_client.get(f"/api/v1/notifications/deliveries/{root.id}")
+        assert detail.status_code == 200
+        assert detail.json()["recipient"] == expected
+
+
 async def test_api_legacy_client_row_reads_unchanged_with_recipient(api_client, db_session):
     client = await _seed_client(db_session, name="Легаси Клиент")
     root = await _root(db_session, status="sent", outcome="sent", client_id=client.id)

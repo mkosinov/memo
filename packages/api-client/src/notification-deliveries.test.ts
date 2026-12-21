@@ -61,6 +61,19 @@ describe("notification delivery contract", () => {
         per_page: 20,
       }).success,
     ).toBe(false);
+    // #817 old-row regression: a legacy-shaped row parses ONLY with the
+    // recipient field — the backend always sends it, so its absence is a
+    // contract violation, not an optional legacy marker.
+    const withoutRecipient: Record<string, unknown> = { ...base };
+    delete withoutRecipient.recipient;
+    expect(
+      NotificationDeliveryListSchema.safeParse({
+        items: [withoutRecipient],
+        total: 1,
+        page: 1,
+        per_page: 20,
+      }).success,
+    ).toBe(false);
     expect(
       NotificationDeliveryDetailSchema.parse({
         ...base,

@@ -96,8 +96,15 @@ test("client-notification-consent", async ({ page, request }) => {
     await page.locator("table tbody tr").filter({ hasText: name }).click();
     const toggle = page.getByTestId("client-notification-enabled");
     await expect(toggle).toBeChecked();
+    const disabled = page.waitForResponse(
+      (response) =>
+        response.url().includes(`/api/v1/clients/${client.id}`) &&
+        response.request().method() === "PATCH" &&
+        response.status() === 200,
+    );
     await toggle.uncheck();
     await expect(toggle).not.toBeChecked();
+    await disabled;
     const response = await request.get(`${BACKEND}/api/v1/clients/${client.id}`);
     expect((await response.json()).notification_enabled).toBe(false);
     await page.getByTestId("client-card-backdrop").click({ position: { x: 5, y: 5 }, force: true });

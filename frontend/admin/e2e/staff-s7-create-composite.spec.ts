@@ -74,13 +74,13 @@ test.describe('S7 — create card with account + master in one scenario', () => 
       await dialog.locator('input[placeholder="Иванов"]').fill(lastName);
 
       // Position checkbox (D4).
-      await dialog.getByRole('tab', { name: 'Мастер' }).click();
       await dialog.locator('[data-testid="position-checkbox-master"]').check();
 
       // «Сделать мастером» (D6/D5) — directions + color. GH #599: the
       // free-text CSV input is gone — dictionary CHECKBOXES instead; the
       // check order is the input order (deliberately NOT alphabetical:
       // «Керамика» first, then «Живопись» — the §7.2 discriminating input).
+      await dialog.getByRole('tab', { name: 'Мастер' }).click();
       await dialog.locator('[data-testid="master-section-checkbox"]').check();
       await dialog.locator(`[data-testid="specialty-checkbox-${KERAMIKA_ID}"]`).check();
       await dialog.locator(`[data-testid="specialty-checkbox-${ZHIVOPIS_ID}"]`).check();

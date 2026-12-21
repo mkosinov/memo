@@ -192,7 +192,6 @@ test.describe('Staff — Create Modal', () => {
     await page.click('text=+ Добавить сотрудника');
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
-    await dialog.getByRole('tab', { name: 'Мастер' }).click();
     await expect(dialog.getByText('Новый сотрудник')).toBeVisible();
     await expect(dialog.getByText('Сохранить')).toBeVisible();
     await expect(dialog.getByText('Отмена')).toBeVisible();
@@ -212,6 +211,7 @@ test.describe('Staff — Create Modal', () => {
     // «Сделать мастером» section toggle (D6) — off by default; checking it
     // reveals directions + color. GH #599: the free-text specialty input is
     // GONE — «Направления *» renders dictionary CHECKBOXES (seed «Живопись»).
+    await dialog.getByRole('tab', { name: 'Мастер' }).click();
     const masterToggle = dialog.locator('[data-testid="master-section-checkbox"]');
     await expect(masterToggle).not.toBeChecked();
     await masterToggle.check();

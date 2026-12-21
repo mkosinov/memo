@@ -82,6 +82,7 @@ test.describe('Notification enabled stack — S1 (GH #483)', () => {
     let recordRow: any = null;
     let clientRow: any = null;
     let taskRow: any = null;
+    let masterTask: any = null;
 
     try {
       // 2. ACTION — open the activity modal → «+» tab → fill the form
@@ -144,13 +145,26 @@ test.describe('Notification enabled stack — S1 (GH #483)', () => {
       //    the scenario). The stream/payload assertion itself lives in
       //    the marked backend test (spec §3.6); this poll only proves
       //    the pipeline reached the queue before cleanup runs.
+      //
+      //    #817: one event fans out to PER-RECIPIENT task codes. A staff
+      //    booking guarantees the client task AND the master task (the
+      //    seed master has a linked account with a phone); admin rows
+      //    are site-booking-only, so none is asserted here.
       await expect.poll(async () => {
         taskRow = queryDBRow(
-          `SELECT status FROM notification_tasks WHERE client_id='${clientRow!.id}' AND scenario='new_record'`,
+          `SELECT status FROM notification_tasks WHERE client_id='${clientRow!.id}' AND scenario='new_record_client'`,
         );
         return taskRow !== null;
       }, { timeout: 30_000, intervals: [500, 1000, 2000] }).toBe(true);
       expect(['queued', 'sending', 'sent']).toContain(taskRow!.status);
+
+      await expect.poll(async () => {
+        masterTask = queryDBRow(
+          `SELECT status FROM notification_tasks WHERE client_id='${clientRow!.id}' AND scenario='new_record_master'`,
+        );
+        return masterTask !== null;
+      }, { timeout: 30_000, intervals: [500, 1000, 2000] }).toBe(true);
+      expect(['queued', 'sending', 'sent']).toContain(masterTask!.status);
     } finally {
       // 6. CLEANUP — safe only AFTER the task row exists (step 5): the
       //    dispatcher processes events with LIVE reads, and a deleted

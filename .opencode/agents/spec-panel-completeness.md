@@ -1,7 +1,7 @@
 ---
 description: Spec panel reviewer — completeness perspective. Finds holes, unhandled edge cases, and missing scenarios in spec documents.
 mode: all
-model: opencode/nemotron-3.5-lightning-free
+model: opencode/iceman-free
 temperature: 0.1
 permission:
   read: allow

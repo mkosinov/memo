@@ -1,7 +1,7 @@
 ---
 description: Spec panel reviewer — simplicity/YAGNI perspective. Finds overengineering, unrequested scope, and needless complexity in spec documents.
 mode: all
-model: opencode/mimo-v2.6-flash-free
+model: opencode/subq-savant-1.4-free
 temperature: 0.1
 permission:
   read: allow

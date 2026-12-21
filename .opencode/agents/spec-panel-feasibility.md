@@ -1,7 +1,7 @@
 ---
 description: Spec panel reviewer — feasibility perspective. Finds technical risks, hidden complexity, and unrealistic assumptions in spec documents.
 mode: all
-model: opencode/mimo-v2.6-flash-free
+model: opencode/flint-v1.1-free
 temperature: 0.1
 permission:
   read: allow

@@ -1679,9 +1679,13 @@ export const NotificationDeliveryDetailSchema = NotificationDeliverySchema.exten
 export type NotificationDeliveryDetail = z.infer<typeof NotificationDeliveryDetailSchema>;
 export const NotificationResendResponseSchema = z.object({ id: z.string().uuid() }).strict();
 
+// #817 — template event codes: the legacy shared code plus one per recipient
+// role; mirrors backend TemplateEventCode order.
+export const NotificationTemplateEventSchema = z.enum(['new_record', 'new_record_client', 'new_record_master', 'new_record_admin']);
+export type NotificationTemplateEvent = z.infer<typeof NotificationTemplateEventSchema>;
 export const NotificationTemplateSchema = z.object({
   id: z.string().uuid(),
-  event_type: z.literal('new_record'),
+  event_type: NotificationTemplateEventSchema,
   channel: z.literal('telegram').nullable(),
   title: z.string(),
   body: z.string(),
@@ -1692,7 +1696,7 @@ export const NotificationTemplateSchema = z.object({
 export type NotificationTemplate = z.infer<typeof NotificationTemplateSchema>;
 export const NotificationTemplateListSchema = paginatedSchema(NotificationTemplateSchema).strict();
 export const NotificationTemplateInputSchema = z.object({
-  event_type: z.literal('new_record'),
+  event_type: NotificationTemplateEventSchema,
   channel: z.literal('telegram').nullable(),
   title: z.string().min(1).max(255),
   body: z.string().min(1).max(16384),

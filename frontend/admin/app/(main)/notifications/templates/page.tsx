@@ -7,12 +7,26 @@ import { useTableUrlState, type TableUrlConfig } from "@memo/url-state";
 import {
   ApiError, createNotificationTemplate, deleteNotificationTemplate,
   listNotificationTemplates, previewNotificationTemplate, updateNotificationTemplate,
-  type NotificationTemplate, type NotificationTemplateInput,
+  type NotificationTemplate, type NotificationTemplateEvent, type NotificationTemplateInput,
   type NotificationTemplatePreview,
 } from "@memo/api-client";
 
+// #817 — one template event code per recipient role, on top of the legacy
+// shared code; kept in sync with the api-client schema at compile time.
+const EVENT_CODES = ["new_record", "new_record_client", "new_record_master", "new_record_admin"] as const satisfies readonly NotificationTemplateEvent[];
+const EVENT_LABELS: Record<NotificationTemplateEvent, string> = {
+  new_record: "Новая запись",
+  new_record_client: "Новая запись — клиенту",
+  new_record_master: "Новая запись — мастеру",
+  new_record_admin: "Новая запись — администратору",
+};
+
+function isEventCode(value: string): value is NotificationTemplateEvent {
+  return (EVENT_CODES as readonly string[]).includes(value);
+}
+
 const config = {
-  event: { kind: "enum", values: ["new_record"] as const, defaultValue: "" },
+  event: { kind: "enum", values: EVENT_CODES, defaultValue: "" },
   channel: { kind: "enum", values: ["telegram", "universal"] as const, defaultValue: "" },
   page: { kind: "int", min: 1, max: 10000, defaultValue: 1 },
   per_page: { kind: "enum", values: [10, 20, 50] as const, defaultValue: 20 },
@@ -42,7 +56,7 @@ function TemplatesContent() {
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<NotificationTemplate | null>(null);
   const params = {
-    event: state.event === "new_record" ? "new_record" as const : undefined,
+    event: isEventCode(state.event) ? state.event : undefined,
     channel: state.channel === "telegram" ? "telegram" as const : state.channel === "universal" ? "universal" as const : undefined,
     page: state.page,
     per_page: state.per_page,
@@ -114,7 +128,8 @@ function TemplatesContent() {
       <label className="text-sm">Событие
         <select data-testid="notification-template-event-filter" aria-label="Фильтр события" className="ml-2 rounded border p-2" value={state.event}
           onChange={event => update({ event: event.target.value as typeof state.event, page: 1 })}>
-          <option value="">Все</option><option value="new_record">Новая запись</option>
+          <option value="">Все</option>
+          {EVENT_CODES.map(code => <option key={code} value={code}>{EVENT_LABELS[code]}</option>)}
         </select>
       </label>
       <label className="text-sm">Канал
@@ -132,7 +147,7 @@ function TemplatesContent() {
         <table data-testid="notification-templates-table" className="w-full min-w-[560px] text-left text-sm">
           <thead><tr className="border-b"><th className="p-3">Событие</th><th className="p-3">Канал</th><th className="p-3">Название</th><th className="p-3">Статус</th><th className="p-3">Действия</th></tr></thead>
           <tbody>{query.data.items.map(row => <tr key={row.id} data-testid={row.is_default ? "notification-template-default" : undefined} className="border-b">
-            <td className="p-3">Новая запись</td>
+            <td className="p-3">{EVENT_LABELS[row.event_type]}</td>
             <td className="p-3">{row.channel === "telegram" ? "Telegram" : "Универсальный"}</td>
             <td className="p-3">{row.title}</td>
             <td className="p-3">{row.is_default ? "Дефолт" : "—"}</td>
@@ -154,7 +169,9 @@ function TemplatesContent() {
     {editing && <section data-testid="notification-template-form" className="max-w-3xl space-y-3 rounded border p-4" aria-label="Форма шаблона">
       <div className="flex justify-between"><h2 className="text-lg font-semibold">{editing === "new" ? "Новый шаблон" : "Редактировать шаблон"}</h2><button type="button" onClick={() => setEditing(null)}>Закрыть</button></div>
       <label className="block text-sm">Событие
-        <select className="mt-1 w-full rounded border p-2" value={form.event_type} disabled={editing !== "new" && editing.is_default} onChange={() => setForm({ ...form, event_type: "new_record" })}><option value="new_record">Новая запись</option></select>
+        <select className="mt-1 w-full rounded border p-2" value={form.event_type} disabled={editing !== "new" && editing.is_default} onChange={event => setForm({ ...form, event_type: event.target.value as NotificationTemplateEvent })}>
+          {EVENT_CODES.map(code => <option key={code} value={code}>{EVENT_LABELS[code]}</option>)}
+        </select>
       </label>
       <label className="block text-sm">Канал
         <select className="mt-1 w-full rounded border p-2" value={form.channel ?? "universal"} disabled={editing !== "new" && editing.is_default} onChange={event => { setForm({ ...form, channel: event.target.value === "universal" ? null : "telegram" }); setPreview(null); }}>

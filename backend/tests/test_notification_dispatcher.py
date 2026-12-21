@@ -61,7 +61,11 @@ from src.core.config import settings
 from src.domain_events.models import DomainEvent
 from src.domain_events.subscribe import ClaimedEvent, Subscriber
 from src.notification import dispatcher
-from src.notification.models import NotificationTask, NotificationTemplate
+from src.notification.models import (
+    NotificationTask,
+    NotificationTaskAttempt,
+    NotificationTemplate,
+)
 from src.notification.queue import FakeQueue, build_task_payload
 from src.notification.redis_queue import (
     TRANSPORT_NOT_CONFIGURED_MESSAGE,
@@ -139,6 +143,7 @@ async def _stage_queued_task(
     status: str = "queued",
     reenqueues: int = 0,
     age_seconds: int | None = None,
+    send_outcome: str | None = None,
 ) -> NotificationTask:
     """A task row with FROZEN payload fields; ``age_seconds`` rewinds
     ``updated_at`` behind the re-enqueue predicate via raw SQL."""
@@ -159,6 +164,7 @@ async def _stage_queued_task(
         template_id=str(uuid.uuid4()),
         template_body="{{ client.name }}",
         reenqueues=reenqueues,
+        send_outcome=send_outcome,
     )
     db_session.add(task)
     await db_session.commit()
@@ -201,13 +207,17 @@ async def _stage_chain_task(
     root_task_id: str | None = None,
     parent_task_id: str | None = None,
     address: str = "+79990001122",
+    send_outcome: str | None = None,
+    reenqueues: int = 0,
+    age_seconds: int | None = None,
 ) -> NotificationTask:
     """A chain task row with explicit chain knobs (#485 Task 5): the
     first task of a chain passes ``root_task_id=None`` (the ORM default
     fills it with the row's own id); a continuation names its root and
     parent explicitly. ``recipient_type``/``staff_id`` stage the #817
     per-recipient identity (a staff_id needs a REAL staff row — the FK
-    pragma is on)."""
+    pragma is on). ``reenqueues``/``age_seconds`` stage a #570 cap-out
+    candidate (``age_seconds`` rewinds ``updated_at`` via raw SQL)."""
     if staff_id is not None:
         query_db_params(
             "INSERT INTO staff (id, first_name, last_name, sort_order, is_active, "
@@ -235,9 +245,13 @@ async def _stage_chain_task(
         template_body="{{ client.name }}",
         root_task_id=root_task_id,
         parent_task_id=parent_task_id,
+        send_outcome=send_outcome,
+        reenqueues=reenqueues,
     )
     db_session.add(task)
     await db_session.commit()
+    if age_seconds is not None:
+        _age_task(task.id, age_seconds)
     return task
 
 
@@ -1607,6 +1621,239 @@ class TestReenqueue:
         await dispatcher.reenqueue_stale_tasks(_session_factory(db_engine), queue)
 
         assert queue.tasks == []
+
+    # ── #570: cap-out closes the chain (§8.2 exhaustion on the sweep path) ──
+
+    async def _stage_attempt_row(self, db_session, task: NotificationTask) -> None:
+        """One failed attempt of the first channel (the journal row the
+        deliveries screen reads the reason from)."""
+        db_session.add(
+            NotificationTaskAttempt(
+                task_id=task.id,
+                channel=task.channel,
+                stage="failed",
+                outcome="not_delivered",
+                error="boom",
+                sent_text=None,
+                occurred_at=datetime.now(UTC).replace(tzinfo=None),
+            )
+        )
+        await db_session.commit()
+
+    async def test_570_cap_out_closes_null_root(self, db_engine, db_session) -> None:
+        """The issue's corner: a spawned continuation never reaches the
+        dead queue and is terminated by the cap — the root must not stay
+        outcome-NULL: the exhaustion close writes ``not_sent`` (no
+        channel ever delivered, so the owner's «хоть один канал — успех»
+        rule is not violated), and no continuation is spawned from a
+        dead transport."""
+        root = await _stage_queued_task(db_session, status="failed")
+        await self._stage_attempt_row(db_session, root)
+        stale = await _stage_chain_task(
+            db_session,
+            channel="sms",
+            root_task_id=root.id,
+            parent_task_id=root.id,
+            reenqueues=dispatcher.REENQUEUE_CAP,
+            age_seconds=300,
+        )
+        # a TERMINAL-FAILED sibling is not "in flight" — the close fires
+        # regardless of how many dead siblings the chain carries
+        dead_sibling = await _stage_chain_task(
+            db_session,
+            channel="email",
+            status="failed",
+            root_task_id=root.id,
+            parent_task_id=root.id,
+        )
+        tasks_before = query_db("SELECT COUNT(*) c FROM notification_tasks")[0]["c"]
+        attempts_before = query_db("SELECT COUNT(*) c FROM notification_task_attempts")[0]["c"]
+        queue = FakeQueue()
+
+        await dispatcher.reenqueue_stale_tasks(_session_factory(db_engine), queue)
+
+        assert queue.tasks == []  # the cap branch enqueues nothing
+        assert _task_row(stale.id, "status")["status"] == "failed"
+        assert _task_row(root.id, "send_outcome")["send_outcome"] == "not_sent"
+        assert _task_row(dead_sibling.id, "send_outcome")["send_outcome"] is None
+        # no task rows appeared (no spawn from a dead transport) and the
+        # attempt journal grew by NOTHING — the close writes no
+        # synthetic journal row
+        assert query_db("SELECT COUNT(*) c FROM notification_tasks")[0]["c"] == tasks_before
+        assert (
+            query_db("SELECT COUNT(*) c FROM notification_task_attempts")[0]["c"]
+            == attempts_before
+        )
+
+    async def test_570_cap_out_preserves_terminal_root(self, db_engine, db_session) -> None:
+        """The late-delivery race: the root is already ``sent`` when a
+        continuation cap-outs — the terminal outcome is never
+        overwritten (any success wins, §4.4). Control: an already
+        closed ``not_sent`` root stays ``not_sent`` the same way."""
+        root = await _stage_queued_task(db_session, status="failed", send_outcome="sent")
+        stale = await _stage_chain_task(
+            db_session,
+            channel="sms",
+            root_task_id=root.id,
+            parent_task_id=root.id,
+            reenqueues=dispatcher.REENQUEUE_CAP,
+            age_seconds=300,
+        )
+        control = await _stage_queued_task(db_session, status="failed", send_outcome="not_sent")
+        stale_control = await _stage_chain_task(
+            db_session,
+            channel="sms",
+            root_task_id=control.id,
+            parent_task_id=control.id,
+            reenqueues=dispatcher.REENQUEUE_CAP,
+            age_seconds=300,
+        )
+        unknown = await _stage_queued_task(db_session, status="failed", send_outcome="unknown")
+        stale_unknown = await _stage_chain_task(
+            db_session,
+            channel="sms",
+            root_task_id=unknown.id,
+            parent_task_id=unknown.id,
+            reenqueues=dispatcher.REENQUEUE_CAP,
+            age_seconds=300,
+        )
+        queue = FakeQueue()
+
+        await dispatcher.reenqueue_stale_tasks(_session_factory(db_engine), queue)
+
+        assert _task_row(stale.id, "status")["status"] == "failed"
+        assert _task_row(stale_control.id, "status")["status"] == "failed"
+        assert _task_row(stale_unknown.id, "status")["status"] == "failed"
+        assert _task_row(root.id, "send_outcome")["send_outcome"] == "sent"
+        assert _task_row(control.id, "send_outcome")["send_outcome"] == "not_sent"
+        assert _task_row(unknown.id, "send_outcome")["send_outcome"] == "unknown"
+
+    @pytest.mark.parametrize("sibling_status", ["queued", "sending", "submitted"])
+    async def test_570_in_flight_sibling_keeps_chain_open(
+        self, db_engine, db_session, sibling_status
+    ) -> None:
+        """A sibling IN FLIGHT at the cap-out moment — the chain stays
+        open (its own terminal event closes it); the root outcome stays
+        NULL. Parametrized over the whole in-flight set."""
+        root = await _stage_queued_task(db_session, status="failed")
+        sibling = await _stage_chain_task(
+            db_session,
+            channel="sms",
+            status=sibling_status,
+            root_task_id=root.id,
+            parent_task_id=root.id,
+        )
+        stale = await _stage_chain_task(
+            db_session,
+            channel="email",
+            root_task_id=root.id,
+            parent_task_id=root.id,
+            reenqueues=dispatcher.REENQUEUE_CAP,
+            age_seconds=300,
+        )
+        queue = FakeQueue()
+
+        await dispatcher.reenqueue_stale_tasks(_session_factory(db_engine), queue)
+
+        assert _task_row(stale.id, "status")["status"] == "failed"
+        assert _task_row(root.id, "send_outcome")["send_outcome"] is None
+        assert _task_row(sibling.id, "status", "reenqueues") == {
+            "status": sibling_status,
+            "reenqueues": 0,
+        }
+
+    async def test_570_root_cap_out_closes_itself(self, db_engine, db_session) -> None:
+        """The cap can also kill the FIRST task of a chain (no status
+        event ever arrived for it) — the same close lands on the root
+        itself via the dangling-free ``_chain_root`` path."""
+        root = await _stage_queued_task(
+            db_session, reenqueues=dispatcher.REENQUEUE_CAP, age_seconds=300
+        )
+        queue = FakeQueue()
+
+        await dispatcher.reenqueue_stale_tasks(_session_factory(db_engine), queue)
+
+        assert queue.tasks == []
+        assert _task_row(root.id, "status", "send_outcome") == {
+            "status": "failed",
+            "send_outcome": "not_sent",
+        }
+
+    async def test_570_dangling_root_lands_on_survivor(self, db_engine, db_session) -> None:
+        """The ``_chain_root`` fallback at the cap-out edge: the root ROW
+        is gone (dangling ``root_task_id``) — the close lands on the
+        surviving task itself, so no row leaves the sweep outcome-NULL."""
+        stale = await _stage_chain_task(
+            db_session,
+            channel="sms",
+            root_task_id="00000000-0000-0000-0000-000000000000",
+            parent_task_id="00000000-0000-0000-0000-000000000000",
+            reenqueues=dispatcher.REENQUEUE_CAP,
+            age_seconds=300,
+        )
+        queue = FakeQueue()
+
+        await dispatcher.reenqueue_stale_tasks(_session_factory(db_engine), queue)
+
+        assert queue.tasks == []
+        assert _task_row(stale.id, "status", "send_outcome") == {
+            "status": "failed",
+            "send_outcome": "not_sent",
+        }
+
+    async def test_570_late_sent_flips_closed_root(self, db_engine, db_session) -> None:
+        """The race pinned at the seam of the two paths: the sweep
+        closed the root ``not_sent`` first, then an honest late ``sent``
+        of the chain RAISES the outcome to ``sent`` (the first-sent
+        rule outranks a closed chain, §4.4)."""
+        root = await _stage_queued_task(db_session, status="failed")
+        stale = await _stage_chain_task(
+            db_session,
+            channel="sms",
+            root_task_id=root.id,
+            parent_task_id=root.id,
+            reenqueues=dispatcher.REENQUEUE_CAP,
+            age_seconds=300,
+        )
+        factory = _session_factory(db_engine)
+        queue = FakeQueue()
+        await dispatcher.reenqueue_stale_tasks(factory, queue)
+        assert _task_row(root.id, "send_outcome")["send_outcome"] == "not_sent"
+
+        queue.push_status(_status_item(stale.id, "sent", channel="sms"))
+        await dispatcher.statuses_once(factory, queue)
+
+        assert _task_row(root.id, "send_outcome")["send_outcome"] == "sent"
+
+    async def test_570_close_failure_leaves_nothing_persisted(
+        self, db_engine, db_session, monkeypatch
+    ) -> None:
+        """The refusal mode of the new branch = the sweep's own: a
+        failure inside the close propagates BEFORE the commit — nothing
+        of this tick's decision persists (the task stays a cap-out
+        candidate, the root outcome stays NULL)."""
+        root = await _stage_queued_task(db_session, status="failed")
+        stale = await _stage_chain_task(
+            db_session,
+            channel="sms",
+            root_task_id=root.id,
+            parent_task_id=root.id,
+            reenqueues=dispatcher.REENQUEUE_CAP,
+            age_seconds=300,
+        )
+
+        async def boom(session, task):
+            raise RuntimeError("close failed mid-sweep")
+
+        monkeypatch.setattr(dispatcher, "_close_exhausted_chain", boom)
+        with pytest.raises(RuntimeError):
+            await dispatcher.reenqueue_stale_tasks(_session_factory(db_engine), FakeQueue())
+
+        assert _task_row(stale.id, "status", "reenqueues") == {
+            "status": "queued",
+            "reenqueues": dispatcher.REENQUEUE_CAP,
+        }
+        assert _task_row(root.id, "send_outcome")["send_outcome"] is None
 
 
 # ── re-enqueue × worker PEL — #485 Task 5 (family §3.3 rev.5) ────────────────

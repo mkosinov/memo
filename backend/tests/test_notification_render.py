@@ -28,7 +28,7 @@ from jinja2.exceptions import SecurityError, UndefinedError
 
 import src.models  # noqa: F401 — registration first; breaks the models↔notification import cycle
 from src.notification.models import NotificationTemplate
-from src.notification.render import RenderError, fmt_dt, money, render_event
+from src.notification.render import RenderError, find_template, fmt_dt, money, render_event
 
 _BACKEND_DIR = Path(__file__).resolve().parents[1]
 _MIGRATION_FILE = (
@@ -273,3 +273,100 @@ class TestRenderEvent:
     async def test_no_template_at_all_is_render_error(self, db_session) -> None:
         with pytest.raises(RenderError, match="template"):
             await render_event(db_session, "new_record", _snapshot())
+
+
+class TestFourTierLookup:
+    """#817 (spec §Шаблоны): ``find_template`` is 4-tier —
+    ``(event_type, channel)`` → ``(event_type, NULL)`` →
+    ``(event_type, is_default)`` → GLOBAL ``is_default`` (no event
+    condition). The scoped default (tier 3) keeps the global
+    ``new_record`` row from capturing the new recipient codes; the
+    global tier (tier 4) rescues codes without any scoped rows
+    (``manual_send`` chain continuations)."""
+
+    pytestmark = pytest.mark.integration
+
+    async def test_channel_row_beats_universal_row(
+        self, db_session
+    ) -> None:
+        await _add_template(
+            db_session, event_type="new_record_client", body="UNIVERSAL"
+        )
+        db_session.add(
+            NotificationTemplate(
+                event_type="new_record_client",
+                channel="telegram",
+                title="канал",
+                body="CHANNEL",
+            )
+        )
+        await db_session.flush()
+
+        template = await find_template(db_session, "new_record_client", "telegram")
+
+        assert template is not None
+        assert template.body == "CHANNEL"
+
+    async def test_codes_own_default_beats_another_codes_global_default(
+        self, db_session
+    ) -> None:
+        """The spec's core tier concern (#817 §Шаблоны): without the
+        scoped tier the global ``new_record`` default row would capture
+        every new recipient code — the code's OWN default must win."""
+        await _add_template(
+            db_session,
+            event_type="new_record",
+            body="GLOBAL DEFAULT",
+            is_default=True,
+        )
+        await _add_template(
+            db_session,
+            event_type="new_record_master",
+            body="MASTER DEFAULT",
+            is_default=True,
+        )
+
+        template = await find_template(db_session, "new_record_master", "telegram")
+
+        assert template is not None
+        assert template.body == "MASTER DEFAULT"
+
+    async def test_universal_row_beats_global_default(self, db_session) -> None:
+        """A code's own universal (non-default) row wins over the global
+        default tier — deleting a default must not silently demote the
+        code to the global fallback."""
+        await _add_template(
+            db_session,
+            event_type="new_record",
+            body="GLOBAL DEFAULT",
+            is_default=True,
+        )
+        await _add_template(
+            db_session,
+            event_type="new_record_admin",
+            body="ADMIN UNIVERSAL",
+            is_default=False,
+        )
+
+        template = await find_template(db_session, "new_record_admin", "telegram")
+
+        assert template is not None
+        assert template.body == "ADMIN UNIVERSAL"
+
+    async def test_global_default_rescues_a_code_without_rows(
+        self, db_session
+    ) -> None:
+        await _add_template(
+            db_session,
+            event_type="new_record",
+            body="GLOBAL DEFAULT",
+            is_default=True,
+        )
+
+        template = await find_template(db_session, "manual_send", "telegram")
+
+        assert template is not None
+        assert template.body == "GLOBAL DEFAULT"
+
+    async def test_no_rows_at_any_tier_is_none(self, db_session) -> None:
+        assert await find_template(db_session, "new_record_admin", "telegram") is None

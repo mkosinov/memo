@@ -11,6 +11,25 @@ from tests.conftest import query_db, query_db_params
 pytestmark = pytest.mark.api
 BASE = "/api/v1/notifications/templates"
 
+#: All four template event codes (#817): the legacy shared code plus one
+#: code per recipient role (client | master | admin).
+ALL_CODES = ("new_record", "new_record_client", "new_record_master", "new_record_admin")
+CODE_TITLES = {
+    "new_record": "Общая",
+    "new_record_client": "Клиенту",
+    "new_record_master": "Мастеру",
+    "new_record_admin": "Администратору",
+}
+
+
+def _seed_default_template(event_type: str) -> None:
+    """Re-seed one migration-style default row (reset_db wipes seeds)."""
+    query_db_params(
+        "INSERT INTO notification_templates (id,event_type,channel,title,body,is_default,created_at,updated_at) "
+        "VALUES (:id,:event_type,NULL,'По умолчанию','Привет',1,datetime('now'),datetime('now'))",
+        {"id": str(uuid.uuid4()), "event_type": event_type},
+    )
+
 
 def test_template_ast_and_preview() -> None:
     body = "{% if not client.name %}Без имени{% else %}{{ client.name }}{% endif %}{% for t in tariffs %}{{ t.price|money }}{% endfor %}"
@@ -82,6 +101,90 @@ def test_template_crud_preview_and_default(api_client) -> None:
     assert renamed.status_code == 200 and renamed.json()["title"] == "Новый"
     assert api_client.delete(f"{BASE}/{template_id}").status_code == 204
     assert api_client.put(f"{BASE}/{uuid.uuid4()}", json=payload).status_code == 404
+
+
+def test_template_event_codes_crud_filter_and_defaults(api_client) -> None:
+    """#817 — the template contract accepts all four event codes:
+    preview and create per code, the event filter returns exactly its
+    own rows, default-row protection (#592) covers the new codes, an
+    unknown code is still rejected."""
+    for code in ALL_CODES:
+        preview = api_client.post(
+            f"{BASE}/preview",
+            json={"event_type": code, "channel": "telegram", "body": "Привет, {{ client.name }}"},
+        )
+        assert preview.status_code == 200, preview.text
+
+    for code in ALL_CODES:
+        created = api_client.post(
+            BASE,
+            json={
+                "event_type": code,
+                "channel": "telegram",
+                "title": CODE_TITLES[code],
+                "body": f"Текст {code}",
+            },
+        )
+        assert created.status_code == 201, created.text
+
+    for code in ALL_CODES:
+        listed = api_client.get(f"{BASE}?event={code}")
+        assert listed.status_code == 200, listed.text
+        rows = listed.json()["items"]
+        assert [row["event_type"] for row in rows] == [code]
+        assert rows[0]["title"] == CODE_TITLES[code]
+
+    old_id = api_client.get(f"{BASE}?event=new_record").json()["items"][0]["id"]
+    renamed = api_client.put(
+        f"{BASE}/{old_id}",
+        json={
+            "event_type": "new_record",
+            "channel": "telegram",
+            "title": "  Новый  ",
+            "body": "Текст new_record",
+        },
+    )
+    assert renamed.status_code == 200 and renamed.json()["title"] == "Новый"
+
+    for code in ("new_record_client", "new_record_master", "new_record_admin"):
+        _seed_default_template(code)
+        default = next(
+            row
+            for row in api_client.get(f"{BASE}?event={code}").json()["items"]
+            if row["is_default"]
+        )
+        assert api_client.delete(f"{BASE}/{default['id']}").status_code == 409
+        moved = api_client.put(
+            f"{BASE}/{default['id']}",
+            json={"event_type": "new_record", "channel": None, "title": "x", "body": "Текст"},
+        )
+        assert moved.status_code == 409
+        assert moved.json()["detail"]["code"] == "NOTIFICATION_DEFAULT_TEMPLATE_PROTECTED"
+        rechanneled = api_client.put(
+            f"{BASE}/{default['id']}",
+            json={"event_type": code, "channel": "telegram", "title": "x", "body": "Текст"},
+        )
+        assert rechanneled.status_code == 409
+        edited = api_client.put(
+            f"{BASE}/{default['id']}",
+            json={"event_type": code, "channel": None, "title": "Правка", "body": "Новый текст"},
+        )
+        assert edited.status_code == 200
+
+    unknown = "new_record_super"
+    assert api_client.get(f"{BASE}?event={unknown}").status_code == 422
+    assert (
+        api_client.post(
+            f"{BASE}/preview", json={"event_type": unknown, "channel": None, "body": "Текст"}
+        ).status_code
+        == 422
+    )
+    assert (
+        api_client.post(
+            BASE, json={"event_type": unknown, "channel": None, "title": "T", "body": "Текст"}
+        ).status_code
+        == 422
+    )
 
 
 def test_client_notification_consent_patch(api_client, create_client) -> None:

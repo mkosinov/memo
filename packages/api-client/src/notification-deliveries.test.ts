@@ -20,6 +20,7 @@ const base = {
   created_at: "2026-12-19T10:00:00Z",
   event: { type: "new_record", occurred_at: "2026-12-19T09:00:00Z" },
   client: null,
+  recipient: { type: "client", name: "" },
   address: "+79991234567",
   channels: ["telegram"],
   state: "unknown",
@@ -44,6 +45,35 @@ describe("notification delivery contract", () => {
         per_page: 20,
       }).items[0].state,
     ).toBe("unknown");
+    expect(
+      NotificationDeliveryListSchema.parse({
+        items: [{ ...base, recipient: { type: "master", name: "Иванов Иван" } }],
+        total: 1,
+        page: 1,
+        per_page: 20,
+      }).items[0].recipient,
+    ).toEqual({ type: "master", name: "Иванов Иван" });
+    expect(
+      NotificationDeliveryListSchema.safeParse({
+        items: [{ ...base, recipient: { type: "owner", name: "X" } }],
+        total: 1,
+        page: 1,
+        per_page: 20,
+      }).success,
+    ).toBe(false);
+    // #817 old-row regression: a legacy-shaped row parses ONLY with the
+    // recipient field — the backend always sends it, so its absence is a
+    // contract violation, not an optional legacy marker.
+    const withoutRecipient: Record<string, unknown> = { ...base };
+    delete withoutRecipient.recipient;
+    expect(
+      NotificationDeliveryListSchema.safeParse({
+        items: [withoutRecipient],
+        total: 1,
+        page: 1,
+        per_page: 20,
+      }).success,
+    ).toBe(false);
     expect(
       NotificationDeliveryDetailSchema.parse({
         ...base,

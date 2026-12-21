@@ -7,6 +7,10 @@ const item = {
   created_at: created,
   event: { type: "new_record", occurred_at: created },
   client: null,
+  // #817 — the strict api-client schema requires the recipient projection
+  // on every row; a row without its client card carries an empty name
+  // (the journal renders the type label only).
+  recipient: { type: "client" as const, name: "" },
   address: "+79991234567",
   channels: ["mock"],
   state: "sent",

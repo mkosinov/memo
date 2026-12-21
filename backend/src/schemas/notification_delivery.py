@@ -29,6 +29,16 @@ class DeliveryClient(BaseModel):
     phone: str | None
 
 
+class DeliveryRecipient(BaseModel):
+    """WHO the delivery is for (#817): the raw ``recipient_type`` value
+    plus the display name — the client's name on client rows, the staff
+    card's «Фамилия Имя» on master/admin rows (empty when the card is
+    absent). Legacy client-only rows project type="client" unchanged."""
+
+    type: Literal["client", "master", "admin"]
+    name: str
+
+
 class DeliveryAttempt(BaseModel):
     channel: str
     stage: str
@@ -63,6 +73,7 @@ class DeliveryItem(BaseModel):
     created_at: datetime
     event: DeliveryEvent
     client: DeliveryClient | None
+    recipient: DeliveryRecipient
     address: str | None
     channels: list[str]
     state: DeliveryState

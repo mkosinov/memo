@@ -170,7 +170,7 @@ test.describe('Notification enabled stack — S6 mock delivery (GH #484)', () =>
       //    this poll is the RED-phase failure of Task 8.
       await expect.poll(async () => {
         taskRow = queryDBRow(
-          `SELECT status FROM notification_tasks WHERE client_id='${clientRow!.id}' AND scenario='new_record'`,
+          `SELECT status FROM notification_tasks WHERE client_id='${clientRow!.id}' AND scenario='new_record_client'`,
         );
         return taskRow !== null && taskRow.status === 'sent';
       }, { timeout: 30_000, intervals: [500, 1000, 2000] }).toBe(true);
@@ -246,7 +246,7 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
           async () => {
             taskRow = queryDBRow(
               `SELECT id, status, send_outcome FROM notification_tasks
-           WHERE client_id='${client.id}' AND scenario='new_record'`,
+           WHERE client_id='${client.id}' AND scenario='new_record_client'`,
             );
             return taskRow !== null && taskRow.status === "sent";
           },
@@ -257,8 +257,10 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
 
       // …and the append-only attempt journal stores the ACTUALLY-SENT
       // text (§8.4): the sent/sent row carries `sent_text` rendered
-      // by the worker from the FROZEN template — client name + the seed
-      // greeting are in the rendering by construction.
+      // by the worker from the FROZEN template. #817: the seeded
+      // client-code template's literal «Вы записаны» prefix is the
+      // stable anchor — the text interpolates service/master/location,
+      // not the client name.
       const attempts = queryDBRows(
         `SELECT stage, outcome, sent_text FROM notification_task_attempts
          WHERE task_id='${taskRow!.id}'`,
@@ -267,7 +269,6 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
         (a) => a.stage === "sent" && a.outcome === "sent",
       );
       expect(sent).toBeTruthy();
-      expect(String(sent!.sent_text)).toContain(clientName);
       expect(String(sent!.sent_text)).toContain("Вы записаны");
     } finally {
       // 4. CLEANUP — safe after the terminal state (the S6 rule above).
@@ -311,7 +312,7 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
           async () => {
             taskRow = queryDBRow(
               `SELECT id, status, send_outcome, root_task_id FROM notification_tasks
-           WHERE client_id='${client.id}' AND scenario='new_record'
+           WHERE client_id='${client.id}' AND scenario='new_record_client'
              AND channel='mock'`,
             );
             return (
@@ -428,7 +429,7 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
         mock2Task = queryDBRow(
           `SELECT id, status, root_task_id, address, template_body
            FROM notification_tasks
-           WHERE client_id='${client.id}' AND scenario='new_record'
+           WHERE client_id='${client.id}' AND scenario='new_record_client'
              AND channel='mock2'`,
         );
         return mock2Task !== null && mock2Task.status === "sent";
@@ -441,7 +442,7 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
       // the root: any channel's success delivers the chain (§8.2).
       rootTask = queryDBRow(
         `SELECT id, status, send_outcome FROM notification_tasks
-         WHERE client_id='${client.id}' AND scenario='new_record'
+         WHERE client_id='${client.id}' AND scenario='new_record_client'
            AND channel='mock'`,
       );
       expect(rootTask!.status).toBe("failed");
@@ -462,7 +463,10 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
         ),
       ).toBe(true);
 
-      // …and channel 2's attempt keeps the actually-delivered text.
+      // …and channel 2's attempt keeps the actually-delivered text —
+      // anchored on the #817 client template's literal prefix (the
+      // seeded text interpolates service/master/location, not the
+      // client name).
       const mock2Attempts = queryDBRows(
         `SELECT stage, outcome, sent_text FROM notification_task_attempts
          WHERE task_id='${mock2Task!.id}'`,
@@ -471,7 +475,7 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
         (a) => a.stage === "sent" && a.outcome === "sent",
       );
       expect(sent).toBeTruthy();
-      expect(String(sent!.sent_text)).toContain(clientName);
+      expect(String(sent!.sent_text)).toContain("Вы записаны");
 
       // …the chain is exactly two tasks — one per channel
       // (UNIQUE(root_task_id, channel)).
@@ -493,12 +497,15 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
   test("§12-5: admin edits the template via the DB — new tasks render the new text, the task frozen earlier keeps the old one", async ({
     request,
   }) => {
-    // 1. SETUP — the universal new_record template row the dispatcher
-    //    freezes for mock tasks (tier-2 lookup: event_type + channel IS
-    //    NULL, deterministic order — render.py find_template).
+    // 1. SETUP — the client-code universal template row the dispatcher
+    //    freezes for mock tasks (#817: tasks carry per-recipient codes,
+    //    so the tier-2 lookup — event_type + channel IS NULL, deterministic
+    //    order, render.py find_template — resolves the seeded
+    //    new_record_client row; the legacy new_record row is on no tier
+    //    for client tasks).
     const template = queryDBRow(
       `SELECT id, body FROM notification_templates
-       WHERE event_type='new_record' AND channel IS NULL
+       WHERE event_type='new_record_client' AND channel IS NULL
        ORDER BY created_at, id LIMIT 1`,
     );
     expect(template).toBeTruthy();
@@ -541,7 +548,7 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
           async () => {
             taskA = queryDBRow(
               `SELECT id, status, template_body FROM notification_tasks
-           WHERE client_id='${clientA.id}' AND scenario='new_record'`,
+           WHERE client_id='${clientA.id}' AND scenario='new_record_client'`,
             );
             return taskA !== null && taskA.template_body === originalBody;
           },
@@ -575,7 +582,7 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
           async () => {
             taskB = queryDBRow(
               `SELECT id, status, template_body FROM notification_tasks
-           WHERE client_id='${clientB.id}' AND scenario='new_record'`,
+           WHERE client_id='${clientB.id}' AND scenario='new_record_client'`,
             );
             return (
               taskB !== null &&
@@ -592,7 +599,7 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
           async () => {
             taskA = queryDBRow(
               `SELECT id, status, template_body FROM notification_tasks
-           WHERE client_id='${clientA.id}' AND scenario='new_record'`,
+           WHERE client_id='${clientA.id}' AND scenario='new_record_client'`,
             );
             return taskA !== null && taskA.status === "sent";
           },
@@ -615,7 +622,10 @@ test.describe("Notification enabled stack — §12 scenarios (GH #485)", () => {
 
       expect(sentText(taskB!.id)).toContain(marker);
       expect(sentText(taskA!.id)).not.toContain(marker);
-      expect(sentText(taskA!.id)).toContain(clientA.name);
+      // A keeps the UN-edited template: the #817 seeded client template's
+      // literal prefix is the stable anchor of the old freeze (the text
+      // interpolates service/master/location, not the client name).
+      expect(sentText(taskA!.id)).toContain("Вы записаны");
     } finally {
       // 6. CLEANUP — restore the seed template FIRST (new tasks between
       //    the finally start and the canon reset would render the edit),

@@ -436,6 +436,12 @@ async def _chain_reaction(session: AsyncSession, task: NotificationTask) -> Noti
             event_id=root.event_id,
             scenario=root.scenario,
             client_id=root.client_id,
+            # The recipient identity rides the chain (#817): a
+            # continuation of a master/admin root stays that recipient —
+            # the journal reads the recipient per row, and the model
+            # default ('client', no card) would mislabel the delivery.
+            recipient_type=root.recipient_type,
+            staff_id=root.staff_id,
             status="queued",
             channel=name,
             address=root.address,

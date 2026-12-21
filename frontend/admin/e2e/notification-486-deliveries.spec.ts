@@ -23,6 +23,10 @@ const item = (state: State) => ({
     name: `Клиент ${state}`,
     phone: "+79991234567",
   },
+  // #817 — the strict api-client schema requires the recipient projection
+  // on every row; these #486-era rows are all client recipients (the name
+  // mirrors the row's own client name).
+  recipient: { type: "client" as const, name: `Клиент ${state}` },
   address: "+79991234567",
   channels: state === "skipped" ? [] : ["mock"],
   state: state === "fresh" ? "in_flight" : state,

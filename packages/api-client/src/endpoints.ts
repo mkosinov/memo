@@ -131,10 +131,12 @@ import {
   NotificationTemplateInputSchema,
   NotificationTemplatePreviewInputSchema,
   NotificationTemplatePreviewSchema,
+  NotificationTemplateEventSchema,
   type NotificationTemplate,
   type NotificationTemplateInput,
   type NotificationTemplatePreviewInput,
   type NotificationTemplatePreview,
+  type NotificationTemplateEvent,
   type NotificationDelivery,
   type NotificationDeliveryDetail,
   type NotificationDeliveryState,
@@ -1492,10 +1494,10 @@ export async function resendNotification(deliveryId: string): Promise<{ id: stri
 }
 
 export async function listNotificationTemplates(params: {
-  event?: 'new_record'; channel?: 'telegram' | 'universal'; page?: number; per_page?: number;
+  event?: NotificationTemplateEvent; channel?: 'telegram' | 'universal'; page?: number; per_page?: number;
 } = {}): Promise<PaginatedResponse<NotificationTemplate>> {
   const validated = z.object({
-    event: z.literal('new_record').optional(),
+    event: NotificationTemplateEventSchema.optional(),
     channel: z.enum(['telegram', 'universal']).optional(),
     page: z.number().int().min(1).optional(),
     per_page: z.number().int().min(1).max(100).optional(),

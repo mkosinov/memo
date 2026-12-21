@@ -711,11 +711,19 @@ class TestOrmParity:
 
 
 class TestNotification486ManualRoots:
-    def test_partial_index_and_safe_downgrade(self, upgraded_url: str) -> None:
+    def test_partial_index_and_safe_downgrade(self, tmp_path) -> None:
+        """Own tmp DB (NOT the shared ``upgraded_url``): the refusal
+        check downgrades through the whole chain tail before the guard
+        fires — the shared module DB must stay at head for the classes
+        below (#817 recipients tests read its schema)."""
         import uuid
         from datetime import UTC, datetime
 
-        engine = _engine(upgraded_url)
+        db_url = f"sqlite:///{tmp_path / 'manual-roots.db'}"
+        cfg = _alembic_config(db_url)
+        command.upgrade(cfg, "head")
+
+        engine = _engine(db_url)
         event_id = str(uuid.uuid4())
         stamp = datetime.now(UTC).replace(tzinfo=None)
         with engine.begin() as conn:
@@ -734,10 +742,9 @@ class TestNotification486ManualRoots:
             assert "resend_of" not in columns
         engine.dispose()
 
-        cfg = _alembic_config(upgraded_url)
         with pytest.raises(RuntimeError, match="manual_send tasks exist"):
             command.downgrade(cfg, "a591c0de2026")
-        engine = _engine(upgraded_url)
+        engine = _engine(db_url)
         with engine.connect() as conn:
             assert conn.execute(text(
                 "SELECT count(*) FROM notification_tasks WHERE scenario='manual_send'"
@@ -842,3 +849,433 @@ class TestNotification591Legacy:
         engine.dispose()
         with pytest.raises(RuntimeError, match="would discard unknown outcomes"):
             command.downgrade(cfg, "d1e3f5a7c9e1")
+
+
+# ── #817 — per-recipient tasks + per-recipient template seeds ─────────────────
+
+
+#: The recipients migration's parent — the last pre-#817 chain head.
+RECIPIENT_PARENT = "a486c0de2026"
+
+#: Default texts VERBATIM from spec §Шаблоны (the migration must carry
+#: them unmodified; nested ``{% if %}`` only, plain mode).
+RECIPIENT_DEFAULT_TEMPLATES = {
+    "new_record_client": (
+        "Новая запись — клиенту",
+        "Вы записаны{% if service %} на «{{ service.title }}»{% endif %} — "
+        "{{ activity.start | fmt_dt }}{% if master %}, мастер {{ master.name }}"
+        "{% endif %}{% if location %} ({{ location.title }}){% endif %}.",
+    ),
+    "new_record_master": (
+        "Новая запись — мастеру",
+        "Новая запись{% if client %}: {{ client.name }}{% endif %} — "
+        "{{ activity.start | fmt_dt }}{% if service %}, {{ service.title }}"
+        "{% endif %}.{% if client %}{% if client.phone %} Телефон клиента: "
+        "{{ client.phone }}.{% endif %}{% endif %}",
+    ),
+    "new_record_admin": (
+        "Новая запись — администратору",
+        "Онлайн-запись{% if client %}: {{ client.name }}{% endif %} — "
+        "{{ activity.start | fmt_dt }}{% if service %}, {{ service.title }}"
+        "{% endif %}.{% if client %}{% if client.phone %} Телефон: "
+        "{{ client.phone }}.{% endif %}{% endif %}",
+    ),
+}
+
+
+class TestNotificationRecipients:
+    """#817 — the recipients migration (spec §Данные и миграция):
+    ``recipient_type`` (client | master | admin, CHECK, server default
+    'client' backfilling legacy rows) + ``staff_id`` (FK ON DELETE SET
+    NULL); the root dedup index reshaped IN PLACE into the FUNCTIONAL
+    partial ``UNIQUE(event_id, scenario, COALESCE(staff_id, ''))``; 3
+    seeded default templates (§Шаблоны, verbatim) + the admin-configured
+    ``new_record`` rows copied to ``new_record_client`` (originals stay)."""
+
+    def test_recipient_columns_added(self, upgraded_url: str) -> None:
+        columns = _columns(upgraded_url, "notification_tasks")
+        assert "recipient_type" in columns, "notification_tasks.recipient_type missing"
+        assert "staff_id" in columns, "notification_tasks.staff_id missing"
+        assert not columns["recipient_type"]["nullable"], (
+            "recipient_type must be NOT NULL (every task has a recipient kind)"
+        )
+        assert columns["staff_id"]["nullable"], (
+            "staff_id must be nullable (client tasks carry no card)"
+        )
+        dflts = _column_defaults(upgraded_url, "notification_tasks")
+        assert dflts["recipient_type"] in ("client", "'client'"), (
+            f"recipient_type lost the 'client' server default: {dflts['recipient_type']!r}"
+        )
+        assert dflts["staff_id"] is None
+
+    def test_check_and_functional_index_in_schema(self, upgraded_url: str) -> None:
+        """The CHECK lives in the table DDL; the root index is the
+        FUNCTIONAL partial one (COALESCE + both predicates)."""
+        table_sql = _scalar(
+            upgraded_url,
+            "SELECT sql FROM sqlite_master WHERE type='table'"
+            " AND name='notification_tasks'",
+        )
+        assert "CHECK" in table_sql.upper()
+        # The body is the portable contract — constraint-name persistence
+        # varies across SQLite builds (the migration drops the check by
+        # its DDL-time name on this build, which keeps it).
+        assert "recipient_type IN ('client', 'master', 'admin')" in table_sql
+
+        index_sql = _scalar(
+            upgraded_url,
+            "SELECT sql FROM sqlite_master WHERE type='index'"
+            " AND name='uq_notification_tasks_event_scenario_root'",
+        )
+        assert index_sql is not None, "root dedup index missing"
+        assert "COALESCE(staff_id, '')" in index_sql, (
+            f"root index is not the functional (#817) shape: {index_sql}"
+        )
+        assert "parent_task_id IS NULL" in index_sql
+        assert "scenario <> 'manual_send'" in index_sql
+
+    def test_staff_fk_set_null(self, upgraded_url: str) -> None:
+        """staff_id references staff.id ON DELETE SET NULL (the client_id
+        mirror)."""
+        fk_rows = _fetchone_many(
+            upgraded_url, "PRAGMA foreign_key_list(notification_tasks)"
+        )
+        # (id, seq, table, from, to, on_update, on_delete, match)
+        staff_fk = [row for row in fk_rows if row[2] == "staff"]
+        assert staff_fk, "notification_tasks.staff_id has no FK to staff"
+        assert staff_fk[0][3] == "staff_id" and staff_fk[0][4] == "id"
+        assert staff_fk[0][6] == "SET NULL"
+
+    def test_backfill_existing_rows_to_client(self, tmp_path: Path) -> None:
+        """Legacy task rows (staged at the parent revision, no
+        recipient_type column) become client tasks through the batch
+        rebuild — no separate backfill needed."""
+        db_file = tmp_path / "recipients_backfill.db"
+        url = f"sqlite:///{db_file}"
+        cfg = _alembic_config(url)
+
+        command.upgrade(cfg, RECIPIENT_PARENT)
+        engine = _engine(url)
+        try:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO domain_events (id, type, occurred_at, snapshot,"
+                        " created_at, updated_at)"
+                        " VALUES ('evt-bf', 'new_record', '2026-12-01 10:00:00',"
+                        " '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO notification_tasks (id, event_id, scenario,"
+                        " status, channel, root_task_id, created_at, updated_at)"
+                        " VALUES ('t-bf', 'evt-bf', 'new_record', 'queued',"
+                        " 'telegram', 't-bf', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+        finally:
+            engine.dispose()
+
+        command.upgrade(cfg, "head")
+
+        row = _fetchone(
+            url,
+            "SELECT recipient_type, staff_id FROM notification_tasks"
+            " WHERE id = 't-bf'",
+        )
+        assert row == ("client", None), (
+            f"legacy row not backfilled to the client kind: {row}"
+        )
+
+    def test_functional_index_enforcement(self, upgraded_url: str) -> None:
+        """Live DoD on the migrated schema: one event carries a client
+        root AND a master root (different scenario codes); two admin
+        roots with DISTINCT staff cards coexist; a REPEATED card is
+        rejected; a chain continuation is never covered."""
+        engine = _engine(upgraded_url)
+        try:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO staff (id, first_name, last_name, sort_order,"
+                        " is_active, created_at, updated_at)"
+                        " VALUES ('st-a', 'Админ', 'Первый', 0, 1,"
+                        " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO staff (id, first_name, last_name, sort_order,"
+                        " is_active, created_at, updated_at)"
+                        " VALUES ('st-b', 'Админ', 'Второй', 0, 1,"
+                        " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO domain_events (id, type, occurred_at, snapshot,"
+                        " created_at, updated_at)"
+                        " VALUES ('evt-rec', 'new_record', '2026-12-01 10:00:00',"
+                        " '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO notification_tasks (id, event_id, scenario,"
+                        " status, channel, recipient_type, root_task_id,"
+                        " created_at, updated_at)"
+                        " VALUES ('t-client', 'evt-rec', 'new_record_client',"
+                        " 'queued', 'telegram', 'client', 't-сlient',"
+                        " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO notification_tasks (id, event_id, scenario,"
+                        " status, channel, recipient_type, staff_id, root_task_id,"
+                        " created_at, updated_at)"
+                        " VALUES ('t-master', 'evt-rec', 'new_record_master',"
+                        " 'queued', 'telegram', 'master', 'st-a', 't-master',"
+                        " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO notification_tasks (id, event_id, scenario,"
+                        " status, channel, recipient_type, staff_id, root_task_id,"
+                        " created_at, updated_at)"
+                        " VALUES ('t-admin-a', 'evt-rec', 'new_record_admin',"
+                        " 'queued', 'telegram', 'admin', 'st-a', 't-admin-a',"
+                        " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO notification_tasks (id, event_id, scenario,"
+                        " status, channel, recipient_type, staff_id, root_task_id,"
+                        " created_at, updated_at)"
+                        " VALUES ('t-admin-b', 'evt-rec', 'new_record_admin',"
+                        " 'queued', 'telegram', 'admin', 'st-b', 't-admin-b',"
+                        " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+            with pytest.raises(IntegrityError), engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO notification_tasks (id, event_id, scenario,"
+                        " status, channel, recipient_type, staff_id, root_task_id,"
+                        " created_at, updated_at)"
+                        " VALUES ('t-admin-dup', 'evt-rec', 'new_record_admin',"
+                        " 'queued', 'telegram', 'admin', 'st-a', 't-admin-dup',"
+                        " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+            # a continuation (parent set) is never covered by the index
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO notification_tasks (id, event_id, scenario,"
+                        " status, channel, recipient_type, staff_id, root_task_id,"
+                        " parent_task_id, created_at, updated_at)"
+                        " VALUES ('t-cont', 'evt-rec', 'new_record_admin',"
+                        " 'sent', 'mock', 'admin', 'st-a', 't-admin-a',"
+                        " 't-admin-a', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+        finally:
+            engine.dispose()
+
+    def test_default_templates_seeded(self, upgraded_url: str) -> None:
+        """The 3 default rows land with channel NULL and is_default=1,
+        bodies VERBATIM from spec §Шаблоны."""
+        rows = _fetchone_many(
+            upgraded_url,
+            "SELECT event_type, title, body, channel, is_default"
+            " FROM notification_templates"
+            " WHERE event_type IN ('new_record_client', 'new_record_master',"
+            " 'new_record_admin')",
+        )
+        by_type = {row[0]: row for row in rows}
+        assert set(by_type) == set(RECIPIENT_DEFAULT_TEMPLATES), (
+            f"seed rows missing: {sorted(set(RECIPIENT_DEFAULT_TEMPLATES) - set(by_type))}"
+        )
+        for event_type, (title, body) in RECIPIENT_DEFAULT_TEMPLATES.items():
+            _etype, r_title, r_body, r_channel, r_default = by_type[event_type]
+            assert r_title == title, f"{event_type}: title drifted from §Шаблоны"
+            assert r_body == body, f"{event_type}: body drifted from §Шаблоны"
+            assert r_channel is None, f"{event_type}: default must be universal"
+            assert r_default in (1, True), f"{event_type}: default must be is_default=1"
+        # plus the pre-existing legacy default — 4 default rows total
+        legacy = _scalar(
+            upgraded_url,
+            "SELECT COUNT(*) FROM notification_templates"
+            " WHERE event_type = 'new_record' AND is_default = 1",
+        )
+        assert legacy == 1
+
+    def test_non_default_new_record_rows_copied_to_client(
+        self, tmp_path: Path
+    ) -> None:
+        """Admin-configured non-default ``new_record`` rows (channel
+        and universal) are copied to the equivalent
+        ``new_record_client`` rows (channel/title/body preserved,
+        is_default=0); the originals stay untouched."""
+        db_file = tmp_path / "recipients_copy.db"
+        url = f"sqlite:///{db_file}"
+        cfg = _alembic_config(url)
+
+        command.upgrade(cfg, RECIPIENT_PARENT)
+        engine = _engine(url)
+        try:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO notification_templates (id, event_type,"
+                        " channel, title, body, is_default, created_at, updated_at)"
+                        " VALUES ('tpl-tg', 'new_record', 'telegram',"
+                        " 'ТГ-текст', 'Привет {{ client.name }}', 0,"
+                        " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+        finally:
+            engine.dispose()
+
+        command.upgrade(cfg, "head")
+
+        original = _fetchone(
+            url,
+            "SELECT event_type, channel, title, body, is_default"
+            " FROM notification_templates WHERE id = 'tpl-tg'",
+        )
+        assert original == ("new_record", "telegram", "ТГ-текст", "Привет {{ client.name }}", 0)
+        copy = _fetchone(
+            url,
+            "SELECT event_type, channel, title, body, is_default"
+            " FROM notification_templates"
+            " WHERE event_type = 'new_record_client' AND channel = 'telegram'",
+        )
+        assert copy == ("new_record_client", "telegram", "ТГ-текст", "Привет {{ client.name }}", 0), (
+            f"configured client text not carried over: {copy}"
+        )
+
+    def test_recipient_roundtrip(self, tmp_path: Path) -> None:
+        """Downgrade to the parent drops the per-recipient shape and the
+        migration's template artifacts (originals stay), refuses while
+        per-recipient data exists; upgrade rebuilds everything."""
+        db_file = tmp_path / "recipients_roundtrip.db"
+        url = f"sqlite:///{db_file}"
+        cfg = _alembic_config(url)
+
+        command.upgrade(cfg, RECIPIENT_PARENT)
+        engine = _engine(url)
+        try:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO domain_events (id, type, occurred_at, snapshot,"
+                        " created_at, updated_at)"
+                        " VALUES ('evt-rt', 'new_record', '2026-12-01 10:00:00',"
+                        " '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO notification_tasks (id, event_id, scenario,"
+                        " status, channel, root_task_id, created_at, updated_at)"
+                        " VALUES ('t-rt', 'evt-rt', 'new_record', 'queued',"
+                        " 'telegram', 't-rt', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+        finally:
+            engine.dispose()
+
+        command.upgrade(cfg, "head")
+        assert "recipient_type" in _columns(url, "notification_tasks")
+
+        # the staged legacy row backfilled to 'client' — downgrade allowed
+        command.downgrade(cfg, RECIPIENT_PARENT)
+
+        columns = _columns(url, "notification_tasks")
+        assert "recipient_type" not in columns and "staff_id" not in columns
+        index_sql = _scalar(
+            url,
+            "SELECT sql FROM sqlite_master WHERE type='index'"
+            " AND name='uq_notification_tasks_event_scenario_root'",
+        )
+        assert index_sql is not None and "COALESCE" not in index_sql, (
+            f"downgrade kept the functional index shape: {index_sql}"
+        )
+        assert _scalar(
+            url,
+            "SELECT COUNT(*) FROM notification_templates WHERE event_type IN"
+            " ('new_record_client', 'new_record_master', 'new_record_admin')",
+        ) == 0, "migration template artifacts survived the downgrade"
+        assert _scalar(
+            url,
+            "SELECT COUNT(*) FROM notification_templates"
+            " WHERE event_type = 'new_record' AND is_default = 1",
+        ) == 1, "the legacy default new_record row must survive"
+        assert _scalar(
+            url, "SELECT COUNT(*) FROM notification_tasks WHERE id = 't-rt'"
+        ) == 1, "the staged task row must survive the roundtrip"
+
+        command.upgrade(cfg, "head")
+        assert "recipient_type" in _columns(url, "notification_tasks")
+        assert _scalar(
+            url,
+            "SELECT COUNT(*) FROM notification_templates WHERE event_type IN"
+            " ('new_record_client', 'new_record_master', 'new_record_admin')",
+        ) == 3
+
+    def test_downgrade_refuses_per_recipient_data(self, tmp_path: Path) -> None:
+        """A master/admin task row (or any staff_id reference) blocks the
+        downgrade BEFORE any DDL — older code cannot process such tasks
+        and mixed per-recipient roots could violate the plain-partial
+        index (a486c0de2026 refusal precedent)."""
+        db_file = tmp_path / "recipients_guard.db"
+        url = f"sqlite:///{db_file}"
+        cfg = _alembic_config(url)
+
+        command.upgrade(cfg, "head")
+        engine = _engine(url)
+        try:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO staff (id, first_name, last_name, sort_order,"
+                        " is_active, created_at, updated_at)"
+                        " VALUES ('st-guard', 'Мастер', 'Сторожевой', 0, 1,"
+                        " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO domain_events (id, type, occurred_at, snapshot,"
+                        " created_at, updated_at)"
+                        " VALUES ('evt-guard', 'new_record', '2026-12-01 10:00:00',"
+                        " '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO notification_tasks (id, event_id, scenario,"
+                        " status, channel, recipient_type, staff_id, root_task_id,"
+                        " created_at, updated_at)"
+                        " VALUES ('t-guard', 'evt-guard', 'new_record_master',"
+                        " 'queued', 'telegram', 'master', 'st-guard', 't-guard',"
+                        " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                    )
+                )
+        finally:
+            engine.dispose()
+
+        with pytest.raises(RuntimeError, match="per-recipient"):
+            command.downgrade(cfg, RECIPIENT_PARENT)
+
+        # nothing half-applied: still at head with the data intact
+        assert "recipient_type" in _columns(url, "notification_tasks")
+        assert _scalar(
+            url, "SELECT COUNT(*) FROM notification_tasks WHERE id = 't-guard'"
+        ) == 1

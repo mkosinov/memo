@@ -532,26 +532,72 @@ async def _new_queued_task(
     session: AsyncSession,
     event: DomainEvent,
     *,
-    scenario: str,
-    client: Client,
+    source: NotificationTask,
     snapshot: dict[str, Any],
 ) -> NotificationTask | None:
-    """Freeze first-channel values for either automatic or manual roots.
+    """Freeze first-channel values for the manual resend root — the
+    per-recipient spelling (#817; was the client-only legacy form).
 
-    Client-only legacy spelling (#485): still used by the manual resend
-    path (#486); #817 Task 3 reworks it into the per-recipient form.
+    The root INHERITS the source delivery's recipient verbatim —
+    ``recipient_type`` / ``client_id`` / ``staff_id`` — and re-resolves
+    the address LIVE at resend time (ADR 014 freezes automatic tasks;
+    the administrator's manual action re-reads):
+
+    - client → the CURRENT live client phone (missing / soft-deleted /
+      empty phone → nobody to deliver to);
+    - master / admin → the phone of the account CURRENTLY linked to the
+      source's staff card — the card's current binding, so a re-linked
+      card resends to the new holder, par with the client behavior (no
+      extra ownership re-check). The card row gone / account unlinked /
+      empty phone → nobody.
+
+    A disappeared recipient raises ``NOTIFICATION_RESEND_NO_RECIPIENT``
+    (#486) — no task row. The TEMPLATE is searched by the SOURCE's
+    scenario code (a legacy ``new_record`` delivery resends by the old
+    code); ``None`` (no row on any of the 4 tiers) returns None — the
+    caller raises ``NOTIFICATION_TEMPLATE_MISSING``. The root's own
+    scenario stays ``manual_send`` — outside the functional root index,
+    repeated resends of the same source are allowed.
     """
+    recipient = NotificationRecipient(source.recipient_type)
+    staff_id: str | None = None
+    if recipient is NotificationRecipient.CLIENT:
+        client = (
+            await session.get(Client, source.client_id) if source.client_id else None
+        )
+        if (
+            client is None
+            or not client.is_active
+            or client.phone is None
+            or not client.phone.strip()
+        ):
+            raise ManualResendError("NOTIFICATION_RESEND_NO_RECIPIENT")
+        client_id: str | None = client.id
+        address = client.phone
+    else:  # master / admin — the CURRENT account binding of the card
+        staff = await session.get(Staff, source.staff_id) if source.staff_id else None
+        if staff is None:
+            raise ManualResendError("NOTIFICATION_RESEND_NO_RECIPIENT")
+        user = await session.get(User, staff.user_id) if staff.user_id else None
+        if user is None or user.phone is None or not user.phone.strip():
+            raise ManualResendError("NOTIFICATION_RESEND_NO_RECIPIENT")
+        client_id = source.client_id
+        staff_id = source.staff_id
+        address = user.phone
+
     channel_name = _first_priority_channel()
-    template = await find_template(session, SCENARIO_NEW_RECORD, channel_name)
+    template = await find_template(session, source.scenario, channel_name)
     if template is None:
         return None
     task = NotificationTask(
         event_id=event.id,
-        scenario=scenario,
-        client_id=client.id,
+        scenario=SCENARIO_MANUAL_SEND,
+        client_id=client_id,
+        staff_id=staff_id,
+        recipient_type=recipient,
         status="queued",
         channel=channel_name,
-        address=client.phone,
+        address=address,
         payload=snapshot,
         template_id=template.id,
         template_body=template.body,
@@ -618,19 +664,12 @@ async def _create_manual_root(
     record = await session.get(Record, record_id) if record_id else None
     if record is None:
         raise ManualResendError("NOTIFICATION_RECORD_MISSING")
-    client = await session.get(Client, record.client_id) if record.client_id else None
-    if (
-        client is None
-        or not client.is_active
-        or client.phone is None
-        or not client.phone.strip()
-    ):
-        raise ManualResendError("NOTIFICATION_RESEND_NO_RECIPIENT")
 
     snapshot = await build_new_record_snapshot(session, record)
-    task = await _new_queued_task(
-        session, event, scenario=SCENARIO_MANUAL_SEND, client=client, snapshot=snapshot
-    )
+    # Per-recipient (#817): the root inherits the source's recipient and
+    # re-resolves the address LIVE by its type — a disappeared recipient
+    # raises NOTIFICATION_RESEND_NO_RECIPIENT inside.
+    task = await _new_queued_task(session, event, source=source, snapshot=snapshot)
     if task is None:
         raise ManualResendError("NOTIFICATION_TEMPLATE_MISSING")
     await session.flush()  # assign the root id before marking the audit row

@@ -152,3 +152,7 @@ Two independent lines: (1) JSON-only API + CORS with credentials restricted to l
 - Client → optional 1:1 User (`clients.user_id`, unique nullable FK; бывшая связь #499 инвертирована в #611). Одна User может иметь обе связи.
 - Session → belongs to User and stores its app audience (hard-deleted rows).
 - UserSettings → addressed by the **session** user only: the `user_id` query parameter is removed (own-only since #247, breaking change).
+
+## Доступ существующего сотрудника (#825, утверждённый DESIGN)
+
+Администратор может добавить учётку ранее созданному сотруднику через preview и подтверждение в карточке. Новые POST `/staff/{id}/account/preview` и `/staff/{id}/account` требуют `require_admin` и fetch-metadata guard. Подключение не меняет пароль, клиентскую связь, существующую непустую staff-роль или активность User. Для client-only явно подтверждается новая staff-роль. Архивированный User отклоняется без активации; ограничение относится к новому сценарию и не меняет старый POST создания сотрудника. Существующему пользователю ссылка автоматически не выдаётся; используется явное прежнее действие установки/сброса.

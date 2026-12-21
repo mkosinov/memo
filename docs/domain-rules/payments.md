@@ -1,5 +1,25 @@
 # Payment — Domain Rules
 
+> Проект #850 (спека `docs/specs/2026-12-21-cashboxes-850-design.md`) добавляет
+> кассы, комиссии и историю операций. Ниже описано текущее поведение до IMPL;
+> после реализации правила `PaymentMethod` будут заменены ссылкой на кассу.
+
+## Проектируемый контракт #850
+
+После IMPL `PaymentCreate/Update/Patch/Response` добавляют `cashbox_id`,
+ответ также содержит `cashbox_name`. Новая оплата требует активную кассу;
+старое поле `method` остаётся в /api/v1 как адаптер для трёх встроенных касс.
+Новый клиент отправляет `cashbox_id`, старый может отправить `method`;
+пользовательская касса отвечает `method = null`. Старые оплаты с
+`method = null` остаются без кассы и могут исправляться/назначаться через
+PATCH/PUT. В `MyPaymentItem` клиент получает название кассы без данных о
+комиссии и балансе. Три старых значения enum мигрируют в одноимённые
+встроенные кассы. Прежние acceptance criteria для `method` ниже действуют
+только для совместимого адаптера. Правила баланса, комиссии и истории операций — в
+`docs/domain-rules/cashboxes.md`.
+
+## Текущее поведение до IMPL #850
+
 ## Description
 A Payment is a financial transaction for a Record. Payments track how much a client has paid.
 

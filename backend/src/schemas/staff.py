@@ -155,7 +155,7 @@ class StaffAccountAttachRequest(BaseModel):
         if self.expected_user_id is None and self.expected_role is not None:
             raise ValueError("expected_role должен быть null без expected_user_id")
         if self.expected_role is not None and self.role != self.expected_role:
-            raise ValueError("role должен совпадать с непустым expected_role")
+            raise ValueError("role должен совп\u0430д\u0430ть \u0441 непустым expected_role")
         return self
 
 

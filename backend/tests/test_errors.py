@@ -23,7 +23,7 @@ class TestErrorCodeEnum:
 
     def test_total_code_count(self):
         """The registry includes the four #592 codes and the #832 code."""
-        assert len(ErrorCode) == 59
+        assert len(ErrorCode) == 63
 
     def test_expected_codes_exist(self):
         """Every code from spec §5 (plus auth/staff additions) exists."""
@@ -82,6 +82,11 @@ class TestErrorCodeEnum:
             "PHONE_TAKEN",                 # 422 — create/edit: another account holds the exact string
             "PHONE_INVALID",               # 422 — create/edit: blank or over 20 chars after trim
             "USER_NOT_FOUND",              # 404 — /users/{id} отсутствует
+            # GH #825 — account link from an existing staff card
+            "STAFF_ARCHIVED",
+            "STAFF_ACCOUNT_CONFLICT",
+            "STAFF_ACCOUNT_STALE",
+            "STAFF_ACCOUNT_BUSY",
             # GH #499 — client booking (§4.2/§5)
             "NOTIFICATION_TRANSPORT_UNAVAILABLE",  # 503 — OTP transport not configured (fail-closed)
             "NOTIFICATION_TEMPLATE_NOT_FOUND",
@@ -170,7 +175,7 @@ class TestErrorMessages:
 
     def test_total_count_matches(self):
         """ERROR_MESSAGES has exactly one entry per registered code."""
-        assert len(ERROR_MESSAGES) == 59
+        assert len(ERROR_MESSAGES) == 63
 
     def test_all_values_are_strings(self):
         """Every message is a non-empty string."""

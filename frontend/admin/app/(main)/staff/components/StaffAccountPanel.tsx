@@ -1,11 +1,11 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { attachStaffAccount, getStaffById, previewStaffAccount } from '@memo/api-client';
 import type { StaffAccountPreview, StaffResponse, UserRole } from '@memo/api-client';
 import { PhoneField, phoneCompact, phoneIsComplete, type PhoneFieldValue } from '@memo/phone/components';
 import { parseStoredPhone } from '@memo/phone';
 import { parseApiError } from '@/app/lib/api/parseApiError';
-import { useAttachStaffAccount, usePreviewStaffAccount } from '@/hooks/useStaffMutations';
 
 const roleName: Record<UserRole, string> = { admin: 'Администратор', master: 'Мастер' };
 
@@ -22,8 +22,8 @@ export function StaffAccountPanel({
   onIssueLink?: (userId: string) => Promise<unknown>;
   onDirtyChange: (dirty: boolean) => void;
 }) {
-  const previewMutation = usePreviewStaffAccount();
-  const attachMutation = useAttachStaffAccount();
+  const [previewPending, setPreviewPending] = useState(false);
+  const [attachPending, setAttachPending] = useState(false);
   const [phone, setPhone] = useState<PhoneFieldValue>(() => ({ ...parseStoredPhone(''), pristine: false }));
   const [preview, setPreview] = useState<StaffAccountPreview | null>(null);
   const [role, setRole] = useState<UserRole>('admin');
@@ -41,15 +41,19 @@ export function StaffAccountPanel({
     const requestId = ++previewRequest.current;
     const requestedPhone = phoneCompact(phone);
     setError(null);
+    setRetryBusy(false);
     setPreview(null);
+    setPreviewPending(true);
     try {
-      const result = await previewMutation.mutateAsync({ id: staff.id, phone: requestedPhone });
+      const result = await previewStaffAccount(staff.id, requestedPhone);
       if (requestId !== previewRequest.current) return;
       setPreview(result);
       setRole(result.suggested_role);
     } catch (err) {
       if (requestId !== previewRequest.current) return;
       setError(parseApiError(err).message);
+    } finally {
+      setPreviewPending(false);
     }
   };
 
@@ -57,15 +61,13 @@ export function StaffAccountPanel({
     if ((!preview && mode !== 'create') || disabled || confirming.current) return;
     confirming.current = true;
     setError(null);
+    setAttachPending(true);
     try {
-      const updated = await attachMutation.mutateAsync({
-        id: staff.id,
-        data: {
+      const updated = await attachStaffAccount(staff.id, {
           phone: phoneCompact(phone),
           role,
           expected_user_id: preview?.candidate?.id ?? null,
           expected_role: preview?.candidate?.role ?? null,
-        },
       });
       onAttached(updated);
       if (preview?.candidate == null && updated.account && onIssueLink) {
@@ -81,13 +83,14 @@ export function StaffAccountPanel({
       setError(parsed.message);
       setRetryBusy(parsed.code === 'STAFF_ACCOUNT_BUSY');
       if (parsed.code === 'STAFF_ACCOUNT_CONFLICT') {
-        onAttached(await import('@memo/api-client').then(({ getStaffById }) => getStaffById(staff.id)));
+        onAttached(await getStaffById(staff.id));
         setPreview(null);
       } else if (parsed.code === 'STAFF_ACCOUNT_STALE') {
         setPreview(null);
       }
     } finally {
       confirming.current = false;
+      setAttachPending(false);
     }
   };
 
@@ -106,7 +109,7 @@ export function StaffAccountPanel({
         <div className="space-y-3">
           <label className="flex flex-col gap-1 text-xs font-medium">Телефон *</label>
           <PhoneField id="staff-attach-phone" value={phone} onChange={(value) => { previewRequest.current += 1; setPhone(value); setPreview(null); onDirtyChange(true); }} inputTestId="staff-attach-phone-input" />
-          {mode === 'attach' && <button type="button" className="rounded-lg border px-3 py-2 text-sm" disabled={!completePhone || previewMutation.isPending || disabled} onClick={() => void checkPhone()}>{previewMutation.isPending ? 'Проверка…' : 'Проверить телефон'}</button>}
+          {mode === 'attach' && <button type="button" className="rounded-lg border px-3 py-2 text-sm" disabled={!completePhone || previewPending || disabled} onClick={() => void checkPhone()}>{previewPending ? 'Проверка…' : 'Проверить телефон'}</button>}
           {mode === 'attach' && preview && (
             preview.candidate ? <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
               <p>{preview.candidate.phone}{preview.candidate.client_name ? ` · Клиент: ${preview.candidate.client_name}` : ''}</p>
@@ -123,7 +126,7 @@ export function StaffAccountPanel({
           <div className="flex gap-2">
             <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={() => { setMode(null); setPreview(null); setError(null); setPhone({ ...parseStoredPhone(''), pristine: false }); onDirtyChange(false); }}>Отмена</button>
             {(mode === 'create' || (preview?.candidate && preview.candidate.is_active && (preview.candidate.staff_id === null || preview.candidate.staff_id === staff.id))) && (
-              <button type="button" className="rounded-lg px-3 py-2 text-sm text-white disabled:opacity-50" style={{ backgroundColor: 'var(--brand)' }} disabled={!completePhone || disabled || attachMutation.isPending} onClick={() => void attach()}>{attachMutation.isPending ? 'Подключение…' : retryBusy ? 'Повторить подключение' : mode === 'create' ? 'Создать и подключить' : 'Подключить учётную запись'}</button>
+              <button type="button" className="rounded-lg px-3 py-2 text-sm text-white disabled:opacity-50" style={{ backgroundColor: 'var(--brand)' }} disabled={!completePhone || disabled || attachPending} onClick={() => void attach()}>{attachPending ? 'Подключение…' : retryBusy ? 'Повторить подключение' : mode === 'create' ? 'Создать и подключить' : 'Подключить учётную запись'}</button>
             )}
           </div>
         </div>

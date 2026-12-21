@@ -74,6 +74,7 @@ test.describe('S7 — create card with account + master in one scenario', () => 
       await dialog.locator('input[placeholder="Иванов"]').fill(lastName);
 
       // Position checkbox (D4).
+      await dialog.getByRole('tab', { name: 'Мастер' }).click();
       await dialog.locator('[data-testid="position-checkbox-master"]').check();
 
       // «Сделать мастером» (D6/D5) — directions + color. GH #599: the
@@ -86,6 +87,7 @@ test.describe('S7 — create card with account + master in one scenario', () => 
       await dialog.locator('input[placeholder="#5B8C7A"]').fill('#CD5C5C');
 
       // «Создать учётку» (#348: phone ONLY — no password field on the form).
+      await dialog.getByRole('tab', { name: 'Доступ' }).click();
       await dialog.locator('[data-testid="create-user-checkbox"]').check();
       // GH #414: the widget input — national digits; the compact is asserted
       // on the wire below.
@@ -247,6 +249,7 @@ test.describe('S7 — create card with account + master in one scenario', () => 
       // Master section. INPUT ORDER deliberately NOT alphabetical:
       // «Керамика» first, THEN «Живопись» (the §7.2 discriminating input —
       // the check order is what travels to the wire).
+      await dialog.getByRole('tab', { name: 'Мастер' }).click();
       await dialog.locator('[data-testid="master-section-checkbox"]').check();
       const created = page.waitForResponse(
         (r) => r.url().endsWith('/api/v1/staff') && r.request().method() === 'POST',
@@ -284,6 +287,7 @@ test.describe('S7 — create card with account + master in one scenario', () => 
       await expect(edit.getByText('Редактирование сотрудника')).toBeVisible({
         timeout: 5_000,
       });
+      await edit.getByRole('tab', { name: 'Мастер' }).click();
       await expect(
         edit.locator(`[data-testid="specialty-checkbox-${ZHIVOPIS_ID}"]`),
       ).toBeChecked();

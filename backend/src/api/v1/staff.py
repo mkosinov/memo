@@ -67,9 +67,17 @@ from src.schemas.staff import (
 from src.services.staff import StaffService, get_staff_service
 from src.usecases.staff import (
     archive_staff as archive_staff_scenario,
+)
+from src.usecases.staff import (
     create_staff as create_staff_scenario,
+)
+from src.usecases.staff import (
     delete_staff as delete_staff_scenario,
+)
+from src.usecases.staff import (
     patch_staff as patch_staff_scenario,
+)
+from src.usecases.staff import (
     update_staff as update_staff_scenario,
 )
 from src.usecases.staff_account import (
@@ -160,7 +168,7 @@ def _sqlite_account_failure(exc: Exception) -> HTTPException | None:
         code_value, status, text = (
             ErrorCode.STAFF_ACCOUNT_BUSY,
             503,
-            "Не удалось получить блокировку записи. Повторите подключение",
+            "\u041d\u0435 удалось получить блокировку записи. Повторите подключение",
         )
     else:
         return None

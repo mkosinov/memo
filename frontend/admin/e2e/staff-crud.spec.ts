@@ -192,6 +192,7 @@ test.describe('Staff — Create Modal', () => {
     await page.click('text=+ Добавить сотрудника');
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
+    await dialog.getByRole('tab', { name: 'Мастер' }).click();
     await expect(dialog.getByText('Новый сотрудник')).toBeVisible();
     await expect(dialog.getByText('Сохранить')).toBeVisible();
     await expect(dialog.getByText('Отмена')).toBeVisible();
@@ -223,6 +224,7 @@ test.describe('Staff — Create Modal', () => {
     // «Создать учётку» section toggle (D6) — off by default; checking it
     // reveals phone + role. #348: passwordless creation — the password
     // field is GONE (the employee sets it via the one-time link).
+    await dialog.getByRole('tab', { name: 'Доступ' }).click();
     const userToggle = dialog.locator('[data-testid="create-user-checkbox"]');
     await expect(userToggle).not.toBeChecked();
     await userToggle.check();
@@ -278,6 +280,7 @@ test.describe('Staff — Edit via Row Click', () => {
 
       const dialog = page.getByRole('dialog');
       await expect(dialog).toBeVisible({ timeout: 5000 });
+      await dialog.getByRole('tab', { name: 'Мастер' }).click();
       // The section exists → toggle checked, fields pre-filled from the card.
       await expect(dialog.locator('[data-testid="master-section-checkbox"]')).toBeChecked();
       const specialtyId = master.master!.specialty_ids[0];
@@ -291,6 +294,7 @@ test.describe('Staff — Edit via Row Click', () => {
       await expect(archivedToggle).toBeVisible();
       await expect(archivedToggle).not.toBeChecked();
       // The create-only account section is ABSENT in edit mode.
+      await dialog.getByRole('tab', { name: 'Доступ' }).click();
       await expect(dialog.locator('[data-testid="create-user-checkbox"]')).toHaveCount(0);
 
       await page.keyboard.press('Escape');

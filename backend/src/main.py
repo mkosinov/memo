@@ -135,8 +135,9 @@ class EventOriginMiddleware:
 
         async def send_with_account_headers(message: Message) -> None:
             if no_store and message.get("type") == "http.response.start":
-                message["headers"] = list(message.get("headers", [])) + [
-                    (b"cache-control", b"no-store")
+                message["headers"] = [
+                    *list(message.get("headers", [])),
+                    (b"cache-control", b"no-store"),
                 ]
             await send(message)
 

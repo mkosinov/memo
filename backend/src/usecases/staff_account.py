@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import select, update
 
@@ -103,11 +103,11 @@ async def attach_staff_account(
         linked = await user_service.get_by_id(db_session, staff.user_id)
         if linked is None or linked.phone != phone:
             raise StaffAccountError(
-                "STAFF_ACCOUNT_CONFLICT", 409, "У сотрудника уже подключена другая учётная запись"
+                "STAFF_ACCOUNT_CONFLICT", 409, "\u0423 сотрудника уже подключена другая учётная запись"
             )
         if data.expected_user_id not in (None, linked.id):
             raise StaffAccountError(
-                "STAFF_ACCOUNT_CONFLICT", 409, "У сотрудника уже подключена другая учётная запись"
+                "STAFF_ACCOUNT_CONFLICT", 409, "\u0423 сотрудника уже подключена другая учётная запись"
             )
         if linked.role == data.role.value:
             result = await get_staff_service().get(db_session=db_session, id=staff_id)
@@ -141,7 +141,7 @@ async def attach_staff_account(
                 .where(User.id == user.id, User.role.is_(None))
                 .values(role=data.role.value)
             )
-            if changed_user.rowcount != 1:
+            if int(cast("Any", changed_user).rowcount) != 1:
                 raise StaffAccountError(
                     "STAFF_ACCOUNT_STALE", 409, "Данные изменились. Проверьте телефон ещё раз"
                 )
@@ -158,12 +158,13 @@ async def attach_staff_account(
             # Keep the reviewed role pinned through the write transaction.
             # A concurrent role update makes this conditional write lose and
             # returns STALE instead of attaching under unreviewed privileges.
+            assert data.expected_role is not None
             unchanged_role = await db_session.execute(
                 update(User)
                 .where(User.id == user.id, User.role == data.expected_role.value)
                 .values(role=data.role.value)
             )
-            if unchanged_role.rowcount != 1:
+            if int(cast("Any", unchanged_role).rowcount) != 1:
                 raise StaffAccountError(
                     "STAFF_ACCOUNT_STALE", 409, "Данные изменились. Проверьте телефон ещё раз"
                 )
@@ -186,9 +187,9 @@ async def attach_staff_account(
         .where(Staff.id == staff_id, Staff.user_id.is_(None))
         .values(user_id=user.id)
     )
-    if link.rowcount != 1:
+    if int(cast("Any", link).rowcount) != 1:
         raise StaffAccountError(
-            "STAFF_ACCOUNT_CONFLICT", 409, "У сотрудника уже подключена другая учётная запись"
+            "STAFF_ACCOUNT_CONFLICT", 409, "\u0423 сотрудника уже подключена другая учётная запись"
         )
     await UserSettingsService.insert_defaults(db_session, user.id)
     await db_session.flush()

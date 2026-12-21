@@ -9,13 +9,16 @@
 ## Проверки
 
 - `frontend/admin`: `tsc --noEmit` — успешно.
-- `backend`: `python3 -m py_compile` по изменённым модулям — успешно.
+- `frontend/admin`: целевые тесты `StaffModal`, `StaffAccountBlock`, `StaffTable` — 79 passed.
+- `backend`: `scripts/lint_budget.py` — зелёный, mypy — 0 ошибок.
+- `backend`: account attach, error registry и master-scope наборы — 54 passed; тесты закрепляют preview, создание passwordless User + defaults, повторное подключение без дубля, client-only role promotion, stale preview, foreign holder, архивный Staff и inactive account.
 - `git diff --check` — успешно.
 - `visual-compliance-parser.js` распознал 10 проверок. Авторизованный визуальный прогон не выполнен.
-- Тесты API/usecase, компонентные тесты, WAL-конкурентные тесты и E2E пока не запускались; новые тестовые случаи не добавлены.
+- Существующие account/staff E2E обновлены на новые вкладки. Локальный E2E сервер на `127.0.0.1:3003` не запущен, поэтому E2E проверка остаётся за PR CI.
+- Реальная SQLite/WAL concurrency matrix и desktop/mobile визуальная проверка ещё не выполнены.
 
 ## Осталось до завершения
 
-- Добавить и выполнить тестовую матрицу T1–T18, включая реальную SQLite/WAL конкуренцию, аудит/rollback и мобильные E2E.
+- Выполнить текущий PR CI после изменений; исправить любые новые падения и повторять до полного green, включая все E2E shards.
 - Провести визуальную проверку desktop/mobile и устранить найденные дефекты.
-- Подготовить PR и следовать зелёному CI gate из `AGENTS.md`.
+- После полного green выполнить squash merge по `AGENTS.md` и закрыть board flow.

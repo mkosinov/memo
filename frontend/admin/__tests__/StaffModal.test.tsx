@@ -258,6 +258,7 @@ describe('StaffModal phone fields (GH #414)', () => {
 
   it('edit: a CLEARED account phone blocks with the required error (staff phone is mandatory)', async () => {
     const { onSubmit, onPatchPhone } = setupAccounted();
+    fireEvent.click(screen.getByRole('tab', { name: 'Доступ' }));
     fireEvent.click(screen.getByRole('button', { name: 'clear' }));
     await submit();
     expect(screen.getAllByText(REQUIRED_MSG).length).toBeGreaterThan(0);

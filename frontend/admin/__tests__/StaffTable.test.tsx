@@ -681,7 +681,8 @@ describe('StaffTable', () => {
     await renderAccounted();
 
     fireEvent.click(screen.getByText('Тестова Мария'));
-    expect(await screen.findByText('Учётка')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Доступ' }));
+    expect(await screen.findByText('Учётная запись')).toBeInTheDocument();
     // GH #414: widget input — the national remainder is typed; the PATCH
     // carries the assembled compact '+7…' (assertion below).
     fireEvent.change(screen.getByLabelText('Телефон *'), { target: { value: '9990003344' } });
@@ -704,7 +705,8 @@ describe('StaffTable', () => {
     await renderAccounted();
 
     fireEvent.click(screen.getByText('Тестова Мария'));
-    await screen.findByText('Учётка');
+    fireEvent.click(screen.getByRole('tab', { name: 'Доступ' }));
+    await screen.findByText('Учётная запись');
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
 
     await waitFor(() => expect(patchUserMutateAsync).not.toHaveBeenCalled());
@@ -716,7 +718,8 @@ describe('StaffTable', () => {
     await renderAccounted();
 
     fireEvent.click(screen.getByText('Тестова Мария'));
-    await screen.findByText('Учётка');
+    fireEvent.click(screen.getByRole('tab', { name: 'Доступ' }));
+    await screen.findByText('Учётная запись');
     fireEvent.click(screen.getByTestId('issue-link-btn'));
 
     await waitFor(() => expect(issueMutateAsync).toHaveBeenCalledWith('u-m9'));

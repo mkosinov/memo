@@ -1628,11 +1628,21 @@ export type AuditLogAuthorResponse = z.infer<typeof AuditLogAuthorResponseSchema
 // #486 — administrator-only notification delivery journal.
 export const NotificationDeliveryStateSchema = z.enum(['sent', 'not_sent', 'unknown', 'in_flight', 'skipped']);
 export type NotificationDeliveryState = z.infer<typeof NotificationDeliveryStateSchema>;
+// #817 — WHO the delivery is for: `client` rows carry the client's name,
+// `master`/`admin` rows the staff card's name (empty when the card is absent).
+export const NotificationDeliveryRecipientTypeSchema = z.enum(['client', 'master', 'admin']);
+export type NotificationDeliveryRecipientType = z.infer<typeof NotificationDeliveryRecipientTypeSchema>;
+export const NotificationDeliveryRecipientSchema = z.object({
+  type: NotificationDeliveryRecipientTypeSchema,
+  name: z.string(),
+}).strict();
+export type NotificationDeliveryRecipient = z.infer<typeof NotificationDeliveryRecipientSchema>;
 export const NotificationDeliverySchema = z.object({
   id: z.string().uuid(),
   created_at: z.string(),
   event: z.object({ type: z.string(), occurred_at: z.string() }).strict(),
   client: z.object({ id: z.string().uuid(), name: z.string().nullable(), phone: z.string().nullable() }).strict().nullable(),
+  recipient: NotificationDeliveryRecipientSchema,
   address: z.string().nullable(),
   channels: z.array(z.string()),
   state: NotificationDeliveryStateSchema,

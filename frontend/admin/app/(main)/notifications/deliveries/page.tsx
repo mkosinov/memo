@@ -10,6 +10,7 @@ import {
   resendNotification,
   type NotificationDelivery,
   type NotificationDeliveryDetail,
+  type NotificationDeliveryRecipientType,
   type NotificationDeliveryState,
 } from "@memo/api-client";
 
@@ -42,12 +43,15 @@ const stateLabels: Record<NotificationDeliveryState, string> = {
   skipped: "Пропущено",
 };
 const skipLabels: Record<string, string> = {
+  notify_off: "Оповещения выключены",
   no_recipient: "Нет получателя",
-  no_address: "Нет адреса",
-  disabled: "Уведомления отключены",
-  consent_disabled: "Согласие отключено",
-  record_disabled: "Уведомление для записи отключено",
-  template_missing: "Нет шаблона",
+  no_consent: "Нет согласия",
+  past_event: "Событие в прошлом",
+};
+const recipientLabels: Record<NotificationDeliveryRecipientType, string> = {
+  client: "Клиент",
+  master: "Мастер",
+  admin: "Администратор",
 };
 const receiptLabels: Record<string, string> = {
   read: "Прочитано",
@@ -415,9 +419,13 @@ function DeliveriesContent() {
                   <td className="p-3">{dateTime(item.created_at)}</td>
                   <td className="p-3">{eventLabel(item.event.type)}</td>
                   <td className="p-3">
-                    {item.client?.name ?? "Клиент удалён"}
-                    <br />
-                    {item.client?.phone ?? item.address ?? "—"}
+                    {recipientLabels[item.recipient.type]}
+                    {item.recipient.name && (
+                      <>
+                        <br />
+                        {item.recipient.name}
+                      </>
+                    )}
                   </td>
                   <td className="p-3">{item.channels.join(", ") || "—"}</td>
                   <td className="p-3">{stateLabels[item.state]}</td>

@@ -44,12 +44,12 @@ and the TaskGroup winds down cleanly.
   derived task state + the rev.5 CHAIN rules in ONE commit → the
   spawned continuation (if any) is enqueued → ack. Chain (part-4 spec
   §8, #485 Task 5): the first ``sent`` of any chain task writes
-  ``delivery_outcome = delivered`` on the root (terminal, never
-  flipped); a terminal failure (``not_delivered`` final or the
+  ``send_outcome = sent`` on the root (terminal, never
+  flipped); a terminal failure (``not_sent``-worthy final or the
   no-final ``app_error`` of an assembly error) spawns the next priority
   channel — FRESH template freeze, payload/address/ids inherited from
   the root (ADR 014) — or, at channel exhaustion with nothing in
-  flight, closes the chain ``not_delivered`` on the root (the reason
+  flight, closes the chain ``not_sent`` on the root (the reason
   lives in the attempt journal). Spawn idempotency: the used-channel
   filter over the chain rows is the ``UNIQUE(root_task_id, channel)``
   pre-check — at-least-once report redelivery never duplicates a task.
@@ -268,7 +268,9 @@ async def reenqueue_stale_tasks(
     predicate would fire every polling tick instead of once per
     window. Past ``REENQUEUE_CAP`` the task becomes ``failed`` (the
     error text has no column on the task row — it is logged; part 5
-    screens read the attempt journal for failure detail).
+    screens read the attempt journal for failure detail) and its chain
+    is closed through :func:`_close_exhausted_chain` (#570) — the §8.2
+    rules never ran for a task no status event ever reached.
 
     Deliberate inversion: the enqueue lands BEFORE the stamp is committed
     — a crash in between leaves an unstamped task that the next sweep
@@ -313,6 +315,10 @@ async def reenqueue_stale_tasks(
                     REENQUEUE_FAILED_MESSAGE,
                     REENQUEUE_CAP,
                 )
+                # #570: the chain rules never ran for this task (no
+                # provider status event ever arrived) — close its chain
+                # here, or the root stays outcome-NULL forever.
+                await _close_exhausted_chain(session, task)
             elif task.id in held_ids:
                 # §3.3 rev.5: the worker holds the ticket (PEL) — not a
                 # hang; no stamp either, so the sweep re-checks after
@@ -369,7 +375,7 @@ async def reenqueue_stale_tasks(
 
 
 async def _chain_root(session: AsyncSession, task: NotificationTask) -> NotificationTask:
-    """The chain root of ``task`` — the row ``delivery_outcome`` lives
+    """The chain root of ``task`` — the row ``send_outcome`` lives
     on. Falls back to ``task`` itself for a dangling chain reference
     (the root row is gone): the outcome then lands on the surviving
     task, never on a missing one."""
@@ -377,6 +383,36 @@ async def _chain_root(session: AsyncSession, task: NotificationTask) -> Notifica
         return task
     root = await session.get(NotificationTask, task.root_task_id)
     return task if root is None else root
+
+
+async def _close_exhausted_chain(session: AsyncSession, task: NotificationTask) -> bool:
+    """The §8.2 exhaustion close for a task the status path never saw —
+    the re-enqueue sweep's cap-out (#570): the chain rules run on
+    provider status events, and a cap-out task never got one, so its
+    chain root would stay outcome-NULL forever. Same rule as
+    :func:`_chain_reaction`'s tail: an outcome-NULL root with NOTHING
+    else in flight closes ``not_sent`` (the task itself is excluded by
+    id — it is already terminal); a terminal outcome is never
+    overwritten; an in-flight sibling keeps the chain open — its own
+    terminal event closes it. No continuation is spawned: the transport
+    is dead by definition (the cap counts enqueue failures), a fresh
+    ``queued`` spawn would churn to its own cap-out. ``True`` when the
+    close fired."""
+    root = await _chain_root(session, task)
+    if root.send_outcome is not None:
+        return False
+    statuses = (
+        await session.execute(
+            select(NotificationTask.status).where(
+                NotificationTask.root_task_id == root.id,
+                NotificationTask.id != task.id,
+            )
+        )
+    ).scalars().all()
+    if any(status in _IN_FLIGHT_STATUSES for status in statuses):
+        return False
+    root.send_outcome = "not_sent"
+    return True
 
 
 async def _chain_reaction(session: AsyncSession, task: NotificationTask) -> NotificationTask | None:
@@ -393,10 +429,11 @@ async def _chain_reaction(session: AsyncSession, task: NotificationTask) -> Noti
       ``parent_task_id`` = the failed task; returned for the caller to
       enqueue AFTER the commit (§3.4).
     - No candidate AND nothing in flight (queued/sending chain tasks)
-      → the chain is exhausted: ``delivery_outcome = not_delivered`` on
+      → the chain is exhausted via :func:`_close_exhausted_chain`:
+      ``send_outcome = not_sent`` on
       the root. The REASON deliberately lives in the append-only attempt
       journal (the failed events themselves) — no reason column on the
-      task (part-5 screens read attempts). ``delivered`` is never
+      task (part-5 screens read attempts). ``sent`` is never
       overwritten; an in-flight sibling keeps the chain open — its own
       terminal event closes it.
     """
@@ -412,7 +449,6 @@ async def _chain_reaction(session: AsyncSession, task: NotificationTask) -> Noti
         )
     ).all()
     used = {channel for channel, _status in chain if channel is not None}
-    in_flight = any(status in _IN_FLIGHT_STATUSES for _channel, status in chain)
     if task.channel in priority:
         candidates = priority[priority.index(task.channel) + 1 :]
     else:
@@ -454,8 +490,10 @@ async def _chain_reaction(session: AsyncSession, task: NotificationTask) -> Noti
         )
         session.add(continuation)
         return continuation
-    if not in_flight and root.send_outcome is None:
-        root.send_outcome = "not_sent"
+    # The exhaustion close is the SAME rule as the cap-out path (#570):
+    # one helper, one source of the outcome rule — the tail used to be
+    # an inline duplicate that could drift from the sweep's close.
+    await _close_exhausted_chain(session, task)
     return None
 
 
@@ -474,14 +512,14 @@ async def apply_status_event(
 
     Chain (rev.5, ADR 014 — the task is ONE channel):
 
-    - the first ``sent`` of any chain task → ``delivery_outcome =
-      delivered`` on the root (any success wins, even over a closed
-      ``not_delivered`` — a late duplicate that actually delivered);
-      ``delivered`` is never overwritten;
+    - the first ``sent`` of any chain task → ``send_outcome =
+      sent`` on the root (any success wins, even over a closed
+      ``not_sent`` — a late duplicate that actually delivered);
+      ``sent`` is never overwritten;
     - a TERMINAL failure (``TERMINAL_FAILURE_OUTCOMES``) of a task
       whose status is not the terminal ``sent`` → :func:`_chain_reaction`:
       the next priority channel task (returned as its §4.2 payload for
-      the caller to enqueue after the commit) or the ``not_delivered``
+      the caller to enqueue after the commit) or the ``not_sent``
       close on the root at channel exhaustion.
     """
     task_id = item["task_id"]

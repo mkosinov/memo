@@ -1,6 +1,6 @@
 ---
 name: design-phase
-description: Design a Memo GitHub issue in a Codex task, from repository reconnaissance through a reviewed specification and implementation plan. Use when the user selects an issue for design or asks to resume its design; implementation always happens in a separate Codex task.
+description: Design a Memo GitHub issue in a Codex task, from repository reconnaissance through a reviewed specification and implementation plan. Use when the user selects an issue for design or asks to resume its design; application implementation happens in a separate Codex task.
 metadata:
   short-description: Design Memo issues in Codex
 ---
@@ -14,7 +14,8 @@ Produce the approved, self-contained implementation brief. This skill owns DESIG
 - Use `python3 .zcode/scripts/gh_board.py` for every board read or write. Never issue handwritten GraphQL for the project board.
 - OpenCode is used only for the free-model review panel. Follow [reviewer-panel.md](references/reviewer-panel.md); if the container or panel runner is unavailable, stop and report it rather than switching reviewer runtimes.
 - DESIGN may write specs, plans, and necessary domain-rule updates. Specs, plans, and domain rules are in Russian; harness files are in English.
-- The board flow is `Backlog → In Design → Ready to IMPL`. Use host `imac` while this Codex task owns DESIGN. One issue occupies one phase at a time.
+- The STANDARD board flow is `Backlog → In Design → Ready to IMPL`; docs/harness FAST-TRACK goes from `In Design` to `PR (G7)`. Use host `imac` while this Codex task owns DESIGN. One issue occupies one phase at a time.
+- For a STANDARD design, approved specs, plans, and domain rules are committed and pushed directly to `origin/main` at their gates. Do not open a PR or run CI for these DESIGN artifacts. The green-CI merge gate applies when a PR is actually created for implementation or a docs/harness fast-track change. The Tests workflow runs on every PR, including docs-only PRs, but not on pushes to `main`.
 
 ## Start
 
@@ -53,28 +54,28 @@ Run the seven-perspective spec panel through the OpenCode container as described
 
 Gate B is always a user stop. Present a self-contained summary in Russian: user scenario, chosen concept and why, behavioral delta, scope and migration, test coverage, material recon corrections, panel result, remaining assumptions, and spec path. Set `gate N spec`. Do not commit or push the spec before explicit approval.
 
-After approval, clear the gate. Before each commit, check `git branch --show-current`. Commit and push the approved spec plus domain-rule changes to `main`. Do not put `Closes`, `Fixes`, or `Resolves #N` in a design commit; the implementation PR owns issue closure.
+After approval, clear the gate. Before each commit, check `git branch --show-current`. Commit and push the approved spec plus domain-rule changes directly to `origin/main`, without a PR. Do not put `Closes`, `Fixes`, or `Resolves #N` in a design commit; the implementation PR owns issue closure.
 
 ## Plan and Gate C
 
 After Gate B, write `docs/plans/YYYY-MM-DD-<feature>-plan.md` in Russian. Use a Goal / Architecture / Tech Stack header; do not restate the spec's Behavioral Delta. Every task must map to a User Scenario, have a stable `## Task N: ...` anchor, a `trivial|small|standard|large` classification, `Required Docs`, and a concrete definition of done. No placeholders. More than five files or full-suite verification means at least standard. Large tasks, and standard tasks touching more than five files or needing full-suite verification, carry a `### Dispatch:` section with numbered executor-assigned subtasks (2–4 for standard / 3–5 for large); put full-suite verification only on `@tester` lines.
 
-Review the spec and plan together through the OpenCode `plan-reviewer` using [reviewer-panel.md](references/reviewer-panel.md). Fold in plan-only corrections. If review or planning requires a spec change, set `gate N plan`, explain the issue and proposed correction, and wait for the user. Otherwise, check the branch before committing, push the plan, clear the gate, and move the board to `Ready to IMPL`.
+Review the spec and plan together through the OpenCode `plan-reviewer` using [reviewer-panel.md](references/reviewer-panel.md). Fold in plan-only corrections. If review or planning requires a spec change, set `gate N plan`, explain the issue and proposed correction, and wait for the user. Otherwise, check the branch before committing, push the plan directly to `origin/main` without a PR, clear the gate, and move the board to `Ready to IMPL`.
 
 End DESIGN with a compact task list, spec and plan paths, and a copyable handoff prompt for a **new Codex task**:
 
 > Start IMPL for #N with `$impl-phase`. Approved spec: <path>. Approved plan: <path>.
 
-Do not start IMPL in this task and do not ask an OpenCode manager to continue.
+For STANDARD, do not start application IMPL in this task and do not ask an OpenCode manager to continue.
 
 ## FAST-TRACK
 
-Use FAST-TRACK only for docs-only or harness-only work with no application behavior change or unresolved contract decision. Confirm the exact scope at Gate A, record the agreed concept and verification notes in the issue, then move the card to `Ready to IMPL`. There is no spec panel or plan for this path, but implementation still starts in a separate Codex task using `$impl-phase`. If investigation finds a design decision, a three-task decomposition, or verification needing design, switch to STANDARD before editing.
+For a docs-only or harness-only issue with no application code, recommend FAST-TRACK and use it when the user opts in. Keep Gate A and the spec panel plus user approval at Gate B. Put the implementation order and mechanical checks in a `## Verification` section of the spec; use `N/A` for Visual Compliance Checks. No plan is needed unless the change has at least three independent tasks or verification itself needs design; then return to STANDARD and its plan/IMPL handoff.
 
-Any resulting PR follows the repository's green-CI-only merge gate. Never use `gh pr merge --auto`. A red-CI-job fix is verified on a separate trial PR because pushes and merges to `main` do not run tests.
+After Gate B, implement the approved docs/harness change in this DESIGN task. Commit the spec with that change in one PR; move the card to `PR (G7)`, not `Ready to IMPL`. The PR body closes the issue, and the card moves to `In-main` only after the green-CI merge gate. Never use `gh pr merge --auto`. A red-CI-job fix is verified on a separate trial PR because pushes and merges to `main` do not run tests.
 
 ## Completion
 
-- Every passed STANDARD design gate is recorded in pushed Git artifacts. The board and those artifacts are the durable handoff; chat context is not.
+- Every passed STANDARD design gate is recorded in artifacts pushed directly to `origin/main`; FAST-TRACK docs/harness changes land through their own implementation PR. The board and those artifacts are the durable handoff; chat context is not.
 - Never silently expand scope or resolve a new user-visible, data-model, API, or security choice during planning. Return to Gate A or stop at Gate C as appropriate.
 - The issue-closing keyword belongs only in the eventual implementation PR, never in design artifacts or commits.

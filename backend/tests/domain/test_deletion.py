@@ -232,13 +232,16 @@ class TestFKMatrixMaterial:
 
 
 class TestFKMatrixMaster:
-    def test_has_exactly_six_deps(self) -> None:
+    def test_has_exactly_seven_deps(self) -> None:
         """GH #266: staff deps = activities(block) + users/masters/master_tags/
         staff_positions (auto-cascades; masters is the 1:0..1 extension row);
-        GH #599 adds staff_specialties (the card's own specialty links)."""
+        GH #599 adds staff_specialties (the card's own specialty links);
+        GH #817 adds notification_tasks (the recipient card link, ON DELETE
+        SET NULL — delivery history survives the hard delete)."""
         assert {dep.entity for dep in FK_MATRIX[Staff]} == {
             "activities", "users", "masters", "master_tags", "staff_positions",
             "staff_specialties",
+            "notification_tasks",
         }
 
     def test_activities_blocks(self) -> None:
@@ -277,6 +280,16 @@ class TestFKMatrixMaster:
         assert dep.auto is True
         assert dep.allowed_actions == ["cascade"]
         assert dep.nullable is False
+
+    def test_notification_tasks_nullify_auto(self) -> None:
+        """GH #817: the task history survives the staff hard delete —
+        ``notification_tasks.staff_id`` is ON DELETE SET NULL (the #482
+        clients-edge mirror)."""
+        dep = _deps_map(Staff)["notification_tasks"]
+        assert dep.action == "nullify"
+        assert dep.auto is True
+        assert dep.allowed_actions == ["nullify"]
+        assert dep.nullable is True
 
 
 class TestFKMatrixLocation:

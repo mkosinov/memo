@@ -292,8 +292,9 @@ class TestFKMatrixFamily:
     def test_existing_subjects_unchanged(self) -> None:
         """The 8 pre-existing matrix rows keep their exact dep sets — the
         #324 additions are purely additive (existing routes untouched);
-        the ONE later growth is #599: Staff gains ``staff_specialties``
-        (the card's own specialty links, the staff_positions mirror)."""
+        the later growths: #599 (Staff gains ``staff_specialties``, the
+        card's own specialty links) and #817 (Staff gains
+        ``notification_tasks``, the recipient card link)."""
         assert {d.entity for d in FK_MATRIX[Staff]} == {
             "activities",
             "users",
@@ -302,6 +303,9 @@ class TestFKMatrixFamily:
             "staff_positions",
             # GH #599: the card's own specialty links (master-section M2M).
             "staff_specialties",
+            # GH #817: notification_tasks.staff_id FK (ON DELETE SET NULL)
+            # — delivery history survives the staff hard delete.
+            "notification_tasks",
         }
         assert {d.entity for d in FK_MATRIX[Location]} == {
             "activities",

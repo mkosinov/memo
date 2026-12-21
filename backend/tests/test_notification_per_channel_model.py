@@ -29,6 +29,8 @@ from sqlalchemy.exc import IntegrityError
 
 import src.models  # noqa: F401 — registration first; breaks the models↔notification import cycle
 from src.domain_events.models import DomainEvent
+from src.models.enums import NotificationRecipient
+from src.models.staff import Staff
 from src.notification.models import NotificationTask, NotificationTaskAttempt, NotificationTemplate
 from src.notification.render import find_template
 
@@ -321,3 +323,149 @@ class TestFindTemplateLookup:
 
     async def test_no_template_at_all_returns_none(self, db_session) -> None:
         assert await find_template(db_session, "new_record", "telegram") is None
+
+
+# ── Recipients (#817): recipient_type + staff_id ──────────────────────────────────
+
+
+class TestRecipientColumns:
+    """#817: one task = one recipient kind (``recipient_type``, values
+    client | master | admin — the StrEnum
+    ``src.models.enums.NotificationRecipient``); ``staff_id`` is the
+    recipient's staff card on master/admin tasks (FK ON DELETE SET NULL,
+    the ``client_id`` mirror). Root deduplication is FUNCTIONAL:
+    ``UNIQUE(event_id, scenario, COALESCE(staff_id, ''))`` on the partial
+    root index — one event may carry a client root AND per-staff
+    master/admin roots under the same event."""
+
+    def test_recipient_enum_values(self) -> None:
+        """StrEnum (UP042 ratchet) with exactly the three spec values;
+        the members compare as their plain strings."""
+        assert {member.value for member in NotificationRecipient} == {
+            "client",
+            "master",
+            "admin",
+        }
+        assert NotificationRecipient.CLIENT == "client"
+        assert NotificationRecipient.MASTER == "master"
+        assert NotificationRecipient.ADMIN == "admin"
+
+    async def test_default_recipient_type_is_client(self, db_session) -> None:
+        """Existing task constructors keep working: a task built without
+        recipient_type/staff_id lands as a client task (ORM default)."""
+        task = _task(await _event_id(db_session))
+        db_session.add(task)
+        await db_session.flush()
+
+        assert task.recipient_type == "client"
+        assert task.staff_id is None
+
+    async def test_master_and_admin_recipients_round_trip(self, db_session) -> None:
+        """master/admin tasks freeze their kind + the staff card of the
+        recipient."""
+        master = Staff(first_name="Мастер", last_name="Тестовый")
+        admin = Staff(first_name="Админ", last_name="Тестовый")
+        db_session.add_all([master, admin])
+        await db_session.flush()
+
+        master_task = _task(
+            await _event_id(db_session),
+            scenario="new_record_master",
+            recipient_type="master",
+            staff_id=master.id,
+        )
+        admin_task = _task(
+            await _event_id(db_session),
+            scenario="new_record_admin",
+            recipient_type="admin",
+            staff_id=admin.id,
+        )
+        db_session.add_all([master_task, admin_task])
+        await db_session.flush()
+
+        assert master_task.recipient_type == "master"
+        assert master_task.staff_id == master.id
+        assert admin_task.recipient_type == "admin"
+        assert admin_task.staff_id == admin.id
+
+    async def test_unknown_recipient_type_rejected_by_check(
+        self, db_session
+    ) -> None:
+        """The CHECK (ck_notification_tasks_recipient_type) limits
+        recipient_type to the three spec values."""
+        task = _task(await _event_id(db_session), recipient_type="boss")
+        db_session.add(task)
+
+        with pytest.raises(IntegrityError):
+            await db_session.flush()
+
+    async def test_staff_delete_nulls_recipient_card(self, db_session) -> None:
+        """ON DELETE SET NULL (the client_id mirror): a staff hard delete
+        keeps the task history — the card reference becomes NULL."""
+        master = Staff(first_name="Уходящий", last_name="Мастер")
+        db_session.add(master)
+        await db_session.flush()
+        task = _task(
+            await _event_id(db_session),
+            scenario="new_record_master",
+            recipient_type="master",
+            staff_id=master.id,
+        )
+        db_session.add(task)
+        await db_session.flush()
+
+        await db_session.delete(master)
+        await db_session.flush()
+        db_session.expire(task)
+        await db_session.refresh(task)
+
+        assert task.staff_id is None
+        assert task.recipient_type == "master"  # the kind survives
+
+    async def test_functional_root_index_dedupes_by_staff(self, db_session) -> None:
+        """The #817 dedup key (event_id, scenario, COALESCE(staff_id,'')):
+        two ADMIN roots of one event with DISTINCT staff cards coexist —
+        a third root with a REPEATED card is rejected (a plain column
+        index would have rejected the second root: NULLs are distinct in
+        SQLite, real ids are not)."""
+        event_id = await _event_id(db_session)
+        admin_a = Staff(first_name="Админ", last_name="Первый")
+        admin_b = Staff(first_name="Админ", last_name="Второй")
+        db_session.add_all([admin_a, admin_b])
+        await db_session.flush()
+
+        db_session.add(
+            _task(event_id, scenario="new_record_admin", staff_id=admin_a.id)
+        )
+        db_session.add(
+            _task(event_id, scenario="new_record_admin", staff_id=admin_b.id)
+        )
+        await db_session.flush()  # distinct recipients — both roots land
+
+        db_session.add(
+            _task(event_id, scenario="new_record_admin", staff_id=admin_a.id)
+        )
+        with pytest.raises(IntegrityError):
+            await db_session.flush()
+
+    async def test_client_and_master_roots_coexist_under_one_event(
+        self, db_session
+    ) -> None:
+        """The fan-out shape: a client root (staff NULL — COALESCE '')
+        and a master root of the SAME event coexist — they differ by
+        scenario code already."""
+        event_id = await _event_id(db_session)
+        master = Staff(first_name="Мастер", last_name="Тестовый")
+        db_session.add(master)
+        await db_session.flush()
+
+        db_session.add(_task(event_id, scenario="new_record_client"))
+        db_session.add(
+            _task(
+                event_id,
+                scenario="new_record_master",
+                recipient_type="master",
+                staff_id=master.id,
+            )
+        )
+        await db_session.flush()  # no IntegrityError

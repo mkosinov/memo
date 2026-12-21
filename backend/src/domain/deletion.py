@@ -263,6 +263,19 @@ FK_MATRIX: dict[type[Base], list[FKDependency]] = {
             auto=True,
             allowed_actions=["cascade"],
         ),
+        # GH #817: delivery-task history survives the staff hard delete —
+        # ``notification_tasks.staff_id`` is ON DELETE SET NULL at the DB
+        # level (the #482 clients-edge mirror); no NULLIFY_HANDLERS entry
+        # — the executor skips None handlers and the DB-level SET NULL
+        # detaches the rows.
+        FKDependency(
+            entity="notification_tasks",
+            relation="Оповещение",
+            nullable=True,
+            action="nullify",
+            auto=True,
+            allowed_actions=["nullify"],
+        ),
     ],
     Location: [
         FKDependency(

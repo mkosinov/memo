@@ -37,6 +37,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from src.db.base import Base
 from src.models.abstract import AbstractModel
+from src.models.enums import NotificationRecipient
 
 
 class NotificationTask(AbstractModel):
@@ -81,6 +82,23 @@ class NotificationTask(AbstractModel):
     # The ONE channel of this task (registry name, e.g. telegram).
     # NULL only on skipped tasks — they never reach a channel.
     channel: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # WHO the task delivers to (#817): client | master | admin. Frozen at
+    # creation; legacy rows backfilled to 'client' by the migration
+    # (server default + CHECK ck_notification_tasks_recipient_type).
+    recipient_type: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=NotificationRecipient.CLIENT,
+        server_default="client",
+    )
+    # The recipient's staff card on master/admin tasks (NULL on client
+    # tasks and legacy rows) — the mirror of client_id: FK ondelete SET
+    # NULL, the task history survives a staff hard delete.
+    staff_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("staff.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     # Frozen delivery address (phone for the pilot); chain tasks inherit
     # the root's value — never re-resolved (ADR 014).
     address: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -140,18 +158,31 @@ class NotificationTask(AbstractModel):
             unique=True,
         ),
         Index("uq_notification_tasks_telegram_random_id", "telegram_random_id", unique=True),
-        # Redelivery idempotency of chain ROOTS (#580 §3.5/§4.2): a
-        # re-issued event is caught by the EXISTENCE of its root task
-        # (roots and skipped tasks — parent NULL; continuations inherit
-        # the root's pair and are NOT covered). Partial — via
-        # sqlite_where, mirroring the migration that creates it
-        # (precedent c970adc6b3d6), so autogenerate sees no drift.
+        # Redelivery idempotency of chain ROOTS (#580 §3.5/§4.2,
+        # per-recipient reshape — #817): a re-issued event is caught by
+        # the EXISTENCE of its root task (roots and skipped tasks —
+        # parent NULL; continuations inherit the root's pair and are NOT
+        # covered). FUNCTIONAL + partial (#817 §Данные): the dedup key is
+        # (event_id, scenario, COALESCE(staff_id, '')) — SQLite treats
+        # NULLs as distinct, so the plain column trio would let duplicate
+        # client roots (staff_id NULL) through; '' never collides with a
+        # real id and client_id needs no indexing (client/master roots
+        # already differ by scenario code). Mirrors the migration that
+        # creates it (b7e8a2c4d6f8), so autogenerate sees no drift.
         Index(
             "uq_notification_tasks_event_scenario_root",
             "event_id",
             "scenario",
+            sa.text("COALESCE(staff_id, '')"),
             unique=True,
             sqlite_where=sa.text("parent_task_id IS NULL AND scenario <> 'manual_send'"),
+        ),
+        # recipient_type domain (#817): client | master | admin — mirrors
+        # the migration's CHECK (batch rebuild) so create_all DBs are
+        # under the same contract.
+        sa.CheckConstraint(
+            "recipient_type IN ('client', 'master', 'admin')",
+            name="ck_notification_tasks_recipient_type",
         ),
     )
 

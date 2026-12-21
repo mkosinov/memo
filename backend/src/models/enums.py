@@ -66,3 +66,15 @@ class ArchiveStatus(str, enum.Enum):
     ACTIVE = "active"
     ARCHIVED = "archived"
     ALL = "all"
+
+
+class NotificationRecipient(enum.StrEnum):
+    """WHO a notification task delivers to (GH #817): one new-record event
+    fans out to up to three recipient kinds — the client of the record,
+    the master who serves it, and the studio administrators. One task =
+    one recipient kind; the task's ``recipient_type`` is frozen at
+    creation and never re-resolved."""
+
+    CLIENT = "client"
+    MASTER = "master"
+    ADMIN = "admin"

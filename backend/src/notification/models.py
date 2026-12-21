@@ -350,9 +350,11 @@ class NotificationTemplate(AbstractModel):
     """Notification text template (Jinja2, sandboxed rendering §3.5).
 
     ``channel`` (rev.5): NULL — the UNIVERSAL template (plain text, no
-    channel markup); a channel value — the template written in that
-    channel's format. Lookup at task creation (§3.7): exact
-    ``(event_type, channel)`` → ``(event_type, NULL)`` → ``is_default``.
+    channel markup); a channel value — a template written in that
+    channel's format. Lookup at task creation (§3.7, 4 tiers since
+    #817): exact ``(event_type, channel)`` → ``(event_type, NULL)`` →
+    ``(event_type, is_default)`` → global ``is_default`` (see
+    :func:`src.notification.render.find_template`).
     Uniqueness goes through the EXPRESSION index on ``(event_type,
     COALESCE(channel, ''))`` — SQLite treats NULLs as distinct, a plain
     unique index would let duplicate universal rows in. The default

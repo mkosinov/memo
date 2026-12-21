@@ -195,6 +195,9 @@ async def _stage_chain_task(
     *,
     channel: str = "telegram",
     status: str = "queued",
+    scenario: str = "new_record",
+    recipient_type: str | None = None,
+    staff_id: str | None = None,
     root_task_id: str | None = None,
     parent_task_id: str | None = None,
     address: str = "+79990001122",
@@ -202,7 +205,16 @@ async def _stage_chain_task(
     """A chain task row with explicit chain knobs (#485 Task 5): the
     first task of a chain passes ``root_task_id=None`` (the ORM default
     fills it with the row's own id); a continuation names its root and
-    parent explicitly."""
+    parent explicitly. ``recipient_type``/``staff_id`` stage the #817
+    per-recipient identity (a staff_id needs a REAL staff row — the FK
+    pragma is on)."""
+    if staff_id is not None:
+        query_db_params(
+            "INSERT INTO staff (id, first_name, last_name, sort_order, is_active, "
+            "created_at, updated_at) VALUES (:id, 'Тест', 'Мастер', 0, 1, "
+            "datetime('now'), datetime('now'))",
+            {"id": staff_id},
+        )
     event = DomainEvent(
         type="new_record",
         occurred_at=datetime.now(UTC).replace(tzinfo=None),
@@ -212,7 +224,9 @@ async def _stage_chain_task(
     await db_session.flush()
     task = NotificationTask(
         event_id=event.id,
-        scenario="new_record",
+        scenario=scenario,
+        recipient_type=recipient_type or "client",
+        staff_id=staff_id,
         status=status,
         channel=channel,
         address=address,
@@ -680,6 +694,7 @@ class TestStatusesCycle:
             visits=[{"name": "Гость", "price": 3500, "status": "waiting"}],
         )
         snapshot = {"event": {"record_id": record["id"]}}
+        await _seed_global_default(db_session)
         event = await _stage_event_row(db_session, snapshot)
         hanging = ClaimedEvent(
             qid="1-1",
@@ -697,9 +712,10 @@ class TestStatusesCycle:
         )
 
         assert subscriber.acked == ["1-1"]
+        # the CLIENT decision of the #817 fan-out materialized
         assert query_db(
             "SELECT status, skip_reason FROM notification_tasks"
-            f" WHERE event_id = '{event.id}'"
+            f" WHERE event_id = '{event.id}' AND scenario = 'new_record_client'"
         ) == [{"status": "skipped", "skip_reason": "notify_off"}]
 
 
@@ -719,6 +735,23 @@ async def _seed_channel_template(db_session, channel: str) -> NotificationTempla
     db_session.add(template)
     await db_session.commit()
     return template
+
+
+async def _seed_global_default(db_session) -> None:
+    """One ``is_default`` template row — the autouse ``reset_db``
+    truncate wipes the migration-seeded defaults, and the #817 fan-out
+    searches templates of ALL codes BEFORE any insert (even a pure-skip
+    decision materializing only skip rows needs a findable tier; the
+    global default row backstops every code — find_template tier 4)."""
+    db_session.add(
+        NotificationTemplate(
+            event_type="new_record_client",
+            title="дефолт",
+            body="Дефолт {{ client.name }}",
+            is_default=True,
+        )
+    )
+    await db_session.commit()
 
 
 class TestChainReaction:
@@ -778,6 +811,43 @@ class TestChainReaction:
         assert [p["task_id"] for p in queue.tasks] == [spawned["id"]]
         assert queue.tasks[0]["channel"] == "mock"
         assert queue.tasks[0]["root_task_id"] == root.id
+
+    async def test_continuation_inherits_recipient_identity(
+        self, db_engine, db_session, monkeypatch
+    ) -> None:
+        """#817: a chain continuation of a master/admin root stays that
+        recipient — ``recipient_type`` + ``staff_id`` inherit from the
+        ROOT alongside ``client_id`` (the journal reads the recipient per
+        row; the model default 'client' without a card would mislabel
+        the master's delivery)."""
+        monkeypatch.setattr(settings, "NOTIFICATION_CHANNEL_PRIORITY", "telegram,mock")
+        template = NotificationTemplate(
+            event_type="new_record_master",
+            channel="mock",
+            title="мок-канал мастера",
+            body="MOCK TIER {{ client.name }}",
+        )
+        db_session.add(template)
+        await db_session.commit()
+        root = await _stage_chain_task(
+            db_session,
+            scenario="new_record_master",
+            recipient_type="master",
+            staff_id="staff-card-master-1",
+        )
+        queue = FakeQueue()
+
+        queue.push_status(_status_item(root.id, "failed", outcome="not_delivered"))
+        await dispatcher.statuses_once(_session_factory(db_engine), queue)
+
+        rows = query_db(
+            "SELECT recipient_type, staff_id, scenario FROM notification_tasks"
+            f" WHERE channel = 'mock' AND root_task_id = '{root.id}'"
+        )
+        assert len(rows) == 1
+        assert rows[0]["recipient_type"] == "master"
+        assert rows[0]["staff_id"] == "staff-card-master-1"
+        assert rows[0]["scenario"] == "new_record_master"
 
     async def test_sent_of_any_chain_task_marks_root_delivered(
         self, db_engine, db_session
@@ -1229,6 +1299,7 @@ class TestEventsCycle:
             visits=[{"name": "Гость", "price": 3500, "status": "waiting"}],
         )
         snapshot = {"event": {"record_id": record["id"]}}
+        await _seed_global_default(db_session)
         event = await _stage_event_row(db_session, snapshot)
         _publish(contour, _stream_record(event.id, snapshot))
         _publish(contour, _stream_record(event.id, snapshot))  # the duplicate
@@ -1240,19 +1311,22 @@ class TestEventsCycle:
         queue = FakeQueue()
         await dispatcher.events_once(_session_factory(db_engine), queue, subscriber)
 
-        assert query_db(
-            "SELECT status, skip_reason, root_task_id, parent_task_id FROM"
+        # ONE decision set for the duplicate pair — the per-recipient
+        # fan-out (#817): client + master roots, each its own chain root
+        rows = query_db(
+            "SELECT id, scenario, status, skip_reason, root_task_id, parent_task_id FROM"
             f" notification_tasks WHERE event_id = '{event.id}'"
-        ) == [
-            {
-                "status": "skipped",
-                "skip_reason": "notify_off",
-                "root_task_id": query_db(
-                    f"SELECT id FROM notification_tasks WHERE event_id = '{event.id}'"
-                )[0]["id"],
-                "parent_task_id": None,
-            }
-        ]
+        )
+        assert len(rows) == 2
+        for row in rows:
+            assert row["status"] == "skipped"
+            assert row["parent_task_id"] is None
+            assert row["root_task_id"] == row["id"]
+        assert {row["scenario"] for row in rows} == {
+            "new_record_client",
+            "new_record_master",
+        }
+        assert {row["skip_reason"] for row in rows} == {"notify_off", "no_recipient"}
         assert queue.tasks == []  # a skip enqueues nothing
         # both stream entries left delivery — nothing hangs
         assert _group_pending(contour) == 0
@@ -1423,9 +1497,12 @@ class TestScenarioAttemptsLedger:
         await dispatcher.events_once(factory, broken, subscriber)
 
         # the task COMMITTED before the failed enqueue (§3.4 order) — the
-        # re-enqueue cycle owns its delivery
+        # re-enqueue cycle owns its delivery (the #817 fan-out also
+        # committed the master's no_recipient skip — the client task is
+        # the queued one)
         assert query_db(
             f"SELECT status FROM notification_tasks WHERE event_id = '{event2.id}'"
+            " AND scenario = 'new_record_client'"
         ) == [{"status": "queued"}]
         # the ledger was NOT touched — a transport outage is not a
         # scenario failure (§3.5)

@@ -99,6 +99,7 @@ test.describe('#348 S5 — account phone edit', () => {
       // grouped national remainder in the input).
       const dialog = page.getByRole('dialog');
       await expect(dialog.getByText('Редактирование сотрудника')).toBeVisible();
+      await dialog.getByRole('tab', { name: 'Доступ' }).click();
       const accountPhone = dialog.locator('[data-testid="staff-account-phone-input"]');
       await expect(accountPhone).toHaveValue(groupedRu(phone.slice(2)));
 
@@ -138,6 +139,7 @@ test.describe('#348 S5 — account phone edit', () => {
       await page.locator(`[data-testid="master-row-${staffId}"]`).click();
       await expect(page.getByRole('dialog').getByText('Редактирование сотрудника')).toBeVisible();
       const dialog2 = page.getByRole('dialog');
+      await dialog2.getByRole('tab', { name: 'Доступ' }).click();
       // The seeded admin's phone (+79990000001) is taken by construction —
       // the national remainder is typed into the widget; the PATCH carries
       // the assembled compact.
@@ -176,6 +178,7 @@ test.describe('#348 S6 — passwordless account state', () => {
       // of the issuance button (label flips on password_is_set, spec §6).
       const dialog = page.getByRole('dialog');
       await expect(dialog.getByText('Редактирование сотрудника')).toBeVisible();
+      await dialog.getByRole('tab', { name: 'Доступ' }).click();
       await expect(dialog.getByText('Пароль ещё не установлен')).toBeVisible();
       const issueBtn = dialog.locator('[data-testid="issue-link-btn"]');
       await expect(issueBtn).toHaveText('Выдать ссылку');
@@ -208,6 +211,7 @@ test.describe('#348 S6 — passwordless account state', () => {
       await page.locator(`[data-testid="master-row-${staffId}"]`).click();
       const dialog2 = page.getByRole('dialog');
       await expect(dialog2.getByText('Редактирование сотрудника')).toBeVisible();
+      await dialog2.getByRole('tab', { name: 'Доступ' }).click();
       await expect(dialog2.locator('[data-testid="live-link-status"]'))
         .toContainText('Ссылка выдана, действует до', { timeout: 10_000 });
       await expect(dialog2.locator('[data-testid="issue-link-btn"]')).toHaveText('Выдать ссылку');

@@ -138,6 +138,11 @@ SCOPE_WIRED_ROUTES: dict[str, dict[tuple[str, str], str]] = {
 #: Every entry carries a one-line justification; staleness is checked
 #: against the live route table (a removed endpoint must not linger).
 ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
+    # GH #825: staff account attach endpoints are administrator-only writes;
+    # the staff module has no master-owned read paths and these routes use the
+    # standard write permission guard.
+    ("POST", "/api/v1/staff/{id}/account/preview"): "administrator-only account preview (#825)",
+    ("POST", "/api/v1/staff/{id}/account"): "administrator-only account attach (#825)",
     # GH #486: all three notification routes require admin; master scope does not apply.
     ("GET", "/api/v1/notifications/deliveries"): "administrator-only delivery journal (#486)",
     ("GET", "/api/v1/notifications/deliveries/{id}"): "administrator-only delivery detail (#486)",

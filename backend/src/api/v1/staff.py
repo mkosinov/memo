@@ -19,6 +19,7 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import asc
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from src.auth.passwords import PasswordPolicyError
 from src.auth.permissions import require_permission, verify_fetch_metadata
@@ -52,6 +53,9 @@ from src.models.master import Master
 from src.models.staff import Staff
 from src.schemas.common import ArchiveStatusParams, PaginatedResponse
 from src.schemas.staff import (
+    StaffAccountAttachRequest,
+    StaffAccountPreview,
+    StaffAccountPreviewRequest,
     StaffArchiveRequest,
     StaffCreate,
     StaffDeleteBody,
@@ -75,6 +79,11 @@ from src.usecases.staff import (
 )
 from src.usecases.staff import (
     update_staff as update_staff_scenario,
+)
+from src.usecases.staff_account import (
+    StaffAccountError,
+    attach_staff_account,
+    preview_staff_account,
 )
 
 router = APIRouter(tags=["staff"])
@@ -117,6 +126,56 @@ _STAFF_SORT_KEYS: SortKeyMap = {
     "avatar": SortKeySpec([Staff.avatar_url]),
     "status": SortKeySpec([Staff.is_active]),
 }
+
+
+def _account_failure(exc: StaffAccountError) -> HTTPException:
+    return HTTPException(
+        status_code=exc.status,
+        detail=ErrorDetail(code=exc.code, message=str(exc)).model_dump(),
+    )
+
+
+def _sqlite_account_failure(exc: Exception) -> HTTPException | None:
+    """Classify only the SQLite conflicts specified for account attach."""
+    from sqlalchemy.exc import IntegrityError as SAIntegrityError
+    from sqlalchemy.exc import OperationalError as SAOperationalError
+
+    orig = exc.orig if isinstance(exc, (SAIntegrityError, SAOperationalError)) else None
+    code = getattr(orig, "sqlite_errorcode", None)
+    message = str(orig or "")
+    if isinstance(exc, SAIntegrityError):
+        if "users.phone" in message:
+            code_value, status, text = (
+                ErrorCode.STAFF_ACCOUNT_STALE,
+                409,
+                "Данные изменились. Проверьте телефон ещё раз",
+            )
+        elif "staff.user_id" in message:
+            code_value, status, text = (
+                ErrorCode.STAFF_ACCOUNT_CONFLICT,
+                409,
+                "Учётная запись подключена к другому сотруднику",
+            )
+        else:
+            return None
+    elif code == 517:  # SQLITE_BUSY_SNAPSHOT
+        code_value, status, text = (
+            ErrorCode.STAFF_ACCOUNT_STALE,
+            409,
+            "Данные изменились. Проверьте телефон ещё раз",
+        )
+    elif code == 5:  # SQLITE_BUSY after busy_timeout
+        code_value, status, text = (
+            ErrorCode.STAFF_ACCOUNT_BUSY,
+            503,
+            "\u041d\u0435 удалось получить блокировку записи. Повторите подключение",
+        )
+    else:
+        return None
+    return HTTPException(
+        status_code=status,
+        detail=ErrorDetail(code=code_value, message=text).model_dump(),
+    )
 
 
 def _section_error(code: ErrorCode, message: str) -> HTTPException:
@@ -302,6 +361,50 @@ async def create_staff(
         )
     except _SECTION_ERRORS as exc:
         raise _map_domain_error(exc) from exc
+
+
+@router.post(
+    "/{staff_id}/account/preview",
+    response_model=StaffAccountPreview,
+    dependencies=_WRITE_GUARD,
+)
+async def preview_staff_account_route(
+    staff_id: str,
+    data: StaffAccountPreviewRequest,
+    session: SessionDep,
+) -> StaffAccountPreview:
+    try:
+        return await preview_staff_account(session, staff_id, data.phone)
+    except PhoneInvalidError as exc:
+        raise _map_domain_error(exc) from exc
+    except StaffAccountError as exc:
+        raise _account_failure(exc) from exc
+
+
+@router.post(
+    "/{staff_id}/account",
+    response_model=StaffResponse,
+    dependencies=_WRITE_GUARD,
+)
+async def attach_staff_account_route(
+    staff_id: str,
+    data: StaffAccountAttachRequest,
+    session: SessionDep,
+) -> StaffResponse:
+    try:
+        return await attach_staff_account(
+            db_session=session, staff_id=staff_id, data=data
+        )
+    except PhoneInvalidError as exc:
+        raise _map_domain_error(exc) from exc
+    except StaffAccountError as exc:
+        raise _account_failure(exc) from exc
+    except (IntegrityError, OperationalError) as exc:
+        await session.rollback()
+        mapped = _sqlite_account_failure(exc)
+        if mapped is None:
+            raise
+        raise mapped from exc
 
 
 @router.put("/{staff_id}", response_model=StaffResponse, dependencies=_WRITE_GUARD)

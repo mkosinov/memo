@@ -69,7 +69,7 @@ afterEach(() => vi.restoreAllMocks());
 describe('edit: «Учётка» block states (S6)', () => {
   it('active account: shows the block with the phone and the reset button', () => {
     setupEdit(staffWithAccount());
-    expect(screen.getByText('Учётка')).toBeInTheDocument();
+    expect(screen.getByText('Учётная запись')).toBeInTheDocument();
     // GH #414: the stored compact initializes the widget — RU selector + the
     // grouped national remainder in the input.
     expect((screen.getByLabelText('Телефон *') as HTMLInputElement).value).toBe('999 000-11-22');
@@ -93,7 +93,7 @@ describe('edit: «Учётка» block states (S6)', () => {
 
   it('no account (account=null): the block is hidden entirely', () => {
     setupEdit(createMockStaffResponse({ has_user: false, account: null }));
-    expect(screen.queryByText('Учётка')).not.toBeInTheDocument();
+    expect(screen.queryByText('Учётная запись')).not.toBeInTheDocument();
     expect(screen.queryByTestId('issue-link-btn')).not.toBeInTheDocument();
   });
 

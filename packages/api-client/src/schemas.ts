@@ -93,6 +93,30 @@ export const StaffAccountSchema = z.object({
 });
 export type StaffAccount = z.infer<typeof StaffAccountSchema>;
 
+export const StaffAccountCandidateSchema = z.object({
+  id: z.string(),
+  phone: z.string(),
+  role: UserRoleSchema.nullable(),
+  is_active: z.boolean(),
+  password_is_set: z.boolean(),
+  staff_id: z.string().nullable(),
+  staff_name: z.string().nullable(),
+  client_name: z.string().nullable(),
+});
+export type StaffAccountCandidate = z.infer<typeof StaffAccountCandidateSchema>;
+export const StaffAccountPreviewSchema = z.object({
+  suggested_role: UserRoleSchema,
+  candidate: StaffAccountCandidateSchema.nullable(),
+});
+export type StaffAccountPreview = z.infer<typeof StaffAccountPreviewSchema>;
+export const StaffAccountAttachSchema = z.object({
+  phone: z.string().min(1).max(20),
+  role: UserRoleSchema,
+  expected_user_id: z.string().nullable(),
+  expected_role: UserRoleSchema.nullable(),
+});
+export type StaffAccountAttach = z.infer<typeof StaffAccountAttachSchema>;
+
 export const StaffResponseSchema = z.object({
   id: z.string(),
   first_name: z.string(),

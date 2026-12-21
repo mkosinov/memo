@@ -56,6 +56,7 @@ test.describe('Staff phone fields (GH #414 scenario 6)', () => {
 
       await dialog.locator('input[placeholder="Иван"]').fill('Виджетов');
       await dialog.locator('input[placeholder="Иванов"]').fill(`Телефонов${Date.now()}`);
+      await dialog.getByRole('tab', { name: 'Доступ' }).click();
       await dialog.locator('[data-testid="create-user-checkbox"]').check();
 
       // Both surfaces of the composite field: the selector + the remainder.
@@ -100,6 +101,7 @@ test.describe('Staff phone fields (GH #414 scenario 6)', () => {
       // ── Part B: EDIT — the widget gates the PATCH and the card PUT ─────
       await page.locator(`[data-testid="master-row-${createdId}"]`).click();
       const editDialog = page.getByRole('dialog');
+      await editDialog.getByRole('tab', { name: 'Доступ' }).click();
       await expect(editDialog.getByText('Редактирование сотрудника')).toBeVisible();
 
       // The widget initialized from the stored compact: RU selector, the

@@ -182,7 +182,7 @@ ENTITY_SIGNATURES: dict[str, EntitySignature] = {
     "staff": EntitySignature(
         title="Сотрудник",
         label_fields=("last_name", "first_name"),
-        snapshot_fields=("first_name", "last_name"),
+        snapshot_fields=("first_name", "last_name", "user_id"),
     ),
     "users": EntitySignature(
         title="Пользователь",

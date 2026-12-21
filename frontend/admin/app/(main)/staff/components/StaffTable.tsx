@@ -312,6 +312,7 @@ export function StaffTable() {
           onSubmit={handleEdit}
           onPatchPhone={handlePatchUserPhone}
           onIssueLink={issueLinkForModal}
+          onAccountAttached={setEditStaff}
           onClose={() => setEditStaff(null)}
           title="Редактирование сотрудника"
           subtitle={displayMasterName(editStaff)}

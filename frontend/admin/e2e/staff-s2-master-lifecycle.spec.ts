@@ -64,6 +64,7 @@ test.describe('S2 — master section add/archive, history alive', () => {
 
       const dialog = page.getByRole('dialog');
       await expect(dialog).toBeVisible({ timeout: 5_000 });
+      await dialog.getByRole('tab', { name: 'Мастер' }).click();
       await dialog.locator('[data-testid="master-section-checkbox"]').check();
       // GH #599: directions are dictionary checkboxes (no free-text input);
       // the seed «Живопись» is the section's direction.
@@ -109,6 +110,7 @@ test.describe('S2 — master section add/archive, history alive', () => {
       await page.locator(`[data-testid="master-row-${staff.id}"]`).click();
       const archiveDialog = page.getByRole('dialog');
       await expect(archiveDialog).toBeVisible({ timeout: 5_000 });
+      await archiveDialog.getByRole('tab', { name: 'Мастер' }).click();
       await expect(archiveDialog.locator('[data-testid="master-section-checkbox"]')).toBeChecked();
       await archiveDialog.locator('[data-testid="master-archived-checkbox"]').check();
       const putArchivePromise = page.waitForResponse((r) =>

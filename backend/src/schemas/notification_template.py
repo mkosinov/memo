@@ -7,16 +7,22 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.schemas.pagination import PaginationParams
 
+#: Template event codes (#817): the legacy shared code plus one code per
+#: recipient role (client | master | admin).
+TemplateEventCode = Literal[
+    "new_record", "new_record_client", "new_record_master", "new_record_admin"
+]
+
 
 class TemplateListParams(PaginationParams):
-    event: Literal["new_record"] | None = None
+    event: TemplateEventCode | None = None
     channel: Literal["telegram", "universal"] | None = None
 
 
 class TemplatePreviewBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    event_type: Literal["new_record"]
+    event_type: TemplateEventCode
     channel: Literal["telegram"] | None
     body: str = Field(min_length=1, max_length=4096)
 

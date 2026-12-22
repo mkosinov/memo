@@ -37,13 +37,20 @@ The relay is a PRODUCER only — no consumer groups, no claims; group
 setup happens on the subscriber side (§3.4). Reuses ``run_loop`` /
 ``install_signal_handlers`` from ``src/util/process`` (§3.6) and the
 engine pragmas of the standalone entries (``DBManager``, the ``seed``
-pattern — busy_timeout + WAL are inherited).
+pattern — busy_timeout + WAL are inherited). Health wiring (#818
+spec §3.3): the process beats the ``notification:heartbeat:relay`` key
+through an independent ticker task sharing the stop-event, and every
+tick rides under the ``NOTIFICATION_WATCHDOG_ITERATION_SECONDS``
+self-watchdog — both from ``src/util/heartbeat`` (inside the
+``src/util`` import boundary; this module never imports
+``src/notification``).
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import os
 import sys
@@ -66,10 +73,12 @@ from src.streams.transport import (
     StreamTransportError,
     connect_or_exit,
 )
+from src.util.heartbeat import heartbeat_client, heartbeat_ticker, watchdog_iteration
 from src.util.process import install_signal_handlers, run_loop
 from src.util.utc import utc_now
 
 if TYPE_CHECKING:
+    from redis import Redis
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 # The domain-events logger convention (src/domain_events/journal.py):
@@ -91,9 +100,11 @@ LOG_PREFIX = "domain events relay"
 
 class _Publisher(Protocol):
     """The publish seam the relay needs from the streams core (§3.6) —
-    ``StreamTransport`` satisfies it structurally; tests bring fakes."""
+    ``StreamTransport`` satisfies it structurally; tests bring fakes.
+    ``publish`` returns the new entry id (the canary-pass pointer,
+    #818 spec §3.8); the relay ignores it."""
 
-    def publish(self, stream: str, payload: dict[str, Any]) -> None: ...
+    def publish(self, stream: str, payload: dict[str, Any]) -> str: ...
 
 
 async def _publish_one(transport: _Publisher, event: DomainEvent, *, on_poison: str) -> None:
@@ -346,12 +357,21 @@ async def run_relay(
     """The relay loop: ``relay_once`` every
     ``DOMAIN_EVENTS_POLL_INTERVAL`` until the stop-event; one crashing
     tick (e.g. a transport outage) is logged and never kills the
-    process — the next tick retries the batch (§3.3)."""
+    process — the next tick retries the batch (§3.3). One iteration is
+    bounded by the self-watchdog (#818 spec §3.3): a tick still running
+    after ``NOTIFICATION_WATCHDOG_ITERATION_SECONDS`` is cancelled and
+    the process terminates itself (the restart policy takes over) — the
+    breach raises ``SystemExit`` through ``run_loop``'s per-iteration
+    ``except Exception`` guard."""
     await run_loop(
         "relay",
         stop,
         settings.DOMAIN_EVENTS_POLL_INTERVAL,
-        lambda: relay_once(session_factory, transport),
+        watchdog_iteration(
+            lambda: relay_once(session_factory, transport),
+            watchdog_iteration_seconds=settings.NOTIFICATION_WATCHDOG_ITERATION_SECONDS,
+            log=logger,
+        ),
         log=logger,
         log_prefix=LOG_PREFIX,
     )
@@ -435,9 +455,35 @@ async def main(transport: _Publisher | None = None, argv: list[str] | None = Non
     manager = DBManager(database_url)
     stop = asyncio.Event()
     install_signal_handlers(stop)
+    # Health wiring (#818 spec §3.3): the heartbeat ticker is an
+    # INDEPENDENT background task (a long legitimate tick never stale-dates
+    # the ``notification:heartbeat:relay`` key) sharing the stop-event — a
+    # graceful SIGTERM ends it with the loop, a watchdog breach ends it by
+    # the cancel below. The dedicated ``heartbeat_client`` rides the
+    # streams-construction conventions; an empty ``REDIS_URL`` (only the
+    # injected-transport test seam can produce one — the enabled gates
+    # refuse an unconfigured URL) leaves the process heartbeat-less the
+    # way the healthcheck treats "not configured".
+    beat_client: Redis | None = None
+    beat_task: asyncio.Task[None] | None = None
+    redis_url = settings.REDIS_URL.get_secret_value()
+    if redis_url:
+        beat_client = heartbeat_client(redis_url)
+        beat_task = asyncio.create_task(
+            heartbeat_ticker("relay", beat_client, stop=stop, log=logger),
+            name="relay",
+        )
     try:
         await run_relay(manager.async_session, transport, stop)
     finally:
+        if beat_task is not None:
+            beat_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await beat_task
+        if beat_client is not None:
+            # the caller owns the client's lifecycle (heartbeat_ticker
+            # contract): close only AFTER the ticker has stopped.
+            await asyncio.to_thread(beat_client.close)
         await manager.engine.dispose()
 
 

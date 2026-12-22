@@ -16,7 +16,8 @@
 # Sequence (spec §4.5 — the order is load-bearing):
 #   preflight → STOP stack → refresh data (snapshot prod DB + rsync media)
 #   → pull images → migrate (alembic on the stage copy) → statics in-place
-#   → up -d → in-container health wait.
+#   → up -d → in-container backend health wait → subsystem health wait
+#   (GH #818: redis + relay/dispatcher/worker).
 #   - The stack stops BEFORE the data refresh: `up -d` does not recreate an
 #     unchanged container, so a DB swapped under a live stage-backend would
 #     be shadowed by the old file handle and new writes would land on an
@@ -39,10 +40,14 @@
 # precedent — passwordless sudo for the deploy user). No manual operator
 # step.
 #
-# Exit codes (deploy.sh canon 0–5, plus 6 for the statics step):
-#   0  success — stack up + in-container /api/v1/health answered 2xx
+# Exit codes (deploy.sh canon 0–5, plus 6 for the statics step and 7 for
+# the notification subsystem — GH #818; the numbers are NOT the prod canon:
+# 4 is registry here too, 6 is already taken by statics):
+#   0  success — stack up + in-container /api/v1/health answered 2xx +
+#      notification subsystem (redis, relay, dispatcher, worker) healthy
 #   1  usage / preflight — bad tag, compose CLI missing, python3 missing,
-#      env file or statics.tar.gz absent, cannot write .env
+#      env file, statics.tar.gz, redis.conf / redis.env or
+#      refresh_stage_data.py absent, cannot write .env
 #   2  data-refresh or migration failure — stack left STOPPED (deploy
 #      input is bad: no point starting a stack on a broken snapshot or a
 #      divergent migration chain)
@@ -51,6 +56,10 @@
 #   4  registry failure — docker login or docker pull failed
 #   5  compose up -d failed
 #   6  statics failure — archive unreadable / unpack / rsync failed
+#   7  subsystem health timeout — stack is UP, stage-backend answered 2xx,
+#      but the notification subsystem (GH #818: redis + relay/dispatcher/
+#      worker compose healthchecks) never turned healthy in time; inspect
+#      with `docker compose ps` + `docker compose logs <service>`
 #
 # Environment: same contract as deploy.sh (REGISTRY_TOKEN, MEMO_REGISTRY_
 # PREFIX, HEALTH_TIMEOUT_SECONDS, MEMO_IMAGE_TAG fallback for the tag).
@@ -134,6 +143,17 @@ command -v python3 >/dev/null 2>&1 \
   || die 1 "missing $SCRIPT_DIR/statics.tar.gz — the workflow must deliver the statics archive (fixed name)"
 [ -f "$SCRIPT_DIR/refresh_stage_data.py" ] \
   || die 1 "missing $SCRIPT_DIR/refresh_stage_data.py — scp'ed by the workflow together with this script"
+# Redis config/env pair (GH #818, spec §3.7): rendered by the workflow next
+# to stage.env, consumed by the redis service (single-FILE bind mount +
+# env_file; redis.conf owner 999:999 — the in-container redis user). `-f`,
+# not `-e`: for a missing bind source compose silently creates a root-owned
+# DIRECTORY at the host path — the exact failure the prod preflight guards
+# against — so a stale directory must fail too. Caught HERE as exit 1,
+# not as a subsystem health timeout (exit 7) after the deploy has run.
+[ -f "$SCRIPT_DIR/../env/redis.conf" ] \
+  || die 1 "missing $SCRIPT_DIR/../env/redis.conf — render it with redis.env first (the workflow renders both BEFORE this script)"
+[ -f "$SCRIPT_DIR/../env/redis.env" ] \
+  || die 1 "missing $SCRIPT_DIR/../env/redis.env — render it with redis.conf first (the workflow renders both BEFORE this script)"
 
 # ── STOP the stage stack BEFORE touching data (spec §4.5 order) ────────────
 log "compose stop (data refresh must not race a live sqlite handle)"
@@ -161,11 +181,18 @@ if [ -n "${REGISTRY_TOKEN:-}" ]; then
   fi
 fi
 
-# ── pull the 2 tagged images (fail fast, exit 4) ────────────────────────────
-for image in backend admin; do
-  log "docker pull ${REGISTRY_PREFIX}/${image}:${tag}"
-  docker pull "${REGISTRY_PREFIX}/${image}:${tag}" \
-    || die 4 "docker pull ${REGISTRY_PREFIX}/${image}:${tag} failed"
+# ── pull the 2 tagged images + redis (fail fast, exit 4) ────────────────────
+# redis (GH #818, spec §3.7) is the ONLY image NOT from GHCR: Docker Hub,
+# anonymous pulls are rate-limited (~10/h/IP) — pulling it here catches a
+# limit/registry failure with the SAME registry error code BEFORE the stack
+# is touched. Digest ref must stay byte-equal to the redis `image:` line in
+# docker-compose.stage.yml.
+for image in \
+  "${REGISTRY_PREFIX}/backend:${tag}" \
+  "${REGISTRY_PREFIX}/admin:${tag}" \
+  'redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe'; do
+  log "docker pull $image"
+  docker pull "$image" || die 4 "docker pull $image failed"
 done
 if [ -n "${REGISTRY_TOKEN:-}" ]; then
   registry_host=${REGISTRY_PREFIX%%/*}
@@ -215,6 +242,11 @@ then
 fi
 
 # ── up ─────────────────────────────────────────────────────────────────────
+# Full stack, UNCONDITIONALLY (GH #818, spec §3.7): redis + relay/dispatcher/
+# worker start on every deploy — no env flag removes the notification
+# infrastructure. Whether anything is SENT is gated by the admin-console
+# pause flag (and on stage nothing is real by construction: mock channel
+# priority, no TELEGRAM_* secrets), not by container presence.
 log "compose up -d"
 if ! compose up -d; then
   die 5 "docker compose up -d failed"
@@ -231,9 +263,41 @@ while (( SECONDS < deadline )); do
   if compose exec -T stage-backend python3 -c \
       "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)" \
       >/dev/null 2>&1; then
-    log "healthy — stage deploy of tag '$tag' complete"
-    exit 0
+    break
   fi
   sleep 2
 done
-die 3 "health timeout: stage-backend did not answer 2xx within ${HEALTH_TIMEOUT_SECONDS}s — stack is UP; inspect: docker compose -f docker-compose.stage.yml logs stage-backend"
+(( SECONDS < deadline )) \
+  || die 3 "health timeout: stage-backend did not answer 2xx within ${HEALTH_TIMEOUT_SECONDS}s — stack is UP; inspect: docker compose -f docker-compose.stage.yml logs stage-backend"
+log "stage-backend healthy"
+
+# ── subsystem health wait (GH #818, spec §3.7): redis + relay/dispatcher/worker
+# Same polling mechanics as the backend wait above; the source of truth is
+# the compose health status (`docker compose ps`): the redis healthcheck
+# proves liveness + enforced AUTH (by output), the trio's checks run
+# `python -m src.util.healthcheck <name>` (heartbeat freshness) in-container.
+# The timeout is its OWN exit code (7 — in THIS canon 4 is registry, 6 is
+# statics): a dead subsystem must not be confused with a dead backend (3).
+#
+# svc_healthy uses `compose ps -q` + `docker inspect` (health status) rather
+# than parsing `compose ps` tables/JSON — both calls are stable across the
+# v2 plugin AND standalone docker-compose v1, which the compose shim above
+# must both support.
+svc_healthy() { # svc_healthy <service> — container exists and is healthy
+  local id
+  id=$(compose ps -q "$1" 2>/dev/null) || return 1
+  [ -n "$id" ] || return 1
+  [ "$(docker inspect --format '{{.State.Health.Status}}' "$id" 2>/dev/null)" = healthy ]
+}
+log "waiting for notification subsystem health (redis, relay, dispatcher, worker; up to ${HEALTH_TIMEOUT_SECONDS}s)"
+deadline=$((SECONDS + HEALTH_TIMEOUT_SECONDS))
+while (( SECONDS < deadline )); do
+  if svc_healthy redis && svc_healthy relay && svc_healthy dispatcher && svc_healthy worker; then
+    break
+  fi
+  sleep 2
+done
+(( SECONDS < deadline )) \
+  || die 7 "subsystem health timeout: notification subsystem not healthy within ${HEALTH_TIMEOUT_SECONDS}s — stack is UP; inspect: docker compose -f docker-compose.stage.yml ps + logs redis|relay|dispatcher|worker"
+log "healthy — stage deploy of tag '$tag' complete"
+exit 0

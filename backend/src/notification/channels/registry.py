@@ -4,10 +4,12 @@
 ``CHANNELS`` maps a channel name to a zero-argument factory. A new
 channel is a module + one bottom-of-module registration line + its
 settings — the delivery core never changes (ADR 011). The mock channel
-(``src.notification/channels/mock.py``) is registered only outside production
-(spec §3.3): the observability channel is not part of the production
-registry, a production priority naming it gets the loud «not registered»
-startup error — honest until the real channels of part 4.
+(``src.notification/channels/mock.py``) is registered only outside production,
+or in production-ENV through the explicit ``NOTIFICATION_MOCK_ALLOWED=true``
+opt-in (spec §3.3; #818 spec §3.4 — stage-env and the prod-smoke env
+only): the observability channel is not part of the default production
+registry, a production priority naming it without the opt-in gets the
+fail-fast settings error and the loud «not registered» startup error.
 
 ``parse_channel_priority`` lives here — the canonical home of the
 channel-name vocabulary — and is moved VERBATIM from ``dispatcher.py``:

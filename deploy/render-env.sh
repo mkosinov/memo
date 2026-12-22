@@ -146,7 +146,10 @@ if [ "$count" -eq 0 ]; then
   exit 2
 fi
 
-chmod 0600 -- "$tmp"
+# No `--` separator: BSD chmod (macOS, the imac) does not accept it (treats
+# it as the MODE operand) — Linux accepts both. The argument is an absolute
+# mktemp path, never dash-leading, so the separator is dead weight anyway.
+chmod 0600 "$tmp"
 mv -f -- "$tmp" "$output"
 trap - EXIT
 

@@ -27,16 +27,28 @@ Startup (spec §3.1/§3.3, strictly in order):
   via ``to_thread`` — XAUTOCLAIM needs the group to exist) → signal
   handlers → ``run_loop("delivery", ...)``.
 
-The loop (spec §3.1): each iteration claims a non-blocking batch,
-validates every payload (brak → identifiers-only journal + ack, no
-status — §3.1), delivers valid ones through the §3.4 core with
+The loop (spec §3.1): each iteration first reads the STOP-CRANE gate
+(#818 spec §3.5) — the dispatcher's Redis mirror of the DB flag
+``sending_paused`` (the worker never reads the DB, ADR 009; a
+missing/garbage mirror reads as paused, fail-safe toward silence) —
+and claims a non-blocking batch ONLY when the crane is open: on pause
+the backlog accumulates in the stream, the heartbeat keeps ticking and
+the journal stays quiet (one debug line); the flag flip reaches the
+worker within one dispatcher cycle (the API PATCH writes the DB only).
+Then it validates every payload (brak → identifiers-only journal + ack,
+no status — §3.1), delivers valid ones through the §3.4 core with
 statuses published via ``to_thread(queue.publish_status)``, and acks
 the task only AFTER the whole publication; then the PERIODIC
 ``reclaim_hanging_tasks`` returns entries abandoned mid-flight (a
 crashed iteration, a transport outage) within minutes instead of at
 the next restart. A ``NotificationTransportError`` propagates to the
 ``run_loop`` guard: the record keeps its delivery ticket, attempts
-never continue status-less (monitoring beats haste, §3.1).
+never continue status-less (monitoring beats haste, §3.1). Health
+wiring (#818 spec §3.3): the process beats the
+``notification:heartbeat:worker`` key through an independent ticker
+task sharing the stop-event, and the delivery iteration rides under
+the ``NOTIFICATION_WATCHDOG_ITERATION_SECONDS`` self-watchdog — both
+live in ``src/util/heartbeat``.
 """
 
 from __future__ import annotations
@@ -60,10 +72,13 @@ from src.notification.channels.registry import (
 from src.notification.channels.telegram import telegram_random_id
 from src.notification.receipt_checks import run_receipt_check, validate_check
 from src.notification.redis_queue import connect_or_exit
+from src.util.heartbeat import heartbeat_client, heartbeat_ticker, watchdog_iteration
 from src.util.process import install_signal_handlers, run_loop
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+
+    from redis import Redis
 
     from src.notification.channels.base import Channel
     from src.notification.queue import StatusEvent, TaskPayload, WorkerQueue
@@ -419,6 +434,87 @@ async def _sleep_through(stop: asyncio.Event, pause: float) -> None:
         await asyncio.wait_for(stop.wait(), timeout=pause)
 
 
+async def _deliver_claimed_item(
+    queue: WorkerQueue,
+    channels: dict[str, Channel],
+    stop: asyncio.Event,
+    item: TaskPayload,
+) -> None:
+    """Validate → deliver → ack ONE claimed item — the shared body of
+    the normal batch loop and the canary-pass targeted claim (#818
+    spec §3.8). Brak: loud journal (task_id and keys, never the message
+    text) + ack WITHOUT a status event. A valid task goes through the
+    §3.4 core and is acked only AFTER the whole status publication
+    (§3.1: a crash in between gives a rare delivery duplicate — both
+    accepted, §4.4)."""
+    try:
+        task = parse_task_payload(item)
+    except InvalidTaskPayload as exc:
+        logger.error(
+            "notification worker: brak task payload (task_id=%r, keys=%s): %s"
+            " — acking without a status event",
+            item.get("task_id"),
+            sorted(str(key) for key in item),
+            exc,
+        )
+        await asyncio.to_thread(queue.ack_task, item)
+        return
+    await deliver_task(
+        task,
+        channels,
+        queue,
+        retries=settings.NOTIFICATION_SEND_RETRIES,
+        sleep=functools.partial(_sleep_through, stop),
+        stop=stop,
+        publish=lambda event: asyncio.to_thread(queue.publish_status, event),
+    )
+    await asyncio.to_thread(queue.ack_task, item)
+
+
+async def _deliver_canary_pass(
+    queue: WorkerQueue, channels: dict[str, Channel], stop: asyncio.Event
+) -> None:
+    """The canary pass through the PAUSED stop-crane (#818 spec §3.8).
+
+    The canary (``python -m src.notification.canary``) must verify the
+    delivery pipeline BEFORE the crane opens, so its ONE task goes
+    through even on pause: the canary enqueues and points the control
+    key ``notification:control:canary_pass`` at the new entry id (see
+    ``redis_queue.CANARY_PASS_KEY`` for the whole seam). This helper —
+    the worker half — reads the key and performs a TARGETED claim of
+    EXACTLY that entry (``claim_canary_task``): the task delivers like
+    any task, the gate keeps applying to everything else, and the
+    ACCUMULATED BACKLOG IS NEVER RELEASED — no other record changes
+    hands.
+
+    A stale id (the entry already delivered before the pause, or
+    garbage) claims nil and is harmless: the key is cleared. After a
+    real targeted delivery the delivered record is disposed (``XDEL`` —
+    one command = one task: the release-time claim never re-delivers
+    it) and the key is cleared — the pass is single-shot, and the
+    canary's own teardown clears it as well (an idempotent DEL). A
+    transport failure propagates to the ``run_loop`` guard like any
+    other queue call."""
+    entry_id = await asyncio.to_thread(queue.read_canary_pass)
+    if entry_id is None:
+        return
+    item = await asyncio.to_thread(queue.claim_canary_task, entry_id)
+    if item is None:
+        # A stale pointer — the entry already left delivery (claimed and
+        # acked while the crane was open, or removed) or the key holds
+        # garbage. Close the pass; nothing else is touched.
+        await asyncio.to_thread(queue.clear_canary_pass)
+        return
+    await _deliver_claimed_item(queue, channels, stop, item)
+    # The delivered record leaves the stream immediately (the ack above
+    # already cleared any PEL membership) — the release never
+    # re-delivers the canary task.
+    await asyncio.to_thread(queue.dispose_canary_task, entry_id)
+    # The pass has served its purpose — close it (the canary's own
+    # teardown repeats the idempotent DEL).
+    await asyncio.to_thread(queue.clear_canary_pass)
+
+
 async def delivery_once(
     queue: WorkerQueue, channels: dict[str, Channel], stop: asyncio.Event
 ) -> None:
@@ -427,42 +523,49 @@ async def delivery_once(
     an entry abandoned mid-flight (a crashed iteration, a transport
     outage) returns to delivery within minutes, not at the next restart.
 
+    The STOP-CRANE gate (#818 spec §3.5) rides BEFORE the batch claim:
+    the mirror read through the queue port says paused → the iteration
+    claims NOTHING (the backlog accumulates in the stream), the journal
+    stays quiet (one debug line — a pause may last days), and only the
+    task claim is gated: the periodic reclaim and the read-only
+    receipt-check phase keep running (the heartbeat is the independent
+    ticker task, untouched). See ``redis_queue.SENDING_PAUSED_KEY`` for
+    the whole seam.
+
     Per task: ``parse_task_payload`` — brak → loud journal (task_id and
     keys, never the message text) + ``ack_task`` WITHOUT a status event,
     the batch continues; a valid task goes through the §3.4 core and is
     acked only AFTER the whole status publication (§3.1: a crash in
     between gives a rare delivery duplicate — both accepted, §4.4).
 
-    A ``NotificationTransportError`` anywhere here (claim, publish, ack,
-    reclaim) propagates to the ``run_loop`` guard: the record keeps its
-    delivery ticket — attempts never continue status-less (monitoring
-    beats haste, §3.1); the periodic reclaim of a LATER iteration
-    returns it.
+    A ``NotificationTransportError`` anywhere here (gate read, claim,
+    publish, ack, reclaim) propagates to the ``run_loop`` guard: the
+    record keeps its delivery ticket — attempts never continue
+    status-less (monitoring beats haste, §3.1); the periodic reclaim of
+    a LATER iteration returns it.
     """
-    items = await asyncio.to_thread(queue.claim_tasks)
-    for item in items:
-        try:
-            task = parse_task_payload(item)
-        except InvalidTaskPayload as exc:
-            logger.error(
-                "notification worker: brak task payload (task_id=%r, keys=%s): %s"
-                " — acking without a status event",
-                item.get("task_id"),
-                sorted(str(key) for key in item),
-                exc,
-            )
-            await asyncio.to_thread(queue.ack_task, item)
-            continue
-        await deliver_task(
-            task,
-            channels,
-            queue,
-            retries=settings.NOTIFICATION_SEND_RETRIES,
-            sleep=functools.partial(_sleep_through, stop),
-            stop=stop,
-            publish=lambda event: asyncio.to_thread(queue.publish_status, event),
+    if await asyncio.to_thread(queue.read_sending_paused):
+        # Stop-crane (§3.5) via the dispatcher's Redis mirror of the DB
+        # flag — the worker never reads the DB (ADR 009); a missing or
+        # garbage mirror reads as PAUSED (fail-safe toward silence).
+        # The API PATCH writes the DB only, so a freshly flipped flag
+        # reaches THIS read within one dispatcher cycle (seconds — the
+        # spec §3.5 «up to one iteration» window); meanwhile the mirror
+        # honestly says paused. The gate is the task claim only — the
+        # periodic reclaim below keeps the PEL hygiene even on pause.
+        logger.debug(
+            "notification worker: sending paused (stop-crane mirror)"
+            " — batch claim skipped, backlog accumulates"
         )
-        await asyncio.to_thread(queue.ack_task, item)
+        # The canary pass (#818 spec §3.8): the ONE through-going task
+        # of the canary command — the targeted claim of exactly the
+        # entry the pass key points at; the accumulated backlog is
+        # never released, normal claiming stays skipped.
+        await _deliver_canary_pass(queue, channels, stop)
+    else:
+        items = await asyncio.to_thread(queue.claim_tasks)
+        for item in items:
+            await _deliver_claimed_item(queue, channels, stop, item)
     await asyncio.to_thread(queue.reclaim_hanging_tasks)
     if settings.NOTIFICATION_READ_POLL_ENABLED:
         for item in await asyncio.to_thread(queue.claim_receipt_checks):
@@ -533,17 +636,57 @@ async def main(
     async def iteration() -> None:
         await delivery_once(queue, channels, stop)
 
-    # the historical failure line keeps its «notification dispatcher» family
-    # attribution (#580 Task 4 moved run_loop to src/util/process.py with
-    # a parameterized prefix — behavior identical for notification).
-    await run_loop(
-        "delivery",
-        stop,
-        settings.NOTIFICATION_POLL_INTERVAL,
-        iteration,
-        log=logger,
-        log_prefix="notification dispatcher",
-    )
+    # Health wiring (#818 spec §3.3): the heartbeat ticker is an
+    # INDEPENDENT background task — the worker's worst LEGAL iteration
+    # (~4 min: the channel pause and retry pauses ride inside it) never
+    # stale-dates the ``notification:heartbeat:worker`` key — sharing the
+    # stop-event: a graceful SIGTERM ends it with the loop, a watchdog
+    # breach ends it by the cancel below. The dedicated
+    # ``heartbeat_client`` rides the streams-construction conventions; an
+    # empty ``REDIS_URL`` (only the injected-queue test seam can produce
+    # one — the enabled transport gate refuses an unconfigured URL)
+    # leaves the process heartbeat-less the way the healthcheck treats
+    # "not configured".
+    beat_client: Redis | None = None
+    beat_task: asyncio.Task[None] | None = None
+    redis_url = settings.REDIS_URL.get_secret_value()
+    if redis_url:
+        beat_client = heartbeat_client(redis_url)
+        beat_task = asyncio.create_task(
+            heartbeat_ticker("worker", beat_client, stop=stop, log=logger),
+            name="worker",
+        )
+    try:
+        # the historical failure line keeps its «notification dispatcher»
+        # family attribution (#580 Task 4 moved run_loop to
+        # src/util/process.py with a parameterized prefix — behavior
+        # identical for notification). One iteration is bounded by the
+        # self-watchdog (#818 spec §3.3): an iteration still running after
+        # ``NOTIFICATION_WATCHDOG_ITERATION_SECONDS`` is cancelled and the
+        # process terminates itself (the restart policy takes over) — the
+        # breach raises ``SystemExit`` through ``run_loop``'s per-iteration
+        # ``except Exception`` guard.
+        await run_loop(
+            "delivery",
+            stop,
+            settings.NOTIFICATION_POLL_INTERVAL,
+            watchdog_iteration(
+                iteration,
+                watchdog_iteration_seconds=settings.NOTIFICATION_WATCHDOG_ITERATION_SECONDS,
+                log=logger,
+            ),
+            log=logger,
+            log_prefix="notification dispatcher",
+        )
+    finally:
+        if beat_task is not None:
+            beat_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await beat_task
+        if beat_client is not None:
+            # the caller owns the client's lifecycle (heartbeat_ticker
+            # contract): close only AFTER the ticker has stopped.
+            await asyncio.to_thread(beat_client.close)
 
 
 if __name__ == "__main__":

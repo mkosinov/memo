@@ -36,8 +36,13 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 import src.models  # noqa: F401 — registration first; breaks the models↔notification import cycle
 from src.domain_events.models import DomainEvent
 from src.notification import dispatcher
-from src.notification.models import NotificationTask
-from src.notification.redis_queue import AUTOCLAIM_COUNT, RedisQueue
+from src.notification.models import NotificationSettings, NotificationTask
+from src.notification.redis_queue import (
+    AUTOCLAIM_COUNT,
+    SENDING_PAUSED_KEY,
+    NotificationTransportError,
+    RedisQueue,
+)
 from tests.conftest import query_db, query_db_params
 from tests.notification_redis_support import make_task, redis_marks, redis_url
 
@@ -271,3 +276,69 @@ class TestReenqueueWorkerPEL:
         assert len(ids) == total
 
         assert wipe_queue.pending_worker_task_ids() == ids
+
+
+class TestStopCraneMirrorSelfHeal:
+    """#818 (spec §3.5; the ADR 009 seam) — the dispatcher cycle rewrites
+    the stop-crane mirror from the DB truth over the REAL adapter: a
+    deleted or lying mirror (a Redis restart, an API race, a manual DB
+    edit) self-heals within one cycle; a transport down at the write is
+    owned and the cycle survives."""
+
+    _MIRROR_KEY = f"{_PREFIX}{SENDING_PAUSED_KEY}"
+
+    async def _stage_released(self, db_session) -> None:
+        """The DB truth «sending allowed» (the API PATCH's result)."""
+        db_session.add(NotificationSettings(id=1, sending_paused=False))
+        await db_session.commit()
+
+    async def test_deleted_mirror_restored_from_db_truth(
+        self, db_engine, db_session, wipe_client, wipe_queue
+    ) -> None:
+        await self._stage_released(db_session)
+        wipe_queue.write_sending_paused(False)
+        wipe_client.delete(self._MIRROR_KEY)  # the mirror is GONE
+        assert wipe_queue.read_sending_paused() is True  # fail-safe paused
+
+        await dispatcher.reenqueue_stale_tasks(_session_factory(db_engine), wipe_queue)
+
+        assert wipe_client.get(self._MIRROR_KEY) == "0"  # healed from the DB
+        assert wipe_queue.read_sending_paused() is False  # the crane is open again
+
+    async def test_lying_mirror_healed_from_db_truth(
+        self, db_engine, db_session, wipe_client, wipe_queue
+    ) -> None:
+        """The DB says PAUSED (the default/missing row re-seeds to it),
+        but a stale mirror says «0» — the next cycle rewrites the truth
+        (the worker stops claiming within one cycle)."""
+        wipe_queue.write_sending_paused(False)  # the stale lie
+
+        await dispatcher.reenqueue_stale_tasks(_session_factory(db_engine), wipe_queue)
+
+        assert wipe_client.get(self._MIRROR_KEY) == "1"
+        assert wipe_queue.read_sending_paused() is True
+
+    async def test_cycle_survives_dead_transport_at_mirror_write(
+        self, db_engine, db_session, wipe_client, wipe_queue, monkeypatch
+    ) -> None:
+        """A transport failure at the mirror write is owned by the cycle
+        (logged, next tick retries) — the sweep's own work is done and
+        the process keeps rotating."""
+
+        def dead_write(paused: bool) -> None:
+            raise NotificationTransportError(
+                "streams transport failed during set"
+                " notification:control:sending_paused:"
+                " ConnectionError: mock-dead-redis"
+            )
+
+        monkeypatch.setattr(wipe_queue, "write_sending_paused", dead_write)
+        task = await _stage_queued_task(db_session)
+        _age_task(task.id)
+
+        await dispatcher.reenqueue_stale_tasks(_session_factory(db_engine), wipe_queue)
+
+        # the sweep's own enqueue went through despite the dead mirror write
+        assert [p["task_id"] for p in _stream_payloads(wipe_client)] == [task.id]
+        assert wipe_client.get(self._MIRROR_KEY) is None  # the write did
+        # not land — the next cycle retries

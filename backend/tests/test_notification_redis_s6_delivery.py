@@ -117,6 +117,7 @@ class TestMockDeliveryArtifact:
         task = await _stage_task(db_session)
 
         queue = contour.queue()
+        queue.write_sending_paused(False)  # the crane is open in this contour
         queue.ensure_worker_group()
         queue.enqueue_task(_payload(task))
 

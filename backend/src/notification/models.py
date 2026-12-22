@@ -346,6 +346,30 @@ class NotificationEventAttempt(Base):
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class NotificationSettings(Base):
+    """Singleton settings row of the notification subsystem (#818, spec
+    §3.5) — the operator's switches that must survive deploys in the DB.
+
+    One row BY CONSTRUCTION: ``id`` is the fixed singleton key ``1`` (the
+    migration seeds it; :mod:`src.notification.settings` re-seeds the
+    same key defensively if the row is ever missing — a second row cannot
+    appear, the primary key would reject it).
+    """
+
+    __tablename__ = "notification_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    # Stop-crane (spec §3.5, default True): the first deploy ships with
+    # sending OFF — the worker does not claim batches from the queue while
+    # paused; the operator flips it via the admin settings API.
+    sending_paused: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=sa.true(),
+    )
+
+
 class NotificationTemplate(AbstractModel):
     """Notification text template (Jinja2, sandboxed rendering §3.5).
 

@@ -11,7 +11,8 @@
   canonical home of the channel-name vocabulary);
 - ``mock`` — the observability mock channel + delivery recorders; the
   module registers itself at the bottom and is NOT registered under
-  ``ENV=production``;
+  ``ENV=production`` unless ``NOTIFICATION_MOCK_ALLOWED=true`` (#818
+  spec §3.4 — the stage/prod-smoke opt-in);
 - ``mock2`` — the SECOND mock channel (#485 Task 6, spec §12 scenario
   3: the e2e chain leg needs two mocks in the enabled stack's
   priority); registers itself at the bottom with NO env gate — outside

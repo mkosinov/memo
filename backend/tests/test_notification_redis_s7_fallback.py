@@ -166,6 +166,7 @@ class TestTransportBudgetExhausted:
         task = await _stage_task(db_session, _FAIL_TRANSPORT)
 
         queue = contour.queue()
+        queue.write_sending_paused(False)  # the crane is open in this contour
         queue.ensure_worker_group()
         queue.ensure_consumer_groups()  # the dispatcher side reads the statuses
         queue.enqueue_task(_payload(task, _FAIL_TRANSPORT))
@@ -203,6 +204,7 @@ class TestNotDelivered:
         task = await _stage_task(db_session, _FAIL_APP)
 
         queue = contour.queue()
+        queue.write_sending_paused(False)  # the crane is open in this contour
         queue.ensure_worker_group()
         queue.ensure_consumer_groups()
         queue.enqueue_task(_payload(task, _FAIL_APP))

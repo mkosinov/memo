@@ -18,6 +18,7 @@ Mirrors the notification dispatcher's gate tests (``TestMain`` /
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
@@ -29,8 +30,7 @@ from src.core.config import Settings, settings
 from src.domain_events import relay
 
 if TYPE_CHECKING:
-    import asyncio
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 pytestmark = pytest.mark.integration
 
@@ -81,7 +81,11 @@ class TestMainGate:
         def forbidden_connect(*args: object, **kwargs: object) -> None:
             raise AssertionError("adapter selection must not run when disabled")
 
+        def forbidden_heartbeat_client(url: str) -> None:
+            raise AssertionError("the disabled relay must not start a heartbeat")
+
         monkeypatch.setattr(relay, "connect_or_exit", forbidden_connect)
+        monkeypatch.setattr(relay, "heartbeat_client", forbidden_heartbeat_client)
 
         with capture_relay_logs() as messages:
             await relay.main()
@@ -149,6 +153,122 @@ class TestMainGate:
 
         assert seen["url"] == "redis://localhost:6379/0"
         assert ran["transport"] is built
+
+
+# ── health wiring (#818 spec §3.3): ticker + watchdog ────────────────────────
+
+
+class _RecordingBeatClient:
+    """Stand-in for the heartbeat client ``main`` builds (the ticker's
+    ``HeartbeatClient`` protocol — the ``tests/util/test_heartbeat.py``
+    recording-fake pattern): records every beat ``set`` and flags the
+    close, so the wiring test asserts the key, the TTL and the clean
+    shutdown order without Redis."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+        self.beats: list[tuple[str, int, int]] = []
+        self.closed = False
+
+    def set(self, name: str, value: int, *, ex: int) -> None:
+        self.beats.append((name, value, ex))
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class TestHealthWiring:
+    """#818 (spec §3.3) — the health wiring of the relay process: the
+    independent heartbeat ticker task (``notification:heartbeat:relay``)
+    started by ``main``, and the self-watchdog bound over one tick of
+    ``run_relay``."""
+
+    async def test_enabled_main_starts_ticker_and_beats_the_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "DOMAIN_EVENTS_ENABLED", True)
+        monkeypatch.setattr(settings, "REDIS_URL", SecretStr("redis://localhost:6379/0"))
+        clients: list[_RecordingBeatClient] = []
+
+        def fake_heartbeat_client(url: str) -> _RecordingBeatClient:
+            client = _RecordingBeatClient(url)
+            clients.append(client)
+            return client
+
+        async def fake_run_relay(
+            session_factory: object,
+            transport: _ForbiddenTransport,
+            stop: asyncio.Event,
+        ) -> None:
+            # the ticker beats FIRST, waits second — the first beat lands
+            # while the (faked) publish loop is "running"; the graceful
+            # stop ends the ticker without cancellation
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 5.0
+            while not clients or not clients[0].beats:
+                assert loop.time() < deadline, "timeout waiting for the first heartbeat beat"
+                await asyncio.sleep(0.01)
+            stop.set()
+
+        monkeypatch.setattr(relay, "heartbeat_client", fake_heartbeat_client)
+        monkeypatch.setattr(relay, "run_relay", fake_run_relay)
+
+        await relay.main(transport=_ForbiddenTransport())
+
+        assert clients[0].url == "redis://localhost:6379/0"
+        key, value, ttl = clients[0].beats[0]
+        assert key == "notification:heartbeat:relay"
+        assert isinstance(value, int)
+        assert ttl == 30
+        # the ticker stops cleanly with the process: the client is closed
+        # only AFTER the ticker has stopped (the heartbeat_ticker contract)
+        assert clients[0].closed is True
+
+    async def test_run_relay_wraps_iteration_with_watchdog_bound(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The tick ``run_loop`` receives is the ``watchdog_iteration``
+        product built with the ``NOTIFICATION_WATCHDOG_ITERATION_SECONDS``
+        setting."""
+        monkeypatch.setattr(settings, "NOTIFICATION_WATCHDOG_ITERATION_SECONDS", 1234)
+        seen: dict[str, object] = {}
+        produced: list[Callable[[], object]] = []
+        recorded: list[Callable[[], object]] = []
+
+        def spy_watchdog(
+            iteration: Callable[[], object],
+            *,
+            watchdog_iteration_seconds: float = 0.0,
+            **kwargs: object,
+        ) -> Callable[[], object]:
+            seen["bound"] = watchdog_iteration_seconds
+
+            async def guarded() -> None:
+                await iteration()  # type: ignore[misc]
+
+            produced.append(guarded)
+            return guarded
+
+        async def fake_run_loop(
+            name: str,
+            stop: asyncio.Event,
+            interval: float,
+            iteration: Callable[[], object],
+            log: object = None,
+            log_prefix: object = None,
+        ) -> None:
+            recorded.append(iteration)
+
+        monkeypatch.setattr(relay, "watchdog_iteration", spy_watchdog)
+        monkeypatch.setattr(relay, "run_loop", fake_run_loop)
+
+        stop = asyncio.Event()
+        stop.set()  # the loop exits immediately; only the wiring is asserted
+
+        await relay.run_relay(object(), _ForbiddenTransport(), stop)  # type: ignore[arg-type]
+
+        assert seen["bound"] == 1234
+        assert recorded == produced  # the wrapped iteration is what run_loop got
 
 
 class TestDomainEventsSettings:

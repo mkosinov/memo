@@ -47,7 +47,7 @@ import subprocess
 import sys
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
@@ -62,6 +62,7 @@ from src.domain_events.models import DomainEvent
 from src.domain_events.subscribe import ClaimedEvent, Subscriber
 from src.notification import dispatcher
 from src.notification.models import (
+    NotificationSettings,
     NotificationTask,
     NotificationTaskAttempt,
     NotificationTemplate,
@@ -285,13 +286,13 @@ class _TransportBrokenQueue(FakeQueue):
         self._fail_enqueue = fail_enqueue
         self._fail_claim = fail_claim
 
-    def enqueue_task(self, payload: dict) -> None:
+    def enqueue_task(self, payload: dict) -> str:
         if self._fail_enqueue:
             raise NotificationTransportError(
                 "streams transport failed during publish notification:tasks:"
                 " ConnectionError: mock-dead-redis"
             )
-        super().enqueue_task(payload)
+        return super().enqueue_task(payload)
 
     def claim_statuses(self):
         if self._fail_claim:
@@ -443,6 +444,11 @@ class TestMain:
         queue.push_status(status)
         queue.push_inbound(inbound)
 
+        def forbidden_heartbeat_client(url: str) -> None:
+            raise AssertionError("the disabled dispatcher must not start a heartbeat")
+
+        monkeypatch.setattr(dispatcher, "heartbeat_client", forbidden_heartbeat_client)
+
         with capture_dispatcher_logs() as messages:
             await dispatcher.main(queue)
 
@@ -573,6 +579,133 @@ class TestMainTransportGates:
 
         assert ran["queue"] is injected
         assert ran["subscriber"] is injected_sub
+
+
+# ── health wiring (#818 spec §3.3): ticker + watchdog ────────────────────────
+
+
+class _RecordingBeatClient:
+    """Stand-in for the heartbeat client ``main`` builds (the ticker's
+    ``HeartbeatClient`` protocol — the ``tests/util/test_heartbeat.py``
+    recording-fake pattern): records every beat ``set`` and flags the
+    close, so the wiring test asserts the key, the TTL and the clean
+    shutdown order without Redis."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+        self.beats: list[tuple[str, int, int]] = []
+        self.closed = False
+
+    def set(self, name: str, value: int, *, ex: int) -> None:
+        self.beats.append((name, value, ex))
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class TestHealthWiring:
+    """#818 (spec §3.3) — the health wiring of the dispatcher process:
+    the independent heartbeat ticker task
+    (``notification:heartbeat:dispatcher``) started by ``main``, and the
+    self-watchdog bound over EVERY cycle's iteration in ``run_dispatcher``."""
+
+    async def test_main_starts_ticker_and_beats_the_key(self, monkeypatch) -> None:
+        monkeypatch.setattr(settings, "NOTIFICATION_ENABLED", True)
+        monkeypatch.setattr(settings, "NOTIFICATION_CHANNEL_PRIORITY", "telegram")
+        monkeypatch.setattr(settings, "REDIS_URL", SecretStr("redis://localhost:6379/0"))
+        clients: list[_RecordingBeatClient] = []
+
+        def fake_heartbeat_client(url: str) -> _RecordingBeatClient:
+            client = _RecordingBeatClient(url)
+            clients.append(client)
+            return client
+
+        async def fake_run_dispatcher(
+            session_factory: object,
+            queue: FakeQueue,
+            stop: asyncio.Event,
+            subscriber: object,
+        ) -> None:
+            # the ticker beats FIRST, waits second — the first beat lands
+            # while the (faked) cycles are "running"; the graceful stop
+            # ends the ticker without cancellation
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 5.0
+            while not clients or not clients[0].beats:
+                assert loop.time() < deadline, "timeout waiting for the first heartbeat beat"
+                await asyncio.sleep(0.01)
+            stop.set()
+
+        monkeypatch.setattr(dispatcher, "heartbeat_client", fake_heartbeat_client)
+        monkeypatch.setattr(dispatcher, "run_dispatcher", fake_run_dispatcher)
+
+        await dispatcher.main(FakeQueue(), FakeSubscriber())
+
+        assert clients[0].url == "redis://localhost:6379/0"
+        key, value, ttl = clients[0].beats[0]
+        assert key == "notification:heartbeat:dispatcher"
+        assert isinstance(value, int)
+        assert ttl == 30
+        # the ticker stops cleanly with the process: the client is closed
+        # only AFTER the ticker has stopped (the heartbeat_ticker contract)
+        assert clients[0].closed is True
+
+    async def test_run_dispatcher_wraps_every_cycle_with_watchdog_bound(
+        self, db_engine, monkeypatch
+    ) -> None:
+        """Every cycle ``run_loop`` receives is the ``watchdog_iteration``
+        product built with the ``NOTIFICATION_WATCHDOG_ITERATION_SECONDS``
+        setting."""
+        monkeypatch.setattr(settings, "NOTIFICATION_WATCHDOG_ITERATION_SECONDS", 1234)
+        seen: dict[str, object] = {}
+        produced: list[Callable[[], object]] = []
+        recorded: list[tuple[str, Callable[[], object]]] = []
+
+        def spy_watchdog(
+            iteration: Callable[[], object],
+            *,
+            watchdog_iteration_seconds: float = 0.0,
+            **kwargs: object,
+        ) -> Callable[[], object]:
+            seen["bound"] = watchdog_iteration_seconds
+
+            async def guarded() -> None:
+                await iteration()  # type: ignore[misc]
+
+            produced.append(guarded)
+            return guarded
+
+        async def fake_run_loop(
+            name: str,
+            stop: asyncio.Event,
+            interval: float,
+            iteration: Callable[[], object],
+            log: object = None,
+            log_prefix: object = None,
+        ) -> None:
+            recorded.append((name, iteration))
+
+        monkeypatch.setattr(dispatcher, "watchdog_iteration", spy_watchdog)
+        monkeypatch.setattr(dispatcher, "run_loop", fake_run_loop)
+
+        stop = asyncio.Event()
+        stop.set()  # loops exit immediately; only the wiring is asserted
+
+        await dispatcher.run_dispatcher(
+            _session_factory(db_engine), FakeQueue(), stop, FakeSubscriber()
+        )
+
+        assert seen["bound"] == 1234
+        assert [name for name, _iteration in recorded] == [
+            "reenqueue",
+            "statuses",
+            "receipt-checks",
+            "limit-accounting",
+            "inbound",
+            "events",
+            "events-reclaim",
+        ]
+        assert all(iteration in produced for _name, iteration in recorded)
 
 
 class TestMainExitCodePropagation:
@@ -1856,6 +1989,95 @@ class TestReenqueue:
         assert _task_row(root.id, "send_outcome")["send_outcome"] is None
 
 
+# ── stop-crane mirror (#818 spec §3.5): the cycle's unconditional write ──────
+
+
+class TestStopCraneMirror:
+    """#818 (spec §3.5) — the dispatcher maintains the Redis mirror of
+    ``sending_paused`` (ADR 009: the worker gates its claims on the
+    mirror, never on the DB). EVERY re-enqueue cycle overwrites the
+    mirror from the DB truth — unconditional, so a deleted/stale mirror
+    self-heals within one cycle; the write follows the sweep's own work
+    and a transport failure there neither breaks the cycle nor burns
+    anything (the next cycle retries)."""
+
+    class _MirrorLedgerQueue(FakeQueue):
+        """FakeQueue + the mirror-write ledger: a write is observable
+        even when the VALUE does not change (the unconditional-write
+        contract)."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.mirror_writes: list[bool] = []
+
+        def write_sending_paused(self, paused: bool) -> None:
+            self.mirror_writes.append(paused)
+            super().write_sending_paused(paused)
+
+    async def test_mirror_written_from_db_truth(self, db_engine, db_session) -> None:
+        """The DB row (missing → the defensive re-seed default) is the
+        truth; the mirror catches it up every cycle."""
+        queue = self._MirrorLedgerQueue()
+
+        await dispatcher.reenqueue_stale_tasks(_session_factory(db_engine), queue)
+
+        assert queue.mirror_writes == [True]  # the seeded default: PAUSED
+        assert queue.read_sending_paused() is True
+
+    async def test_mirror_follows_db_flip(self, db_engine, db_session) -> None:
+        """A released DB flag flips the mirror on the next cycle — the
+        API PATCH writes the DB only; the worker sees the release
+        within one dispatcher cycle (spec §3.5's accepted window)."""
+        db_session.add(NotificationSettings(id=1, sending_paused=False))
+        await db_session.commit()
+        queue = self._MirrorLedgerQueue()
+
+        await dispatcher.reenqueue_stale_tasks(_session_factory(db_engine), queue)
+
+        assert queue.read_sending_paused() is False
+
+    async def test_mirror_written_unconditionally_without_due_tasks(
+        self, db_engine, db_session
+    ) -> None:
+        """No due tasks, nothing else to do — the mirror write still
+        happens every cycle (self-healing is not tied to the sweep's
+        work)."""
+        await _stage_queued_task(db_session)  # fresh — never due
+        queue = self._MirrorLedgerQueue()
+        factory = _session_factory(db_engine)
+
+        await dispatcher.reenqueue_stale_tasks(factory, queue)
+        await dispatcher.reenqueue_stale_tasks(factory, queue)
+
+        assert queue.tasks == []  # the sweep itself did nothing
+        assert queue.mirror_writes == [True, True]
+
+    async def test_mirror_write_failure_does_not_break_the_cycle(
+        self, db_engine, db_session
+    ) -> None:
+        """A dead transport at the mirror write is owned here: logged,
+        the cycle survives (the sweep's work is already committed), the
+        next cycle retries the write."""
+        task = await _stage_queued_task(db_session, age_seconds=300)
+
+        class _MirrorDeadQueue(FakeQueue):
+            def write_sending_paused(self, paused: bool) -> None:
+                raise NotificationTransportError(
+                    "streams transport failed during set"
+                    " notification:control:sending_paused:"
+                    " ConnectionError: mock-dead-redis"
+                )
+
+        queue = _MirrorDeadQueue()
+        with capture_dispatcher_logs() as messages:
+            await dispatcher.reenqueue_stale_tasks(_session_factory(db_engine), queue)
+
+        # the sweep's own work completed despite the dead mirror write
+        assert len(queue.tasks) == 1
+        assert _task_row(task.id, "reenqueues")["reenqueues"] == 1
+        assert any("mirror write failed" in m for m in messages)
+
+
 # ── re-enqueue × worker PEL — #485 Task 5 (family §3.3 rev.5) ────────────────
 
 
@@ -2004,9 +2226,9 @@ class TestQueueCallsOffEventLoop:
             def _tick(self, op: str) -> None:
                 seen.append((op, threading.get_ident()))
 
-            def enqueue_task(self, payload: dict) -> None:
+            def enqueue_task(self, payload: dict) -> str:
                 self._tick("enqueue_task")
-                super().enqueue_task(payload)
+                return super().enqueue_task(payload)
 
             def claim_statuses(self):
                 self._tick("claim_statuses")

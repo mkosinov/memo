@@ -103,8 +103,11 @@ class NotificationQueue(Protocol):
     """Queue seam of the notification subsystem; the transport adapter plugs
     in here (Redis Streams — ``redis_queue.RedisQueue``, ADR 013)."""
 
-    def enqueue_task(self, payload: TaskPayload) -> None:
-        """Push a ready delivery task (§4.2) to ``notification:tasks``."""
+    def enqueue_task(self, payload: TaskPayload) -> str:
+        """Push a ready delivery task (§4.2) to ``notification:tasks``;
+        returns the new stream entry id — the pointer the canary stores
+        in the pass control key so a PAUSED worker can claim EXACTLY
+        that entry (#818 spec §3.8); every other caller ignores it."""
         ...
 
     def enqueue_receipt_check(self, payload: dict[str, Any]) -> None: ...
@@ -129,6 +132,49 @@ class NotificationQueue(Protocol):
         re-enqueue predicate (family §3.3 rev.5: a task the worker
         HOLDS — a channel pause, a retry sleep — is not hanging). A
         transport failure raises :class:`NotificationTransportError`."""
+        ...
+
+    def snapshot_task_records(self) -> list[tuple[str, TaskPayload]]:
+        """The operator queue-clear's snapshot (#818 spec §3.5): every
+        record of ``notification:tasks`` as ``(entry_id, payload)`` — a
+        plain XRANGE read, NOT a claim (nothing enters a PEL; the worker
+        is paused by contract, so every record is unclaimed backlog).
+        A brak payload is logged (identifiers only) and skipped. A
+        transport failure raises :class:`NotificationTransportError`."""
+        ...
+
+    def delete_task_records(self, entry_ids: list[str]) -> int:
+        """``XDEL`` the snapshot records (§3.5); returns the number
+        actually deleted — an already-absent id is a harmless no-op.
+        Only ids from an OWN snapshot are ever passed: a record inserted
+        after the snapshot carries a different entry id and survives by
+        construction (the one-record race window, §3.5)."""
+        ...
+
+    def queue_length(self) -> int:
+        """``XLEN`` of ``notification:tasks`` — the operator queue
+        counter (§3.5: the settings endpoint's N of the
+        «Очистить очередь (N)» button; the same record unit the clear
+        deletes). A transport failure raises
+        :class:`NotificationTransportError`."""
+        ...
+
+    def write_sending_paused(self, paused: bool) -> None:
+        """Overwrite the stop-crane control mirror from the DB truth
+        (#818 spec §3.5) — the dispatcher's UNCONDITIONAL per-cycle
+        maintenance write; the dispatcher is the mirror's only writer
+        (the worker gates on the mirror, never on the DB — ADR 009).
+        A transport failure raises :class:`NotificationTransportError`."""
+        ...
+
+    def write_canary_pass(self, entry_id: str) -> None:
+        """Point the canary-pass control key at one ``notification:tasks``
+        entry id (#818 spec §3.8): the ONE pass through the paused
+        stop-crane — the worker performs a targeted claim of EXACTLY
+        this entry, everything else stays backlog. Written by the
+        canary right after its enqueue, single id overwritten per run;
+        the accumulated backlog is NEVER released. A transport failure
+        raises :class:`NotificationTransportError`."""
         ...
 
     def ensure_consumer_groups(self) -> None:
@@ -182,6 +228,49 @@ class WorkerQueue(Protocol):
         statuses/inbound reclaim is the dispatcher half's own duty."""
         ...
 
+    def read_sending_paused(self) -> bool:
+        """The stop-crane gate read before EVERY batch claim (#818 spec
+        §3.5): True — claim nothing this iteration (the accumulated
+        backlog stays in the stream; the heartbeat keeps ticking). The
+        read is the dispatcher's Redis MIRROR of the DB flag (ADR 009:
+        the worker never reads the DB) — a missing/garbage mirror reads
+        as True, fail-safe toward silence. A transport failure raises
+        (the loop guard owns it, like a failed claim)."""
+        ...
+
+    def read_canary_pass(self) -> str | None:
+        """The canary-pass read of the PAUSED gate (#818 spec §3.8):
+        the pointed entry id, or ``None`` when no pass is open. A
+        transport failure raises (the loop guard owns it)."""
+        ...
+
+    def claim_canary_task(self, entry_id: str) -> TaskPayload | None:
+        """The TARGETED claim of the pass (#818 spec §3.8): reach EXACTLY
+        the named ``notification:tasks`` entry — a PENDING entry (some
+        consumer claimed it, no ack yet) transfers to the ``worker``
+        group's consumer (XCLAIM), an UNDISPATCHED entry (never claimed)
+        is read by id directly, and a STALE id (already delivered+acked
+        and gone, or trimmed) reads ``None`` harmlessly. Normal claiming
+        is NOT touched: the rest of the stream stays backlog. A
+        transport failure raises."""
+        ...
+
+    def dispose_canary_task(self, entry_id: str) -> None:
+        """Remove the delivered canary entry from the stream (``XDEL``):
+        the ack already cleared any PEL membership, the removal keeps
+        the release-time claim from re-delivering the canary task (one
+        command = one task). An absent id is the harmless no-op of an
+        idempotent delete. A transport failure raises."""
+        ...
+
+    def clear_canary_pass(self) -> None:
+        """Close the pass: delete the control key (idempotent — a
+        missing key is a no-op). The canary clears it in its teardown
+        and the worker after a targeted-claim attempt; the accumulated
+        backlog is never released by this. A transport failure
+        raises."""
+        ...
+
 
 class FakeQueue:
     """In-process ``NotificationQueue`` on plain lists (part 1 tests, no Redis).
@@ -207,11 +296,29 @@ class FakeQueue:
         self._servicing_tasks: list[TaskPayload] = []
         self._servicing_statuses: list[StatusEvent] = []
         self._servicing_inbound: list[InboundEvent] = []
+        # The stop-crane mirror (#818 §3.5): the fake models the dispatcher's
+        # mirror as ALREADY WRITTEN and RELEASED (False) — the normal running
+        # state every port-level test assumes. The fail-safe (a MISSING mirror
+        # reads as paused) is the Redis adapter's rule
+        # (``sending_paused_from_mirror``); a plain list has no "missing" state
+        # to model.
+        self._sending_paused = False
+        # The canary-pass seam (#818 §3.8): a plain-list analogue of the
+        # stream entry ids — every enqueued task gets a stable synthetic id
+        # (a counter; ``claim_tasks`` consumes the ledger the way a stream
+        # claim consumes entries), and the pass key holds ONE such id.
+        self._entry_ids: list[str] = []
+        self._entry_seq = 0
+        self._canary_pass: str | None = None
 
     # ── producer side (protocol) ─────────────────────────────────────────────
 
-    def enqueue_task(self, payload: TaskPayload) -> None:
+    def enqueue_task(self, payload: TaskPayload) -> str:
+        entry_id = str(self._entry_seq)
+        self._entry_seq += 1
+        self._entry_ids.append(entry_id)
         self._tasks.append(payload)
+        return entry_id
 
     def enqueue_receipt_check(self, payload: dict[str, Any]) -> None:
         self._receipt_checks.append(payload)
@@ -250,6 +357,9 @@ class FakeQueue:
 
     def claim_tasks(self) -> list[TaskPayload]:
         claimed, self._tasks = self._tasks, []
+        # the entry-id ledger drains with the pending list — a claimed
+        # entry leaves the "new entries" set (the stream-claim semantics)
+        self._entry_ids = []
         self._servicing_tasks.extend(claimed)
         return claimed
 
@@ -270,6 +380,83 @@ class FakeQueue:
         return {
             item["task_id"] for item in self._servicing_tasks if isinstance(item, dict)
         }
+
+    # ── operator queue-clear seam (#818 spec §3.5) ────────────────────────
+
+    def snapshot_task_records(self) -> list[tuple[str, TaskPayload]]:
+        """The plain-list XRANGE analogue: ``(entry_id, payload)`` with
+        index-stable ids — appends (the only producer move) never shift
+        an existing index, mirroring stream entry ids."""
+        return [(str(i), item) for i, item in enumerate(self._tasks)]
+
+    def delete_task_records(self, entry_ids: list[str]) -> int:
+        """Delete by snapshot id — descending, so the remaining ids stay
+        valid while removing (an out-of-range id is a harmless no-op,
+        like XDEL on an already-absent entry)."""
+        removed = 0
+        for index in sorted({int(entry_id) for entry_id in entry_ids}, reverse=True):
+            if 0 <= index < len(self._tasks):
+                del self._tasks[index]
+                removed += 1
+        return removed
+
+    def queue_length(self) -> int:
+        """The plain-list XLEN analogue: the pending record count — the
+        same unit the snapshot covers (the clear runs only on pause,
+        where nothing is claimed, so ``_servicing_tasks`` is empty by
+        contract)."""
+        return len(self._tasks)
+
+    # ── stop-crane mirror seam (#818 spec §3.5) ────────────────────────────
+
+    def write_sending_paused(self, paused: bool) -> None:
+        """The dispatcher-half maintenance write (see
+        ``write_sending_paused`` on the protocol)."""
+        self._sending_paused = paused
+
+    def read_sending_paused(self) -> bool:
+        """The worker-half gate read (see ``read_sending_paused`` on the
+        protocol) — the stored mirror state."""
+        return self._sending_paused
+
+    # ── canary pass (#818 spec §3.8) ──────────────────────────────────────
+
+    def write_canary_pass(self, entry_id: str) -> None:
+        """The canary-half pass write (see ``write_canary_pass`` on the
+        protocol) — the single stored id, overwritten per run."""
+        self._canary_pass = entry_id
+
+    def read_canary_pass(self) -> str | None:
+        """The worker-half pass read (see ``read_canary_pass`` on the
+        protocol) — the stored id, ``None`` when no pass is open."""
+        return self._canary_pass
+
+    def claim_canary_task(self, entry_id: str) -> TaskPayload | None:
+        """The targeted claim (see ``claim_canary_task`` on the
+        protocol): the payload still pending under this entry id moves
+        to servicing and is returned AS-IS — the fake models no ``_qid``
+        envelope, exactly like ``claim_tasks`` (``ack_task`` removes by
+        value equality); a claimed/marked-delivered id (and any
+        garbage) reads as ``None`` — the stale-pointer tolerance."""
+        if entry_id in self._entry_ids:
+            index = self._entry_ids.index(entry_id)
+            payload = self._tasks[index]
+            del self._entry_ids[index]
+            del self._tasks[index]
+            self._servicing_tasks.append(payload)
+            return payload
+        return None
+
+    def dispose_canary_task(self, entry_id: str) -> None:
+        """No-op: the plain-list claim already moved the payload out of
+        the pending list (``ack_task`` removes it from servicing) —
+        there is no stored record left to delete (see ``claim_canary_task``
+        on the protocol)."""
+
+    def clear_canary_pass(self) -> None:
+        """The idempotent pass clear (see ``clear_canary_pass`` on the
+        protocol)."""
+        self._canary_pass = None
 
     def ensure_worker_group(self) -> None:
         """No-op: plain lists need no consumer groups (§3.1 seam)."""

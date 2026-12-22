@@ -207,6 +207,7 @@ class TestChainSuccess:
         root = await _stage_root_task(db_session)
 
         queue = contour.queue()
+        queue.write_sending_paused(False)  # the crane is open in this contour
         queue.ensure_worker_group()
         queue.ensure_consumer_groups()  # the dispatcher side reads the statuses
         queue.enqueue_task(_root_payload(root))
@@ -270,6 +271,7 @@ class TestChainExhaustion:
         root = await _stage_root_task(db_session)
 
         queue = contour.queue()
+        queue.write_sending_paused(False)  # the crane is open in this contour
         queue.ensure_worker_group()
         queue.ensure_consumer_groups()
         queue.enqueue_task(_root_payload(root))
@@ -305,6 +307,7 @@ class TestSpawnIdempotency:
         root = await _stage_root_task(db_session)
 
         queue = contour.queue()
+        queue.write_sending_paused(False)  # the crane is open in this contour
         queue.ensure_worker_group()
         queue.ensure_consumer_groups()
         queue.enqueue_task(_root_payload(root))

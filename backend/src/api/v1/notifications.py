@@ -18,8 +18,14 @@ from src.notification.assembly import RenderError, preview_template
 from src.notification.deliveries import get_delivery, list_deliveries
 from src.notification.models import NotificationTemplate
 from src.notification.queue import FakeQueue, NotificationQueue, TaskPayload
+from src.notification.queue_clear import (
+    CLEAR_REQUIRES_PAUSE,
+    QueueClearError,
+    clear_queue,
+)
 from src.notification.redis_queue import RedisQueue
 from src.notification.scenarios import ManualResendError, resend_notification
+from src.notification.settings import get_sending_paused, set_sending_paused
 from src.schemas.common import PaginatedResponse
 from src.schemas.notification_delivery import (
     DeliveryDetail,
@@ -27,6 +33,11 @@ from src.schemas.notification_delivery import (
     DeliveryListParams,
     ResendBody,
     ResendResult,
+)
+from src.schemas.notification_settings import (
+    NotificationSettingsResponse,
+    NotificationSettingsWriteBody,
+    QueueClearResult,
 )
 from src.schemas.notification_template import (
     TemplateListParams,
@@ -47,15 +58,30 @@ def _error(status: int, code: str, message: str) -> HTTPException:
 
 
 class _LazyRedisQueue:
-    """Delay transport creation until a valid resend has been committed."""
+    """Delay transport creation until the first queue touch — a valid
+    resend has been committed, or an operator stop-crane endpoint needs
+    the stream (the producer + operator seam only; the dispatcher half
+    of the protocol lives in its own process)."""
 
     def __init__(self) -> None:
         self._queue: RedisQueue | None = None
 
-    def enqueue_task(self, payload: TaskPayload) -> None:
+    def _redis(self) -> RedisQueue:
         if self._queue is None:
             self._queue = RedisQueue(settings.REDIS_URL.get_secret_value())
-        self._queue.enqueue_task(payload)
+        return self._queue
+
+    def enqueue_task(self, payload: TaskPayload) -> str:
+        return self._redis().enqueue_task(payload)
+
+    def snapshot_task_records(self) -> list[tuple[str, TaskPayload]]:
+        return self._redis().snapshot_task_records()
+
+    def delete_task_records(self, entry_ids: list[str]) -> int:
+        return self._redis().delete_task_records(entry_ids)
+
+    def queue_length(self) -> int:
+        return self._redis().queue_length()
 
     def close(self) -> None:
         if self._queue is not None:
@@ -71,7 +97,7 @@ def notification_queue() -> Iterator[NotificationQueue]:
         return
     queue = _LazyRedisQueue()
     try:
-        yield queue  # type: ignore[misc]  # Producer needs only enqueue_task.
+        yield queue  # type: ignore[misc]  # Producer + operator seam only.
     finally:
         queue.close()
 
@@ -275,3 +301,49 @@ async def send_again(
         status = 404 if exc.code == "NOTIFICATION_DELIVERY_NOT_FOUND" else 409
         raise _error(status, exc.code, exc.code) from exc
     return ResendResult(id=UUID(task.id))
+
+
+# ── Stop-crane settings + queue clear (#818, spec §3.5) ──────────────────────
+
+
+@router.get("/settings", response_model=NotificationSettingsResponse)
+async def get_settings_route(
+    session: SessionDep,
+    queue: Annotated[NotificationQueue, Depends(notification_queue)],
+) -> NotificationSettingsResponse:
+    # The pause state AND the queue counter N (the «Очистить очередь (N)»
+    # button's unit — XLEN of notification:tasks via the queue seam).
+    return NotificationSettingsResponse(
+        sending_paused=await get_sending_paused(session),
+        queue_length=queue.queue_length(),
+    )
+
+
+@router.patch("/settings", response_model=NotificationSettingsResponse)
+async def update_settings_route(
+    body: NotificationSettingsWriteBody,
+    session: SessionDep,
+    queue: Annotated[NotificationQueue, Depends(notification_queue)],
+) -> NotificationSettingsResponse:
+    # The answer reads the state from the WRITE RESULT (spec §3.5:
+    # «состояние после PATCH читается из ответа»); the route owns the
+    # commit (the settings accessors never commit).
+    paused = await set_sending_paused(session, body.sending_paused)
+    await session.commit()
+    return NotificationSettingsResponse(sending_paused=paused, queue_length=queue.queue_length())
+
+
+@router.post("/queue/clear", response_model=QueueClearResult)
+async def clear_queue_route(
+    session: SessionDep,
+    queue: Annotated[NotificationQueue, Depends(notification_queue)],
+) -> QueueClearResult:
+    # The service commits its own closes (the combined DB+Redis canon)
+    # and answers N — the same record unit the GET counter shows.
+    try:
+        cleared = await clear_queue(session, queue)
+    except QueueClearError as exc:
+        if exc.code == CLEAR_REQUIRES_PAUSE:
+            raise _error(409, exc.code, "сначала поставьте паузу") from exc
+        raise
+    return QueueClearResult(cleared=cleared)

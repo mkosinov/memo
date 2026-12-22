@@ -152,6 +152,11 @@ ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/notifications/templates"): "administrator-only template create (#592)",
     ("PUT", "/api/v1/notifications/templates/{id}"): "administrator-only template update (#592)",
     ("DELETE", "/api/v1/notifications/templates/{id}"): "administrator-only template delete (#592)",
+    # GH #818: stop-crane settings and queue clear — same notifications
+    # router-level require_admin as the #486/#592 routes above.
+    ("GET", "/api/v1/notifications/settings"): "administrator-only stop-crane settings (#818)",
+    ("PATCH", "/api/v1/notifications/settings"): "administrator-only stop-crane pause toggle (#818)",
+    ("POST", "/api/v1/notifications/queue/clear"): "administrator-only queue clear (#818)",
     # ── Dictionary reads: reference data, no master-owned rows ──
     ("GET", "/api/v1/masters"): "dictionary read (acting masters, masters:read)",
     ("GET", "/api/v1/masters/all"): "dictionary read (masters:read)",

@@ -1703,6 +1703,24 @@ export const NotificationDeliveryDetailSchema = NotificationDeliverySchema.exten
 export type NotificationDeliveryDetail = z.infer<typeof NotificationDeliveryDetailSchema>;
 export const NotificationResendResponseSchema = z.object({ id: z.string().uuid() }).strict();
 
+// #818 — stop-crane settings: the pause flag AND the queue counter N (the
+// «Очистить очередь (N)» button's unit) in one payload; the PATCH answer
+// reads the state from the write result (never a re-GET).
+export const NotificationSettingsSchema = z.object({
+  sending_paused: z.boolean(),
+  queue_length: z.number().int().min(0),
+}).strict();
+export type NotificationSettings = z.infer<typeof NotificationSettingsSchema>;
+export const NotificationSettingsWriteBodySchema = z.object({
+  sending_paused: z.boolean(),
+}).strict();
+export type NotificationSettingsWriteBody = z.input<typeof NotificationSettingsWriteBodySchema>;
+// #818 — the POST queue-clear answer: the number of deleted stream records.
+export const NotificationQueueClearResultSchema = z.object({
+  cleared: z.number().int().min(0),
+}).strict();
+export type NotificationQueueClearResult = z.infer<typeof NotificationQueueClearResultSchema>;
+
 // #817 — template event codes: the legacy shared code plus one per recipient
 // role; mirrors backend TemplateEventCode order.
 export const NotificationTemplateEventSchema = z.enum(['new_record', 'new_record_client', 'new_record_master', 'new_record_admin']);

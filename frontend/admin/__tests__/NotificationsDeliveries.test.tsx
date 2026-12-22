@@ -22,17 +22,24 @@ vi.mock('@memo/api-client', async (importOriginal) => {
     listNotificationDeliveries: vi.fn(),
     getNotificationDelivery: vi.fn(),
     resendNotification: vi.fn(),
+    // #818: the page now mounts the stop-crane block next to the journal —
+    // keep its fetch fns out of the network too.
+    getNotificationSettings: vi.fn(),
+    updateNotificationSettings: vi.fn(),
+    clearNotificationQueue: vi.fn(),
   };
 });
 
 import {
   listNotificationDeliveries,
+  getNotificationSettings,
   NotificationDeliveryRecipientSchema,
   NotificationDeliverySchema,
 } from '@memo/api-client';
 import NotificationsDeliveriesPage from '../app/(main)/notifications/deliveries/page';
 
 const mockList = vi.mocked(listNotificationDeliveries);
+const mockSettings = vi.mocked(getNotificationSettings);
 
 // ─── Test data ───────────────────────────────────────────────────────────────
 
@@ -80,6 +87,9 @@ const reasonCell = (tr: HTMLElement) => tr.querySelectorAll('td')[6];
 describe('NotificationsDeliveries page — recipient column (#817)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // The stop-crane block mounts with the page; default to a running
+    // (non-paused) subsystem unless a test overrides it.
+    mockSettings.mockResolvedValue({ sending_paused: false, queue_length: 0 });
   });
   afterEach(() => vi.restoreAllMocks());
 

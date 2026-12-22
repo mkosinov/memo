@@ -5,13 +5,17 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTableUrlState, type TableUrlConfig } from "@memo/url-state";
 import {
   ApiError,
+  clearNotificationQueue,
   getNotificationDelivery,
+  getNotificationSettings,
   listNotificationDeliveries,
   resendNotification,
+  updateNotificationSettings,
   type NotificationDelivery,
   type NotificationDeliveryDetail,
   type NotificationDeliveryRecipientType,
   type NotificationDeliveryState,
+  type NotificationSettings,
 } from "@memo/api-client";
 
 const config = {
@@ -65,6 +69,9 @@ const resendErrorLabels: Record<string, string> = {
   NOTIFICATION_RESEND_NO_RECIPIENT: "Получатель или адрес больше не доступны",
   NOTIFICATION_TEMPLATE_MISSING: "Шаблон больше не доступен",
   NOTIFICATION_STACK_DISABLED: "Отправка уведомлений отключена",
+};
+const clearErrorLabels: Record<string, string> = {
+  NOTIFICATION_QUEUE_CLEAR_REQUIRES_PAUSE: "сначала поставьте паузу",
 };
 const dateTime = (value: string | null) =>
   value ? new Date(value).toLocaleString("ru-RU") : "—";
@@ -221,6 +228,194 @@ function Detail({
   );
 }
 
+// #818 — стоп-кран: тумблер паузы и «Очистить очередь (N)» рядом с журналом
+// доставок (спека §3.5). Состояние живёт в кэше ["notification-settings"];
+// после PATCH новое состояние — ответ записи (без повторного GET), после
+// очистки счётчик уменьшается на N из ответа.
+function StopCrane() {
+  const queryClient = useQueryClient();
+  const settings = useQuery({
+    queryKey: ["notification-settings"],
+    queryFn: getNotificationSettings,
+  });
+  const [toggling, setToggling] = useState(false);
+  const [pauseError, setPauseError] = useState("");
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState("");
+  const paused = settings.data?.sending_paused ?? false;
+  const queueLength = settings.data?.queue_length ?? 0;
+
+  const togglePause = async () => {
+    if (!settings.data || toggling) return;
+    setToggling(true);
+    setPauseError("");
+    try {
+      const next = await updateNotificationSettings({
+        sending_paused: !settings.data.sending_paused,
+      });
+      queryClient.setQueryData(["notification-settings"], next);
+    } catch (error) {
+      setPauseError(
+        error instanceof ApiError
+          ? error.message
+          : "Не удалось изменить паузу",
+      );
+    } finally {
+      setToggling(false);
+    }
+  };
+
+  const clearQueue = async () => {
+    if (clearing) return;
+    setClearing(true);
+    setClearError("");
+    try {
+      const result = await clearNotificationQueue();
+      setConfirmOpen(false);
+      queryClient.setQueryData<NotificationSettings>(
+        ["notification-settings"],
+        (prev) =>
+          prev
+            ? {
+                ...prev,
+                queue_length: Math.max(0, prev.queue_length - result.cleared),
+              }
+            : prev,
+      );
+    } catch (error) {
+      setConfirmOpen(false);
+      if (error instanceof ApiError && error.status === 409) {
+        // Сервер утверждает, что паузы нет, — верим ему вместо кэша;
+        // кнопка после этого неактивна сама по себе.
+        queryClient.setQueryData<NotificationSettings>(
+          ["notification-settings"],
+          (prev) => (prev ? { ...prev, sending_paused: false } : prev),
+        );
+      }
+      setClearError(
+        error instanceof ApiError
+          ? (clearErrorLabels[error.code ?? ""] ?? error.message)
+          : "Не удалось очистить очередь",
+      );
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  return (
+    <div
+      data-testid="notifications-stop-crane"
+      className="flex flex-wrap items-center gap-4 rounded-xl border p-4"
+      style={{ backgroundColor: "var(--white)", borderColor: "var(--line)" }}
+    >
+      {settings.isLoading && (
+        <p role="status" className="text-sm">
+          Загрузка настроек...
+        </p>
+      )}
+      {settings.isError && (
+        <p role="alert" className="text-sm">
+          Не удалось загрузить настройки
+        </p>
+      )}
+      {settings.data && (
+        <>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              data-testid="notifications-pause-toggle"
+              role="switch"
+              type="checkbox"
+              checked={paused}
+              disabled={toggling}
+              onChange={togglePause}
+              className="h-4 w-4"
+            />
+            Пауза отправки
+          </label>
+          <span className="text-sm" style={{ color: "var(--ink-mid)" }}>
+            {paused ? "Отправка на паузе" : "Отправка активна"}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="notifications-clear-queue-button"
+              disabled={!paused}
+              onClick={() => {
+                setClearError("");
+                setConfirmOpen(true);
+              }}
+              className="rounded px-3 py-2 text-sm text-white disabled:cursor-not-allowed disabled:opacity-50"
+              style={{ backgroundColor: "var(--danger)" }}
+            >
+              Очистить очередь ({queueLength})
+            </button>
+            {!paused && (
+              <span
+                data-testid="notifications-clear-queue-hint"
+                className="text-xs"
+                style={{ color: "var(--ink-mid)" }}
+              >
+                Кнопка активна только на паузе
+              </span>
+            )}
+          </div>
+        </>
+      )}
+      {pauseError && (
+        <p role="alert" className="w-full text-sm text-red-700">
+          {pauseError}
+        </p>
+      )}
+      {clearError && (
+        <p role="alert" className="w-full text-sm text-red-700">
+          {clearError}
+        </p>
+      )}
+      {confirmOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Подтвердить очистку очереди"
+          data-testid="notifications-clear-queue-confirm"
+          className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/50 p-4"
+        >
+          <div
+            className="w-full max-w-md space-y-4 rounded-xl p-5"
+            style={{ backgroundColor: "var(--white)" }}
+          >
+            <h2 className="text-lg font-semibold">Очистить очередь</h2>
+            <p>
+              Будет удалено задач: {queueLength}. Отправка не выполнится; в
+              журнале останется исход «не отправлено» с причиной «очищено
+              оператором».
+            </p>
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                disabled={clearing}
+                onClick={() => setConfirmOpen(false)}
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                data-testid="notifications-clear-queue-confirm-button"
+                disabled={clearing}
+                onClick={clearQueue}
+                className="rounded px-3 py-2 text-sm text-white disabled:opacity-50"
+                style={{ backgroundColor: "var(--danger)" }}
+              >
+                {clearing ? "Очистка..." : "Очистить очередь"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DeliveriesContent() {
   const { state, update } = useTableUrlState(config);
   const queryClient = useQueryClient();
@@ -303,6 +498,7 @@ function DeliveriesContent() {
     >
       <main className="min-w-0 flex-1 overflow-y-auto p-4 space-y-4">
         <h1 className="text-lg font-semibold">Доставки уведомлений</h1>
+        <StopCrane />
         <div
           className="flex flex-wrap gap-2 rounded-xl border p-4"
           style={{

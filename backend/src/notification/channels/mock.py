@@ -212,12 +212,16 @@ class MockChannel:
 
 
 def is_mock_allowed() -> bool:
-    """The production gate of the mock registration (spec §3.3): the
-    observability channel is NOT part of the production registry — a
-    production priority naming ``mock`` gets the loud «not registered»
-    startup error (enabled production notifying is opt-in until the real
-    channels of part 4)."""
-    return settings.ENV != "production"
+    """The production gate of the mock registration (spec §3.3; #818
+    spec §3.4 adds the explicit opt-in). Outside production the mock
+    always registers (the dev contour). In production-ENV the mock is
+    FORBIDDEN unless the stack opts in via ``NOTIFICATION_MOCK_ALLOWED=true``
+    — rendered ONLY in stage-env and the prod-smoke env; a production env
+    that simply does not render the flag (default False) keeps mock out
+    of the registry. A production priority naming ``mock`` without the
+    opt-in hits the settings-level fail-fast validator first (spec §3.4),
+    then the loud «not registered» startup error here."""
+    return settings.ENV != "production" or settings.NOTIFICATION_MOCK_ALLOWED
 
 
 # Registry entry (ADR 011 — bottom-of-module registration). The factory

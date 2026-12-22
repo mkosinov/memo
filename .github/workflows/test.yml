@@ -904,16 +904,23 @@ jobs:
               volumes:
                 - ${SMOKE_DIR}/data:/opt/memo/data
                 - ${SMOKE_DIR}/media:/opt/memo/media
-            # relay/dispatcher mount the DB dir too (#818 — they read the
-            # journal / write tasks): !override re-points them at the SAME
-            # stand dir as backend, or they would bind a fresh root-owned
-            # /opt/memo/data — an unmerged, unmigrated split-brain SQLite.
+            # relay/dispatcher/worker (#818): same backend image as the
+            # backend service — the base compose carries the GHCR ref with
+            # this job's tag, which is never pushed; pin them to the
+            # locally built tag AND re-point the data binds at the stand
+            # dir (!override replaces the base volume list), or they would
+            # bind a fresh root-owned /opt/memo/data — an unmerged,
+            # unmigrated split-brain SQLite.
             relay:
+              image: memo-backend:pr-smoke
               volumes: !override
                 - ${SMOKE_DIR}/data:/opt/memo/data
             dispatcher:
+              image: memo-backend:pr-smoke
               volumes: !override
                 - ${SMOKE_DIR}/data:/opt/memo/data
+            worker:
+              image: memo-backend:pr-smoke
             admin:
               image: memo-admin:pr-smoke
             edge:

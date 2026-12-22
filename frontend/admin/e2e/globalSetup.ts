@@ -93,6 +93,11 @@ const CANON_EXCEPTIONS = new Set([
   'domain_events',
   'notification_tasks',
   'notification_task_attempts',
+  // #818 — the stop-crane is OPERATOR state: a reset must not wipe
+  // sending_paused (the settings service's defensive re-seed would
+  // otherwise silently re-pause the crane mid-run; mirrors
+  // BLACKLIST_TABLES in scripts/gen_seed_canon.py):
+  'notification_settings',
 ]);
 
 /**

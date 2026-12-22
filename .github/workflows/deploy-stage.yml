@@ -22,7 +22,8 @@
 #            plus the statics.tar.gz artifact (FIXED name — deploy-stage.sh
 #            unpack contract), render /opt/memo-stage/env/stage.env
 #            (render-env.sh --output, payload over ssh stdin — never argv)
-#            and run deploy-stage.sh on the VPS.
+#            plus the #818 redis.conf/redis.env files (dedicated ssh stdin
+#            pipes) and run deploy-stage.sh on the VPS.
 #
 # Runbook order (spec §5): the FIRST stage deploy creates memo-stage-net and
 # the /opt/memo-stage tree — it MUST precede the prod release that adds the
@@ -39,12 +40,24 @@
 # REGISTRY_TOKEN (optional, private images), SECRET_KEY + OTP_PEPPER
 # (stage's OWN values — session/OTP isolation from prod, spec §4.5),
 # SMSRU_CALLCHECK_API_KEY (the shared prod key — real transports on stage,
-# spec D2). Deliberately NOT forwarded (spec D4/D5): HAWK_DSN, REDIS_URL,
-# TELEGRAM_* (no notifications on stage; candidate errors must not reach
-# prod monitoring), OTP_TRANSPORT (SMS-code login is off on stage exactly
-# like on prod until #586). Fixed literals instead of vars: ENV=production,
-# CALLCHECK_TRANSPORT=smsru, NOTIFICATION_ENABLED=false, CORS_ORIGINS=stage
-# origin — stage config is designed, not inherited.
+# spec D2), REDIS_PASSWORD (stage's OWN value — the #818 stage redis
+# container; same URL-safe generation rule as prod). Deliberately NOT
+# forwarded (spec D4/D5, #818 §3.7): HAWK_DSN (candidate errors must not
+# reach prod monitoring), the TELEGRAM_* quartet (stage rehearses
+# notifications on the mock channel — no real transport; the absent
+# secrets and the mock channel priority are two independent «no real
+# sends» layers), OTP_TRANSPORT (SMS-code login is off on stage exactly
+# like on prod until #586). REDIS_URL is not forwarded at all — the
+# render step assembles redis://:<password>@redis:6379/0 from the stage
+# REDIS_PASSWORD. Fixed literals instead of vars: ENV=production,
+# CALLCHECK_TRANSPORT=smsru, the #818 notification flags (NOTIFICATION_
+# ENABLED / DOMAIN_EVENTS_ENABLED / NOTIFICATION_REDIS_INTERNAL — static
+# configuration, not operational switches; the mock opt-in + mock
+# channel priority, which production never gets), CORS_ORIGINS=stage
+# origin — stage config is designed, not inherited. On-server: the render
+# step also writes /opt/memo-stage/env/redis.conf (0600, owner 999:999)
+# and /opt/memo-stage/env/redis.env (0600) next to stage.env. Operations:
+# docs/ops/notifications-runbook.md.
 
 name: Deploy stage
 
@@ -279,6 +292,9 @@ jobs:
       SECRET_KEY: ${{ secrets.SECRET_KEY }}
       OTP_PEPPER: ${{ secrets.OTP_PEPPER }}
       SMSRU_CALLCHECK_API_KEY: ${{ secrets.SMSRU_CALLCHECK_API_KEY }}
+      # #818: the stage redis password (stage's OWN value — session/queue
+      # isolation from prod). REDIS_URL is assembled in the render step.
+      REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
       SSH_OPTS: >-
         -i ~/.ssh/id_ed25519
         -o IdentitiesOnly=yes
@@ -341,9 +357,25 @@ jobs:
             "$SSH_USER@$SSH_HOST:/opt/memo-stage/deploy/"
 
       # Same payload discipline as deploy.yml: secrets travel over ssh stdin,
-      # never argv, never disk on the runner. Fixed literals (spec §4.5):
-      # ENV=production, stage paths, stage CORS origin, REAL callcheck
-      # transport, notifications OFF, no HAWK/REDIS/TELEGRAM/OTP_TRANSPORT.
+      # never argv, never disk on the runner. Fixed literals (spec §4.5,
+      # #818 §3.7): ENV=production, stage paths, stage CORS origin, REAL
+      # callcheck transport, notifications ON rehearsed on the MOCK channel
+      # (static flags: NOTIFICATION_ENABLED, DOMAIN_EVENTS_ENABLED,
+      # NOTIFICATION_REDIS_INTERNAL, the mock opt-in + mock channel
+      # priority — configuration, not operational switches; the operational
+      # switch is the admin-console pause flag, a DB setting), an assembled
+      # REDIS_URL from the stage REDIS_PASSWORD secret; no HAWK/TELEGRAM/
+      # OTP_TRANSPORT. redis.conf / redis.env are dedicated ssh-stdin FILE
+      # transfers (render-env.sh's KEY=VALUE channel is NOT used for them):
+      # same-directory temp + chmod 0600 + rename; redis.conf additionally
+      # `sudo -n chown 999:999` (the in-container redis user is uid 999; the
+      # image entrypoint does not chown mounts) —
+      #   /opt/memo-stage/env/redis.conf  requirepass <password>, appendonly
+      #                                   yes, appendfsync everysec
+      #   /opt/memo-stage/env/redis.env   single REDIS_PASSWORD=… line (the
+      #                                   redis service env_file, owned like
+      #                                   stage.env — compose reads it as
+      #                                   the invoking user)
       # FORWARDED_ALLOW_IPS is NOT here — the stage compose pins it via
       # `environment:` (compose environment beats env_file; the value feeds
       # the uvicorn CMD flag through shell expansion).
@@ -352,20 +384,73 @@ jobs:
           emit() {
             if [ -n "$2" ]; then printf '%s=%s\n' "$1" "$2"; fi
           }
+          # NOTIFICATION_REDIS_INTERNAL is statically true here — the stage
+          # redis password is REQUIRED. Without it the assembled URL would
+          # be unauthenticated (rejected by the settings validator anyway);
+          # fail here, loudly, before anything is rendered. The message
+          # names no secret material.
+          if [ -z "$REDIS_PASSWORD" ]; then
+            echo "::error::REDIS_PASSWORD is empty/unset — set the stage environment secret first (generation rule: docs/ops/notifications-runbook.md)."
+            exit 1
+          fi
+          # Assembly contract: URL-safe alphanumeric password (runbook
+          # generation rule) — an off-contract value would corrupt the URL;
+          # fail loudly instead.
+          if [[ ! "$REDIS_PASSWORD" =~ ^[A-Za-z0-9]+$ ]]; then
+            echo "::error::REDIS_PASSWORD does not match the URL-safe alphanumeric contract (runbook generation rule) — refusing to assemble REDIS_URL."
+            exit 1
+          fi
+          # The value never leaves this shell except through ssh stdin.
+          REDIS_URL="redis://:${REDIS_PASSWORD}@redis:6379/0"
           ENV_PAYLOAD="$(
             printf '%s=%s\n' 'ENV' 'production'
             printf '%s=%s\n' 'DATABASE_URL' 'sqlite+aiosqlite:////opt/memo-stage/data/memo.db'
             printf '%s=%s\n' 'FILES_DIR' '/opt/memo-stage/media'
             printf '%s=%s\n' 'CORS_ORIGINS' 'https://stage.colourmountains.ru'
             printf '%s=%s\n' 'CALLCHECK_TRANSPORT' 'smsru'
-            printf '%s=%s\n' 'NOTIFICATION_ENABLED' 'false'
+            # #818: notifications ON, rehearsed on the mock channel (static
+            # config flags). No TELEGRAM_* secrets on stage — the mock
+            # priority and the absent secrets are two independent «no real
+            # sends» layers.
+            printf '%s=%s\n' 'NOTIFICATION_ENABLED' 'true'
+            printf '%s=%s\n' 'DOMAIN_EVENTS_ENABLED' 'true'
+            printf '%s=%s\n' 'NOTIFICATION_REDIS_INTERNAL' 'true'
+            printf '%s=%s\n' 'NOTIFICATION_MOCK_ALLOWED' 'true'
+            printf '%s=%s\n' 'NOTIFICATION_CHANNEL_PRIORITY' 'mock'
             emit SECRET_KEY "${SECRET_KEY}"
             emit OTP_PEPPER "${OTP_PEPPER}"
             emit SMSRU_CALLCHECK_API_KEY "${SMSRU_CALLCHECK_API_KEY}"
+            emit REDIS_URL "${REDIS_URL}"
           )"
           printf '%s' "$ENV_PAYLOAD" | ssh $SSH_OPTS \
             "$SSH_USER@$SSH_HOST" \
             "cd /opt/memo-stage/deploy && chmod +x render-env.sh && ./render-env.sh --output /opt/memo-stage/env/stage.env"
+          # redis.conf / redis.env bodies — assembled in memory, shipped via
+          # dedicated ssh stdin pipes (atomic temp + chmod [+ chown] +
+          # rename; silence rules as above). Both pipes reuse the
+          # multiplexed ssh master — no extra connections (see SSH_OPTS).
+          REDIS_CONF="$(printf 'requirepass %s\nappendonly yes\nappendfsync everysec\n' "$REDIS_PASSWORD")"
+          REDIS_ENV_FILE="$(printf 'REDIS_PASSWORD=%s\n' "$REDIS_PASSWORD")"
+          # '%s\n' (not '%s'): $( ) strips the trailing newline from the
+          # assembled body — the format adds exactly one back, so both files
+          # end with a proper final newline like render-env.sh's output.
+          printf '%s\n' "$REDIS_CONF" | ssh $SSH_OPTS \
+            "$SSH_USER@$SSH_HOST" '
+            set -e
+            tmp=$(mktemp -- /opt/memo-stage/env/.redis.conf.XXXXXXXX)
+            cat > "$tmp"
+            chmod 0600 "$tmp"
+            sudo -n chown 999:999 "$tmp"
+            mv -f "$tmp" /opt/memo-stage/env/redis.conf
+          '
+          printf '%s\n' "$REDIS_ENV_FILE" | ssh $SSH_OPTS \
+            "$SSH_USER@$SSH_HOST" '
+            set -e
+            tmp=$(mktemp -- /opt/memo-stage/env/.redis.env.XXXXXXXX)
+            cat > "$tmp"
+            chmod 0600 "$tmp"
+            mv -f "$tmp" /opt/memo-stage/env/redis.env
+          '
 
       - name: Run deploy-stage.sh on the VPS
         run: |

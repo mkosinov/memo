@@ -35,15 +35,27 @@
 # registry login when it is empty). SECRETS ARE CREDENTIALS ONLY: the
 # deploy trio, REGISTRY_TOKEN and the app keys named exactly like
 # their env keys (SECRET_KEY, OTP_PEPPER, SMSRU_CALLCHECK_API_KEY,
-# HAWK_DSN, TELEGRAM_*, … — see the `render prod env` step). Non-secret
-# deploy config goes through repository/environment VARIABLES (vars.*,
-# owner decision 2026-11-29): BUSINESS_TIMEZONE, CALLCHECK_TRANSPORT,
-# CORS_ORIGINS, LOG_LEVEL, NOTIFICATION_ENABLED, OTP_TRANSPORT — an
+# HAWK_DSN, REDIS_PASSWORD, TELEGRAM_*, … — see the `render prod env`
+# step). Non-secret deploy config goes through repository/environment
+# VARIABLES (vars.*, owner decision 2026-11-29): BUSINESS_TIMEZONE,
+# CALLCHECK_TRANSPORT, CORS_ORIGINS, LOG_LEVEL, OTP_TRANSPORT — an
 # unset variable renders as an empty value exactly like an unset
 # secret did (source change only, zero behaviour change). The deploy
 # job forwards the app values to render-env.sh over ssh stdin — never
 # argv, never disk on the runner — which renders
 # /opt/memo/env/production.env on the VPS (atomic, 0600).
+#
+# #818 (notification rollout): REDIS_URL is NOT a forwarded secret — the
+# render step ASSEMBLES redis://:<password>@redis:6379/0 from the
+# REDIS_PASSWORD secret (the in-stack redis container on the closed
+# compose network; the password is URL-safe alphanumeric, generated once
+# per the runbook, rotation is a runbook procedure) and renders two more
+# files on the VPS the same silent ssh-stdin way:
+# /opt/memo/env/redis.conf (requirepass + AOF, 0600, owner 999:999 — the
+# in-container redis user reads its own config) and /opt/memo/env/
+# redis.env (single REDIS_PASSWORD=… line, 0600 — the redis service
+# env_file). Operations (pause crank, queue cleanup, canary):
+# docs/ops/notifications-runbook.md.
 # REGISTRY_TOKEN likewise reaches the deploy invocation only via ssh
 # stdin (consumed remotely via `$(cat)` into the environment) — never
 # in any argv. GITHUB_TOKEN (packages: write) pushes the images in
@@ -237,8 +249,8 @@ jobs:
       # App values (spec §3.3 rev.6, owner decision 2026-11-29):
       # secrets are credentials only; non-secret deploy config comes
       # from repository/environment Variables (vars.*): BUSINESS_TIMEZONE,
-      # LOG_LEVEL, OTP_TRANSPORT, CALLCHECK_TRANSPORT, NOTIFICATION_ENABLED,
-      # CORS_ORIGINS. Keys are named EXACTLY like the env keys — the
+      # LOG_LEVEL, OTP_TRANSPORT, CALLCHECK_TRANSPORT, CORS_ORIGINS.
+      # Keys are named EXACTLY like the env keys — the
       # `render prod env` step forwards them to render-env.sh on the VPS.
       # Empty values (unset secret OR unset variable) are OMITTED from
       # the payload: an empty `KEY=` line would override the app default
@@ -254,14 +266,18 @@ jobs:
       # environment; the app starts reading it only after #650 — forwarding
       # now is harmless prep.
       HAWK_DSN: ${{ secrets.HAWK_DSN }}
-      NOTIFICATION_ENABLED: ${{ vars.NOTIFICATION_ENABLED }}
       # Comma-separated allowed origins; the login-CSRF check requires the
       # request Origin to be listed (unset → localhost-only app default).
       CORS_ORIGINS: ${{ vars.CORS_ORIGINS }}
-      REDIS_URL: ${{ secrets.REDIS_URL }}
+      # #818: internal redis password (URL-safe alphanumeric, generated
+      # once per the runbook; rotation is a runbook procedure). REDIS_URL
+      # is not forwarded as a secret — the render step ASSEMBLES
+      # redis://:<password>@redis:6379/0 for the compose `redis` service;
+      # the password itself reaches only redis.conf / redis.env on the VPS.
+      REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
       # Telegram relay account (backend/src/core/config.py contract);
-      # TELEGRAM_SEND_PAUSE / TELEGRAM_DAILY_CAP are tuning knobs with
-      # app defaults, not deploy secrets — deliberately absent.
+      # the Telegram tuning knobs (send pause / daily cap) are code
+      # defaults, not deploy secrets — deliberately absent.
       TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
       TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
       TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
@@ -328,15 +344,68 @@ jobs:
       # override the app default with empty). Values are written raw via
       # printf '%s=%s\n' — no quoting. The fixed literals are always
       # present.
+      #
+      # #818 additions. Three STATIC configuration flags are fixed payload
+      # literals (`true`), not vars and not operational switches — they are
+      # configuration; the operational switch is the admin-console pause
+      # flag (a DB setting, docs/ops/notifications-runbook.md). The
+      # mock-channel opt-in flag is deliberately NEVER rendered into this
+      # payload — mock stays forbidden in production, and the settings
+      # validator fail-fasts at startup if the channel priority ever names
+      # mock.
+      #
+      # REDIS_URL is ASSEMBLED, not forwarded: redis://:<REDIS_PASSWORD>@
+      # redis:6379/0 — the compose `redis` service on the closed network.
+      # The password is URL-safe alphanumeric (runbook generation rule), so
+      # the assembly needs no URL-encoding; an empty or off-contract
+      # password fails the step LOUDLY before anything is rendered, and the
+      # messages name no secret material.
+      #
+      # redis.conf / redis.env are FILE transfers — render-env.sh's
+      # KEY=VALUE channel is NOT used for them. Dedicated ssh stdin pipes
+      # (same silence rules: the password never appears in argv, is never
+      # logged, never touches runner disk) write a same-directory temp
+      # file, chmod 0600, rename over the target (atomic); redis.conf
+      # additionally `sudo -n chown 999:999` — the in-container redis user
+      # is uid 999 and the image entrypoint does not chown mounts, so a
+      # root-owned 0600 file would be unreadable (redis restart loop):
+      #   /opt/memo/env/redis.conf  requirepass <password>, appendonly yes,
+      #                             appendfsync everysec (minimal config)
+      #   /opt/memo/env/redis.env   single REDIS_PASSWORD=… line (the redis
+      #                             service env_file; deploy-user-owned like
+      #                             production.env — compose reads it as the
+      #                             invoking user)
       - name: render prod env
         run: |
           emit() {
             if [ -n "$2" ]; then printf '%s=%s\n' "$1" "$2"; fi
           }
+          # NOTIFICATION_REDIS_INTERNAL is statically true in this payload —
+          # the password is REQUIRED. Without it the assembled URL would be
+          # unauthenticated (rejected by the settings validator anyway);
+          # fail here, loudly, before anything is rendered.
+          if [ -z "$REDIS_PASSWORD" ]; then
+            echo "::error::REDIS_PASSWORD is empty/unset — set the secret in this environment first (generation rule: docs/ops/notifications-runbook.md)."
+            exit 1
+          fi
+          # Assembly contract: the password is URL-safe alphanumeric — an
+          # off-contract value would corrupt the URL (and the settings
+          # validator rejects such a URL cryptically); fail loudly instead.
+          if [[ ! "$REDIS_PASSWORD" =~ ^[A-Za-z0-9]+$ ]]; then
+            echo "::error::REDIS_PASSWORD does not match the URL-safe alphanumeric contract (runbook generation rule) — refusing to assemble REDIS_URL."
+            exit 1
+          fi
+          # The value never leaves this shell except through ssh stdin.
+          REDIS_URL="redis://:${REDIS_PASSWORD}@redis:6379/0"
           ENV_PAYLOAD="$(
             printf '%s=%s\n' 'ENV' 'production'
             printf '%s=%s\n' 'DATABASE_URL' 'sqlite+aiosqlite:////opt/memo/data/memo.db'
             printf '%s=%s\n' 'FILES_DIR' '/opt/memo/media'
+            # #818 static config flags (NOT operational switches — the
+            # operational switch is the admin-console pause DB flag).
+            printf '%s=%s\n' 'NOTIFICATION_ENABLED' 'true'
+            printf '%s=%s\n' 'DOMAIN_EVENTS_ENABLED' 'true'
+            printf '%s=%s\n' 'NOTIFICATION_REDIS_INTERNAL' 'true'
             emit SECRET_KEY "${SECRET_KEY}"
             emit OTP_PEPPER "${OTP_PEPPER}"
             emit BUSINESS_TIMEZONE "${BUSINESS_TIMEZONE}"
@@ -345,7 +414,6 @@ jobs:
             emit CALLCHECK_TRANSPORT "${CALLCHECK_TRANSPORT}"
             emit SMSRU_CALLCHECK_API_KEY "${SMSRU_CALLCHECK_API_KEY}"
             emit HAWK_DSN "${HAWK_DSN}"
-            emit NOTIFICATION_ENABLED "${NOTIFICATION_ENABLED}"
             emit CORS_ORIGINS "${CORS_ORIGINS}"
             emit REDIS_URL "${REDIS_URL}"
             emit TELEGRAM_API_ID "${TELEGRAM_API_ID}"
@@ -356,6 +424,32 @@ jobs:
           printf '%s' "$ENV_PAYLOAD" | ssh $SSH_OPTS \
             "$SSH_USER@$SSH_HOST" \
             "cd /opt/memo/deploy && chmod +x deploy.sh render-env.sh && ./render-env.sh"
+          # redis.conf / redis.env bodies — assembled in memory, shipped via
+          # dedicated ssh stdin pipes (atomic temp + chmod [+ chown] +
+          # rename; silence rules as above). Both pipes reuse the
+          # multiplexed ssh master — no extra connections (see SSH_OPTS).
+          REDIS_CONF="$(printf 'requirepass %s\nappendonly yes\nappendfsync everysec\n' "$REDIS_PASSWORD")"
+          REDIS_ENV_FILE="$(printf 'REDIS_PASSWORD=%s\n' "$REDIS_PASSWORD")"
+          # '%s\n' (not '%s'): $( ) strips the trailing newline from the
+          # assembled body — the format adds exactly one back, so both files
+          # end with a proper final newline like render-env.sh's output.
+          printf '%s\n' "$REDIS_CONF" | ssh $SSH_OPTS \
+            "$SSH_USER@$SSH_HOST" '
+            set -e
+            tmp=$(mktemp -- /opt/memo/env/.redis.conf.XXXXXXXX)
+            cat > "$tmp"
+            chmod 0600 "$tmp"
+            sudo -n chown 999:999 "$tmp"
+            mv -f "$tmp" /opt/memo/env/redis.conf
+          '
+          printf '%s\n' "$REDIS_ENV_FILE" | ssh $SSH_OPTS \
+            "$SSH_USER@$SSH_HOST" '
+            set -e
+            tmp=$(mktemp -- /opt/memo/env/.redis.env.XXXXXXXX)
+            cat > "$tmp"
+            chmod 0600 "$tmp"
+            mv -f "$tmp" /opt/memo/env/redis.env
+          '
 
       # ── deploy.sh interface (GH #616 subtask 2 — implement EXACTLY) ─────
       #
@@ -365,6 +459,9 @@ jobs:
       #     the `render prod env` step above — BEFORE deploy.sh runs)
       #   /opt/memo/deploy/docker-compose.prod.yml   (same directory —
       #     deploy.sh runs docker compose next to itself)
+      #   /opt/memo/env/redis.conf, /opt/memo/env/redis.env   (#818, rendered
+      #     by the same step; preflighted by deploy.sh — redis + trio
+      #     services)
       #
       # Invocation (cwd /opt/memo/deploy):
       #   ./deploy.sh <release-tag>

@@ -261,6 +261,29 @@ jobs:
           NEXT_PUBLIC_API_URL: http://127.0.0.1:8005
           TEST_DB_PATH: ${{ github.workspace }}/backend/test_memo_notification_e2e.db
 
+      # #818 seeds notification_settings.sending_paused = true (the
+      # first-deploy default — no sends until the operator unpauses).
+      # The live-resend spec drives REAL deliveries through the mock
+      # worker, so the crane opens for exactly this spec's window and
+      # closes again after it: the neighboring delivery-journal specs
+      # were written against the paused default and keep it. The
+      # dispatcher syncs the worker's Redis mirror from this DB row
+      # within one cycle, so a direct row write is the operator path.
+      - name: Open the stop-crane (live resend window)
+        if: env.NOTIFICATION_TESTS_E2E_ENABLED == '1'
+        run: |
+          uv run python - <<'PY'
+          import sqlite3
+
+          conn = sqlite3.connect("test_memo_notification_e2e.db")
+          cur = conn.execute(
+              "UPDATE notification_settings SET sending_paused = 0 WHERE id = 1"
+          )
+          conn.commit()
+          print("stop-crane opened (rows updated):", cur.rowcount)
+          conn.close()
+          PY
+
       - name: Run notification live resend (enabled stack)
         if: env.NOTIFICATION_TESTS_E2E_ENABLED == '1'
         run: pnpm exec playwright test --project=e2e e2e/notification-486-live.spec.ts --workers=1
@@ -272,6 +295,24 @@ jobs:
           BACKEND_URL: http://127.0.0.1:8005
           NEXT_PUBLIC_API_URL: http://127.0.0.1:8005
           TEST_DB_PATH: ${{ github.workspace }}/backend/test_memo_notification_e2e.db
+
+      # Close the crane again — the mobile deliveries spec and the marked
+      # queue check continue under the paused default (see the open step
+      # above).
+      - name: Close the stop-crane (live resend window)
+        if: env.NOTIFICATION_TESTS_E2E_ENABLED == '1'
+        run: |
+          uv run python - <<'PY'
+          import sqlite3
+
+          conn = sqlite3.connect("test_memo_notification_e2e.db")
+          cur = conn.execute(
+              "UPDATE notification_settings SET sending_paused = 1 WHERE id = 1"
+          )
+          conn.commit()
+          print("stop-crane closed (rows updated):", cur.rowcount)
+          conn.close()
+          PY
 
       - name: Run notification deliveries mobile scenario (enabled stack)
         if: env.NOTIFICATION_TESTS_E2E_ENABLED == '1'
@@ -771,14 +812,41 @@ jobs:
       - name: Render dummy env at canonical path (render-env.sh)
         run: |
           sudo -n mkdir -p /opt/memo/env
+          # One password for REDIS_URL + redis.env + redis.conf so the
+          # stack actually authenticates (#818 §3.2).
+          REDIS_PASSWORD=$(openssl rand -hex 24)
           sudo -n bash deploy/render-env.sh <<EOF
           ENV=production
           SECRET_KEY=$(openssl rand -hex 32)
           OTP_PEPPER=$(openssl rand -hex 32)
           DATABASE_URL=sqlite+aiosqlite:////opt/memo/data/memo.db
           FILES_DIR=/opt/memo/media
+          NOTIFICATION_ENABLED=true
+          DOMAIN_EVENTS_ENABLED=true
+          NOTIFICATION_REDIS_INTERNAL=true
+          NOTIFICATION_MOCK_ALLOWED=true
+          NOTIFICATION_CHANNEL_PRIORITY=mock
+          REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
           EOF
           sudo -n chmod 0644 /opt/memo/env/production.env
+          # redis service contract (#818 §3.2): env_file + config at the
+          # canonical paths the base compose consumes. Dummy literals
+          # like production.env above: redis.env 0644 (compose reads it
+          # as the non-root runner user), redis.conf 0600 + uid 999 (the
+          # in-container redis user; the real render reaches the same
+          # end state via ssh stdin). mock opt-in rides ONLY this stand
+          # env — the prod compose carries no mock/Telegram keys.
+          sudo -n tee /opt/memo/env/redis.env > /dev/null <<EOF
+          REDIS_PASSWORD=${REDIS_PASSWORD}
+          EOF
+          sudo -n chmod 0644 /opt/memo/env/redis.env
+          sudo -n tee /opt/memo/env/redis.conf > /dev/null <<EOF
+          requirepass ${REDIS_PASSWORD}
+          appendonly yes
+          appendfsync everysec
+          EOF
+          sudo -n chown 999:999 /opt/memo/env/redis.conf
+          sudo -n chmod 0600 /opt/memo/env/redis.conf
           if [ ! -f /opt/memo/env/production.env ]; then
             echo "ERROR: canonical env file missing after render"
             exit 1
@@ -836,6 +904,16 @@ jobs:
               volumes:
                 - ${SMOKE_DIR}/data:/opt/memo/data
                 - ${SMOKE_DIR}/media:/opt/memo/media
+            # relay/dispatcher mount the DB dir too (#818 — they read the
+            # journal / write tasks): !override re-points them at the SAME
+            # stand dir as backend, or they would bind a fresh root-owned
+            # /opt/memo/data — an unmerged, unmigrated split-brain SQLite.
+            relay:
+              volumes: !override
+                - ${SMOKE_DIR}/data:/opt/memo/data
+            dispatcher:
+              volumes: !override
+                - ${SMOKE_DIR}/data:/opt/memo/data
             admin:
               image: memo-admin:pr-smoke
             edge:

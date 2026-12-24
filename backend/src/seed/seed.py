@@ -892,24 +892,36 @@ async def _seed_visits(session: AsyncSession, ids: _SeedIds) -> None:
         session.add(visit)
 
 
-# (alias, record alias, amount, method)
-_PAYMENT_RAW: list[tuple[str, str, int, str]] = [
-    ("p1", "r1", 6000, "card"),
-    ("p2", "r2", 4000, "card"),
-    ("p3", "r3", 4800, "transfer"),
-    ("p4", "r4", 2000, "cash"),
-    ("p5", "r5", 6600, "card"),
-    ("p6", "r6", 1500, "cash"),
+# #850: payments link to a cashbox (``payments.method`` column is gone).
+# The three built-in cashboxes enter the migration AND the seed under the
+# same FIXED uuids (deterministic canon — see the #850 migration
+# c8a4e2f6b0d9, «Миграция и совместимость» of the spec).
+_CASHBOX_CASH_ID = "b86e9bfe-1e0b-580b-a7d4-286a2e47f625"  # «Наличные»
+_CASHBOX_CARD_ID = "fee1289b-d6b8-5e88-8761-68a098e0d315"  # «Карта»
+_CASHBOX_TRANSFER_ID = "e061c273-a91e-50ad-8145-d6a7724ad3b1"  # «Перевод»
+
+# (alias, record alias, amount, cashbox id)
+# p7 is a LEGACY payment — no cashbox (NULL cashbox_id), the pre-#850
+# shape the migration backfill leaves for unassigned rows. r6 stays
+# «Частично» (1500 + 500 of 3800), so no seed record flips its badge.
+_PAYMENT_RAW: list[tuple[str, str, int, str | None]] = [
+    ("p1", "r1", 6000, _CASHBOX_CARD_ID),
+    ("p2", "r2", 4000, _CASHBOX_CARD_ID),
+    ("p3", "r3", 4800, _CASHBOX_TRANSFER_ID),
+    ("p4", "r4", 2000, _CASHBOX_CASH_ID),
+    ("p5", "r5", 6600, _CASHBOX_CARD_ID),
+    ("p6", "r6", 1500, _CASHBOX_CASH_ID),
+    ("p7", "r6", 500, None),
 ]
 
 
 async def _seed_payments(session: AsyncSession, ids: _SeedIds) -> None:
-    for alias, record_alias, amount, method in _PAYMENT_RAW:
+    for alias, record_alias, amount, cashbox_id in _PAYMENT_RAW:
         payment = Payment(
             id=_new_id(),
             record_id=ids.get("records", record_alias),
             amount=amount,
-            method=method,
+            cashbox_id=cashbox_id,
         )
         ids.put("payments", alias, payment.id)
         session.add(payment)

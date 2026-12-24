@@ -17,8 +17,18 @@ from src.domain_events.models import (  # noqa: F401 — bare registration impor
 from src.models.abstract import AbstractModel, AbstractModelSoftDelete
 from src.models.activity import Activity
 from src.models.audit_log import AuditLog
+from src.models.cashbox import Cashbox
+from src.models.cashbox_operation import CashboxOperation
 from src.models.client import Client
-from src.models.enums import ArchiveStatus, Channel, RecordStatus, UserRole
+from src.models.enums import (
+    ArchiveStatus,
+    CashboxCommissionKind,
+    CashboxOperationSlot,
+    CashboxOperationType,
+    Channel,
+    RecordStatus,
+    UserRole,
+)
 from src.models.location import Location
 from src.models.master import Master
 from src.models.material import Material
@@ -60,6 +70,11 @@ __all__ = [
     "AuditLog",
     "AuthCall",
     "AuthCallAttempt",
+    "Cashbox",
+    "CashboxCommissionKind",
+    "CashboxOperation",
+    "CashboxOperationSlot",
+    "CashboxOperationType",
     "Channel",
     "Client",
     "Location",

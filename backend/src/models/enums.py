@@ -34,6 +34,38 @@ class PaymentMethod(str, enum.Enum):
     TRANSFER = "transfer"
 
 
+class CashboxCommissionKind(enum.StrEnum):
+    """Cashbox commission rule (#850): a percent of the payment
+    (``commission_basis_points``) or a fixed kopeck amount
+    (``commission_fixed_kopecks``)."""
+
+    PERCENT = "percent"
+    FIXED = "fixed"
+
+
+class CashboxOperationType(enum.StrEnum):
+    """Ledger row kind (#850): a payment's receipt/commission posting, a
+    reversal row of any payment mutation, or a manual cashbox movement."""
+
+    PAYMENT = "payment"
+    COMMISSION = "commission"
+    REVERSAL = "reversal"
+    WITHDRAWAL = "withdrawal"
+    ADJUSTMENT = "adjustment"
+
+
+class CashboxOperationSlot(enum.StrEnum):
+    """A row's place within one posting revision (#850): the receipt,
+    its commission, the two reversal counterparts — or ``manual`` for
+    rows outside any payment revision (``posting_revision`` NULL)."""
+
+    RECEIPT = "receipt"
+    COMMISSION = "commission"
+    REVERSAL_RECEIPT = "reversal_receipt"
+    REVERSAL_COMMISSION = "reversal_commission"
+    MANUAL = "manual"
+
+
 class Channel(str, enum.Enum):
     TELEGRAM = "telegram"
     MAX = "max"

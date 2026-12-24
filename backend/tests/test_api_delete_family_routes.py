@@ -176,17 +176,17 @@ class TestPaymentDeleteContract:
         assert resp.status_code == 201, resp.text
         return resp.json()
 
-    def test_form_422s(self, api_client, create_record) -> None:
+    def test_form_422s(self, api_client, create_record, create_builtin_cashboxes) -> None:
         payment = self._make(api_client, create_record)
         _assert_form_422s(api_client, f"/api/v1/payments/{payment['id']}")
 
-    def test_dry_run_always_204_row_alive(self, api_client, create_record) -> None:
+    def test_dry_run_always_204_row_alive(self, api_client, create_record, create_builtin_cashboxes) -> None:
         payment = self._make(api_client, create_record)
         resp = _dry_run(api_client, f"/api/v1/payments/{payment['id']}")
         assert resp.status_code == 204
         assert api_client.get(f"/api/v1/payments/{payment['id']}").status_code == 200
 
-    def test_dry_run_unknown_and_foreign_404(self, api_client, create_record, make_master) -> None:
+    def test_dry_run_unknown_and_foreign_404(self, api_client, create_record, make_master, create_builtin_cashboxes) -> None:
         assert _dry_run(api_client, f"/api/v1/payments/{_MISSING_ID}").status_code == 404
         payment = self._make(api_client, create_record)
         master = make_master()
@@ -194,7 +194,7 @@ class TestPaymentDeleteContract:
         assert resp.status_code == 404
         assert resp.json()["detail"]["code"] == "PAYMENT_NOT_FOUND"
 
-    def test_commit_expected_empty_204(self, api_client, create_record) -> None:
+    def test_commit_expected_empty_204(self, api_client, create_record, create_builtin_cashboxes) -> None:
         payment = self._make(api_client, create_record)
         resp = _commit(api_client, f"/api/v1/payments/{payment['id']}", json={"expected": {}})
         assert resp.status_code == 204, resp.text

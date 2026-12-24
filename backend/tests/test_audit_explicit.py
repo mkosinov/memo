@@ -264,6 +264,23 @@ class TestStaffArchiveAudit:
 # ─── §4.3: records scenarios — the booking chain rows ─────────────────────────
 
 
+def _seed_builtin_card_cashbox() -> None:
+    """Seed the built-in «Карта» cashbox (#850) — the migration's fixed
+    uuid (``c8a4e2f6b0d9``; the truncate wipes migration data, payment
+    writes here reference it: the ``method`` adapter reads its
+    ``legacy_code``)."""
+    from tests.conftest import query_db_params
+
+    query_db_params(
+        "INSERT OR IGNORE INTO cashboxes (id, name, legacy_code,"
+        " commission_kind, commission_basis_points, commission_fixed_kopecks,"
+        " is_active, created_at, updated_at)"
+        " VALUES (:id, 'Карта', 'card', 'percent', 0, NULL, 1,"
+        " datetime('now'), datetime('now'))",
+        {"id": "fee1289b-d6b8-5e88-8761-68a098e0d315"},
+    )
+
+
 def _seed_record_chain() -> None:
     """Seed the records FK chain directly (staff/master/service/location/
     activity/client) — the Task 3 scenario-test pattern."""
@@ -417,6 +434,7 @@ class TestRecordScenariosAudit:
         from src.usecases.records import create_record, delete_record
 
         _seed_record_chain()
+        _seed_builtin_card_cashbox()
         record = await create_record(
             db_session=db_session,
             data=RecordCreate(
@@ -427,9 +445,10 @@ class TestRecordScenariosAudit:
         )
         await db_session.execute(
             text(
-                "INSERT INTO payments (id, record_id, amount, method, "
+                "INSERT INTO payments (id, record_id, amount, cashbox_id, "
                 "created_at, updated_at) VALUES ('pay-aud', :rid, 500, "
-                "'card', datetime('now'), datetime('now'))"
+                "'fee1289b-d6b8-5e88-8761-68a098e0d315', "
+                "datetime('now'), datetime('now'))"
             ),
             {"rid": record.id},
         )
@@ -1409,6 +1428,7 @@ class TestPaymentsAutoAudit:
         from src.services.payment import get_payment_service
 
         _seed_record_chain()
+        _seed_builtin_card_cashbox()
         from sqlalchemy import text
 
         await db_session.execute(

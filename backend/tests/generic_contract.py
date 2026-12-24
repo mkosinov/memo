@@ -23,6 +23,7 @@ import src.services.visitor  # noqa: F401
 
 # Models
 from src.models.activity import Activity
+from src.models.cashbox import Cashbox
 from src.models.client import Client
 from src.models.location import Location
 from src.models.material import Material
@@ -37,6 +38,7 @@ from src.models.visitor import Visitor
 # Schemas — Update (PUT full-replace; Tag has no TagUpdate — reuses TagCreate)
 # Schemas — Response (HTTP-level contract: exact-keys + model_validate on bodies)
 from src.schemas.activity import ActivityCreate, ActivityPatch, ActivityResponse, ActivityUpdate
+from src.schemas.cashbox import CashboxCreate, CashboxPatch, CashboxView
 from src.schemas.client import ClientCreate, ClientPatch, ClientResponse, ClientUpdate
 from src.schemas.location import LocationCreate, LocationPatch, LocationResponse, LocationUpdate
 from src.schemas.material import MaterialCreate, MaterialPatch, MaterialResponse, MaterialUpdate
@@ -48,6 +50,7 @@ from src.schemas.visitor import VisitorCreate, VisitorPatch, VisitorResponse, Vi
 
 # Service classes + factories
 from src.services.activity import ActivityService, get_activity_service
+from src.services.cashbox import CashboxService, get_cashbox_service
 from src.services.client import ClientService, get_client_service
 from src.services.generic import ArchiveService, GenericService
 from src.services.location import LocationService, get_location_service
@@ -82,6 +85,11 @@ from src.services.visitor import VisitorService, get_visitor_service
 GENERIC_CONTRACT_EXCEPTIONS: set[type] = {
     ServiceService, PhotoService, RecordService, ArchiveService,
     StaffService, PositionService, SpecialtyService,
+    # #850 Task 2: the cashbox directory is NOT a generic CRUD entity —
+    # archive/restore + the ledger-aggregate reads and the manual
+    # operations ride dedicated suites (tests/test_api_cashboxes.py,
+    # tests/test_api_cashbox_operations.py, tests/services/test_cashbox_posting.py).
+    CashboxService,
 }
 
 
@@ -152,6 +160,19 @@ class EntityConfig(NamedTuple):
     # TestGenericApiSearchContract until Tasks 5-8 wire its config.
     search_override: dict | None = None  # create_data overrides carrying the Cyrillic probe value (stored UPPERCASE)
     search_query: str | None = None  # lowercase Cyrillic substring matching search_override (M5 pin)
+    # Fixtures resolved (and called) at entity-creation setup, BEFORE any
+    # payload is built — seeding rows the entity's writers depend on
+    # WITHOUT injecting them into the payload (contrast fk_map, whose
+    # resolved ids BECOME payload fields). #850: the built-in cashboxes
+    # are migration data the per-test truncate wipes — payment writers
+    # resolve ``method``/``cashbox_id`` against them.
+    seed_fixtures: tuple[str, ...] = ()
+    # Fields that MAY change on update() as a side effect of resolving
+    # another update field — excluded from the "unchanged fields stay
+    # unchanged" PUT invariant (#850: ``cashbox_id`` is DERIVED from the
+    # ``method`` bridge, so a method-carrying PUT legitimately re-points
+    # it; the response adapter then re-derives ``method`` back).
+    update_side_effect_fields: tuple[str, ...] = ()
     # Deferred-delete commit body (GH #285 rev7 / GH #286 D2 / GH #345 §4.1):
     # entities on the unified deferred-delete contract reject a bare DELETE
     # with 422 EXPECTED_STATE_REQUIRED — their generic DELETE tests must
@@ -379,9 +400,15 @@ CONTRACT_CONFIG: dict[type, EntityConfig] = {
         fk_map={"record_id": "create_record"},
         not_null_field="amount",
         not_null_sentinel=200,
-        nullable_field="method",
-        nullable_sentinel="cash",
+        # #850: ``method`` stopped being a nullable-applied field — the
+        # PATCH ``method: null`` is a no-op (the adapter re-derives it
+        # from the assigned cashbox), so the null-applied contract does
+        # not apply to payments anymore.
+        nullable_field=None,
+        nullable_sentinel=None,
         delete_semantics="hard",
+        seed_fixtures=("create_builtin_cashboxes",),
+        update_side_effect_fields=("cashbox_id",),
         update_schema=PaymentUpdate,
         update_data={"amount": 200, "method": "cash"},
         router_prefix="/api/v1/payments",
@@ -397,6 +424,33 @@ CONTRACT_CONFIG: dict[type, EntityConfig] = {
     # entities. This config entry seeds the new TestArchiveServiceArchiveRestore
     # contract (via _archive_params); the standard _contract_params() skips
     # it (still excepted), so the CRUD contracts remain unaffected.
+    # #850 Task 2: archive/restore round-trip ONLY — the CRUD contract
+    # skips CashboxService (GENERIC_CONTRACT_EXCEPTIONS above): the
+    # directory has no DELETE route (archive instead) and its writers
+    # carry the #850 directory rules (active-name uniqueness, rate lock)
+    # covered by dedicated suites. The entry seeds the archive contract
+    # the same way ServiceService's does for its overridden CRUD.
+    CashboxService: EntityConfig(
+        service_factory=get_cashbox_service,
+        model=Cashbox,
+        create_schema=CashboxCreate,
+        patch_schema=CashboxPatch,
+        create_data={"name": "К", "commission_kind": "percent",
+                     "commission_basis_points": 250},
+        fk_map={},
+        not_null_field="name",
+        not_null_sentinel="К2",
+        nullable_field=None,
+        nullable_sentinel=None,
+        delete_semantics="hard",
+        # No CashboxUpdate exists (no PUT route) — the TagCreate-reuse idiom.
+        update_schema=CashboxCreate,
+        update_data={"name": "К2"},
+        router_prefix="/api/v1/cashboxes",
+        not_found_code="CASHBOX_NOT_FOUND",
+        response_schema=CashboxView,
+        unique_row_field="name",
+    ),
     ServiceService: EntityConfig(
         service_factory=get_service_service,
         model=Service,

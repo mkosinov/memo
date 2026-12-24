@@ -4,6 +4,20 @@ import pytest
 
 pytestmark = pytest.mark.api
 
+# #850 — the built-in cashboxes (migration c8a4e2f6b0d9 fixed uuids):
+# every payment POST here resolves a cashbox (explicit id or the legacy
+# ``method`` bridge), so the module seeds them once per test.
+BUILTIN_CASH_ID = "b86e9bfe-1e0b-580b-a7d4-286a2e47f625"  # «Наличные»
+BUILTIN_CARD_ID = "fee1289b-d6b8-5e88-8761-68a098e0d315"  # «Карта»
+BUILTIN_TRANSFER_ID = "e061c273-a91e-50ad-8145-d6a7724ad3b1"  # «Перевод»
+
+
+@pytest.fixture(autouse=True)
+def _builtin_cashboxes(create_builtin_cashboxes):
+    """Seed the built-in cashboxes for every test in this module."""
+    return create_builtin_cashboxes()
+
+
 # --- Prerequisite payloads ---
 MASTER_PAYLOAD = {
     "first_name": "Anna",
@@ -355,3 +369,203 @@ class TestPaymentDeleteFamilyShortSet:
         after = api_client.get(f"/api/v1/records/{made['record_id']}").json()
         assert after["seats"] == before["seats"]
         assert after["status"] == before["status"]
+
+
+# ─── #850: the cashbox contract (schemas + resolution, no postings) ──────────
+
+
+class TestPaymentCashboxContract:
+    """POST/PUT/PATCH cashbox contract (#850, Task 4 line 2 — contract
+    only, no ledger postings yet):
+
+    * POST needs EXACTLY ONE of ``cashbox_id`` / ``method`` (neither →
+      422 ``CASHBOX_REQUIRED``, both → 422);
+    * ``method`` resolves to the built-in cashbox by ``legacy_code``;
+      an unknown explicit id → 404 ``CASHBOX_NOT_FOUND``, an archived
+      one → 422 ``CASHBOX_UNAVAILABLE``;
+    * the response carries ``cashbox_id``/``cashbox_name`` and the
+      ``method`` adapter (built-in code, else null);
+    * PATCH/PUT without cashbox fields keep the current cashbox; both
+      fields together → 422; an explicit ``cashbox_id: null`` on an
+      assigned payment → 422 ``CASHBOX_REQUIRED``.
+    """
+
+    def _create_custom_cashbox(self, api_client, name: str) -> dict:
+        resp = api_client.post(
+            "/api/v1/cashboxes",
+            json={"name": name, "commission_kind": "percent",
+                  "commission_basis_points": 250},
+        )
+        assert resp.status_code == 201, resp.text
+        return resp.json()
+
+    def _post_payment(self, api_client, record_id: str, **fields) -> dict:
+        return api_client.post(
+            "/api/v1/payments", json={"record_id": record_id, **fields}
+        )
+
+    # ── POST: the exactly-one rule + resolution ──────────────────────
+
+    def test_post_without_cashbox_choice_422_cashbox_required(
+        self, api_client,
+    ) -> None:
+        record_id = _create_record(api_client)
+        resp = self._post_payment(api_client, record_id, amount=100)
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == "CASHBOX_REQUIRED"
+
+    def test_post_with_both_sources_422(self, api_client) -> None:
+        record_id = _create_record(api_client)
+        resp = self._post_payment(
+            api_client, record_id, amount=100,
+            cashbox_id=BUILTIN_CARD_ID, method="card",
+        )
+        assert resp.status_code == 422, resp.text
+
+    def test_post_method_resolves_to_builtin_cashbox(self, api_client) -> None:
+        record_id = _create_record(api_client)
+        resp = self._post_payment(api_client, record_id, amount=100, method="cash")
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["cashbox_id"] == BUILTIN_CASH_ID
+        assert body["cashbox_name"] == "Наличные"
+        assert body["method"] == "cash"
+
+    def test_post_explicit_cashbox_id_response_adapter(self, api_client) -> None:
+        record_id = _create_record(api_client)
+        resp = self._post_payment(
+            api_client, record_id, amount=100, cashbox_id=BUILTIN_TRANSFER_ID,
+        )
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["cashbox_id"] == BUILTIN_TRANSFER_ID
+        assert body["cashbox_name"] == "Перевод"
+        assert body["method"] == "transfer"
+
+    def test_post_unknown_cashbox_404(self, api_client) -> None:
+        record_id = _create_record(api_client)
+        resp = self._post_payment(
+            api_client, record_id, amount=100,
+            cashbox_id="00000000-0000-0000-0000-000000000000",
+        )
+        assert resp.status_code == 404, resp.text
+        assert resp.json()["detail"]["code"] == "CASHBOX_NOT_FOUND"
+
+    def test_post_archived_cashbox_422_unavailable(self, api_client) -> None:
+        record_id = _create_record(api_client)
+        cashbox = self._create_custom_cashbox(api_client, "Архивная тест")
+        arch = api_client.post(f"/api/v1/cashboxes/{cashbox['id']}/archive")
+        assert arch.status_code == 200, arch.text
+        resp = self._post_payment(
+            api_client, record_id, amount=100, cashbox_id=cashbox["id"],
+        )
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == "CASHBOX_UNAVAILABLE"
+
+    def test_post_custom_cashbox_method_is_null(self, api_client) -> None:
+        record_id = _create_record(api_client)
+        cashbox = self._create_custom_cashbox(api_client, "Своя касса тест")
+        resp = self._post_payment(
+            api_client, record_id, amount=100, cashbox_id=cashbox["id"],
+        )
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["cashbox_id"] == cashbox["id"]
+        assert body["cashbox_name"] == "Своя касса тест"
+        assert body["method"] is None
+
+    # ── PATCH/PUT: absence keeps the cashbox ─────────────────────────
+
+    def test_patch_without_cashbox_fields_keeps_it(self, api_client) -> None:
+        record_id = _create_record(api_client)
+        made = self._post_payment(
+            api_client, record_id, amount=100, method="card",
+        ).json()
+        resp = api_client.patch(
+            f"/api/v1/payments/{made['id']}", json={"amount": 200},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["amount"] == 200
+        assert body["cashbox_id"] == BUILTIN_CARD_ID
+        assert body["method"] == "card"
+
+    def test_patch_both_sources_422(self, api_client) -> None:
+        record_id = _create_record(api_client)
+        made = self._post_payment(
+            api_client, record_id, amount=100, method="card",
+        ).json()
+        resp = api_client.patch(
+            f"/api/v1/payments/{made['id']}",
+            json={"cashbox_id": BUILTIN_CASH_ID, "method": "cash"},
+        )
+        assert resp.status_code == 422, resp.text
+
+    def test_patch_method_switches_cashbox(self, api_client) -> None:
+        record_id = _create_record(api_client)
+        made = self._post_payment(
+            api_client, record_id, amount=100, method="card",
+        ).json()
+        resp = api_client.patch(
+            f"/api/v1/payments/{made['id']}", json={"method": "transfer"},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["cashbox_id"] == BUILTIN_TRANSFER_ID
+        assert body["method"] == "transfer"
+
+    def test_patch_explicit_null_on_assigned_422_cashbox_required(
+        self, api_client,
+    ) -> None:
+        record_id = _create_record(api_client)
+        made = self._post_payment(
+            api_client, record_id, amount=100, method="card",
+        ).json()
+        resp = api_client.patch(
+            f"/api/v1/payments/{made['id']}", json={"cashbox_id": None},
+        )
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == "CASHBOX_REQUIRED"
+
+    def test_patch_custom_cashbox_then_method_is_null(self, api_client) -> None:
+        record_id = _create_record(api_client)
+        made = self._post_payment(
+            api_client, record_id, amount=100, method="card",
+        ).json()
+        cashbox = self._create_custom_cashbox(api_client, "Патч-касса тест")
+        resp = api_client.patch(
+            f"/api/v1/payments/{made['id']}", json={"cashbox_id": cashbox["id"]},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["cashbox_id"] == cashbox["id"]
+        assert body["method"] is None
+
+    def test_put_without_cashbox_fields_keeps_it(self, api_client) -> None:
+        record_id = _create_record(api_client)
+        made = self._post_payment(
+            api_client, record_id, amount=100, method="cash",
+        ).json()
+        resp = api_client.put(
+            f"/api/v1/payments/{made['id']}",
+            json={"record_id": record_id, "amount": 300},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["amount"] == 300
+        assert body["cashbox_id"] == BUILTIN_CASH_ID
+        assert body["method"] == "cash"
+
+    def test_put_both_sources_422(self, api_client) -> None:
+        record_id = _create_record(api_client)
+        made = self._post_payment(
+            api_client, record_id, amount=100, method="cash",
+        ).json()
+        resp = api_client.put(
+            f"/api/v1/payments/{made['id']}",
+            json={
+                "record_id": record_id, "amount": 300,
+                "cashbox_id": BUILTIN_CARD_ID, "method": "card",
+            },
+        )
+        assert resp.status_code == 422, resp.text

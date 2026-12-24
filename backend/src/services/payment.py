@@ -10,13 +10,22 @@ GH #263 T4 (D5): у оплаты нет своей колонки мастера
 
 from __future__ import annotations
 
+from datetime import datetime  # noqa: TC003 — pydantic resolves field types at runtime
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
+from pydantic import BaseModel
 from sqlalchemy import Select, func, select
 
+from src.domain.errors import (
+    CashboxNotFoundError,
+    CashboxRequiredError,
+    CashboxUnavailableError,
+)
 from src.events.emitter import mark_changed
 from src.models.activity import Activity
+from src.models.cashbox import Cashbox
+from src.models.enums import PaymentMethod
 from src.models.payment import Payment
 from src.models.record import Record
 from src.repositories.payment import PaymentRepository, get_payment_repository
@@ -37,13 +46,36 @@ if TYPE_CHECKING:
     from src.repositories.generic import ModelList
 
 
+class _PaymentPersist(BaseModel):
+    """Persistence payload for the payment writers (#850).
+
+    The API ``method`` field is an adapter ONLY — the DB column is gone,
+    so the writers dump into this ORM-valid shape (``cashbox_id`` is the
+    single persisted link, resolved from ``cashbox_id``/``method``). The
+    update variant carries NO ``created_at``: PUT replaces the client
+    fields, the creation timestamp stays untouched.
+    """
+
+    record_id: str
+    amount: int
+    cashbox_id: str | None = None
+
+
+class _PaymentCreatePersist(_PaymentPersist):
+    """Create variant — adds the optional client-supplied ``created_at``."""
+
+    created_at: datetime | None = None
+
+
 class PaymentService(GenericService[PaymentCreate, PaymentUpdate, PaymentResponse]):
     """Payment service. Strips null for NOT NULL fields (amount) in PATCH.
 
-    Overrides ``create`` to apply an explicit business rule for the optional
-    ``created_at`` field: when the client omits it (``None``), the service
-    sets it to the current UTC time before delegating to the generic path.
-    When the client supplies a value, it is passed through unchanged.
+    Overrides the three writers for the #850 cashbox contract: the
+    schema-enforced «ровно одно из cashbox_id/method» choice is resolved
+    into the persisted ``cashbox_id`` (built-in by ``legacy_code`` for a
+    legacy ``method``; 404 ``CASHBOX_NOT_FOUND`` / 422
+    ``CASHBOX_UNAVAILABLE`` on a bad explicit id). ``create`` keeps the
+    explicit ``created_at`` default rule (client omits it → ``utc_now()``).
 
     ``list`` is overridden (GH #263 T4): a scoped master gets only the
     payments of HIS records — the stmt joins payment → record → activity
@@ -172,21 +204,154 @@ class PaymentService(GenericService[PaymentCreate, PaymentUpdate, PaymentRespons
             stmt = stmt.where(Activity.master_id == master_key)
         return (await db_session.execute(stmt)).scalar_one_or_none()
 
+    # ── #850 — cashbox resolution + the contract writers ────────────────
+
+    async def _resolve_cashbox(
+        self,
+        db_session: AsyncSession,
+        *,
+        cashbox_id: str | None,
+        method: PaymentMethod | None,
+    ) -> str | None:
+        """Resolve the incoming cashbox choice into a persisted id (#850).
+
+        An explicit ``cashbox_id`` must exist (unknown → 404
+        ``CASHBOX_NOT_FOUND``) and be ACTIVE (archived → 422
+        ``CASHBOX_UNAVAILABLE`` — the error is only for NEW inflows, an
+        already-assigned cashbox may still be re-sent unchanged... unless
+        it was archived meanwhile: the contract rejects the WRITE, the UI
+        keeps the previous selection). A legacy ``method`` resolves to
+        the built-in cashbox by ``legacy_code`` (the same 404 shape when
+        the row is missing — only migration-seeded built-ins carry a
+        code) with the same active check. ``None, None`` (no choice —
+        legal on PATCH/PUT only) keeps the current cashbox.
+        """
+        if cashbox_id is not None:
+            row = await db_session.get(Cashbox, cashbox_id)
+            if row is None:
+                raise CashboxNotFoundError(cashbox_id)
+            if not row.is_active:
+                raise CashboxUnavailableError(cashbox_id)
+            return cashbox_id
+        if method is not None:
+            row = (
+                await db_session.execute(
+                    select(Cashbox).where(Cashbox.legacy_code == method.value)
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                raise CashboxNotFoundError(method.value)
+            if not row.is_active:
+                raise CashboxUnavailableError(str(row.id))
+            return str(row.id)
+        return None
+
     @transactional
     async def create(
         self, db_session: AsyncSession, data: PaymentCreate
     ) -> PaymentResponse:
-        """Create a payment with an explicit ``created_at`` default rule.
+        """Create a payment with the ``created_at`` default rule (#850).
 
         Business rule: if the client does not supply ``created_at``, the
         service sets it to ``utc_now()`` (matching the ORM column
-        default on ``AbstractModel``).  After this decision, ``created_at``
-        is always present on *data*, so the generic create path handles
-        persistence without any special-casing.
+        default on ``AbstractModel``). The schema has already enforced
+        «ровно одно из cashbox_id/method»; this method resolves the
+        choice into the persisted ``cashbox_id`` (404/422 on a bad
+        target — state unchanged) and persists the ORM-valid
+        :class:`_PaymentPersist` shape — the ``method`` adapter never
+        reaches the database.
         """
-        if data.created_at is None:
-            data = data.model_copy(update={"created_at": utc_now()})
-        return await super().create(db_session, data)
+        cashbox_id = await self._resolve_cashbox(
+            db_session,
+            cashbox_id=str(data.cashbox_id) if data.cashbox_id is not None else None,
+            method=data.method,
+        )
+        created_at = data.created_at if data.created_at is not None else utc_now()
+        persist = _PaymentCreatePersist(
+            record_id=data.record_id,
+            amount=data.amount,
+            cashbox_id=cashbox_id,
+            created_at=created_at,
+        )
+        orm = await self._repository.create(db_session, persist, self._model)
+        return self._response_schema.model_validate(orm)
+
+    @transactional
+    async def update(
+        self, db_session: AsyncSession, id: str, data: PaymentUpdate
+    ) -> PaymentResponse | None:
+        """Full-update a payment (#850 cashbox contract).
+
+        The schema allowed BOTH cashbox sources to be absent — an absent
+        pair leaves the current cashbox unchanged. A present source is
+        resolved (404/422 on a bad target); an explicit
+        ``cashbox_id: null`` is refused with 422 ``CASHBOX_REQUIRED``
+        when the payment HAS a cashbox (unassigning is not a write the
+        contract offers) and is a no-op on a legacy one. Returns ``None``
+        when the payment does not exist.
+        """
+        row = await db_session.get(Payment, id)
+        if row is None:
+            return None
+        if data.method is not None:
+            cashbox_id = await self._resolve_cashbox(
+                db_session, cashbox_id=None, method=data.method
+            )
+        elif "cashbox_id" in data.model_fields_set and data.cashbox_id is None:
+            if row.cashbox_id is not None:
+                raise CashboxRequiredError()
+            cashbox_id = None  # legacy payment — already unassigned, no-op
+        elif data.cashbox_id is not None:
+            cashbox_id = await self._resolve_cashbox(
+                db_session, cashbox_id=str(data.cashbox_id), method=None
+            )
+        else:
+            cashbox_id = row.cashbox_id  # both absent — keep the current cashbox
+        persist = _PaymentPersist(
+            record_id=data.record_id,
+            amount=data.amount,
+            cashbox_id=cashbox_id,
+        )
+        orm = await self._repository.update(db_session, self._model, id, persist)
+        if orm is None:  # pragma: no cover — the row existed one probe above
+            return None
+        return self._response_schema.model_validate(orm)
+
+    @transactional
+    async def patch(
+        self, db_session: AsyncSession, id: str, data: BaseModel
+    ) -> PaymentResponse | None:
+        """Partial-update a payment (PATCH, #850 cashbox contract).
+
+        ``exclude_unset`` semantics: a payment PATCHed without cashbox
+        fields keeps its cashbox. ``method`` (legacy bridge) resolves to
+        the built-in cashbox; an explicit ``cashbox_id`` is resolved with
+        the 404/422 checks; an explicit ``cashbox_id: null`` follows the
+        PUT rule (422 ``CASHBOX_REQUIRED`` on an assigned payment, no-op
+        on a legacy one). The ``method`` key never reaches persistence.
+        """
+        payload = self._patch_payload(data)
+        row = await db_session.get(Payment, id)
+        if row is None:
+            return None
+        method = payload.pop("method", None)
+        if isinstance(method, PaymentMethod):  # coerced by the schema enum
+            payload["cashbox_id"] = await self._resolve_cashbox(
+                db_session, cashbox_id=None, method=method
+            )
+        elif "cashbox_id" in payload:
+            if payload["cashbox_id"] is None:
+                if row.cashbox_id is not None:
+                    raise CashboxRequiredError()
+                del payload["cashbox_id"]  # legacy — no-op
+            else:
+                payload["cashbox_id"] = await self._resolve_cashbox(
+                    db_session, cashbox_id=str(payload["cashbox_id"]), method=None
+                )
+        orm = await self._repository.patch(db_session, self._model, id, payload)
+        if orm is None:  # pragma: no cover — the row existed one probe above
+            return None
+        return self._response_schema.model_validate(orm)
 
     # ── GH #171 Task 2 — scenario building block (no transaction) ───────
 

@@ -303,7 +303,7 @@ class TestDeleteFamilyForm422:
         "prefix", ["/api/v1/visits", "/api/v1/payments", "/api/v1/my/admin/settings"],
     )
     def test_dry_run_with_expected_only_body_ignored_leaf_204(
-        self, api_client, prefix, create_record,
+        self, api_client, prefix, create_record, create_builtin_cashboxes,
     ) -> None:
         """§4.1 combinatorics: dry_run + expected-only body → legal shape,
         silently ignored — a leaf's empty preview answers 204 (the

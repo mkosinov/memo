@@ -122,6 +122,10 @@ def make_entity(request, db_session):
     """
 
     async def _make(cfg: EntityConfig, with_input: bool = False, **overrides):
+        # Seed fixtures first (cfg.seed_fixtures) — rows the writers
+        # depend on, never payload fields (see EntityConfig.seed_fixtures).
+        for fixture_name in cfg.seed_fixtures:
+            request.getfixturevalue(fixture_name)()
         create_data = dict(cfg.create_data)
         for field, fixture_name in cfg.fk_map.items():
             factory = request.getfixturevalue(fixture_name)
@@ -152,6 +156,9 @@ def seed_rows(request, db_session):
     index) suffixed per row to respect the DB unique constraint."""
 
     async def _seed(cfg: EntityConfig, n: int):
+        # Seed fixtures first (cfg.seed_fixtures) — same as make_entity.
+        for fixture_name in cfg.seed_fixtures:
+            request.getfixturevalue(fixture_name)()
         base_data = dict(cfg.create_data)
         fk_ids: dict[str, Any] = {}
         for field, fixture_name in cfg.fk_map.items():
@@ -760,7 +767,11 @@ class TestGenericServiceUpdateContract:
                 f"{service_cls.__name__}: update_data field {field} not applied"
             )
         sent_dump = sent.model_dump()
-        for field in set(payload) - set(cfg.update_data) - {"is_active"}:
+        unchanged = (
+            set(payload) - set(cfg.update_data) - {"is_active"}
+            - set(cfg.update_side_effect_fields)
+        )
+        for field in unchanged:
             assert getattr(after, field) == sent_dump[field], (
                 f"{service_cls.__name__}: field {field} unexpectedly changed"
             )

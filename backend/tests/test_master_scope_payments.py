@@ -72,7 +72,7 @@ class TestPaymentScope:
     """Payments: scoped via payment → record → activity."""
 
     @pytest.fixture
-    def two_payments(self, api_client, create_service, create_location, make_master):
+    def two_payments(self, api_client, create_service, create_location, make_master, create_builtin_cashboxes):
         """Own + foreign record (on real second master), one payment each."""
         from src.auth.passwords import hash_password
         from tests.conftest import insert_master_user
@@ -131,6 +131,7 @@ class TestPaymentScope:
 
     def test_empty_scope_master_sees_nothing(
         self, api_client, create_service, create_location, make_master,
+        create_builtin_cashboxes,
     ) -> None:
         """Master WITHOUT a masters row: empty set — not the studio."""
         from src.auth.passwords import hash_password

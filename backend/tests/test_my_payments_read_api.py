@@ -114,10 +114,16 @@ def seed_record(api_client, create_activity):
 
 
 @pytest.fixture
-def seed_payment(api_client):
+def seed_payment(api_client, create_builtin_cashboxes):
     """Factory: a STAFF-created payment on ``record_id``. ``created_at``
     is client-suppliable on POST (backdating is a domain feature), so
-    ordering tests pin timestamps through the API — no SQL needed."""
+    ordering tests pin timestamps through the API — no SQL needed.
+
+    #850: ``method=None`` means a LEGACY payment (no cashbox). Such a
+    body is not POSTable («ровно одно из cashbox_id/method»), so the row
+    is created through the ``method`` bridge and then unassigned by
+    direct SQL — the migration's backfill shape (``cashbox_id = NULL``),
+    whose API response reads ``method = null`` through the adapter."""
 
     def factory(
         record_id: str,
@@ -125,14 +131,20 @@ def seed_payment(api_client):
         method: str | None = "card",
         created_at: str | None = None,
     ) -> dict:
-        payload: dict = {"record_id": record_id, "amount": amount}
+        payload: dict = {"record_id": record_id, "amount": amount, "method": "card"}
         if method is not None:
             payload["method"] = method
         if created_at is not None:
             payload["created_at"] = created_at
         resp = api_client.post("/api/v1/payments", json=payload)
         assert resp.status_code == 201, resp.text
-        return resp.json()
+        payment = resp.json()
+        if method is None:
+            query_db_params(
+                "UPDATE payments SET cashbox_id = NULL WHERE id = :id",
+                {"id": payment["id"]},
+            )
+        return payment
 
     return factory
 
@@ -341,7 +353,7 @@ class TestGuards:
         assert resp.json()["detail"]["code"] == ErrorCode.AUTH_UNAUTHORIZED.value
 
     def test_cardless_account_401_never_anonymous_records(
-        self, api_client, create_activity,
+        self, api_client, create_activity, create_builtin_cashboxes,
     ) -> None:
         """A card-less account has NO client session (#611: the card is
         part of the client token's validity) — 401, and the payment of
@@ -356,7 +368,7 @@ class TestGuards:
         })
         assert anon_record.status_code == 201, anon_record.text
         payment = api_client.post("/api/v1/payments", json={
-            "record_id": anon_record.json()["id"], "amount": 1000,
+            "record_id": anon_record.json()["id"], "amount": 1000, "method": "cash",
         })
         assert payment.status_code == 201, payment.text
         assert query_db("SELECT COUNT(*) AS n FROM payments")[0]["n"] == 1

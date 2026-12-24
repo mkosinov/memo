@@ -369,7 +369,7 @@ class PaymentAdmin(ModelView, model=Payment):
         Payment.id,
         Payment.record_id,
         Payment.amount,
-        Payment.method,
+        Payment.cashbox_id,  # interim: Task 5 (#850) reworks this view read-only
     ]
     name = "Payment"
     name_plural = "Payments"

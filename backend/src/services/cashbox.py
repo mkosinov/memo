@@ -1,22 +1,35 @@
 """Business logic for the cashboxes directory (GH #850 Task 2).
 
-Skeleton CRUD over :class:`ArchiveService` (the cashbox is a
-soft-delete row: archive/restore pair + the archive-status list filter
-are inherited — idempotent no-op re-archive/re-restore, explicit
-journal marks, spec «API и безопасность» follow the services
-dictionary pattern) plus the directory's own reads:
+:class:`ArchiveService` CRUD (the cashbox is a soft-delete row:
+archive/restore pair + the archive-status list filter are inherited —
+idempotent no-op re-archive/re-restore, explicit journal marks, spec
+«API и безопасность» follow the services dictionary pattern) plus the
+directory's own reads and the TWO directory business rules:
 
-* ``list_with_stats`` — the admin page: paginated rows carrying the
-  ledger aggregates (balance = ``SUM(amount_kopecks)``, operations
-  count) from the repository's grouped-subquery read;
-* ``list_active`` — the payment-form dropdown source: ALL active
-  cashboxes as id/name only (the master must not see balances or
-  commission rules, #850 spec «API и безопасность»).
+* name uniqueness among ACTIVE cashboxes, case- and edge-space-
+  insensitive (the partial unique index ``ux_cashboxes_active_lower_name``
+  keys on ``lower(trim(name))`` WHERE is_active = 1 — an archived row
+  never blocks create/restore, its name is free);
+* the rate lock — once the ledger holds ANY ``payment`` row for the
+  cashbox (even for a payment later reversed — the row persists), a
+  PATCH that changes ``commission_kind`` or the ACTIVE rate value gets
+  409 ``CASHBOX_RATE_LOCKED``; manual ``withdrawal``/``adjustment``
+  history does not lock and a rename stays allowed (spec «API и
+  безопасность»: «другую ставку оформляют новой кассой»).
 
-The RATE-LOCK and NAME-UNIQUENESS rules (409 ``CASHBOX_RATE_LOCKED`` /
-409 ``CASHBOX_NAME_CONFLICT`` + audit) are the NEXT dispatch — this
-vertical ships the skeleton: schema-level 422s live in the schemas,
-404 mapping lives in the router.
+Both rules follow the specialty 409 mechanics: the SELECT precheck is
+ONLY the UX-fast path, the authoritative defense is the
+``IntegrityError`` catch around the repository flush — TOCTOU-proof.
+The 409 → response mapping needs NO router code: the global
+``CashboxDomainError`` handler (``src/main.py``) already converts each
+subclass to its contract ``status_code`` + ``ErrorDetail`` envelope.
+
+Audit (#850 spec «API и безопасность»): create/update journal rows are
+AUTO-COLLECTED by the repository (``_stage_auto`` — ``changes`` carries
+the old/new commission rule pairs via the ``cashboxes`` signature in
+``ENTITY_SIGNATURES``); archive/restore keep the inherited explicit
+marks (action-only, changes=None — the §4.6 snapshot-free idiom); log
+and mutation share the ``@transactional`` commit.
 
 The factory is a zero-arg ``get_cashbox_service()`` — the
 ``src/events/entities.py`` import-walk picks it up and maps
@@ -26,27 +39,33 @@ The factory is a zero-arg ``get_cashbox_service()`` — the
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import asc
+from sqlalchemy import asc, func, select
+from sqlalchemy.exc import IntegrityError
 
+from src.domain.errors import CashboxNameTakenError, CashboxRateLockedError
 from src.models.cashbox import Cashbox
-from src.models.enums import ArchiveStatus
+from src.models.cashbox_operation import CashboxOperation
+from src.models.enums import ArchiveStatus, CashboxCommissionKind, CashboxOperationType
 from src.repositories.cashbox import CashboxRepository, get_cashbox_repository
 from src.schemas.cashbox import CashboxActiveItem, CashboxCreate, CashboxPatch, CashboxView
 from src.schemas.common import PaginatedResponse
+from src.services.decorators import transactional
 from src.services.generic import ArchiveService
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from uuid import UUID
 
+    from pydantic import BaseModel
     from sqlalchemy.engine import Row
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class CashboxService(ArchiveService[CashboxCreate, CashboxPatch, CashboxView]):
-    """Directory CRUD + ledger-aggregate reads (skeleton, #850 Task 2)."""
+    """Directory CRUD + ledger-aggregate reads + the two 409 rules (#850
+    Task 2): active-name uniqueness and the payment-history rate lock."""
 
     # NOT NULL columns the generic patch must never blank: an explicit
     # ``null`` name/kind means "don't change" (the rate fields are
@@ -55,9 +74,194 @@ class CashboxService(ArchiveService[CashboxCreate, CashboxPatch, CashboxView]):
 
     # Narrowed contracts (annotation-only; the SpecialtyService idiom):
     # the factory below always injects ``Cashbox`` + the cashbox
-    # repository — the typed column access in the stats reads needs it.
+    # repository — the typed column access in the stats reads and the
+    # rule prechecks needs it.
     _model: type[Cashbox]
     _repository: CashboxRepository
+
+    # ─── Name uniqueness among ACTIVE cashboxes (#850 spec «Данные и
+    # инварианты») ────────────────────────────────────────────────────
+
+    async def _ensure_name_free(
+        self,
+        db_session: AsyncSession,
+        name: str,
+        exclude_id: str | None = None,
+    ) -> None:
+        """UX-fast SELECT precheck — NOT the only defense (the specialty
+        409 mechanics).
+
+        Both sides key on the SAME expression the partial unique index
+        ``ux_cashboxes_active_lower_name`` keys on — ``lower(trim(name))``
+        — so Cyrillic case-variants and edge-space variants collide
+        identically. ONLY active rows count (the index's ``is_active = 1``
+        WHERE clause): an archived cashbox never blocks a create or a
+        restore with its name. ``exclude_id`` skips the renamed row
+        itself — a rename to its own case-variant must succeed (and a
+        restoring row is archived anyway, never counted). Raises
+        :class:`CashboxNameTakenError` on a collision; a racing writer
+        past this probe is still stopped by the index (the
+        ``IntegrityError`` catch in the writers below).
+        """
+        stmt = (
+            select(func.count())
+            .select_from(Cashbox)
+            .where(
+                func.lower(func.trim(Cashbox.name)) == name.strip().lower(),
+                Cashbox.is_active.is_(True),
+            )
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(Cashbox.id != exclude_id)
+        taken = (await db_session.execute(stmt)).scalar_one()
+        if taken:
+            raise CashboxNameTakenError(name)
+
+    # ─── Rate lock (#850 spec «API и безопасность») ───────────────────
+
+    async def _has_payment_history(self, db_session: AsyncSession, cashbox_id: str) -> bool:
+        """Does the immutable ledger hold ANY ``payment`` row for the cashbox?
+
+        Only ``operation_type='payment'`` rows lock: manual
+        ``withdrawal``/``adjustment`` history (and a commission row of a
+        payment whose receipt rows are absent — impossible by posting
+        order, but honest here) does NOT freeze the rule. A REVERSED
+        payment still locks — the reversal added rows, it removed
+        nothing, so the count survives the cancellation.
+        """
+        stmt = (
+            select(func.count())
+            .select_from(CashboxOperation)
+            .where(
+                CashboxOperation.cashbox_id == cashbox_id,
+                CashboxOperation.operation_type == CashboxOperationType.PAYMENT,
+            )
+        )
+        return (await db_session.execute(stmt)).scalar_one() > 0
+
+    @staticmethod
+    def _rate_change_requested(row: Cashbox, payload: dict[str, Any]) -> bool:
+        """Would this patch payload change the commission RULE?
+
+        A violation is EITHER a kind change OR a change of the rate
+        field the EFFECTIVE kind makes active (payload kind when the
+        patch switches it, the row's kind otherwise): ``percent`` →
+        ``commission_basis_points``, ``fixed`` →
+        ``commission_fixed_kopecks``. Everything else — a rename, a
+        no-op rate (same value re-sent), or an untouched rule — is not
+        a violation; a locked cashbox keeps accepting those.
+        """
+        if payload.get("commission_kind", row.commission_kind) != row.commission_kind:
+            return True
+        if payload.get("commission_kind", row.commission_kind) == CashboxCommissionKind.PERCENT:
+            return "commission_basis_points" in payload and (
+                payload["commission_basis_points"] != row.commission_basis_points
+            )
+        return "commission_fixed_kopecks" in payload and (
+            payload["commission_fixed_kopecks"] != row.commission_fixed_kopecks
+        )
+
+    async def _ensure_rate_unlocked(
+        self, db_session: AsyncSession, row: Cashbox, payload: dict[str, Any]
+    ) -> None:
+        """Raise ``CashboxRateLockedError`` when a rule-changing patch
+        hits a cashbox with payment history. The history probe runs
+        ONLY for a real rule change — renames never pay the query."""
+        if not self._rate_change_requested(row, payload):
+            return
+        if await self._has_payment_history(db_session, row.id):
+            raise CashboxRateLockedError(row.id)
+
+    # ─── Writers: rules + TOCTOU fallback around the flush ────────────
+
+    @transactional
+    async def create(self, db_session: AsyncSession, data: CashboxCreate) -> CashboxView:
+        """Create a cashbox; an active-name collision → 409.
+
+        The repository ``flush()`` surfaces the partial index's
+        ``IntegrityError`` INSIDE this method (before the decorator's
+        commit): caught, rolled back, and re-raised as the domain
+        error — never a 500 and never the generic 422
+        ``INTEGRITY_VIOLATION`` handler. The auto-collected ``create``
+        journal row (rule snapshot in ``changes``) rides the same
+        transaction via the repository.
+        """
+        await self._ensure_name_free(db_session, data.name)
+        try:
+            orm = await self._repository.create(db_session, data, self._model)
+        except IntegrityError as exc:
+            await db_session.rollback()
+            raise CashboxNameTakenError(data.name) from exc
+        return self._response_schema.model_validate(orm)
+
+    @transactional
+    async def patch(
+        self, db_session: AsyncSession, id: str, data: BaseModel
+    ) -> CashboxView | None:
+        """Patch name and/or the commission rule under the two rules.
+
+        Accepts the supertype's ``BaseModel`` (LSP: the generic patch
+        signature must stay substitutable); the router always passes a
+        ``CashboxPatch``. Order: the row is loaded first (a missing id →
+        ``None`` → the router's 404, and the rate check needs the
+        current rule), then the rate lock, then the name precheck.
+        Returns ``None`` when the row is missing. A no-op rate (same
+        value re-sent) passes: the repository diff journals nothing and
+        the lock never fires.
+        """
+        payload = self._patch_payload(data)
+        row = await self._repository.get(db_session, self._model, id)
+        if row is None:
+            return None
+        await self._ensure_rate_unlocked(db_session, row, payload)
+        if "name" in payload:
+            await self._ensure_name_free(db_session, payload["name"], exclude_id=id)
+        try:
+            orm = await self._repository.patch(db_session, self._model, id, payload)
+        except IntegrityError as exc:
+            await db_session.rollback()
+            raise CashboxNameTakenError(str(payload.get("name", ""))) from exc
+        if orm is None:
+            return None
+        return self._response_schema.model_validate(orm)
+
+    @transactional
+    async def restore(self, db_session: AsyncSession, id: str) -> bool:
+        """Restore an archived cashbox — unless an ACTIVE cashbox now
+        holds its name (409, state unchanged).
+
+        The inherited body + the restore-time name conflict: the
+        precheck counts active rows only (the restoring row itself is
+        archived, never counted), so a free name restores; a taken name
+        raises BEFORE the flip and BEFORE the journal mark. The
+        ``IntegrityError`` catch stays as the TOCTOU line (a racing
+        creator between the probe and the flush). The explicit
+        ``restore`` mark (§4.6 snapshot-free) and the no-op guard are
+        the inherited ArchiveService semantics, kept verbatim.
+        """
+        row = await self._repository.get(db_session, self._model, id)
+        if row is None or row.is_active:
+            return row is not None
+        await self._ensure_name_free(db_session, row.name)
+        # LAZY import — the audit module is off-limits at services top
+        # level (cycle hazard, see src/events/entities.py WARNING).
+        from src.events.audit import derive_row_label, mark_audit
+
+        entity = self._audit_entity()
+        mark_audit(
+            entity=entity,
+            action="restore",
+            entity_id=id,
+            entity_label=derive_row_label(entity, row),
+            changes=None,
+        )
+        try:
+            return await self._repository.patch(
+                db_session, self._model, id, {"is_active": True}
+            ) is not None
+        except IntegrityError as exc:
+            await db_session.rollback()
+            raise CashboxNameTakenError(row.name) from exc
 
     @staticmethod
     def _row_to_view(row: Row[tuple[Cashbox, int, int]]) -> CashboxView:

@@ -28,9 +28,11 @@ router): 200 with the re-fetched body, idempotent (re-archive of an
 archived / re-restore of an active row → 200 unchanged), unknown id →
 404 ``CASHBOX_NOT_FOUND``.
 
-Skeleton dispatch note: the 409 rules (name conflict, rate lock) and
-the audit pairs are the next #850 dispatch — this router maps only the
-404.
+The 409 rules (name conflict, rate lock) raise
+``CashboxNameTakenError`` / ``CashboxRateLockedError`` in the service —
+no router mapping is needed: the global ``CashboxDomainError`` handler
+(``src/main.py``) converts each subclass to its contract 409 +
+``ErrorDetail`` envelope.
 """
 
 from functools import lru_cache

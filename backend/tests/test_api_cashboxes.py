@@ -1,4 +1,4 @@
-"""Tests for the cashboxes directory API (GH #850 Task 2, skeleton dispatch).
+"""Tests for the cashboxes directory API (GH #850 Task 2).
 
 Covers the Task-2 scope of the plan: the paginated admin directory
 (order ``name ASC, id ASC``, ledger balance + operations count per row,
@@ -7,11 +7,21 @@ archive-status filter, the ``PaginationParams`` brick incl. the
 (admin + master, id/name ONLY — no balances, no commission rules),
 create/patch with the schema-level rate-field exclusivity 422s, and the
 idempotent archive/restore pair (200 no-op re-runs, 404
-``CASHBOX_NOT_FOUND`` for unknown ids).
+``CASHBOX_NOT_FOUND`` for unknown ids) — plus the directory business
+rules (the second Task-2 dispatch line):
 
-NOT in this dispatch (the next #850 line): the 409 name-uniqueness and
-rate-lock rules, and the audit pair rows — the tests here pin the
-skeleton CRUD only.
+* active-name uniqueness — case- and edge-space-insensitive 409
+  ``CASHBOX_NAME_CONFLICT`` on create/rename, an ARCHIVED name never
+  blocks, a restore colliding with a live name → 409 with the state
+  unchanged (and the rename-frees-name way out);
+* the rate lock — after ANY ``payment`` ledger row (a reversed payment
+  still locks — the row persists) a rule-changing PATCH → 409
+  ``CASHBOX_RATE_LOCKED``; manual-only history does not lock, renames
+  and no-op rate patches stay allowed;
+* the audit pairs — ``entity=cashboxes`` rows for
+  create/update/archive/restore with the admin author and the
+  old/new commission rule in ``changes`` (create snapshot, update
+  diff; archive/restore are action-only per the generic idiom).
 
 Ledger rows are seeded by DIRECT sqlite INSERT (no posting engine yet —
 Task 4 builds it): the ``cashbox_operations`` table carries BEFORE
@@ -28,6 +38,7 @@ Guard convention notes:
   token presented under the client cookie name.
 """
 
+import json
 import sqlite3
 import uuid as _uuid
 
@@ -35,7 +46,7 @@ import pytest
 
 from src.auth.passwords import hash_password
 from src.errors import ErrorCode
-from tests.conftest import _db_file, insert_user
+from tests.conftest import ADMIN_PHONE, _db_file, insert_user, query_db
 
 pytestmark = pytest.mark.api
 
@@ -552,3 +563,302 @@ class TestArchiveRestore:
 
         resp = master_client.post(f"{CASHBOXES_URL}/{cashbox['id']}/restore")
         assert resp.status_code == 403, resp.text
+
+
+# ─── active-name uniqueness — 409 CASHBOX_NAME_CONFLICT ───────────────────────
+
+
+class TestNameUniqueness:
+    """Uniqueness among ACTIVE cashboxes, case- and edge-space-insensitive
+    (the partial index keys on ``lower(trim(name))`` WHERE is_active = 1)."""
+
+    def test_duplicate_active_name_409(self, api_client) -> None:
+        _make_cashbox(api_client, "Выручка")
+        resp = api_client.post(
+            CASHBOXES_URL, json={"name": "Выручка", "commission_kind": "percent"}
+        )
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.CASHBOX_NAME_CONFLICT.value
+
+    def test_case_insensitive_conflict_409(self, api_client) -> None:
+        _make_cashbox(api_client, "Касса А")
+        resp = api_client.post(
+            CASHBOXES_URL, json={"name": "касса а", "commission_kind": "percent"}
+        )
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.CASHBOX_NAME_CONFLICT.value
+
+    def test_edge_spaces_conflict_409(self, api_client) -> None:
+        """Surrounding spaces normalize away at the schema, so the payload
+        collides with the stored trimmed name exactly like the index does."""
+        _make_cashbox(api_client, "Касса А")
+        resp = api_client.post(
+            CASHBOXES_URL, json={"name": "  Касса А  ", "commission_kind": "percent"}
+        )
+        assert resp.status_code == 409, resp.text
+
+    def test_create_conflict_leaves_state_unchanged(self, api_client) -> None:
+        """A 409 create writes nothing: the directory keeps exactly the
+        pre-conflict rows (the «состояние не меняется» contract)."""
+        _make_cashbox(api_client, "Касса А")
+        resp = api_client.post(
+            CASHBOXES_URL, json={"name": "Касса А", "commission_kind": "percent"}
+        )
+        assert resp.status_code == 409, resp.text
+        listed = api_client.get(CASHBOXES_URL).json()
+        assert listed["total"] == 1
+        assert [row["name"] for row in listed["items"]] == ["Касса А"]
+
+    def test_archived_name_does_not_block_create(self, api_client) -> None:
+        """An ARCHIVED cashbox frees its name — the partial index covers
+        active rows only, a new cashbox reuses the name."""
+        archived = _make_cashbox(api_client, "Старая")
+        _archive(api_client, archived["id"])
+
+        resp = api_client.post(
+            CASHBOXES_URL, json={"name": "Старая", "commission_kind": "percent"}
+        )
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["id"] != archived["id"]
+
+    def test_rename_to_taken_name_409(self, api_client) -> None:
+        first = _make_cashbox(api_client, "Касса А")
+        _make_cashbox(api_client, "Касса Б")
+
+        resp = api_client.patch(f"{CASHBOXES_URL}/{first['id']}", json={"name": "Касса Б"})
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.CASHBOX_NAME_CONFLICT.value
+        # The failed rename changed nothing.
+        assert api_client.get(CASHBOXES_URL).json()["items"][0]["name"] == "Касса А"
+
+    def test_rename_to_own_case_variant_ok(self, api_client) -> None:
+        """A rename to the row's OWN case-variant never conflicts (the
+        precheck excludes the renamed row itself, the specialty idiom)."""
+        cashbox = _make_cashbox(api_client, "Касса А")
+        resp = api_client.patch(f"{CASHBOXES_URL}/{cashbox['id']}", json={"name": "касса а"})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["name"] == "касса а"
+
+    def test_restore_conflict_409_state_unchanged(self, api_client) -> None:
+        """Restoring into a name now held by an ACTIVE cashbox → 409 with
+        the restoring row still archived (no partial state change)."""
+        first = _make_cashbox(api_client, "Общая")
+        _archive(api_client, first["id"])
+        second = _make_cashbox(api_client, "Общая")  # legal — first is archived
+
+        resp = api_client.post(f"{CASHBOXES_URL}/{first['id']}/restore")
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.CASHBOX_NAME_CONFLICT.value
+
+        listed = api_client.get(CASHBOXES_URL, params={"status": "archived"}).json()
+        assert [row["id"] for row in listed["items"]] == [first["id"]]
+        live = api_client.get(CASHBOXES_URL).json()
+        assert [row["id"] for row in live["items"]] == [second["id"]]
+
+    def test_rename_frees_name_then_restore_ok(self, api_client) -> None:
+        """The spec's way out of a restore conflict: rename the other
+        cashbox first, the restore then succeeds."""
+        first = _make_cashbox(api_client, "Общая")
+        _archive(api_client, first["id"])
+        second = _make_cashbox(api_client, "Общая")
+
+        freed = api_client.patch(f"{CASHBOXES_URL}/{second['id']}", json={"name": "Общая 2"})
+        assert freed.status_code == 200, freed.text
+
+        resp = api_client.post(f"{CASHBOXES_URL}/{first['id']}/restore")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["is_active"] is True
+
+
+# ─── rate lock — 409 CASHBOX_RATE_LOCKED ──────────────────────────────────────
+
+
+class TestRateLock:
+    """A rule-changing PATCH is refused once ANY ``payment`` ledger row
+    exists — even a reversed one (the immutable row persists); manual
+    ``withdrawal``/``adjustment`` history does not lock."""
+
+    def test_kind_change_locked_after_payment_409(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А", bp=250)
+        _insert_operation(cashbox["id"], 50000)  # payment/receipt row
+
+        resp = api_client.patch(
+            f"{CASHBOXES_URL}/{cashbox['id']}",
+            json={"commission_kind": "fixed", "commission_fixed_kopecks": 1000},
+        )
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.CASHBOX_RATE_LOCKED.value
+
+    def test_percent_value_change_locked_409(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А", bp=250)
+        _insert_operation(cashbox["id"], 50000)
+
+        resp = api_client.patch(
+            f"{CASHBOXES_URL}/{cashbox['id']}", json={"commission_basis_points": 500}
+        )
+        assert resp.status_code == 409, resp.text
+
+    def test_fixed_value_change_locked_409(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А", kind="fixed", fixed=1000)
+        _insert_operation(cashbox["id"], 50000)
+
+        resp = api_client.patch(
+            f"{CASHBOXES_URL}/{cashbox['id']}", json={"commission_fixed_kopecks": 3000}
+        )
+        assert resp.status_code == 409, resp.text
+
+    def test_locked_even_after_reversal_rows(self, api_client) -> None:
+        """A later-cancelled payment still locks: the reversal ADDED
+        rows, the original ``payment`` row persists in the ledger."""
+        cashbox = _make_cashbox(api_client, "Касса А", bp=250)
+        _insert_operation(cashbox["id"], 50000)
+        _insert_operation(
+            cashbox["id"], -50000, operation_type="reversal", slot="reversal_receipt"
+        )
+
+        resp = api_client.patch(
+            f"{CASHBOXES_URL}/{cashbox['id']}", json={"commission_basis_points": 100}
+        )
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.CASHBOX_RATE_LOCKED.value
+
+    def test_manual_history_does_not_lock(self, api_client) -> None:
+        """Withdrawal/adjustment rows never freeze the rule — only real
+        ``payment`` postings do (spec: ручные операции не блокируют)."""
+        cashbox = _make_cashbox(api_client, "Касса А", bp=250)
+        _insert_operation(
+            cashbox["id"], -2000, operation_type="withdrawal", slot="manual"
+        )
+        _insert_operation(
+            cashbox["id"], 1000, operation_type="adjustment", slot="manual"
+        )
+
+        resp = api_client.patch(
+            f"{CASHBOXES_URL}/{cashbox['id']}", json={"commission_basis_points": 500}
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["commission_basis_points"] == 500
+
+    def test_rename_allowed_when_locked(self, api_client) -> None:
+        """The lock guards the RULE only — the name stays editable (the
+        spec's rename-frees-name restore path depends on it)."""
+        cashbox = _make_cashbox(api_client, "Касса А")
+        _insert_operation(cashbox["id"], 50000)
+
+        resp = api_client.patch(f"{CASHBOXES_URL}/{cashbox['id']}", json={"name": "Касса Б"})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["name"] == "Касса Б"
+        # The rule is untouched by the rename.
+        assert resp.json()["commission_basis_points"] == 0
+
+    def test_noop_rate_allowed_when_locked(self, api_client) -> None:
+        """Re-sending the CURRENT rate value is not a rule change — the
+        PATCH passes and journals nothing."""
+        cashbox = _make_cashbox(api_client, "Касса А", bp=250)
+        _insert_operation(cashbox["id"], 50000)
+
+        resp = api_client.patch(
+            f"{CASHBOXES_URL}/{cashbox['id']}", json={"commission_basis_points": 250}
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["commission_basis_points"] == 250
+
+
+# ─── audit pairs — entity=cashboxes ───────────────────────────────────────────
+
+
+def _admin_id() -> str:
+    """The fixture admin's users.id — the journal author of API calls."""
+    return query_db(f"SELECT id FROM users WHERE phone='{ADMIN_PHONE}'")[0]["id"]
+
+
+def _cashbox_audit_rows() -> list[dict]:
+    """All cashbox journal rows in commit order (the append-only read)."""
+    return query_db(
+        "SELECT user_id, user_role, action, entity, entity_id, entity_label, changes "
+        "FROM audit_logs WHERE entity='cashboxes' ORDER BY rowid"
+    )
+
+
+class TestAudit:
+    """create/update journal rows are auto-collected (the create snapshot
+    carries the commission rule; update diffs old/new); archive/restore
+    are the inherited explicit action-only marks."""
+
+    def test_create_journals_rule_snapshot(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А", bp=250)
+
+        rows = _cashbox_audit_rows()
+        assert len(rows) == 1, f"exactly one journal row expected: {rows}"
+        row = rows[0]
+        assert row["action"] == "create"
+        assert row["entity_id"] == cashbox["id"]
+        assert row["user_id"] == _admin_id()
+        assert row["user_role"] == "admin"
+        assert row["entity_label"] == "Касса А"
+        changes = json.loads(row["changes"])
+        assert changes["name"] == [None, "Касса А"]
+        assert changes["commission_kind"] == [None, "percent"]
+        assert changes["commission_basis_points"] == [None, 250]
+        assert changes["commission_fixed_kopecks"] == [None, None]
+        assert changes["is_active"] == [None, True]
+
+    def test_update_journals_old_new_rate(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А", bp=250)
+        resp = api_client.patch(
+            f"{CASHBOXES_URL}/{cashbox['id']}", json={"commission_basis_points": 500}
+        )
+        assert resp.status_code == 200, resp.text
+
+        rows = [r for r in _cashbox_audit_rows() if r["action"] == "update"]
+        assert len(rows) == 1, f"one update row expected: {rows}"
+        changes = json.loads(rows[0]["changes"])
+        assert changes == {"commission_basis_points": [250, 500]}
+
+    def test_rename_journals_name_pair_only(self, api_client) -> None:
+        """A rename diff carries the name pair — the rule fields never
+        enter (no-op fields never journal, §5.1)."""
+        cashbox = _make_cashbox(api_client, "Касса А", bp=250)
+        resp = api_client.patch(f"{CASHBOXES_URL}/{cashbox['id']}", json={"name": "Касса Б"})
+        assert resp.status_code == 200, resp.text
+
+        rows = [r for r in _cashbox_audit_rows() if r["action"] == "update"]
+        assert len(rows) == 1, f"one update row expected: {rows}"
+        assert json.loads(rows[0]["changes"]) == {"name": ["Касса А", "Касса Б"]}
+
+    def test_noop_patch_journals_nothing(self, api_client) -> None:
+        """Re-sending the same rate value changes nothing — no journal
+        row at all (the repository diff drops no-op payloads)."""
+        cashbox = _make_cashbox(api_client, "Касса А", bp=250)
+        api_client.patch(
+            f"{CASHBOXES_URL}/{cashbox['id']}", json={"commission_basis_points": 250}
+        )
+        assert [r["action"] for r in _cashbox_audit_rows()] == ["create"]
+
+    def test_archive_restore_explicit_actions(self, api_client) -> None:
+        """Archive/restore journal their EXPLICIT action rows (the
+        generic §4.6 idiom: action-only, changes stored as null)."""
+        cashbox = _make_cashbox(api_client, "Касса А")
+        _archive(api_client, cashbox["id"])
+        resp = api_client.post(f"{CASHBOXES_URL}/{cashbox['id']}/restore")
+        assert resp.status_code == 200, resp.text
+
+        actions = [r["action"] for r in _cashbox_audit_rows()]
+        assert actions == ["create", "archive", "restore"]
+        for row in _cashbox_audit_rows()[1:]:
+            assert json.loads(row["changes"]) is None, row
+            assert row["entity_id"] == cashbox["id"]
+            assert row["user_id"] == _admin_id()
+
+    def test_failed_conflict_journals_nothing(self, api_client) -> None:
+        """A 409 (name conflict) rolls back — no journal row for the
+        failed mutation (log and mutation share one transaction); the
+        earlier successful create keeps its (only) row."""
+        first = _make_cashbox(api_client, "Касса А")
+        resp = api_client.post(
+            CASHBOXES_URL, json={"name": "Касса А", "commission_kind": "percent"}
+        )
+        assert resp.status_code == 409, resp.text
+        rows = _cashbox_audit_rows()
+        assert len(rows) == 1, f"only the successful create is journaled: {rows}"
+        assert rows[0]["entity_id"] == first["id"]

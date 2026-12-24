@@ -150,6 +150,24 @@ ENTITY_SIGNATURES: dict[str, EntitySignature] = {
         label_fields=("title",),
         snapshot_fields=("title",),
     ),
+    "cashboxes": EntitySignature(
+        # The RUF001 suppression below marks a domain string — the
+        # Russian entity header (the errors.py idiom).
+        title="Касса",  # noqa: RUF001 — domain string
+        # #850: the create snapshot carries the commission rule — the
+        # journal must show WHICH rule a cashbox started with (spec
+        # «API и безопасность»: changes with the old/new rule); update
+        # diffs stage the changed payload fields off ``_raw_diff``
+        # without the signature.
+        label_fields=("name",),
+        snapshot_fields=(
+            "name",
+            "commission_kind",
+            "commission_basis_points",
+            "commission_fixed_kopecks",
+            "is_active",
+        ),
+    ),
     "activities": EntitySignature(
         title="Занятие",
         label_fields=("start", "duration"),

@@ -31,10 +31,12 @@ pytestmark = pytest.mark.pure_unit
 # — scenario building blocks only, no @transactional methods); #326 Task 2:
 # `masters` likewise (MasterService) — both map entries are explicit owner
 # pairs, not cascade-only. GH #599: `specialties` (SpecialtyService).
+# GH #850: `cashboxes` (CashboxService) — picked up by the import-walk.
 # Join tables (staff_positions/master_tags) are deliberately NOT canonical —
 # they are emitted as-is and skipped by consumers (see entities.py docstring).
 CANONICAL_ENTITIES = {
     "activities",
+    "cashboxes",
     "clients",
     "locations",
     "masters",

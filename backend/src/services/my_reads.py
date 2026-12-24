@@ -29,7 +29,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from src.models.activity import Activity
+from src.models.cashbox import Cashbox
 from src.models.client import Client
+from src.models.enums import PaymentMethod
 from src.models.payment import Payment
 from src.models.photo import Photo
 from src.models.record import Record
@@ -255,11 +257,20 @@ async def list_my_payments(
         .correlate(Activity)
         .scalar_subquery()
     )
+    # #850: the ``payments.method`` column is gone — the API keeps the
+    # legacy adapter: the assigned cashbox's ``legacy_code`` (only the
+    # built-in cashboxes carry one), NULL otherwise («Способ не указан»).
+    legacy_method = (
+        select(Cashbox.legacy_code)
+        .where(Cashbox.id == Payment.cashbox_id)
+        .correlate(Payment)
+        .scalar_subquery()
+    )
     stmt = (
         select(
             Payment.id.label("payment_id"),
             Payment.amount,
-            Payment.method,
+            legacy_method.label("method"),
             Payment.created_at,
             Record.id.label("record_id"),
             Activity.start.label("activity_start"),
@@ -284,7 +295,10 @@ async def list_my_payments(
         MyPaymentItem(
             id=row.payment_id,
             amount=row.amount,
-            method=row.method,
+            # The adapter value is the legacy_code string — coerce to the
+            # API enum at the boundary (only 'cash'/'card'/'transfer' can
+            # occur: legacy_code exists solely on the built-ins).
+            method=PaymentMethod(row.method) if row.method is not None else None,
             created_at=row.created_at,
             record=MyPaymentRecordContext(
                 id=row.record_id,

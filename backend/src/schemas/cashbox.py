@@ -4,7 +4,9 @@ Vertical canon mirror of the specialties dictionary (schemas → service →
 router): a paginated admin list (``name ASC, id ASC`` fixed order, the
 archive-status filter riding the ``PaginationParams`` brick), the bare
 ``/active`` dropdown source (admin + master — id/name only, NO balances
-and NO commission rules), and the create/patch pair.
+and NO commission rules), the create/patch pair, and the ledger-history
+read (``CashboxOperationView`` — Task 3, the ``PaginationParams`` brick
+as-is, no extra filters).
 
 The write-side contract (#850 spec «API и безопасность»): PATCH accepts
 ONLY ``name``, ``commission_kind`` and the ONE rate field matching the
@@ -188,3 +190,52 @@ class CashboxActiveItem(BaseModel):
 
     id: str
     name: str
+
+
+class CashboxOperationPaymentLink(BaseModel):
+    """The originating-payment link of a ledger row (#850 Task 3).
+
+    Exposed ONLY while the payment still exists: the service builds it
+    from the ``payment_source_id`` → payments LEFT JOIN and omits the
+    object for a hard-deleted payment (the row itself always stays —
+    «ссылка … показывается только пока платёж существует», spec «Данные
+    и инварианты»). ``record_id`` is the admin-UI link target (the
+    payment's record).
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    record_id: str
+
+
+class CashboxOperationView(BaseModel):
+    """One row of ``GET /api/v1/cashboxes/{id}/operations`` (#850 Task 3).
+
+    ``amount_kopecks`` is SIGNED (receipts positive; commission /
+    reversal / withdrawal / negative adjustment rows negative);
+    ``balance_after_kopecks`` is the server-computed running balance —
+    ``SUM(amount_kopecks)`` over the full ledger in the chronological
+    order ``posted_at ASC, id ASC`` (independent of the issued order
+    ``posted_at DESC, id DESC`` the rows arrive in). Service and
+    cashbox-name fields are POSTING-TIME snapshots (plain columns, no
+    FK — renames/archives/deletes must not rewrite history); ``reason``
+    belongs to manual rows (NULL elsewhere); ``actor_id`` NULL reads as
+    «Система (миграция)» in the UI (the backfill's system author).
+    ``payment`` is the originating-payment link (None when the payment
+    was deleted, see :class:`CashboxOperationPaymentLink`).
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    posted_at: datetime
+    operation_type: str
+    amount_kopecks: int
+    balance_after_kopecks: int = 0
+    service_id: str | None = None
+    service_name: str | None = None
+    cashbox_name: str | None = None
+    reason: str | None = None
+    actor_id: str | None = None
+    payment: CashboxOperationPaymentLink | None = None

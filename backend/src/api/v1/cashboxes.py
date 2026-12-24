@@ -11,6 +11,11 @@ Surface (#850 spec «API и безопасность»):
   choice list, id/name of ACTIVE cashboxes only. A separate route (not
   a param of the admin list) is the boundary itself: the master's
   payload carries no balances and no commission rules.
+* ``GET /api/v1/cashboxes/{id}/operations`` — admin only (#850 Task
+  3): the paginated immutable ledger, issued ``posted_at DESC, id
+  DESC``, each row carrying the server-computed running balance over
+  the FULL chronological set and the originating-payment link (hidden
+  once the payment is hard-deleted).
 * ``POST`` / ``PATCH /{id}`` / ``POST /{id}/archive`` / ``POST
   /{id}/restore`` — admin only; PATCH accepts only the name and the
   commission rule (kind + the matching single rate field); status and
@@ -47,10 +52,12 @@ from src.schemas.cashbox import (
     CashboxActiveItem,
     CashboxCreate,
     CashboxListParams,
+    CashboxOperationView,
     CashboxPatch,
     CashboxView,
 )
 from src.schemas.common import PaginatedResponse
+from src.schemas.pagination import PaginationParams
 from src.services.cashbox import CashboxService, get_cashbox_service
 
 router = APIRouter(tags=["cashboxes"])
@@ -139,6 +146,42 @@ async def list_active_cashboxes(
     order as the admin list. An empty list is a valid body (#850 US-7).
     """
     return await service.list_active(db_session=session)
+
+
+@router.get(
+    "/{cashbox_id}/operations",
+    response_model=PaginatedResponse[CashboxOperationView],
+    dependencies=_READ_GUARD,
+)
+async def list_cashbox_operations(
+    cashbox_id: str,
+    service: _ServiceDep,
+    session: SessionDep,
+    # GH #371 §4.1: one model-as-query entry — the PaginationParams brick
+    # as-is (page/per_page, per_page > 100 → 422; the ?id= narrowing,
+    # #232). No sort_by / status fields: the ledger's order is fixed by
+    # contract and the history outlives the directory status.
+    params: Annotated[PaginationParams, Query()],
+) -> PaginatedResponse[CashboxOperationView]:
+    """Paginated ledger history of one cashbox — admin only (403 master).
+
+    Issued ``posted_at DESC, id DESC`` (newest first, the UI keeps the
+    API order); every row carries the server-computed running balance
+    over the FULL chronological set (``posted_at ASC, id ASC``), so a
+    page boundary never loses an earlier operation. Archived cashboxes
+    keep their history readable; unknown id → 404
+    ``CASHBOX_NOT_FOUND``.
+    """
+    operations = await service.list_operations(
+        db_session=session,
+        cashbox_id=cashbox_id,
+        page=params.page,
+        per_page=params.per_page,
+        ids=params.id,
+    )
+    if operations is None:
+        raise _not_found()
+    return operations
 
 
 @router.post("", response_model=CashboxView, status_code=201, dependencies=_WRITE_GUARD)

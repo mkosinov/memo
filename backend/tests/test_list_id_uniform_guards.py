@@ -57,7 +57,9 @@ SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 # GH #486 adds GET /api/v1/notifications/deliveries.
 # GH #850 adds GET /api/v1/cashboxes (the directory brick + the archive
 # status filter; fixed order name ASC, id ASC — no sort_by).
-EXPECTED_PAGINATED_LISTS = 27  # #592 adds notification templates.
+# GH #850 Task 3 adds GET /api/v1/cashboxes/{id}/operations (the
+# PaginationParams brick as-is; fixed order posted_at DESC, id DESC).
+EXPECTED_PAGINATED_LISTS = 28  # #592 adds notification templates.
 
 # Spec §4.4: deleted shapes — zero occurrences allowed anywhere in
 # src (code, comments, docstrings).

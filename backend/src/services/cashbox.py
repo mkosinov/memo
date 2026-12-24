@@ -49,7 +49,14 @@ from src.models.cashbox import Cashbox
 from src.models.cashbox_operation import CashboxOperation
 from src.models.enums import ArchiveStatus, CashboxCommissionKind, CashboxOperationType
 from src.repositories.cashbox import CashboxRepository, get_cashbox_repository
-from src.schemas.cashbox import CashboxActiveItem, CashboxCreate, CashboxPatch, CashboxView
+from src.schemas.cashbox import (
+    CashboxActiveItem,
+    CashboxCreate,
+    CashboxOperationPaymentLink,
+    CashboxOperationView,
+    CashboxPatch,
+    CashboxView,
+)
 from src.schemas.common import PaginatedResponse
 from src.services.decorators import transactional
 from src.services.generic import ArchiveService
@@ -334,6 +341,61 @@ class CashboxService(ArchiveService[CashboxCreate, CashboxPatch, CashboxView]):
         if row is None:
             return None
         return self._row_to_view(row)
+
+    # ─── The operations ledger history (#850 Task 3) ──────────────────
+
+    @staticmethod
+    def _operation_row_to_view(
+        row: Row[tuple[CashboxOperation, int, str | None, str | None]],
+    ) -> CashboxOperationView:
+        """Map a ``(CashboxOperation, balance, payment_id, record_id)`` row.
+
+        The ORM part validates through ``from_attributes`` (the balance
+        field keeps its schema default), then the server-computed
+        balance overwrites it via ``model_copy`` — the value is a
+        trusted int straight from SQL, no second validation pass (the
+        ``_row_to_view`` idiom). The payment link is built ONLY when the
+        originating payment still EXISTS (the LEFT JOIN columns are
+        NULL after its hard delete) — the row itself always survives.
+        """
+        operation, balance, payment_id, record_id = row
+        update: dict[str, Any] = {"balance_after_kopecks": balance}
+        if payment_id is not None:
+            update["payment"] = CashboxOperationPaymentLink(id=payment_id, record_id=record_id)
+        return CashboxOperationView.model_validate(operation).model_copy(update=update)
+
+    async def list_operations(
+        self,
+        db_session: AsyncSession,
+        cashbox_id: str,
+        *,
+        page: int = 1,
+        per_page: int = 20,
+        ids: Sequence[UUID] | None = None,
+    ) -> PaginatedResponse[CashboxOperationView] | None:
+        """Paginated ledger history of ONE cashbox (admin, #850 Task 3).
+
+        Issued order ``posted_at DESC, id DESC`` (newest first — the UI
+        keeps the API order); the running balance is computed by the
+        repository over the FULL chronological set (``posted_at ASC,
+        id ASC``), so any page boundary stays exact. Works for archived
+        cashboxes too — the history outlives the directory status
+        (spec: «Архивирование … сохраняет историю»). Returns ``None``
+        when the cashbox id is unknown → the router's 404
+        ``CASHBOX_NOT_FOUND``.
+        """
+        cashbox = await self._repository.get(db_session, self._model, cashbox_id)
+        if cashbox is None:
+            return None
+        rows, total = await self._repository.list_operations(
+            db_session,
+            cashbox_id,
+            ids=ids,
+            limit=per_page,
+            offset=(page - 1) * per_page,
+        )
+        items = [self._operation_row_to_view(row) for row in rows]
+        return PaginatedResponse(items=items, total=total, page=page, per_page=per_page)
 
 
 @lru_cache

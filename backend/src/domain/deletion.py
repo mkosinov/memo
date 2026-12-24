@@ -97,6 +97,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.session import SessionAudience
 from src.models.activity import Activity
+from src.models.cashbox import Cashbox
 from src.models.client import Client
 from src.models.location import Location
 from src.models.master import Master
@@ -1158,9 +1159,23 @@ async def _items_r_visits(s: AsyncSession, entity_id: str) -> list[DependencyIte
 
 
 async def _items_r_payments(s: AsyncSession, entity_id: str) -> list[DependencyItem]:
-    """Payment label «{amount}, {method}»; ``method IS NULL`` → «{amount}, —»."""
+    """Payment label «{amount}, {method}»; no method → «{amount}, —».
+
+    #850: the ``payments.method`` column is gone — the legacy label
+    adapter reads the assigned cashbox's ``legacy_code`` (only the
+    three built-in cashboxes carry one; a user cashbox or a legacy
+    payment without a cashbox reads «—»). The human label moves to the
+    cashbox name with the #850 Task 5 dispatch.
+    """
+    legacy_method = (
+        select(Cashbox.legacy_code)
+        .where(Cashbox.id == Payment.cashbox_id)
+        .correlate(Payment)
+        .scalar_subquery()
+        .label("method")
+    )
     r = await s.execute(
-        select(Payment.id, Payment.amount, Payment.method).where(Payment.record_id == entity_id)
+        select(Payment.id, Payment.amount, legacy_method).where(Payment.record_id == entity_id)
     )
     return [
         DependencyItem(

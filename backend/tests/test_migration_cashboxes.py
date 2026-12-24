@@ -226,7 +226,7 @@ class TestCashboxesPaymentLedgerMigration:
         cashbox_by_method = {"cash": "Наличные", "card": "Карта",
                              "transfer": "Перевод"}
         for row, (pid, _rid, amount, method, created_at) in zip(
-            rows, _TEST_PAYMENTS[:3]
+            rows, _TEST_PAYMENTS[:3], strict=True
         ):
             assert row == (
                 pid,                        # payment_source_id
@@ -345,21 +345,19 @@ class TestCashboxesPaymentLedgerMigration:
 
         engine = create_engine(f"sqlite:///{db}")
         try:
-            with engine.begin() as conn:
-                with pytest.raises(
-                    IntegrityError, match="cashbox_operations immutable"
-                ):
-                    conn.execute(text(
-                        "UPDATE cashbox_operations SET amount_kopecks = 0"
-                        " WHERE id = 'p1'"
-                    ))
-            with engine.begin() as conn:
-                with pytest.raises(
-                    IntegrityError, match="cashbox_operations immutable"
-                ):
-                    conn.execute(text(
-                        "DELETE FROM cashbox_operations WHERE id = 'p1'"
-                    ))
+            with engine.begin() as conn, pytest.raises(
+                IntegrityError, match="cashbox_operations immutable"
+            ):
+                conn.execute(text(
+                    "UPDATE cashbox_operations SET amount_kopecks = 0"
+                    " WHERE id = 'p1'"
+                ))
+            with engine.begin() as conn, pytest.raises(
+                IntegrityError, match="cashbox_operations immutable"
+            ):
+                conn.execute(text(
+                    "DELETE FROM cashbox_operations WHERE id = 'p1'"
+                ))
         finally:
             engine.dispose()
 

@@ -26,13 +26,35 @@ validation, no DB round-trip):
 validator (single source — trim + internal-whitespace collapse + NFC),
 so the stored name matches what the active-name uniqueness index
 (``lower(trim(name))``, the next dispatch's 409 rule) will key on.
+
+The manual-operation request (#850 Task 3, the POST half of the
+ledger) is a discriminated union on ``kind`` (422 on a missing/unknown
+kind; ``extra="forbid"`` keeps the two shapes strict — a withdrawal
+carrying an adjustment field is a validation error, not a silent
+ignore):
+
+* ``withdrawal`` — a POSITIVE ``amount_kopecks`` (the server writes the
+  NEGATIVE ledger row) + a non-blank ``reason``;
+* ``adjustment`` — ``expected_balance_kopecks`` (any integer: the
+  balance may legitimately be negative after a payment cancellation)
+  and a NON-negative ``target_balance_kopecks`` (a manual operation
+  never lands below zero); the server posts the nonzero signed
+  difference after re-reading the actual balance.
+
+``reason`` is trim-normalized (edges only — internal whitespace is the
+author's wording) and must survive the trim non-empty: a blank reason
+is a validation error before any DB round-trip. ``operation_id`` is
+the client-supplied UUID that becomes the ledger row's primary key —
+the idempotency key of the whole operation («Сбои и восстановление»).
 """
 
 from __future__ import annotations
 
 from datetime import datetime  # noqa: TC003 — pydantic resolves field types at runtime
+from typing import Annotated, Literal
+from uuid import UUID  # noqa: TC003 — pydantic resolves field types at runtime
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.models.enums import ArchiveStatus, CashboxCommissionKind
 from src.schemas.pagination import PaginationParams
@@ -152,6 +174,73 @@ class CashboxPatch(BaseModel):
                 "a percent cashbox takes commission_basis_points, not the fixed amount"
             )
         return self
+
+
+class _ManualOperationBase(BaseModel):
+    """Shared manual-operation fields (#850 Task 3): the client UUID key
+    and the mandatory reason.
+
+    ``operation_id`` is supplied by the client and becomes the ledger
+    row's primary key — the idempotency key: a repeat with the same
+    UUID + the same body returns the ORIGINAL operation, a divergent
+    body/author → 409 ``CASHBOX_OPERATION_CONFLICT`` (spec «Сбои и
+    восстановление»; a separate key table is deliberately not needed —
+    the PK is the key). ``reason`` is edge-trimmed and must survive the
+    trim (a blank/whitespace reason → 422 before any DB round-trip).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    operation_id: UUID
+    reason: str = Field(min_length=1)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        """Edge-trim; reject a reason that is blank after the trim."""
+        trimmed = value.strip()
+        if not trimmed:
+            raise ValueError("reason must not be blank")
+        return trimmed
+
+
+class CashboxWithdrawalCreate(_ManualOperationBase):
+    """``kind="withdrawal"`` — take money OUT of the cashbox.
+
+    ``amount_kopecks`` is the POSITIVE amount to withdraw (``gt=0`` — a
+    zero withdrawal is not a movement, fractional kopecks are not
+    money); the server writes the NEGATIVE ledger row of that amount.
+    """
+
+    kind: Literal["withdrawal"]
+    amount_kopecks: int = Field(gt=0)
+
+
+class CashboxAdjustmentCreate(_ManualOperationBase):
+    """``kind="adjustment"`` — reconcile the balance to a target.
+
+    ``expected_balance_kopecks`` is the balance the form was opened
+    with (any integer — the balance may legitimately be negative after
+    a payment cancellation); the server re-reads the ACTUAL balance
+    inside the transaction and demands equality (else 409
+    ``CASHBOX_STALE``). ``target_balance_kopecks`` is non-negative
+    (``ge=0`` — a manual operation never lands below zero); the server
+    posts the nonzero signed difference (zero difference → 422
+    ``CASHBOX_NO_CHANGE``).
+    """
+
+    kind: Literal["adjustment"]
+    expected_balance_kopecks: int
+    target_balance_kopecks: int = Field(ge=0)
+
+
+# The discriminated union of POST /api/v1/cashboxes/{id}/operations —
+# ``kind`` picks the shape; a missing/unknown kind fails discrimination
+# with 422 (pydantic's discriminator error path, no DB round-trip).
+CashboxOperationCreate = Annotated[
+    CashboxWithdrawalCreate | CashboxAdjustmentCreate,
+    Field(discriminator="kind"),
+]
 
 
 class CashboxView(BaseModel):

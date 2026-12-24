@@ -1,8 +1,9 @@
-"""Tests for the cashbox operations-history API (GH #850 Task 3).
+"""Tests for the cashbox operations API (GH #850 Task 3).
 
-Covers the GET half of the Task-3 scope (the manual POST half is the
-same task's second dispatch line): the admin-only paginated ledger
-``GET /api/v1/cashboxes/{id}/operations`` —
+Covers BOTH halves of the Task-3 scope.
+
+The GET half — the admin-only paginated ledger
+``GET /api/v1/cashboxes/{id}/operations``:
 
 * issued order ``posted_at DESC, id DESC`` (newest first, the UI keeps
   the API order) and the standard ``PaginationParams`` brick (multi-page
@@ -23,19 +24,33 @@ same task's second dispatch line): the admin-only paginated ledger
   (401, the #584 cookie-separation canon); an ARCHIVED cashbox keeps
   its history readable.
 
+The POST half — manual operations ``POST /{id}/operations`` (admin
+only, the second dispatch line): the discriminated union on ``kind``
+(withdrawal / adjustment), the spec sequence 500 → 590 → 500 → 450 ₽,
+every 422 branch (non-UUID id, fractional kopecks, negative target,
+blank reason, zero difference), the 409 pair (``CASHBOX_STALE``,
+``CASHBOX_OPERATION_CONFLICT``), idempotent replays, the
+below-zero/already-negative balance rules, archived-cashbox closeout,
+master 403, the immutable-ledger 405 and the same-transaction audit
+row (``entity=cashbox_operations``).
+
 Ledger rows are seeded by DIRECT parameterized INSERT
 (``query_db_params`` — no posting engine yet, Task 4 builds it): the
 ``cashbox_operations`` table carries BEFORE UPDATE/DELETE triggers,
-plain INSERTs are legal.
+plain INSERTs are legal. The balance assertions ride SUM (order-
+independent) and the POST response's own ``balance_after_kopecks``
+(the fresh row is chronologically last — the inserts are dated into
+the past), so the direct-seed dates never distort the sequence.
 """
 
+import json
 import uuid as _uuid
 
 import pytest
 
 from src.auth.passwords import hash_password
 from src.errors import ErrorCode
-from tests.conftest import insert_user, query_db, query_db_params
+from tests.conftest import ADMIN_PHONE, insert_user, query_db, query_db_params
 
 pytestmark = pytest.mark.api
 
@@ -476,3 +491,520 @@ class TestGuardsAndEdges:
         resp = api_client.get(_operations_url(cashbox_id))
         assert resp.status_code == 401, resp.text
         assert resp.json()["detail"]["code"] == ErrorCode.AUTH_UNAUTHORIZED.value
+
+
+# ─── the manual POST half (#850 Task 3, dispatch line 2) ───────────────────────
+
+
+def _withdrawal(
+    amount_kopecks: int = 9000,
+    reason: str = "Снятие наличных",
+    op_id: str | None = None,
+) -> dict:
+    """A withdrawal payload with a fresh client UUID (unless pinned)."""
+    return {
+        "kind": "withdrawal",
+        "operation_id": op_id or str(_uuid.uuid4()),
+        "amount_kopecks": amount_kopecks,
+        "reason": reason,
+    }
+
+
+def _adjustment(
+    expected: int,
+    target: int,
+    reason: str = "Начальный остаток",
+    op_id: str | None = None,
+) -> dict:
+    """An adjustment payload with a fresh client UUID (unless pinned)."""
+    return {
+        "kind": "adjustment",
+        "operation_id": op_id or str(_uuid.uuid4()),
+        "expected_balance_kopecks": expected,
+        "target_balance_kopecks": target,
+        "reason": reason,
+    }
+
+
+def _post_operation(client, cashbox_id: str, payload: dict):
+    return client.post(_operations_url(cashbox_id), json=payload)
+
+
+def _balance(client, cashbox_id: str) -> int:
+    """The cashbox's ledger balance through the admin directory list.
+
+    There is no single-GET route on the directory (the spec's route
+    table): the balance rides the list's ``?id=`` narrowing with
+    ``status=all`` (archived cashboxes stay readable too).
+    """
+    resp = client.get(CASHBOXES_URL, params={"status": "all", "id": cashbox_id})
+    assert resp.status_code == 200, resp.text
+    items = resp.json()["items"]
+    assert len(items) == 1, f"expected the one narrowed cashbox: {items}"
+    return items[0]["balance_kopecks"]
+
+
+def _history(client, cashbox_id: str) -> list[dict]:
+    """The full ledger page (default per_page 20 suffices here)."""
+    resp = client.get(_operations_url(cashbox_id))
+    assert resp.status_code == 200, resp.text
+    return resp.json()["items"]
+
+
+def _admin_id() -> str:
+    """The fixture admin's users.id — the author of every api_client call."""
+    return query_db(f"SELECT id FROM users WHERE phone='{ADMIN_PHONE}'")[0]["id"]
+
+
+def _operation_audit_rows() -> list[dict]:
+    """All manual-operation journal rows in commit order (append-only)."""
+    return query_db(
+        "SELECT user_id, user_role, action, entity, entity_id, entity_label, changes "
+        "FROM audit_logs WHERE entity='cashbox_operations' ORDER BY rowid"
+    )
+
+
+class TestManualOperationSequence:
+    """The spec's «Ручные операции» sequence: «Начальный остаток» to
+    500 ₽, then a 100 ₽ payment with a 10 ₽ commission (direct-seed —
+    the posting engine is Task 4), a 90 ₽ withdrawal and a reconcile to
+    450 ₽ → 500/590/500/450 ₽."""
+
+    def test_spec_sequence_balances(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А")
+
+        # Step 1 — «Начальный остаток»: a fresh cashbox reconciles to
+        # 500 ₽ (50000 kopecks) with expected 0.
+        resp = _post_operation(api_client, cashbox["id"], _adjustment(0, 50000))
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["operation_type"] == "adjustment"
+        assert body["amount_kopecks"] == 50000
+        assert body["balance_after_kopecks"] == 50000
+        assert body["reason"] == "Начальный остаток"
+        assert body["cashbox_name"] == "Касса А"  # the posting-time snapshot
+        assert body["actor_id"] == _admin_id()
+        assert body["service_id"] is None and body["service_name"] is None
+        assert body["payment"] is None  # a manual row has no payment link
+
+        # Step 2 — a 100 ₽ payment lands as receipt + commission rows
+        # (DIRECT seed; the posting engine is Task 4): balance 59000.
+        _insert_operation(
+            cashbox["id"], 10000,
+            operation_type="payment", slot="receipt",
+            posted_at="2024-06-01 12:00:00",
+        )
+        _insert_operation(
+            cashbox["id"], -1000,
+            operation_type="commission", slot="commission",
+            posted_at="2024-06-01 12:00:01",
+        )
+        assert _balance(api_client, cashbox["id"]) == 59000
+
+        # Step 3 — withdrawal 90 ₽: a NEGATIVE ledger row → 500 ₽.
+        resp = _post_operation(api_client, cashbox["id"], _withdrawal(9000))
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["operation_type"] == "withdrawal"
+        assert body["amount_kopecks"] == -9000  # the server negates
+        assert body["balance_after_kopecks"] == 50000
+        withdrawal_id = body["id"]
+
+        # Step 4 — reconcile to 450 ₽: the nonzero signed difference.
+        resp = _post_operation(
+            api_client, cashbox["id"], _adjustment(50000, 45000, reason="Сверка остатка")
+        )
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["amount_kopecks"] == -5000
+        assert body["balance_after_kopecks"] == 45000
+        assert _balance(api_client, cashbox["id"]) == 45000
+
+        # The full ledger: 5 rows, newest first; the running balances
+        # accumulate chronologically (the payment rows are dated into
+        # the past — each row shows the balance after ITS position).
+        items = _history(api_client, cashbox["id"])
+        assert [row["operation_type"] for row in items] == [
+            "adjustment", "withdrawal", "adjustment", "commission", "payment",
+        ]
+        assert [row["amount_kopecks"] for row in items] == [
+            -5000, -9000, 50000, -1000, 10000,
+        ]
+        assert [row["balance_after_kopecks"] for row in items] == [
+            45000, 50000, 59000, 9000, 10000,
+        ]
+        # Manual rows carry the reason + the admin author; the payment
+        # rows (direct seed without snapshots) do not.
+        by_type: dict[str, list[dict]] = {}
+        for row in items:
+            by_type.setdefault(row["operation_type"], []).append(row)
+        assert by_type["withdrawal"][0]["reason"] == "Снятие наличных"
+        assert by_type["withdrawal"][0]["id"] == withdrawal_id
+        assert by_type["adjustment"][0]["reason"] == "Сверка остатка"
+        assert by_type["adjustment"][1]["reason"] == "Начальный остаток"
+        assert by_type["payment"][0]["reason"] is None
+
+
+class TestPostValidation422:
+    """Schema-level rejections — no DB round-trip, no ledger row."""
+
+    def _assert_no_rows(self, cashbox_id: str, expected: int) -> None:
+        rows = query_db(
+            "SELECT COUNT(*) AS n FROM cashbox_operations "
+            f"WHERE cashbox_id='{cashbox_id}'"
+        )
+        assert rows[0]["n"] == expected
+
+    def test_non_uuid_operation_id_rejected(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А")
+        payload = _withdrawal()
+        payload["operation_id"] = "not-a-uuid"
+        resp = _post_operation(api_client, cashbox["id"], payload)
+        assert resp.status_code == 422, resp.text
+        self._assert_no_rows(cashbox["id"], 0)
+
+    def test_fractional_kopecks_rejected(self, api_client) -> None:
+        """The schema pins integer kopecks — a float amount (9000.5) is
+        a 422 ``int_from_float`` rejection, never a silent rounding."""
+        cashbox = _make_cashbox(api_client, "Касса А")
+        resp = _post_operation(api_client, cashbox["id"], _withdrawal(9000.5))
+        assert resp.status_code == 422, resp.text
+        payload = _adjustment(0, 500)
+        payload["target_balance_kopecks"] = 500.5
+        resp = _post_operation(api_client, cashbox["id"], payload)
+        assert resp.status_code == 422, resp.text
+        self._assert_no_rows(cashbox["id"], 0)
+
+    def test_non_positive_withdrawal_amount_rejected(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А")
+        resp = _post_operation(api_client, cashbox["id"], _withdrawal(0))
+        assert resp.status_code == 422, resp.text
+        resp = _post_operation(api_client, cashbox["id"], _withdrawal(-5000))
+        assert resp.status_code == 422, resp.text
+        self._assert_no_rows(cashbox["id"], 0)
+
+    def test_negative_target_balance_rejected(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А")
+        resp = _post_operation(api_client, cashbox["id"], _adjustment(0, -1))
+        assert resp.status_code == 422, resp.text
+        self._assert_no_rows(cashbox["id"], 0)
+
+    def test_blank_and_whitespace_reason_rejected(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А")
+        resp = _post_operation(api_client, cashbox["id"], _withdrawal(reason=""))
+        assert resp.status_code == 422, resp.text
+        resp = _post_operation(api_client, cashbox["id"], _withdrawal(reason="   \n\t "))
+        assert resp.status_code == 422, resp.text
+        self._assert_no_rows(cashbox["id"], 0)
+
+    def test_unknown_kind_rejected(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А")
+        payload = _withdrawal()
+        payload["kind"] = "payment"
+        resp = _post_operation(api_client, cashbox["id"], payload)
+        assert resp.status_code == 422, resp.text
+        del payload["kind"]
+        resp = _post_operation(api_client, cashbox["id"], payload)
+        assert resp.status_code == 422, resp.text
+        self._assert_no_rows(cashbox["id"], 0)
+
+    def test_shape_crossing_field_rejected(self, api_client) -> None:
+        """The union is strict: a withdrawal carrying an adjustment
+        field is a validation error, not a silently ignored field."""
+        cashbox = _make_cashbox(api_client, "Касса А")
+        payload = _withdrawal()
+        payload["expected_balance_kopecks"] = 0
+        resp = _post_operation(api_client, cashbox["id"], payload)
+        assert resp.status_code == 422, resp.text
+        self._assert_no_rows(cashbox["id"], 0)
+
+    def test_zero_difference_adjustment_is_no_change(self, api_client) -> None:
+        """Target == actual → 422 ``CASHBOX_NO_CHANGE`` — the server
+        posts nonzero differences only; no row is written."""
+        cashbox = _make_cashbox(api_client, "Касса А")
+        _post_operation(api_client, cashbox["id"], _adjustment(0, 50000))
+        resp = _post_operation(api_client, cashbox["id"], _adjustment(50000, 50000))
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.CASHBOX_NO_CHANGE.value
+        self._assert_no_rows(cashbox["id"], 1)
+
+
+class TestPostConflictsAndIdempotency:
+    """The «Сбои и восстановление» contract: the client UUID is the
+    idempotency key — same body → the original row (200), another
+    payload/author → 409 ``CASHBOX_OPERATION_CONFLICT``."""
+
+    def test_stale_expected_gives_409_without_operation(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А")
+        _post_operation(api_client, cashbox["id"], _adjustment(0, 50000))
+        resp = _post_operation(
+            api_client, cashbox["id"], _adjustment(40000, 45000, reason="Сверка")
+        )
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.CASHBOX_STALE.value
+        rows = query_db(
+            "SELECT COUNT(*) AS n FROM cashbox_operations "
+            f"WHERE cashbox_id='{cashbox['id']}'"
+        )
+        assert rows[0]["n"] == 1  # the stale reconcile posted nothing
+        assert _balance(api_client, cashbox["id"]) == 50000
+
+    def test_idempotent_adjustment_replay_beats_the_stale_gate(
+        self, api_client
+    ) -> None:
+        """A repeat of an ALREADY-POSTED adjustment returns the original
+        (200) even though its ``expected`` no longer matches the
+        balance — idempotency is checked BEFORE the gates, and no
+        second row (nor a second journal mark) appears."""
+        cashbox = _make_cashbox(api_client, "Касса А")
+        payload = _adjustment(0, 50000)
+        first = _post_operation(api_client, cashbox["id"], payload)
+        assert first.status_code == 201, first.text
+
+        second = _post_operation(api_client, cashbox["id"], payload)
+        assert second.status_code == 200, second.text
+        assert second.json()["id"] == first.json()["id"]
+        assert second.json()["amount_kopecks"] == 50000
+        assert second.json()["balance_after_kopecks"] == 50000
+
+        rows = query_db(
+            "SELECT COUNT(*) AS n FROM cashbox_operations "
+            f"WHERE cashbox_id='{cashbox['id']}'"
+        )
+        assert rows[0]["n"] == 1
+        assert len(_operation_audit_rows()) == 1  # one posting — one mark
+
+    def test_idempotent_withdrawal_replay_returns_original(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А")
+        _post_operation(api_client, cashbox["id"], _adjustment(0, 50000))
+        payload = _withdrawal(9000)
+        first = _post_operation(api_client, cashbox["id"], payload)
+        assert first.status_code == 201, first.text
+
+        second = _post_operation(api_client, cashbox["id"], payload)
+        assert second.status_code == 200, second.text
+        assert second.json()["id"] == first.json()["id"]
+        # The recomputed running balance of the ORIGINAL row — the
+        # money moved once (50000 − 9000), the replay added nothing.
+        assert second.json()["balance_after_kopecks"] == 41000
+        assert _balance(api_client, cashbox["id"]) == 41000
+        rows = query_db(
+            "SELECT COUNT(*) AS n FROM cashbox_operations "
+            f"WHERE cashbox_id='{cashbox['id']}'"
+        )
+        assert rows[0]["n"] == 2
+
+    def test_conflicting_repeat_different_payload_is_409(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А")
+        _post_operation(api_client, cashbox["id"], _adjustment(0, 50000))
+        op_id = str(_uuid.uuid4())
+        first = _post_operation(
+            api_client, cashbox["id"], _withdrawal(9000, op_id=op_id)
+        )
+        assert first.status_code == 201, first.text
+
+        # Same UUID, another amount — the journal must refuse.
+        resp = _post_operation(api_client, cashbox["id"], _withdrawal(1000, op_id=op_id))
+        assert resp.status_code == 409, resp.text
+        assert (
+            resp.json()["detail"]["code"] == ErrorCode.CASHBOX_OPERATION_CONFLICT.value
+        )
+        rows = query_db(
+            "SELECT COUNT(*) AS n FROM cashbox_operations "
+            f"WHERE cashbox_id='{cashbox['id']}'"
+        )
+        assert rows[0]["n"] == 2  # the setup pair only — the conflict added nothing
+
+    def test_conflicting_repeat_by_another_author_is_409(
+        self, api_client, login_as
+    ) -> None:
+        """Same UUID + same body from a DIFFERENT admin → 409: the
+        author is part of the idempotency identity (spec: «другой
+        payload/автор … получает 409»)."""
+        cashbox = _make_cashbox(api_client, "Касса А")
+        _post_operation(api_client, cashbox["id"], _adjustment(0, 50000))
+        payload = _withdrawal(9000)
+        first = _post_operation(api_client, cashbox["id"], payload)
+        assert first.status_code == 201, first.text
+
+        other = insert_user(
+            f"+7999{_uuid.uuid4().hex[:7]}",
+            hash_password("other-admin-pass"),
+            role="admin",
+        )
+        other_client = login_as(other["phone"], "other-admin-pass")
+        try:
+            resp = _post_operation(other_client, cashbox["id"], payload)
+            assert resp.status_code == 409, resp.text
+            assert (
+                resp.json()["detail"]["code"]
+                == ErrorCode.CASHBOX_OPERATION_CONFLICT.value
+            )
+        finally:
+            other_client.cookies.clear()
+
+    def test_conflicting_repeat_of_adjustment_with_shifted_target_is_409(
+        self, api_client
+    ) -> None:
+        """For an adjustment the payload fingerprint is the
+        ``target − expected`` difference AND the reason: a shifted
+        target with the same UUID → 409, no second row."""
+        cashbox = _make_cashbox(api_client, "Касса А")
+        op_id = str(_uuid.uuid4())
+        first = _post_operation(
+            api_client, cashbox["id"], _adjustment(0, 50000, op_id=op_id)
+        )
+        assert first.status_code == 201, first.text
+
+        resp = _post_operation(
+            api_client, cashbox["id"], _adjustment(0, 40000, op_id=op_id)
+        )
+        assert resp.status_code == 409, resp.text
+        rows = query_db(
+            "SELECT COUNT(*) AS n FROM cashbox_operations "
+            f"WHERE cashbox_id='{cashbox['id']}'"
+        )
+        assert rows[0]["n"] == 1
+
+
+class TestPostBalanceRules:
+    """«Ручная отрицательная операция допустима только если её
+    результат неотрицателен; при уже отрицательном остатке разрешены
+    только положительные корректировки» — manual rows only (a payment
+    cancellation going negative is Task 4's legitimate flow)."""
+
+    def _seed_negative_balance(self, cashbox_id: str) -> None:
+        _insert_operation(
+            cashbox_id, 50000,
+            operation_type="payment", slot="receipt",
+            posted_at="2024-06-01 12:00:00",
+        )
+        # A payment cancellation drove the balance negative — legitimate.
+        _insert_operation(
+            cashbox_id, -100000,
+            operation_type="reversal", slot="reversal_receipt",
+            posted_at="2024-06-02 12:00:00",
+        )
+
+    def test_withdrawal_below_zero_rejected(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А")
+        _post_operation(api_client, cashbox["id"], _adjustment(0, 10000))
+        resp = _post_operation(api_client, cashbox["id"], _withdrawal(20000))
+        assert resp.status_code == 422, resp.text
+        assert (
+            resp.json()["detail"]["code"] == ErrorCode.CASHBOX_BALANCE_NEGATIVE.value
+        )
+        rows = query_db(
+            "SELECT COUNT(*) AS n FROM cashbox_operations "
+            f"WHERE cashbox_id='{cashbox['id']}'"
+        )
+        assert rows[0]["n"] == 1
+        assert _balance(api_client, cashbox["id"]) == 10000
+
+    def test_withdrawal_to_exact_zero_allowed(self, api_client) -> None:
+        """«Результат неотрицателен» — landing exactly at 0 is legal."""
+        cashbox = _make_cashbox(api_client, "Касса А")
+        _post_operation(api_client, cashbox["id"], _adjustment(0, 10000))
+        resp = _post_operation(api_client, cashbox["id"], _withdrawal(10000))
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["balance_after_kopecks"] == 0
+        assert _balance(api_client, cashbox["id"]) == 0
+
+    def test_negative_balance_positive_adjustment_passes(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А")
+        self._seed_negative_balance(cashbox["id"])
+        assert _balance(api_client, cashbox["id"]) == -50000
+
+        resp = _post_operation(
+            api_client,
+            cashbox["id"],
+            _adjustment(-50000, 0, reason="Сверка: закрытие расхождения"),
+        )
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["amount_kopecks"] == 50000
+        assert body["balance_after_kopecks"] == 0
+        assert _balance(api_client, cashbox["id"]) == 0
+
+    def test_negative_balance_withdrawal_rejected(self, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А")
+        self._seed_negative_balance(cashbox["id"])
+        resp = _post_operation(api_client, cashbox["id"], _withdrawal(1000))
+        assert resp.status_code == 422, resp.text
+        assert (
+            resp.json()["detail"]["code"] == ErrorCode.CASHBOX_BALANCE_NEGATIVE.value
+        )
+        rows = query_db(
+            "SELECT COUNT(*) AS n FROM cashbox_operations "
+            f"WHERE cashbox_id='{cashbox['id']}'"
+        )
+        assert rows[0]["n"] == 2  # only the seeded pair exists
+
+
+class TestPostGuardsAndAudit:
+    """Access, archived-cashbox closeout, the immutable-ledger 405 and
+    the same-transaction journal row."""
+
+    def test_master_403_on_post(self, master_client, api_client) -> None:
+        cashbox = _make_cashbox(api_client, "Касса А")
+        resp = _post_operation(master_client, cashbox["id"], _withdrawal(1000))
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.AUTH_FORBIDDEN.value
+
+    def test_unknown_cashbox_404_on_post(self, api_client) -> None:
+        resp = _post_operation(api_client, str(_uuid.uuid4()), _withdrawal(1000))
+        assert resp.status_code == 404, resp.text
+        assert resp.json()["detail"]["code"] == ErrorCode.CASHBOX_NOT_FOUND.value
+
+    def test_archived_cashbox_accepts_manual_operations(self, api_client) -> None:
+        """Archive blocks new PAYMENTS, not the closeout: withdrawal and
+        adjustment stay legal on an archived cashbox."""
+        cashbox = _make_cashbox(api_client, "Касса А")
+        _post_operation(api_client, cashbox["id"], _adjustment(0, 30000))
+        resp = api_client.post(f"{CASHBOXES_URL}/{cashbox['id']}/archive")
+        assert resp.status_code == 200, resp.text
+
+        resp = _post_operation(api_client, cashbox["id"], _withdrawal(10000))
+        assert resp.status_code == 201, resp.text
+        resp = _post_operation(
+            api_client, cashbox["id"], _adjustment(20000, 0, reason="Закрытие кассы")
+        )
+        assert resp.status_code == 201, resp.text
+        assert _balance(api_client, cashbox["id"]) == 0
+
+    def test_patch_delete_on_operations_path_405(self, api_client) -> None:
+        """The ledger is immutable (DB triggers) and the journal has NO
+        edit routes — PATCH/DELETE on the operations path (the same
+        path GET/POST live on) fall out of the router as 405."""
+        cashbox = _make_cashbox(api_client, "Касса А")
+        for method in (api_client.patch, api_client.delete):
+            resp = method(_operations_url(cashbox["id"]))
+            assert resp.status_code == 405, resp.text
+
+    def test_manual_operation_journaled_with_amount_type_reason(
+        self, api_client
+    ) -> None:
+        """The audit row rides the SAME transaction: entity
+        ``cashbox_operations``, action create, ``changes`` carries the
+        amount/type/reason, the author is the acting admin."""
+        cashbox = _make_cashbox(api_client, "Касса А")
+        _post_operation(api_client, cashbox["id"], _adjustment(0, 50000))
+        op_id = str(_uuid.uuid4())
+        resp = _post_operation(
+            api_client, cashbox["id"], _withdrawal(9000, op_id=op_id)
+        )
+        assert resp.status_code == 201, resp.text
+
+        rows = [
+            row for row in _operation_audit_rows() if row["entity_id"] == op_id
+        ]
+        assert len(rows) == 1, f"exactly one journal row expected: {rows}"
+        row = rows[0]
+        assert row["action"] == "create"
+        assert row["user_id"] == _admin_id()
+        assert row["user_role"] == "admin"
+        assert row["entity_label"] == "Операция по кассе withdrawal, -9000"
+        changes = json.loads(row["changes"])
+        assert changes["operation_type"] == [None, "withdrawal"]
+        assert changes["amount_kopecks"] == [None, -9000]
+        assert changes["reason"] == [None, "Снятие наличных"]

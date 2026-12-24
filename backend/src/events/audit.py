@@ -168,6 +168,20 @@ ENTITY_SIGNATURES: dict[str, EntitySignature] = {
             "is_active",
         ),
     ),
+    "cashbox_operations": EntitySignature(
+        # #850 Task 3: the manual-operation journal row — the entity is
+        # NOT the transaction target (the CashboxService resolves
+        # «cashboxes»), so rows arrive as EXPLICIT marks from the
+        # posting service (spec «API и безопасность»: changes carries
+        # the amount/type/reason of the manual operation). The label
+        # follows the «Платёж 3500, card» unnamed-entity idiom with the
+        # type + the signed amount; the reason rides in ``changes``
+        # (it is the operation's business payload, not free-text noise).
+        title="Операция по кассе",
+        label_fields=("operation_type", "amount_kopecks"),
+        snapshot_fields=("cashbox_id", "operation_type", "amount_kopecks", "reason"),
+        titled_label=True,
+    ),
     "activities": EntitySignature(
         title="Занятие",
         label_fields=("start", "duration"),

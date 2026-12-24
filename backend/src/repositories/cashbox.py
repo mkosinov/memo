@@ -17,7 +17,7 @@ with coalesced zeros (a fresh cashbox is a valid row, balance 0).
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Select, asc, desc, func, not_, select
 
@@ -123,7 +123,7 @@ class CashboxRepository(ArchiveRepository):
     # ─── The operations ledger (#850 Task 3) ──────────────────────────
 
     @staticmethod
-    def _operations_stmt(cashbox_id: str) -> Select[tuple[CashboxOperation, Any, str | None, str | None]]:
+    def _operations_stmt(cashbox_id: str) -> Select[tuple[CashboxOperation, int, str | None, str | None]]:
         """Ledger rows of ONE cashbox + running balance + the payment link.
 
         The balance window runs over the FULL ledger in the chronological
@@ -203,6 +203,43 @@ class CashboxRepository(ArchiveRepository):
             stmt = stmt.offset(offset)
         rows = (await session.execute(stmt)).all()
         return list(rows), total
+
+    async def balance(self, session: AsyncSession, cashbox_id: str) -> int:
+        """The cashbox's ACTUAL balance — signed SUM over the FULL ledger.
+
+        The single source of the balance (#850 spec «Данные и
+        инварианты»): re-read INSIDE the posting transaction, so the
+        manual-operation gates (stale-expected, below-zero) decide on
+        the same state the INSERT lands in — the conditional re-check
+        + the row's unique PK keep the journal safe under concurrency
+        (the ``@transactional`` Unit of Work).
+        """
+        stmt = (
+            select(func.coalesce(func.sum(CashboxOperation.amount_kopecks), 0))
+            .where(CashboxOperation.cashbox_id == cashbox_id)
+        )
+        return (await session.execute(stmt)).scalar_one()
+
+    async def get_operation(
+        self,
+        session: AsyncSession,
+        cashbox_id: str,
+        operation_id: str,
+    ) -> Row[tuple[CashboxOperation, int, str | None, str | None]] | None:
+        """ONE ledger row with its running balance, or ``None`` if absent.
+
+        Same row shape as ``list_operations`` (the
+        ``(CashboxOperation, balance, payment_id, record_id)`` tuple):
+        the running balance is computed by the window subquery over the
+        FULL cashbox ledger, and the ``id`` narrowing rides the OUTER
+        select — narrowing never shrinks the chronological window (the
+        contract mirrored from the history read). Serves both the
+        idempotency probe and the response build of the POST route.
+        """
+        stmt = self._operations_stmt(cashbox_id).where(
+            CashboxOperation.id == operation_id
+        )
+        return (await session.execute(stmt)).first()
 
 
 @lru_cache

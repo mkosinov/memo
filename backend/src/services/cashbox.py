@@ -44,22 +44,38 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import asc, func, select
 from sqlalchemy.exc import IntegrityError
 
-from src.domain.errors import CashboxNameTakenError, CashboxRateLockedError
+from src.domain.errors import (
+    CashboxBalanceNegativeError,
+    CashboxNameTakenError,
+    CashboxNoChangeError,
+    CashboxNotFoundError,
+    CashboxOperationConflictError,
+    CashboxRateLockedError,
+    CashboxStaleError,
+)
 from src.models.cashbox import Cashbox
 from src.models.cashbox_operation import CashboxOperation
-from src.models.enums import ArchiveStatus, CashboxCommissionKind, CashboxOperationType
+from src.models.enums import (
+    ArchiveStatus,
+    CashboxCommissionKind,
+    CashboxOperationSlot,
+    CashboxOperationType,
+)
 from src.repositories.cashbox import CashboxRepository, get_cashbox_repository
 from src.schemas.cashbox import (
     CashboxActiveItem,
+    CashboxAdjustmentCreate,
     CashboxCreate,
     CashboxOperationPaymentLink,
     CashboxOperationView,
     CashboxPatch,
     CashboxView,
+    CashboxWithdrawalCreate,
 )
 from src.schemas.common import PaginatedResponse
 from src.services.decorators import transactional
 from src.services.generic import ArchiveService
+from src.util.utc import utc_now
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -396,6 +412,152 @@ class CashboxService(ArchiveService[CashboxCreate, CashboxPatch, CashboxView]):
         )
         items = [self._operation_row_to_view(row) for row in rows]
         return PaginatedResponse(items=items, total=total, page=page, per_page=per_page)
+
+    # ─── Manual operations — the POST half of the ledger (#850 Task 3) ─
+
+    @staticmethod
+    def _replay_matches(
+        row: CashboxOperation,
+        data: CashboxWithdrawalCreate | CashboxAdjustmentCreate,
+        actor_id: str | None,
+    ) -> bool:
+        """Same ``operation_id`` + same body + same author? (idempotency probe)
+
+        The stored row IS the canonical state of the original posting:
+        kind, trimmed reason and author must equal the request, and the
+        signed amount must equal what THIS request would have posted —
+        for a withdrawal the negated request amount, for an adjustment
+        the ``target - expected`` difference (the original posting wrote
+        exactly that difference, because a posting requires
+        ``expected == actual`` at its moment). Any divergence → 409
+        ``CASHBOX_OPERATION_CONFLICT`` (spec «Сбои и восстановление»).
+        """
+        if row.operation_type != data.kind or row.reason != data.reason:
+            return False
+        if row.actor_id != actor_id:
+            return False
+        if isinstance(data, CashboxWithdrawalCreate):
+            return row.amount_kopecks == -data.amount_kopecks
+        return row.amount_kopecks == (
+            data.target_balance_kopecks - data.expected_balance_kopecks
+        )
+
+    @transactional
+    async def create_operation(
+        self,
+        db_session: AsyncSession,
+        cashbox_id: str,
+        data: CashboxWithdrawalCreate | CashboxAdjustmentCreate,
+    ) -> tuple[CashboxOperationView, bool]:
+        """Post ONE manual ledger row — withdrawal or adjustment (#850).
+
+        Gates, in order (every rejection leaves the state unchanged —
+        the domain errors roll the whole ``@transactional`` Unit of
+        Work back):
+
+        1. the cashbox must exist (unknown id → 404
+           ``CASHBOX_NOT_FOUND``); an ARCHIVED cashbox is fine —
+           closing out its balance is exactly what the manual
+           operations are for;
+        2. idempotency FIRST (spec «Сбои и восстановление»): a repeat
+           with the same client ``operation_id`` returns the ORIGINAL
+           row (``created=False`` → the router answers 200) even when
+           the balance gates below would now reject a second posting —
+           the money already moved once. Same UUID with another
+           payload or another author → 409
+           ``CASHBOX_OPERATION_CONFLICT``;
+        3. the ACTUAL balance is re-read INSIDE the transaction: a
+           withdrawal must land at ≥ 0 (so at an already-negative
+           balance every withdrawal fails — 422
+           ``CASHBOX_BALANCE_NEGATIVE``; a payment cancellation going
+           negative is Task 4's legitimate flow, untouched here); an
+           adjustment demands ``expected == actual`` (409
+           ``CASHBOX_STALE``) and a nonzero difference (422
+           ``CASHBOX_NO_CHANGE``). The row's unique PK is the backstop
+           of the probe — a racing duplicate dies on the flush;
+        4. the row is written manual-style: ``slot='manual'``,
+           ``posting_revision``/``payment_source_id`` NULL, the
+           cashbox NAME snapshot, ``actor_id`` = the current admin
+           (the audit actor staged by the session guard — never
+           request data), ``payment_at = posted_at`` = naive UTC now;
+        5. the journal mark (``entity=cashbox_operations``,
+           ``changes`` carries amount/type/reason) rides the SAME
+           transaction — log and operation commit together or not at
+           all (spec «API и безопасность»).
+
+        Returns ``(view, created)``: the row WITH its server-computed
+        running balance (fetched back through the history window — the
+        same balance the ledger GET would report) and whether THIS call
+        posted it.
+        """
+        # LAZY import — the audit module is off-limits at services top
+        # level (cycle hazard, see src/events/entities.py WARNING).
+        from src.events.audit import current_actor, mark_audit
+
+        cashbox = await self._repository.get(db_session, self._model, cashbox_id)
+        if cashbox is None:
+            raise CashboxNotFoundError(cashbox_id)
+
+        operation_id = str(data.operation_id)
+        actor = current_actor()
+        actor_id = actor.user_id if actor else None
+
+        existing = await self._repository.get_operation(
+            db_session, cashbox_id, operation_id
+        )
+        if existing is not None:
+            if self._replay_matches(existing[0], data, actor_id):
+                return self._operation_row_to_view(existing), False
+            raise CashboxOperationConflictError(operation_id)
+
+        balance = await self._repository.balance(db_session, cashbox_id)
+        if isinstance(data, CashboxWithdrawalCreate):
+            amount = -data.amount_kopecks
+            if balance - data.amount_kopecks < 0:
+                raise CashboxBalanceNegativeError(cashbox_id, balance)
+        else:
+            if data.expected_balance_kopecks != balance:
+                raise CashboxStaleError(cashbox_id, data.expected_balance_kopecks)
+            amount = data.target_balance_kopecks - balance
+            if amount == 0:
+                raise CashboxNoChangeError(data.target_balance_kopecks)
+
+        now = utc_now()
+        operation = CashboxOperation(
+            id=operation_id,
+            cashbox_id=cashbox_id,
+            amount_kopecks=amount,
+            operation_type=data.kind,
+            slot=CashboxOperationSlot.MANUAL.value,
+            payment_source_id=None,
+            posting_revision=None,
+            cashbox_name=cashbox.name,
+            reason=data.reason,
+            actor_id=actor_id,
+            payment_at=now,
+            posted_at=now,
+        )
+        db_session.add(operation)
+        # Flush INSIDE the method: the unique PK is the authoritative
+        # backstop of the idempotency probe, and the balance re-fetch
+        # below must see the row (same transaction).
+        await db_session.flush()
+        mark_audit(
+            entity="cashbox_operations",
+            action="create",
+            entity_id=operation.id,
+            changes={
+                "operation_type": [None, data.kind],
+                "amount_kopecks": [None, amount],
+                "reason": [None, data.reason],
+            },
+        )
+        row = await self._repository.get_operation(db_session, cashbox_id, operation_id)
+        if row is None:
+            raise RuntimeError(  # pragma: no cover — flushed one line above
+                f"Operation {operation_id!r} vanished after its flush"
+            )
+        return self._operation_row_to_view(row), True
 
 
 @lru_cache

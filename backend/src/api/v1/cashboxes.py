@@ -16,6 +16,18 @@ Surface (#850 spec «API и безопасность»):
   DESC``, each row carrying the server-computed running balance over
   the FULL chronological set and the originating-payment link (hidden
   once the payment is hard-deleted).
+* ``POST /api/v1/cashboxes/{id}/operations`` — admin only (#850 Task
+  3, the second dispatch line): the manual ledger posting — a
+  ``withdrawal`` (positive amount → the NEGATIVE row) or an
+  ``adjustment`` (reconcile to a non-negative target through the
+  nonzero signed difference, after the in-transaction re-check
+  ``expected == actual``). The client-supplied UUID ``operation_id``
+  is the row's primary key and the idempotency key: same body → the
+  original row (200), another payload/author → 409
+  ``CASHBOX_OPERATION_CONFLICT``. Manual rows: ``slot='manual'``, no
+  payment link/revision, ``actor_id`` = the current admin; audit
+  ``entity=cashbox_operations`` rides the same transaction. The
+  ledger is immutable (DB triggers) — no PATCH/DELETE exists here.
 * ``POST`` / ``PATCH /{id}`` / ``POST /{id}/archive`` / ``POST
   /{id}/restore`` — admin only; PATCH accepts only the name and the
   commission rule (kind + the matching single rate field); status and
@@ -43,7 +55,7 @@ no router mapping is needed: the global ``CashboxDomainError`` handler
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from src.auth.permissions import require_permission, verify_fetch_metadata
 from src.db import SessionDep
@@ -52,6 +64,7 @@ from src.schemas.cashbox import (
     CashboxActiveItem,
     CashboxCreate,
     CashboxListParams,
+    CashboxOperationCreate,
     CashboxOperationView,
     CashboxPatch,
     CashboxView,
@@ -182,6 +195,46 @@ async def list_cashbox_operations(
     if operations is None:
         raise _not_found()
     return operations
+
+
+@router.post(
+    "/{cashbox_id}/operations",
+    response_model=CashboxOperationView,
+    status_code=201,
+    dependencies=_WRITE_GUARD,
+)
+async def create_cashbox_operation(
+    cashbox_id: str,
+    data: CashboxOperationCreate,
+    service: _ServiceDep,
+    session: SessionDep,
+    response: Response,
+) -> CashboxOperationView:
+    """Post a manual ledger operation — withdrawal or adjustment (admin only).
+
+    The request is the discriminated union on ``kind`` (422 on a
+    missing/unknown kind or a shape-crossing field; blank reason,
+    non-positive amount, negative target, non-UUID/fractional values —
+    all schema-level 422). The service gates the rest inside the
+    ``@transactional`` Unit of Work: unknown cashbox → 404, replay
+    with another payload/author → 409 ``CASHBOX_OPERATION_CONFLICT``,
+    stale ``expected_balance_kopecks`` → 409 ``CASHBOX_STALE``, a
+    manual posting below zero → 422 ``CASHBOX_BALANCE_NEGATIVE``, a
+    zero-difference adjustment → 422 ``CASHBOX_NO_CHANGE``.
+
+    Status: 201 when this call posted the row, 200 for an idempotent
+    replay (same ``operation_id`` + same body + same author — the
+    original row returns, no second posting). An archived cashbox
+    still accepts both kinds (closing out the balance). The journal
+    has NO PATCH/DELETE: the ledger is immutable — attempts on this
+    path fall out of the router as 405.
+    """
+    operation, created = await service.create_operation(
+        db_session=session, cashbox_id=cashbox_id, data=data
+    )
+    if not created:
+        response.status_code = 200
+    return operation
 
 
 @router.post("", response_model=CashboxView, status_code=201, dependencies=_WRITE_GUARD)

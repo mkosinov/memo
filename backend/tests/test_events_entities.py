@@ -36,6 +36,10 @@ pytestmark = pytest.mark.pure_unit
 # they are emitted as-is and skipped by consumers (see entities.py docstring).
 CANONICAL_ENTITIES = {
     "activities",
+    # #850: the immutable ledger row — explicit audit marks from the
+    # cashbox service (Task 3); the signature lives in audit.py, the
+    # model mapping in entities.py (no service factory of its own).
+    "cashbox_operations",
     "cashboxes",
     "clients",
     "locations",

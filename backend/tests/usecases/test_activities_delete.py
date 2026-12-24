@@ -80,7 +80,7 @@ async def _seed_record(db_session, activity, *, payments: int = 0, tag_ids=()) -
         [VisitItem(price=1000), VisitItem(price=2000)],
     )
     for _ in range(payments):
-        db_session.add(Payment(record_id=record.id, amount=500, method="cash"))
+        db_session.add(Payment(record_id=record.id, amount=500, cashbox_id=None))
     for tag_id in tag_ids:
         await db_session.execute(record_tags.insert().values(record_id=record.id, tag_id=tag_id))
     await db_session.commit()

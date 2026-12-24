@@ -41,6 +41,15 @@ from tests.conftest import insert_user
 
 pytestmark = pytest.mark.api
 
+
+@pytest.fixture(autouse=True)
+def _builtin_cashboxes(create_builtin_cashboxes):
+    """#850: payments here ride the legacy ``method`` bridge (or a
+    built-in ``cashbox_id``) — the per-test truncate wipes the migration
+    seed, so this module seeds the three built-ins itself."""
+    return create_builtin_cashboxes()
+
+
 ACTIVITIES_URL = "/api/v1/my/master/activities"
 RECORDS_URL = "/api/v1/my/master/records"
 

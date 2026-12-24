@@ -69,7 +69,7 @@ async def _insert_record_cascade(db_session, activity: Activity, client: Client,
             price=1000, custom_price=None, status="waiting",
         ))
     for _ in range(num_payments):
-        db_session.add(Payment(record_id=record.id, amount=500, method="cash"))
+        db_session.add(Payment(record_id=record.id, amount=500, cashbox_id=None))
     await db_session.commit()
     return record
 

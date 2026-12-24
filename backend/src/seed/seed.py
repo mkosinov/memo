@@ -45,7 +45,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 # ruff: noqa: RUF001, RUF002, RUF003  -- Cyrillic text is intentional (Russian language app)
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from src.auth.passwords import hash_password
 from src.db.base import Base
@@ -915,6 +915,33 @@ _PAYMENT_RAW: list[tuple[str, str, int, str | None]] = [
 ]
 
 
+async def _seed_cashboxes(session: AsyncSession) -> None:
+    """The three built-in cashboxes (#850) — idempotent on BOTH seed paths.
+
+    An alembic-migrated dev DB already carries these rows (the #850
+    migration inserts them with ``ON CONFLICT DO NOTHING``); a
+    create_all test/E2E DB has only the tables — the seed is the sole
+    provider there, and the payments below reference these FIXED uuids.
+    ``INSERT OR IGNORE`` keeps a repeated run a no-op. Mirrors the
+    migration's inserts (zero-commission built-ins) byte-for-byte.
+    """
+    await session.execute(
+        text(
+            "INSERT INTO cashboxes (name, legacy_code, commission_kind,"
+            " commission_basis_points, commission_fixed_kopecks,"
+            " id, created_at, updated_at, is_active)"
+            " VALUES (:name, :legacy_code, 'percent', 0, NULL,"
+            " :id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1)"
+            " ON CONFLICT DO NOTHING"
+        ),
+        [
+            {"id": _CASHBOX_CASH_ID, "name": "Наличные", "legacy_code": "cash"},
+            {"id": _CASHBOX_CARD_ID, "name": "Карта", "legacy_code": "card"},
+            {"id": _CASHBOX_TRANSFER_ID, "name": "Перевод", "legacy_code": "transfer"},
+        ],
+    )
+
+
 async def _seed_payments(session: AsyncSession, ids: _SeedIds) -> None:
     for alias, record_alias, amount, cashbox_id in _PAYMENT_RAW:
         payment = Payment(
@@ -1211,6 +1238,9 @@ async def seed_data(manager: DBManager) -> None:
         await session.flush()
         await _seed_visits(session, ids)
         await session.flush()
+        # #850: the built-ins must exist BEFORE payments reference them
+        # (a create_all DB has no migration inserts — the seed provides).
+        await _seed_cashboxes(session)
         await _seed_payments(session, ids)
         await session.flush()
         await _seed_service_tags(session, ids)

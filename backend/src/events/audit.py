@@ -160,12 +160,14 @@ ENTITY_SIGNATURES: dict[str, EntitySignature] = {
         # diffs stage the changed payload fields off ``_raw_diff``
         # without the signature.
         label_fields=("name",),
+        # is_active stays OUT: it is always true at create (archive/
+        # restore are explicit-action rows, not auto snapshots), and
+        # the signature snapshot budget is 4 fields.
         snapshot_fields=(
             "name",
             "commission_kind",
             "commission_basis_points",
             "commission_fixed_kopecks",
-            "is_active",
         ),
     ),
     "cashbox_operations": EntitySignature(

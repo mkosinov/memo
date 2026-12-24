@@ -173,10 +173,17 @@ class TestContract:
         assert len(body["items"]) == 1
         item = body["items"][0]
         # Spec «не входят»: updated_at; no full record data either.
-        assert set(item) == {"id", "amount", "method", "created_at", "record"}
+        # #850: the cashbox label rides along (id + name) — the cabinet
+        # sees ONLY the label, no commission and no balance fields.
+        assert set(item) == {
+            "id", "amount", "cashbox_id", "cashbox_name", "method",
+            "created_at", "record",
+        }
         assert item["id"] == payment["id"]
         assert item["amount"] == 3000
         assert item["method"] == "card"
+        assert item["cashbox_id"] == payment["cashbox_id"]
+        assert item["cashbox_name"] == payment["cashbox_name"]
         datetime.fromisoformat(item["created_at"])
 
         # Record context: exactly the three brief fields, always present.

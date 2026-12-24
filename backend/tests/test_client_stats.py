@@ -8,6 +8,15 @@ import pytest
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(autouse=True)
+def _builtin_cashboxes(create_builtin_cashboxes):
+    """#850: payments here ride the legacy ``method`` bridge (or a
+    built-in ``cashbox_id``) — the per-test truncate wipes the migration
+    seed, so this module seeds the three built-ins itself."""
+    return create_builtin_cashboxes()
+
+
+
 # ─── Helper: create full data chain (client + record + visits + payments) ──────
 
 def _create_client_with_record(api_client, create_activity, create_client, **overrides):

@@ -6,9 +6,18 @@ from datetime import datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.conftest import FROZEN_BUSINESS_NOW, query_db
+from tests.conftest import FROZEN_BUSINESS_NOW, query_db, query_db_params
 
 pytestmark = pytest.mark.api
+
+
+@pytest.fixture(autouse=True)
+def _builtin_cashboxes(create_builtin_cashboxes):
+    """#850: this suite POSTs payments with the legacy ``method`` bridge —
+    the built-in cashboxes must exist for the adapter to resolve (the
+    per-test truncate wipes the migration seed)."""
+    return create_builtin_cashboxes()
+
 
 
 class TestRecordsCrud:
@@ -1803,9 +1812,16 @@ class TestDependencyItemsIn409Tree:
         payment_cash = api_client.post("/api/v1/payments", json={
             "record_id": record_id, "amount": 1000, "method": "cash",
         }).json()
+        # #850: a POST carries a cashbox choice — the no-cashbox shape
+        # exists only as legacy data, so unassign by SQL (the migration's
+        # backfill shape) and keep the «—» label expectation.
         payment_free = api_client.post("/api/v1/payments", json={
-            "record_id": record_id, "amount": 500,
+            "record_id": record_id, "amount": 500, "method": "card",
         }).json()
+        query_db_params(
+            "UPDATE payments SET cashbox_id = NULL WHERE id = :id",
+            {"id": payment_free["id"]},
+        )
 
         resp = api_client.request(
             "DELETE", f"/api/v1/records/{record_id}", params={"dry_run": "true"}

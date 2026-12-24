@@ -801,7 +801,9 @@ class TestAudit:
         assert changes["commission_kind"] == [None, "percent"]
         assert changes["commission_basis_points"] == [None, 250]
         assert changes["commission_fixed_kopecks"] == [None, None]
-        assert changes["is_active"] == [None, True]
+        # is_active stays OUT of the create snapshot (#850 review: it is
+        # always true at create; the signature snapshot budget is 4 fields,
+        # archive/restore are explicit-action rows without a snapshot).
 
     def test_update_journals_old_new_rate(self, api_client) -> None:
         cashbox = _make_cashbox(api_client, "Касса А", bp=250)

@@ -24,6 +24,7 @@ from __future__ import annotations
 import uuid as _uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from sqlalchemy import insert, select
 
 from src.domain.deletion import (
@@ -67,6 +68,16 @@ from src.models.tariff import Tariff
 from src.models.user import User
 from src.models.visit import Visit
 from src.models.visitor import Visitor
+
+# #850: payments constructed here may carry a built-in cashbox (the
+# deletion-tree labels render its legacy_code) — the per-test truncate
+# wipes the migration seed, so this module seeds the built-ins itself.
+BUILTIN_CASH_ID = "b86e9bfe-1e0b-580b-a7d4-286a2e47f625"  # «Наличные»
+
+
+@pytest.fixture(autouse=True)
+def _builtin_cashboxes(create_builtin_cashboxes):
+    return create_builtin_cashboxes()
 
 # ─── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -172,7 +183,7 @@ async def _add_activity_photo(db_session, activity: Activity) -> Photo:
 
 
 async def _add_payment(db_session, record: Record, amount: int = 500) -> None:
-    db_session.add(Payment(record_id=record.id, amount=amount, method="cash"))
+    db_session.add(Payment(record_id=record.id, amount=amount, cashbox_id=None))
     await db_session.flush()
 
 
@@ -884,8 +895,8 @@ class TestCollectDependenciesActivity:
         visit_no_tariff = Visit(record_id=rec_anon.id, visitor_id=None,
                                 price=2500, status="waiting")
         db_session.add_all([visit_tariff, visit_no_tariff])
-        payment_cash = Payment(record_id=rec_client.id, amount=1000, method="cash")
-        payment_free = Payment(record_id=rec_anon.id, amount=500, method=None)
+        payment_cash = Payment(record_id=rec_client.id, amount=1000, cashbox_id=BUILTIN_CASH_ID)
+        payment_free = Payment(record_id=rec_anon.id, amount=500, cashbox_id=None)
         db_session.add_all([payment_cash, payment_free])
         await db_session.flush()
 
@@ -1149,7 +1160,7 @@ class TestCollectDependencyIdsActivity:
                            price=2500, status="waiting")
         db_session.add_all([visit_client, visit_anon])
         payment_cash = Payment(record_id=rec_client.id, amount=1000,
-                               method="cash")
+                               cashbox_id=BUILTIN_CASH_ID)
         db_session.add(payment_cash)
         await db_session.flush()
         photo: Photo | None = None

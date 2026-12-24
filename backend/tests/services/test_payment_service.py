@@ -7,6 +7,15 @@ from src.services.generic import GenericService
 from src.services.payment import PaymentService
 
 
+@pytest.fixture(autouse=True)
+def _builtin_cashboxes(create_builtin_cashboxes):
+    """#850: payments here ride the legacy ``method`` bridge — the
+    per-test truncate wipes the migration seed, so this module seeds
+    the three built-ins itself."""
+    return create_builtin_cashboxes()
+
+
+
 class TestPaymentServiceClass:
     """Verify PaymentService has the correct NOT_NULL_FIELDS configuration."""
 

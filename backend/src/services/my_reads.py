@@ -266,11 +266,23 @@ async def list_my_payments(
         .correlate(Payment)
         .scalar_subquery()
     )
+    # #850: the cabinet's cashbox label — the assigned cashbox's id and
+    # CURRENT display name (an archived cashbox's row still exists, so
+    # the label survives archiving). No commission and no balance ever
+    # reach the client.
+    cashbox_name = (
+        select(Cashbox.name)
+        .where(Cashbox.id == Payment.cashbox_id)
+        .correlate(Payment)
+        .scalar_subquery()
+    )
     stmt = (
         select(
             Payment.id.label("payment_id"),
             Payment.amount,
+            Payment.cashbox_id.label("cashbox_id"),
             legacy_method.label("method"),
+            cashbox_name.label("cashbox_name"),
             Payment.created_at,
             Record.id.label("record_id"),
             Activity.start.label("activity_start"),
@@ -295,6 +307,10 @@ async def list_my_payments(
         MyPaymentItem(
             id=row.payment_id,
             amount=row.amount,
+            # #850: the cashbox label (both nullable — a legacy payment
+            # without a cashbox shows «Способ не указан»).
+            cashbox_id=row.cashbox_id,
+            cashbox_name=row.cashbox_name,
             # The adapter value is the legacy_code string — coerce to the
             # API enum at the boundary (only 'cash'/'card'/'transfer' can
             # occur: legacy_code exists solely on the built-ins).

@@ -47,9 +47,9 @@ from src.api.v1.visits import router as visits_router
 from src.auth.router import router as auth_router
 from src.core.config import settings
 from src.db.migrate import run_alembic_upgrade
-from src.domain.errors import UnknownSortKeyError
+from src.domain.errors import CashboxDomainError, UnknownSortKeyError
 from src.error_tracking import init_from_env
-from src.errors import ErrorCode, ErrorDetail
+from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
 from src.events import emitter
 from src.events.hub import hub
 from src.events.router import router as events_router
@@ -243,6 +243,26 @@ def create_app() -> FastAPI:
             content={"detail": ErrorDetail(
                 code=ErrorCode.VALIDATION_ERROR.value,
                 message=str(exc),
+            ).model_dump()},
+        )
+
+    @app.exception_handler(CashboxDomainError)
+    async def cashbox_domain_error_handler(
+        request: Request, exc: CashboxDomainError
+    ) -> JSONResponse:
+        """Cashbox / operation-ledger domain situation → its contract
+        status + ErrorDetail (#850).
+
+        Each subclass carries its own ``status_code`` and ``code``; the
+        message is the canonical Russian text from ``ERROR_MESSAGES``
+        (the same string the admin's parseApiError falls back to), so a
+        domain failure keeps the common envelope and never a 500.
+        """
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": ErrorDetail(
+                code=exc.code,
+                message=ERROR_MESSAGES[exc.code],
             ).model_dump()},
         )
 

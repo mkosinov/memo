@@ -327,7 +327,7 @@ export function createMockAuth(overrides?: MockAuthOverrides) {
       ...(overrides?.user ?? {}),
     },
     permissions: ['*'],
-    master: null,
+    card: null,
     status,
     branch: status === 'authenticated' ? 'admin' : null,
     login: vi.fn(),

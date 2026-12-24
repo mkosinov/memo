@@ -44,13 +44,13 @@ const masterSnapshot = {
 };
 
 function mockAuthState(overrides?: {
-  master?: typeof masterSnapshot | null;
+  card?: typeof masterSnapshot | null;
   logout?: ReturnType<typeof vi.fn>;
 }) {
   return {
     user: { id: 'u1', phone: '+79990000001', role: 'admin', master_id: null, email: null },
     permissions: ['*'],
-    master: overrides?.master !== undefined ? overrides.master : masterSnapshot,
+    card: overrides?.card !== undefined ? overrides.card : masterSnapshot,
     status: 'authenticated' as const,
     login: vi.fn(),
     logout: overrides?.logout ?? vi.fn().mockResolvedValue(undefined),
@@ -406,7 +406,7 @@ describe('UserMenu plate content (spec rev 3, D1/D9)', () => {
   });
 
   it('falls back to «Аноним» when the user has no card', () => {
-    mockUseAuth.mockReturnValue(mockAuthState({ master: null }));
+    mockUseAuth.mockReturnValue(mockAuthState({ card: null }));
     renderMenu();
     expect(screen.getByText('Аноним')).toBeInTheDocument();
     expect(screen.queryByText('+79990000001')).not.toBeInTheDocument();
@@ -414,7 +414,7 @@ describe('UserMenu plate content (spec rev 3, D1/D9)', () => {
 
   it('falls back to «Аноним» when the card carries no first/last name', () => {
     mockUseAuth.mockReturnValue(
-      mockAuthState({ master: { first_name: '', last_name: '', avatar_url: null } }),
+      mockAuthState({ card: { first_name: '', last_name: '', avatar_url: null } }),
     );
     renderMenu();
     expect(screen.getByText('Аноним')).toBeInTheDocument();
@@ -423,7 +423,7 @@ describe('UserMenu plate content (spec rev 3, D1/D9)', () => {
   it('renders <img> when master.avatar_url is present', () => {
     mockUseAuth.mockReturnValue(
       mockAuthState({
-        master: { ...masterSnapshot, avatar_url: '/api/v1/files/avatar/x.png' },
+        card: { ...masterSnapshot, avatar_url: '/api/v1/files/avatar/x.png' },
       }),
     );
     renderMenu();
@@ -443,7 +443,7 @@ describe('UserMenu plate content (spec rev 3, D1/D9)', () => {
   it('renders the avatar image with raw src and intrinsic dimensions', () => {
     mockUseAuth.mockReturnValue(
       mockAuthState({
-        master: { ...masterSnapshot, avatar_url: '/api/v1/files/avatar/x.png' },
+        card: { ...masterSnapshot, avatar_url: '/api/v1/files/avatar/x.png' },
       }),
     );
     renderMenu();
@@ -460,7 +460,7 @@ describe('UserMenu plate content (spec rev 3, D1/D9)', () => {
   });
 
   it('renders the «А» initial for «Аноним»', () => {
-    mockUseAuth.mockReturnValue(mockAuthState({ master: null }));
+    mockUseAuth.mockReturnValue(mockAuthState({ card: null }));
     renderMenu();
     expect(screen.getByTestId('user-avatar')).toHaveTextContent('А');
   });

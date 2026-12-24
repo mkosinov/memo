@@ -23,7 +23,7 @@ constant — no path parameter ever reaches the wire):
   flat ``MyProfileResponse`` + ``user_id``/``phone``/``email``/
   ``permissions`` (assembled by REUSING the login ``_build_me_response``
   builder — login itself unchanged); the master branch additionally
-  carries the master section and the login-shaped card snapshot;
+  carries the master section (the card identity is in the flat profile);
 * ``PUT  /api/v1/my/{master|admin}`` — the #262 partial-update contract
   on the branch body (``MyProfileUpdate``; ``verify_fetch_metadata``
   preserved);
@@ -125,12 +125,13 @@ def _branch_router(
     async def _assemble(
         session: SessionDep, authed: AuthedUser, service: ProfileService
     ) -> MyStaffProfileResponse:
-        """Branch profile assembly (spec §4.3 table).
+        """Branch profile assembly (spec §4.3 table, #845).
 
         Reuses the login ``_build_me_response`` builder for the account
-        half (user_id/phone/email/permissions) and the card snapshot;
-        the master section rides ONLY the master branch. Login itself
-        is untouched — the builder is read, not modified.
+        half (user_id/phone/email/permissions); the card identity is in
+        the flat profile itself; the master section rides ONLY the master
+        branch. Login itself is untouched — the builder is read, not
+        modified.
         """
         base = await service.get(session, authed.id)
         me = await _build_me_response(session, authed)
@@ -146,7 +147,6 @@ def _branch_router(
             email=me.user.email,
             permissions=me.permissions,
             master_section=section,
-            master=me.master if master_branch else None,
         )
 
     @api.get("", response_model=MyStaffProfileResponse)
@@ -157,7 +157,7 @@ def _branch_router(
     ) -> MyStaffProfileResponse:
         """The staff profile + rights (spec §4.3): the flat #262 profile
         extended with the account half (the former ``/auth/me`` rights);
-        master branch adds the section + snapshot."""
+        master branch adds the section."""
         return await _assemble(session, authed, service)
 
     @api.put(

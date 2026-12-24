@@ -79,7 +79,6 @@ from src.domain.phones import pretty_phone, validate_canonical_phone, validate_p
 from src.error_tracking import capture_callcheck_unavailable
 from src.errors import ErrorCode, ErrorDetail
 from src.models.client import Client
-from src.models.staff import Staff
 from src.models.user import User
 from src.schemas.auth import (
     AuthCallDevDoneRequest,
@@ -93,7 +92,6 @@ from src.schemas.auth import (
     AuthUser,
     ChangePasswordRequest,
     LoginRequest,
-    MasterSnapshot,
     OtpRequestRequest,
     OtpRequestResponse,
     OtpVerifyRequest,
@@ -129,39 +127,16 @@ router = APIRouter(tags=["auth"])
 async def _build_me_response(
     db_session: AsyncSession, authed: AuthedUser
 ) -> AuthMeResponse:
-    """Assemble ``{user, permissions, master?}`` for the principal.
+    """Assemble ``{user, permissions}`` for the principal.
 
-    ``AuthedUser`` (the guard principal) deliberately carries no email and
-    no master profile — those are display concerns of this router, fetched
-    with one user ⟕ staff query. A linked card yields its name/avatar
-    snapshot **regardless of the card's archive flag** (GH #262 Display
-    rule, spec §4 — one's own name never blanks); no card at all resolves
-    to ``master=None``: the sidebar then falls back to the phone (§4.5).
+    ``AuthedUser`` (the guard principal) carries no email — it is a display
+    concern of this router, read with one indexed lookup. The staff card
+    identity (name, avatar) is not in this response (#845): the client
+    loads it from ``/my/{branch}`` straight after login.
     """
-    row = (
-        await db_session.execute(
-            select(User.email, Staff.first_name, Staff.last_name, Staff.avatar_url)
-            # #611: the identity link lives on the card (staff.user_id,
-            # unique) — users.staff_id is gone; same card, same snapshot.
-            .outerjoin(Staff, Staff.user_id == User.id)
-            .where(User.id == authed.id)
-        )
-    ).one_or_none()
-
-    email = row.email if row is not None else None
-    # GH #262 Display rule (spec §4): the snapshot reads the linked card's
-    # name/avatar **regardless of its archive flag** — one's own name never
-    # blanks (archived people keep the sidebar identity until the card
-    # itself is deleted).
-    master = (
-        MasterSnapshot(
-            first_name=row.first_name,
-            last_name=row.last_name,
-            avatar_url=row.avatar_url,
-        )
-        if row is not None and row.first_name is not None
-        else None
-    )
+    email = (
+        await db_session.execute(select(User.email).where(User.id == authed.id))
+    ).scalar_one_or_none()
 
     return AuthMeResponse(
         user=AuthUser(
@@ -172,7 +147,6 @@ async def _build_me_response(
             email=email,
         ),
         permissions=sorted(authed.permissions),
-        master=master,
     )
 
 

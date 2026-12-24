@@ -69,7 +69,7 @@ STAFF_PROFILE_KEYS = {
     "email",
     "permissions",
     "master_section",
-    "master",
+    "positions",
 }
 
 
@@ -272,7 +272,9 @@ class TestCombinedAdminMaster:
         assert admin_resp.status_code == 200, admin_resp.text
         admin_body = admin_resp.json()
         assert admin_body["master_section"] is None
-        assert admin_body["master"] is None
+        # #845: the card identity is in the flat profile on both branches.
+        assert admin_body["first_name"] == "Мария"
+        assert "master" not in admin_body
 
         master_resp = client.get(MASTER_BRANCH)
         assert master_resp.status_code == 200, master_resp.text
@@ -281,11 +283,10 @@ class TestCombinedAdminMaster:
             "specialties": ["живопись", "керамика"],
             "color": "#5B8C7A",
         }
-        assert body["master"] == {
-            "first_name": "Мария",
-            "last_name": "Иванова",
-            "avatar_url": None,
-        }
+        assert body["first_name"] == "Мария"
+        assert body["last_name"] == "Иванова"
+        assert body["avatar_url"] is None
+        assert "master" not in body
         # The account half is identical on both branches.
         assert admin_body["user_id"] == body["user_id"] == user["id"]
         assert admin_body["permissions"] == body["permissions"] == ["*"]
@@ -383,7 +384,9 @@ class TestStaffProfileContract:
         assert body["has_staff"] is False
         assert body["has_master"] is False
         assert body["master_section"] is None
-        assert body["master"] is None
+        assert body["positions"] is None  # no card → positions null (#845)
+        assert body["first_name"] is None
+        assert "master" not in body
         assert body["email"] is None  # cardless fixture admin carries none
 
     def test_put_returns_the_branch_profile_shape(self, api_client) -> None:
@@ -397,7 +400,8 @@ class TestStaffProfileContract:
         assert set(body.keys()) == STAFF_PROFILE_KEYS
         assert body["patronymic"] == "Петровна"
         assert body["master_section"] is not None
-        assert body["master"] is not None
+        assert body["first_name"] == "Мария"  # the PUT did not change the name
+        assert "master" not in body
 
 
 # ─── old flat paths are gone (§4.3/§4.5, Behavioral Delta §8) ─────────────────
@@ -533,3 +537,91 @@ def _my_hash() -> str:
     from src.auth.passwords import hash_password
 
     return hash_password("my-pass-123")
+
+
+# ─── #845: card identity on /my (archived card, no card, positions) ───────────
+
+
+def _card_id_of(user_id: str) -> str:
+    rows = query_db(f"SELECT id FROM staff WHERE user_id = '{user_id}'")
+    return rows[0]["id"]
+
+
+def _add_position(card_id: str, pos_id: str, title: str) -> None:
+    query_db_params(
+        "INSERT INTO positions (id, title, is_system, created_at, updated_at) "
+        "VALUES (:id, :title, 0, datetime('now'), datetime('now'))",
+        {"id": pos_id, "title": title},
+    )
+    query_db_params(
+        "INSERT INTO staff_positions (staff_id, position_id) "
+        "VALUES (:s, :p)",
+        {"s": card_id, "p": pos_id},
+    )
+
+
+class TestCardIdentityOnMy:
+    """#845 T3/T4/T5: the card identity is shown whenever the card exists;
+    ``has_staff`` (the edit gate) follows the card's active flag only."""
+
+    def test_archived_card_keeps_identity_read_only(self, api_client) -> None:
+        """T3: archived card + active account → name/avatar/positions shown,
+        the section keys are present and null, PUT name ignored, avatar 422."""
+        client, user = _staff(
+            api_client, "+79995550340", "master", with_section=True,
+        )
+        card_id = _card_id_of(user["id"])
+        _add_position(card_id, "pos-t3-a", "Тестовая должность")
+        query_db_params(
+            "UPDATE staff SET is_active = 0 WHERE id = :id", {"id": card_id},
+        )
+
+        body = client.get(MASTER_BRANCH).json()
+        assert body["first_name"] == "Мария"
+        assert body["last_name"] == "Иванова"
+        assert body["positions"] == ["Тестовая должность"]
+        assert body["has_staff"] is False
+        assert body["has_master"] is False
+        assert "specialties" in body and body["specialties"] is None
+        assert "master_section" in body and body["master_section"] is None
+
+        put = client.put(MASTER_BRANCH, json={"first_name": "Новое"})
+        assert put.status_code == 200, put.text
+        assert put.json()["first_name"] == "Мария"
+
+        avatar = client.post(
+            f"{MASTER_BRANCH}/avatar",
+            files={"file": ("p.jpg", JPEG, "image/jpeg")},
+        )
+        assert avatar.status_code == 422, avatar.text
+
+    def test_no_card_nulls_identity_and_positions(self, api_client) -> None:
+        """T4: no card → identity and positions null, keys present."""
+        client, _user = _staff(
+            api_client, "+79995550341", "admin", with_card=False,
+        )
+        body = client.get(ADMIN_BRANCH).json()
+        assert body["first_name"] is None
+        assert body["last_name"] is None
+        assert body["avatar_url"] is None
+        assert body["positions"] is None
+        assert body["has_staff"] is False
+        assert "specialties" in body and body["specialties"] is None
+        assert "master_section" in body and body["master_section"] is None
+
+    def test_positions_sorted_by_title_and_empty_list(self, api_client) -> None:
+        """T5: titles sorted, not by insertion or id order; a card without
+        positions gets an empty list (not null)."""
+        client, user = _staff(
+            api_client, "+79995550342", "master", with_section=True,
+        )
+        card_id = _card_id_of(user["id"])
+        _add_position(card_id, "pos-t5-z", "Арбуз-тест")
+        _add_position(card_id, "pos-t5-a", "Яблоко-тест")
+        body = client.get(MASTER_BRANCH).json()
+        assert body["positions"] == ["Арбуз-тест", "Яблоко-тест"]
+
+        client2, _user2 = _staff(
+            api_client, "+79995550343", "master", with_section=True,
+        )
+        assert client2.get(MASTER_BRANCH).json()["positions"] == []

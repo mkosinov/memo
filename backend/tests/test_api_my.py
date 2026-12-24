@@ -71,9 +71,10 @@ _FULL_PROFILE_SHAPE = {
 }
 
 #: The #584 staff response = the flat profile + the account half; the
-#: master-branch section/snapshot keys ride along (``MyStaffProfileResponse``).
+#: master-branch section key and the read-only ``positions`` (#845) ride
+#: along (``MyStaffProfileResponse``). No ``master`` snapshot key (#845).
 STAFF_PROFILE_SHAPE = _FULL_PROFILE_SHAPE | {
-    "user_id", "phone", "email", "permissions", "master_section", "master",
+    "user_id", "phone", "email", "permissions", "master_section", "positions",
 }
 
 
@@ -255,17 +256,19 @@ class TestGetMyProfile:
     def test_archived_card_counts_as_no_staff(
         self, api_client, login_as, _my_hash
     ) -> None:
-        """Archived card → has_staff=false even with a live master section."""
+        """Archived card → has_staff=false (the edit gate) but the identity
+        still shows (#845); the master section is off."""
         client, _sid = _make_staff_user(
             api_client, login_as, _my_hash, archive_card=True
         )
         body = client.get(MASTER_URL).json()
         assert body["has_staff"] is False
         assert body["has_master"] is False
-        assert body["first_name"] is None
-        assert body["last_name"] is None
+        assert body["first_name"] == "Мария"
+        assert body["last_name"] == "Иванова"
         assert body["avatar_url"] is None
         assert body["specialties"] is None
+        assert body["master_section"] is None
 
     def test_no_master_section(
         self, api_client, login_as, _my_hash
@@ -416,7 +419,8 @@ class TestPutMyProfile:
         )
         resp = client.put(MASTER_URL, json={"first_name": "Жанна"})
         assert resp.status_code == 200, resp.text
-        assert resp.json()["first_name"] is None
+        # #845: the write is ignored; the archived card's name still shows.
+        assert resp.json()["first_name"] == "Мария"
 
     def test_specialties_ignored_on_write(
         self, api_client, login_as, _my_hash

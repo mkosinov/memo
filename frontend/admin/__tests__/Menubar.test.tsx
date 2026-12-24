@@ -50,7 +50,7 @@ const authUser = {
 function mockAuthState(overrides?: {
   user?: typeof authUser | null;
   role?: string;
-  master?: { first_name: string; last_name: string; avatar_url?: string | null } | null | undefined;
+  card?: { first_name: string; last_name: string; avatar_url?: string | null } | null | undefined;
   status?: AuthStatus;
   logout?: ReturnType<typeof vi.fn>;
 }) {
@@ -59,7 +59,7 @@ function mockAuthState(overrides?: {
   return {
     user,
     permissions: ['*'],
-    master: overrides?.master !== undefined ? overrides.master : null,
+    card: overrides?.card !== undefined ? overrides.card : null,
     status: overrides?.status ?? ('authenticated' as AuthStatus),
     login: vi.fn(),
     logout: overrides?.logout ?? vi.fn(),
@@ -313,7 +313,7 @@ describe('Menubar user block (GH #262 §5.1)', () => {
 
   it('shows the snapshot first + last name and NO role label', () => {
     mockUseAuth.mockReturnValue(
-      mockAuthState({ master: { first_name: 'Ольга', last_name: 'Середа' } }),
+      mockAuthState({ card: { first_name: 'Ольга', last_name: 'Середа' } }),
     );
     renderWithProviders();
     expect(screen.getByText('Ольга Середа')).toBeInTheDocument();
@@ -322,7 +322,7 @@ describe('Menubar user block (GH #262 §5.1)', () => {
   });
 
   it('shows «Аноним» (never the phone) when no card is linked', () => {
-    mockUseAuth.mockReturnValue(mockAuthState({ master: null }));
+    mockUseAuth.mockReturnValue(mockAuthState({ card: null }));
     renderWithProviders();
     expect(screen.getByText('Аноним')).toBeInTheDocument();
     expect(screen.queryByText('+79990000001')).not.toBeInTheDocument();
@@ -330,7 +330,7 @@ describe('Menubar user block (GH #262 §5.1)', () => {
 
   it('renders the avatar initial from the display name', () => {
     mockUseAuth.mockReturnValue(
-      mockAuthState({ master: { first_name: 'Ольга', last_name: 'Середа' } }),
+      mockAuthState({ card: { first_name: 'Ольга', last_name: 'Середа' } }),
     );
     renderWithProviders();
     expect(screen.getByTestId('user-avatar')).toHaveTextContent('О');
@@ -339,7 +339,7 @@ describe('Menubar user block (GH #262 §5.1)', () => {
   it('renders <img> when the snapshot carries avatar_url', () => {
     mockUseAuth.mockReturnValue(
       mockAuthState({
-        master: {
+        card: {
           first_name: 'Ольга',
           last_name: 'Середа',
           avatar_url: '/api/v1/files/avatar/portrait.png',

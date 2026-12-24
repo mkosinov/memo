@@ -74,7 +74,6 @@ import {
   RecordViewResponseSchema,
   type RecordView,
   AuthMeSchema,
-  MasterSnapshotSchema,
   MyProfileSchema,
   MyProfileUpdateSchema,
   MyWhoamiSchema,
@@ -2928,21 +2927,22 @@ describe('AuthMeSchema', () => {
     permissions: ['*'],
   };
 
-  it('parses {user, permissions} without master', () => {
+  it('parses {user, permissions} and drops a legacy master key (#845)', () => {
     const parsed = AuthMeSchema.parse(validMe);
     expect(parsed.user.role).toBe('admin');
     expect(parsed.permissions).toEqual(['*']);
-    expect(parsed.master).toBeUndefined();
+    expect('master' in parsed).toBe(false);
   });
 
-  it('parses with master snapshot when master_id is set', () => {
+  it('parses an old body that still carries master and strips it', () => {
     const withMaster = {
       ...validMe,
       user: { ...validMe.user, master_id: 'm-1' },
       master: { first_name: 'Анна', last_name: 'Петрова' },
     };
     const parsed = AuthMeSchema.parse(withMaster);
-    expect(parsed.master?.first_name).toBe('Анна');
+    expect('master' in parsed).toBe(false);
+    expect(parsed.user.master_id).toBe('m-1');
   });
 
   it('rejects a body without permissions', () => {
@@ -3194,21 +3194,22 @@ describe('MyStaffProfileSchema (#584 §4.3 — GET/PUT /api/v1/my/{master|admin}
     phone: '+79990000001',
     email: 'admin@example.com',
     permissions: ['*'],
-    // Master-branch-only additions: always on the wire, null in the admin
-    // branch (backend serializes the None defaults).
+    // Master-branch-only addition: always on the wire, null in the admin
+    // branch (backend serializes the None default). #845: no ``master``.
     master_section: null,
-    master: null,
+    positions: null,
   };
 
-  it('parses an admin-branch profile (master additions present as null)', () => {
+  it('parses an admin-branch profile (master_section present as null)', () => {
     const parsed = MyStaffProfileSchema.parse(adminBranchBody);
     expect(parsed.user_id).toBe('u-1');
     expect(parsed.permissions).toEqual(['*']);
     expect(parsed.master_section).toBeNull();
-    expect(parsed.master).toBeNull();
+    expect(parsed.positions).toBeNull();
+    expect('master' in parsed).toBe(false);
   });
 
-  it('parses a master-branch profile with the section and the snapshot', () => {
+  it('parses a master-branch profile with the section and the card identity', () => {
     const parsed: MyStaffProfile = MyStaffProfileSchema.parse({
       ...adminBranchBody,
       role: 'master',
@@ -3217,15 +3218,34 @@ describe('MyStaffProfileSchema (#584 §4.3 — GET/PUT /api/v1/my/{master|admin}
       first_name: 'Анна',
       last_name: 'Иванова',
       specialties: ['живопись'],
+      positions: ['Мастер', 'Администратор'],
       master_section: { specialties: ['живопись'], color: '#004D56' },
-      master: { first_name: 'Анна', last_name: 'Иванова', avatar_url: null },
     });
     expect(parsed.master_section).toEqual({ specialties: ['живопись'], color: '#004D56' });
-    expect(parsed.master?.last_name).toBe('Иванова');
+    expect(parsed.last_name).toBe('Иванова');
+    expect(parsed.positions).toEqual(['Мастер', 'Администратор']);
+  });
+
+  it('an empty positions list is [] (card without positions), not null', () => {
+    const parsed = MyStaffProfileSchema.parse({ ...adminBranchBody, positions: [] });
+    expect(parsed.positions).toEqual([]);
+  });
+
+  it('a missing positions key (old backend) parses to null', () => {
+    const { positions: _p, ...withoutPositions } = adminBranchBody;
+    expect(MyStaffProfileSchema.parse(withoutPositions).positions).toBeNull();
+  });
+
+  it('a legacy master key is dropped on parse (#845)', () => {
+    const parsed = MyStaffProfileSchema.parse({
+      ...adminBranchBody,
+      master: { first_name: 'Анна', last_name: 'Иванова', avatar_url: null },
+    });
+    expect('master' in parsed).toBe(false);
   });
 
   it('rejects a body without the account half (moved from /auth/me)', () => {
-    const { user_id: _u, permissions: _p, master_section: _ms, master: _m, ...stripped } = adminBranchBody;
+    const { user_id: _u, permissions: _p, master_section: _ms, ...stripped } = adminBranchBody;
     expect(() => MyStaffProfileSchema.parse(stripped)).toThrow();
   });
 });
@@ -3742,28 +3762,6 @@ describe('AuditLogAuthorResponseSchema (GH #344)', () => {
     expect(withLabel.label).toBe('Иванов Иван');
     const noLabel = AuditLogAuthorResponseSchema.parse({ user_id: 'u-2', label: null });
     expect(noLabel.label).toBeNull();
-  });
-});
-
-describe('MasterSnapshotSchema.avatar_url (GH #262)', () => {
-  it('parses with avatar_url present (nullable, optional — old bodies lack it)', () => {
-    const withAvatar = MasterSnapshotSchema.parse({
-      first_name: 'Анна',
-      last_name: 'Иванова',
-      avatar_url: '/api/v1/files/avatar/abc.png',
-    });
-    expect(withAvatar.avatar_url).toBe('/api/v1/files/avatar/abc.png');
-    const without = MasterSnapshotSchema.parse({ first_name: 'Анна', last_name: 'Иванова' });
-    expect(without.avatar_url).toBeUndefined();
-  });
-
-  it('parses a null avatar_url', () => {
-    const parsed = MasterSnapshotSchema.parse({
-      first_name: 'Анна',
-      last_name: 'Иванова',
-      avatar_url: null,
-    });
-    expect(parsed.avatar_url).toBeNull();
   });
 });
 

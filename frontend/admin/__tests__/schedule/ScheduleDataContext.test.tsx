@@ -61,7 +61,7 @@ vi.mock('../../contexts/UIContext', () => ({
 // GH #267: UserSettingsProvider gates loading on useAuth().status — mock the
 // auth hook to report `authenticated` so the settings provider settles.
 vi.mock('../../contexts/AuthContext', () => ({
-  useAuth: vi.fn(() => ({ status: 'authenticated', user: { id: 'u1' }, permissions: [], master: null, login: vi.fn(), logout: vi.fn(), can: vi.fn(() => false), refresh: vi.fn() })),
+  useAuth: vi.fn(() => ({ status: 'authenticated', user: { id: 'u1' }, permissions: [], card: null, login: vi.fn(), logout: vi.fn(), can: vi.fn(() => false), refresh: vi.fn() })),
 }));
 
 import {

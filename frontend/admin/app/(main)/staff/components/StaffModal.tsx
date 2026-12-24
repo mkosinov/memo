@@ -16,9 +16,17 @@ import {
   type IssuedPasswordLink,
 } from './PasswordLinkDialog';
 import { useErrorReveal } from '@/app/components/shared/errorReveal';
-import { StaffModalTabs } from './StaffModalTabs';
-import type { StaffTab } from './StaffModalTabs';
+import { Tabs } from '../../../components/shared/Tabs';
 import { StaffAccountPanel } from './StaffAccountPanel';
+
+export type StaffTab = 'staff' | 'master' | 'access';
+
+/** The staff card's three sections (#825); the strip is the shared Tabs (#845). */
+const STAFF_TABS = [
+  { id: 'staff', label: 'Сотрудник' },
+  { id: 'master', label: 'Мастер' },
+  { id: 'access', label: 'Доступ' },
+] as const satisfies ReadonlyArray<{ id: StaffTab; label: string }>;
 
 /**
  * Structured form payload the StaffModal hands to its parent (StaffTable),
@@ -557,7 +565,14 @@ export function StaffModal({
           </div>
         }
       >
-        <StaffModalTabs active={activeTab} onChange={setActiveTab} />
+        <Tabs
+          tabs={STAFF_TABS}
+          active={activeTab}
+          onChange={setActiveTab}
+          ariaLabel="Разделы карточки сотрудника"
+          idPrefix="staff"
+          className="grid grid-cols-3 border-b px-2"
+        />
         <div className="flex-1 overflow-y-auto px-6 pb-4 space-y-5">
           <section id="staff-panel-staff" role="tabpanel" aria-labelledby="staff-tab-staff" tabIndex={activeTab === 'staff' ? 0 : -1} hidden={activeTab !== 'staff'} className="space-y-5">
           {/* ── Основные данные ── */}

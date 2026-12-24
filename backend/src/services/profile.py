@@ -180,6 +180,69 @@ class ProfileService:
         )
         return list(rows.scalars().all())
 
+    async def _card(self, db_session: AsyncSession, user_id: str) -> Staff | None:
+        """The owner's staff card for DISPLAY (#845), archived included.
+
+        One-to-one link: ``staff.user_id`` is unique (#611), so the match
+        is unambiguous. No ``is_active`` filter on purpose — the card's
+        name, avatar and positions show even when the card is archived;
+        the edit gate (``has_staff``) is decided separately in ``_snapshot``.
+        """
+        row = await db_session.execute(select(Staff).where(Staff.user_id == user_id))
+        return row.scalar_one_or_none()
+
+    async def _position_titles(
+        self, db_session: AsyncSession, staff_id: str
+    ) -> list[str]:
+        """The card's position titles, read-only (#845).
+
+        ``staff_positions`` ⨝ ``positions`` ordered by ``title`` then ``id``
+        (the codepoint sort of ``_specialty_titles``; ``id`` breaks ties
+        between equal titles deterministically). The existing
+        ``services/staff.py`` helper orders by ``position_id`` and is not
+        reused for the profile view.
+        """
+        from src.models.position import Position, staff_positions
+
+        rows = await db_session.execute(
+            select(Position.title)
+            .join(staff_positions, Position.id == staff_positions.c.position_id)
+            .where(staff_positions.c.staff_id == staff_id)
+            .order_by(Position.title, Position.id)
+        )
+        return list(rows.scalars().all())
+
+    async def _snapshot(
+        self,
+        db_session: AsyncSession,
+        user_id: str,
+        user: User,
+        active_staff: Staff | None,
+        master: Master | None,
+        profile: UserProfile | None,
+    ) -> MyProfileResponse:
+        """Assemble the read model (#845 composition).
+
+        Identity, ``has_staff`` and ``positions`` come from the card read
+        with no archive filter (``_card``); the master section and the
+        write-side staff row come from ``_context`` (active card only).
+        ``has_staff`` is "card is active" and gates editing only.
+        """
+        card = await self._card(db_session, user_id)
+        positions = (
+            await self._position_titles(db_session, card.id)
+            if card is not None
+            else None
+        )
+        specialties = (
+            await self._specialty_titles(db_session, active_staff.id)
+            if master is not None and active_staff is not None
+            else None
+        )
+        return self._to_response(
+            user, card, master, profile, specialties, positions
+        )
+
     async def get(
         self, db_session: AsyncSession, user_id: str
     ) -> MyProfileResponse:
@@ -187,12 +250,9 @@ class ProfileService:
         user, staff, master, profile = await self._context(
             db_session, user_id
         )
-        specialties = (
-            await self._specialty_titles(db_session, staff.id)
-            if master is not None and staff is not None
-            else None
+        return await self._snapshot(
+            db_session, user_id, user, staff, master, profile
         )
-        return self._to_response(user, staff, master, profile, specialties)
 
     async def get_master_section(
         self, db_session: AsyncSession, user_id: str
@@ -317,12 +377,9 @@ class ProfileService:
 
         # Re-read the freshly written halves for the response (the ORM
         # objects are in the identity map — plain attribute reads suffice).
-        specialties = (
-            await self._specialty_titles(db_session, staff.id)
-            if master is not None and staff is not None
-            else None
+        return await self._snapshot(
+            db_session, user_id, user, staff, master, profile
         )
-        return self._to_response(user, staff, master, profile, specialties)
 
     @transactional
     async def set_avatar(
@@ -357,28 +414,30 @@ class ProfileService:
     def _to_response(
         self,
         user: User,
-        staff: Staff | None,
+        card: Staff | None,
         master: Master | None,
         profile: UserProfile | None,
         specialties: list[str] | None,
+        positions: list[str] | None,
     ) -> MyProfileResponse:
-        """Assemble the flat §4 shape from the four source rows.
+        """Assemble the flat §4 shape from the source rows (#845).
 
-        ``specialties`` arrives pre-fetched (the caller's links read —
-        alphabetical titles): the ``masters.specialty`` CSV column is
-        gone (GH #599) and the /my view reads the M2M instead. The
-        write side stays one-way — ``MyProfileUpdate.specialties`` is
-        accepted-but-ignored (D5: the set is owned by the admin staff
-        routes; pinned by ``test_specialties_ignored_on_write``).
+        ``card`` is the owner's card whatever its archive flag: identity
+        and ``positions`` come from it, while ``has_staff`` is the edit
+        gate ("card is active"). ``specialties`` arrives pre-fetched from
+        the active card's links (alphabetical titles, GH #599). The write
+        side stays one-way — ``MyProfileUpdate.specialties`` is
+        accepted-but-ignored (D5: pinned by ``test_specialties_ignored_on_write``).
         """
         return MyProfileResponse(
             role=user.role,
-            has_staff=staff is not None,
+            has_staff=card is not None and card.is_active,
             has_master=master is not None,
-            first_name=staff.first_name if staff is not None else None,
-            last_name=staff.last_name if staff is not None else None,
-            avatar_url=staff.avatar_url if staff is not None else None,
+            first_name=card.first_name if card is not None else None,
+            last_name=card.last_name if card is not None else None,
+            avatar_url=card.avatar_url if card is not None else None,
             specialties=specialties if master is not None else None,
+            positions=positions,
             patronymic=profile.patronymic if profile is not None else None,
             birth_date=profile.birth_date if profile is not None else None,
             residence_address=(

@@ -27,7 +27,7 @@ import pytest
 
 from src.auth.passwords import hash_password
 from src.errors import ErrorCode
-from tests.conftest import insert_user, query_db
+from tests.conftest import insert_user, query_db, query_db_params
 
 pytestmark = pytest.mark.api
 
@@ -239,12 +239,11 @@ class TestChangePassword:
         assert resp.json()["detail"]["code"] == ErrorCode.AUTH_UNAUTHORIZED.value
 
 
-# ─── login snapshot: avatar_url + archive-independent name (#262; the
-#     /auth/me carrier was removed — #584 ADR-015 §4.5) ────────────────────────
+# ─── #845: the card identity is read from /my after login (not the login body)
 
 
-class TestLoginSnapshotAvatar:
-    def test_master_snapshot_includes_avatar_url(
+class TestCardIdentityAfterLogin:
+    def test_login_body_has_no_master_and_my_shows_avatar(
         self, api_client, login_as, _hashed_passwords,
     ) -> None:
         phone = f"+7999{_uuid7()}"
@@ -262,36 +261,34 @@ class TestLoginSnapshotAvatar:
         )
         client = login_as(phone, PASSWORD)
 
-        master = _login_body(client, phone)["master"]
+        assert "master" not in _login_body(client, phone)
 
-        assert master == {
-            "first_name": "Мария",
-            "last_name": "Иванова",
-            "avatar_url": "/api/v1/files/avatar/some.jpg",
-        }
+        body = client.get("/api/v1/my/master").json()
+        assert body["first_name"] == "Мария"
+        assert body["last_name"] == "Иванова"
+        assert body["avatar_url"] == "/api/v1/files/avatar/some.jpg"
 
-    def test_master_snapshot_avatar_null_without_card(
+    def test_no_card_identity_is_null(
         self, api_client, login_as, _hashed_passwords,
     ) -> None:
-        """No card → master is null entirely (existing behavior)."""
+        """T4 via login: no card → identity null, login body has no master."""
         phone = f"+7999{_uuid7()}"
         insert_user(phone, _hashed_passwords["old"], role="admin")
         client = login_as(phone, PASSWORD)
 
         body = _login_body(client, phone)
-
         assert body["user"]["master_id"] is None
-        assert body["master"] is None
+        assert "master" not in body
 
-    def test_snapshot_name_and_avatar_from_archived_card(
+        my = client.get("/api/v1/my/admin").json()
+        assert my["first_name"] is None
+        assert my["avatar_url"] is None
+
+    def test_archived_card_login_still_works_and_shows_name(
         self, api_client, login_as, _hashed_passwords,
     ) -> None:
-        """Display rule (spec §4): an archived card still yields name+avatar.
-
-        The current builder outerjoins with ``Staff.is_active == True``,
-        blanking the snapshot for archived people — one's own name never
-        blanks. The join must read the card regardless of its archive.
-        """
+        """T7c + T3 display: archiving the CARD keeps the account's login
+        working (archive_user=False) and /my still shows the name."""
         staff_id = api_client.post(
             "/api/v1/staff",
             json={
@@ -313,10 +310,63 @@ class TestLoginSnapshotAvatar:
         )
         client = login_as(phone, PASSWORD)
 
-        master = _login_body(client, phone)["master"]
+        body = client.get("/api/v1/my/master").json()
+        assert body["first_name"] == "Ольга"
+        assert body["avatar_url"] == "/api/v1/files/avatar/old.png"
+        assert body["has_staff"] is False
 
-        assert master == {
-            "first_name": "Ольга",
-            "last_name": "Петрова",
-            "avatar_url": "/api/v1/files/avatar/old.png",
-        }
+
+class TestArchivedAccountInvariant:
+    """#845 T7a/T7b/T7d: only an ACTIVE account can log in or stay logged
+    in; archiving the card alone (archive_user=false) does not block."""
+
+    def test_archived_account_login_same_error_as_unknown_phone(
+        self, api_client, _hashed_passwords,
+    ) -> None:
+        phone = f"+7999{_uuid7()}"
+        insert_user(phone, _hashed_passwords["old"], role="admin")
+        query_db_params("UPDATE users SET is_active = 0 WHERE phone = :p", {"p": phone})
+
+        archived = api_client.post(
+            "/api/v1/auth/login", json={"phone": phone, "password": PASSWORD},
+        )
+        unknown = api_client.post(
+            "/api/v1/auth/login",
+            json={"phone": f"+7999{_uuid7()}", "password": PASSWORD},
+        )
+        assert archived.status_code == unknown.status_code == 401
+        assert archived.json() == unknown.json()
+
+    def test_live_session_of_archived_account_is_refused(
+        self, api_client, login_as, _hashed_passwords,
+    ) -> None:
+        phone = f"+7999{_uuid7()}"
+        insert_user(phone, _hashed_passwords["old"], role="admin")
+        client = login_as(phone, PASSWORD)
+        assert client.get("/api/v1/my/admin").status_code == 200
+
+        query_db_params("UPDATE users SET is_active = 0 WHERE phone = :p", {"p": phone})
+
+        resp = client.get("/api/v1/my/admin")
+        assert resp.status_code == 401, resp.text
+
+    def test_archiving_card_with_account_revokes_session(
+        self, api_client, login_as, _hashed_passwords,
+    ) -> None:
+        staff_id = api_client.post(
+            "/api/v1/staff",
+            json={"first_name": "Анна", "last_name": "Смирнова",
+                  "master": {"specialty": "керамика", "color": "#5B8C7A"}},
+        ).json()["id"]
+        phone = f"+7999{_uuid7()}"
+        insert_user(phone, _hashed_passwords["old"], role="master", master_id=staff_id)
+        client = login_as(phone, PASSWORD)
+        assert client.get("/api/v1/my/master").status_code == 200
+
+        archived = api_client.post(
+            f"/api/v1/staff/{staff_id}/archive",
+            json={"archive_master": True, "archive_user": True},
+        )
+        assert archived.status_code == 200, archived.text
+
+        assert client.get("/api/v1/my/master").status_code == 401

@@ -28,7 +28,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from src.domain.visit_status import VisitStatus  # noqa: TC001 — runtime pydantic model field
 from src.models.enums import PaymentMethod  # noqa: TC001 — runtime pydantic model field
-from src.schemas.auth import MasterSnapshot  # noqa: TC001 — runtime pydantic model field
 
 
 class MyWhoamiResponse(BaseModel):
@@ -58,13 +57,18 @@ class MyProfileResponse(BaseModel):
     role: str | None
     has_staff: bool
     has_master: bool
-    # Public half — the linked staff card / master section; null when
-    # has_staff/has_master is false (archived card = no staff for /my).
-    # GH #599: the titles of the ``staff_specialties`` links, alphabetical.
+    # Public half — the linked staff card / master section. The name and
+    # avatar come from the card whenever it EXISTS (archived included,
+    # #845); ``has_staff`` is the edit gate only (card active). The
+    # section fields are null for an archived card (ключи всегда есть).
     first_name: str | None = None
     last_name: str | None = None
     avatar_url: str | None = None
+    # GH #599: the titles of the ``staff_specialties`` links, alphabetical.
     specialties: list[str] | None = None
+    # #845: the card's position titles, read-only, alphabetical.
+    # ``None`` — no card; ``[]`` — a card without positions.
+    positions: list[str] | None = None
     # Private half — the owner-only user_profiles columns.
     patronymic: str | None = None
     birth_date: date | None = None
@@ -95,12 +99,10 @@ class MyStaffProfileResponse(MyProfileResponse):
     The flat ``MyProfileResponse`` plus the account half that used to
     live in ``/auth/me``: ``user_id`` / ``phone`` / ``email`` /
     ``permissions`` (assembled by reusing the login ``_build_me_response``
-    builder — login itself unchanged). The master-branch-only additions
-    default to ``None`` and are only filled by the master branch:
-
-    * ``master_section`` — the active ``masters`` section projection;
-    * ``master`` — the login-shaped card snapshot (``MasterSnapshot``,
-      archive-independent Display rule) the admin shell renders.
+    builder — login itself unchanged). ``master_section`` is the
+    master-branch-only addition; it defaults to ``None`` and is only
+    filled by the master branch. The card identity travels in the flat
+    half above (#845: the ``master`` snapshot is removed).
     """
 
     user_id: str
@@ -108,7 +110,6 @@ class MyStaffProfileResponse(MyProfileResponse):
     email: str | None = None
     permissions: list[str]
     master_section: MyMasterSection | None = None
-    master: MasterSnapshot | None = None
 
 
 class AvatarResponse(BaseModel):

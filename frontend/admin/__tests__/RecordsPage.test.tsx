@@ -86,7 +86,7 @@ beforeEach(() => {
   mockUseAuth.mockReturnValue({
     user: { id: 'u-1', phone: '+79990000001', role: 'admin', master_id: null, email: null },
     permissions: ['*'],
-    master: null,
+    card: null,
     status: 'authenticated',
     login: vi.fn(),
     logout: vi.fn(),

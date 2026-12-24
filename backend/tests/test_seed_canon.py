@@ -202,8 +202,8 @@ def pollute(stack: CanonStack) -> dict[str, Any]:
             (r1_id, ts, ts),  # r1 is deleted — an orphan on purpose
         )
         cur.execute(
-            "INSERT INTO payments (id, record_id, amount, method, created_at, updated_at) "
-            "VALUES ('polluted-payment', ?, 123, 'cash', ?, ?)",
+            "INSERT INTO payments (id, record_id, amount, cashbox_id, created_at, updated_at) "
+            "VALUES ('polluted-payment', ?, 123, 'b86e9bfe-1e0b-580b-a7d4-286a2e47f625', ?, ?)",
             (r1_id, ts, ts),
         )
         cur.execute(
@@ -238,8 +238,8 @@ def pollute(stack: CanonStack) -> dict[str, Any]:
             (uuid_ids["visits"], r1_id, ts, ts),
         )
         cur.execute(
-            "INSERT INTO payments (id, record_id, amount, method, created_at, updated_at) "
-            "VALUES (?, ?, 456, 'cash', ?, ?)",
+            "INSERT INTO payments (id, record_id, amount, cashbox_id, created_at, updated_at) "
+            "VALUES (?, ?, 456, 'b86e9bfe-1e0b-580b-a7d4-286a2e47f625', ?, ?)",
             (uuid_ids["payments"], r1_id, ts, ts),
         )
         conn.commit()
@@ -269,6 +269,16 @@ _DEFAULT_TEMPLATE = {
         "Итого: {{ total_price | money }}. Если планы изменились — сообщите нам."
     ),
 }
+
+
+# The three built-in cashboxes from migration c8a4e2f6b0d9: create_all does
+# not run migrations, but the seed now references them by FK — the fixture
+# reproduces the migration's data inserts, same as _DEFAULT_TEMPLATE above.
+_BUILTIN_CASHBOXES = (
+    ("b86e9bfe-1e0b-580b-a7d4-286a2e47f625", "Наличные", "cash"),
+    ("fee1289b-d6b8-5e88-8761-68a098e0d315", "Карта", "card"),
+    ("e061c273-a91e-50ad-8145-d6a7724ad3b1", "Перевод", "transfer"),
+)
 
 
 @pytest.fixture
@@ -311,6 +321,22 @@ async def canon_stack(tmp_path: Path) -> CanonStack:
         built = {row[0] for row in result}
     missing = EXPECTED_TABLES - built
     assert not missing, f"real schema is missing canon-relevant tables: {missing}"
+
+    # Built-in cashboxes (migration c8a4e2f6b0d9 mirror) BEFORE the seed:
+    # seed payments carry cashbox_id FKs pointing at them.
+    _exec(
+        db,
+        *[
+            (
+                "INSERT INTO cashboxes (id, name, legacy_code, commission_kind,"
+                " commission_basis_points, commission_fixed_kopecks, is_active,"
+                " created_at, updated_at)"
+                " VALUES (?, ?, ?, 'percent', 0, NULL, 1, ?, ?)",
+                (cb_id, cb_name, cb_code, TS, TS),
+            )
+            for cb_id, cb_name, cb_code in _BUILTIN_CASHBOXES
+        ],
+    )
 
     await seed_data(manager)
     async with manager.async_session() as session:

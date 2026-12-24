@@ -126,7 +126,7 @@ class ErrorCode(str, Enum):
     CASHBOX_REQUIRED = "CASHBOX_REQUIRED"  # 422 — a new payment without cashbox_id/method
     CASHBOX_BALANCE_NEGATIVE = "CASHBOX_BALANCE_NEGATIVE"  # 422 — manual op would take the balance below zero
     CASHBOX_NO_CHANGE = "CASHBOX_NO_CHANGE"  # 422 — adjustment target equals the current balance
-    DB_BUSY = "DB_BUSY"  # 503 — database is locked (OperationalError handler arrives in a later dispatch)
+    DB_BUSY = "DB_BUSY"  # 503 — database is locked (the global OperationalError handler in src/main.py)
 
     # 422 — validation / integrity
     VALIDATION_ERROR = "VALIDATION_ERROR"

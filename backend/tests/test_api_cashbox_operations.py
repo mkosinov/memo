@@ -44,12 +44,15 @@ the past), so the direct-seed dates never distort the sequence.
 """
 
 import json
+import sqlite3
 import uuid as _uuid
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from src.auth.passwords import hash_password
-from src.errors import ErrorCode
+from src.errors import ERROR_MESSAGES, ErrorCode
+from src.services.cashbox import CashboxService
 from tests.conftest import ADMIN_PHONE, insert_user, query_db, query_db_params
 
 pytestmark = pytest.mark.api
@@ -1008,3 +1011,82 @@ class TestPostGuardsAndAudit:
         assert changes["operation_type"] == [None, "withdrawal"]
         assert changes["amount_kopecks"] == [None, -9000]
         assert changes["reason"] == [None, "Снятие наличных"]
+
+
+class TestDbBusyHandler:
+    """The global busy-database handler (#850 Task 3, dispatch line 3).
+
+    A locked SQLite database (SQLITE_BUSY, «database is locked»)
+    inside a cashbox mutation → 503 ``DB_BUSY`` with the canonical
+    Russian message; the whole ``@transactional`` Unit of Work stays
+    rolled back (the get_db_session teardown confirms the rollback
+    BEFORE the exception middleware answers), so the identical
+    retried mutation succeeds. Non-lock OperationalErrors keep their
+    current behavior — never swallowed into a 503.
+    """
+
+    @staticmethod
+    def _patch_busy(monkeypatch) -> None:
+        """Make ``create_operation`` raise a lock-flavored OperationalError."""
+
+        def _raise_busy(*args, **kwargs):
+            raise OperationalError(
+                "INSERT INTO cashbox_operations",
+                {},
+                sqlite3.OperationalError("database is locked"),
+            )
+
+        monkeypatch.setattr(CashboxService, "create_operation", _raise_busy)
+
+    def test_locked_db_503_db_busy_state_untouched_retry_succeeds(
+        self, api_client, monkeypatch
+    ) -> None:
+        """SQLITE_BUSY mid-mutation → 503 DB_BUSY, the ledger untouched,
+        the identical retried mutation posts exactly once (the spec's
+        «повтор после 503 безопасен» contract)."""
+        cashbox = _make_cashbox(api_client, "Касса Busy")
+        payload = _adjustment(0, 50000)
+        original = CashboxService.create_operation
+
+        self._patch_busy(monkeypatch)
+        resp = _post_operation(api_client, cashbox["id"], payload)
+        assert resp.status_code == 503, resp.text
+        assert resp.json()["detail"] == {
+            "code": ErrorCode.DB_BUSY.value,
+            "message": ERROR_MESSAGES[ErrorCode.DB_BUSY],
+        }
+
+        # The rolled-back mutation left no trace: zero balance, no rows.
+        assert _balance(api_client, cashbox["id"]) == 0
+        assert _history(api_client, cashbox["id"]) == []
+
+        # Retry safety: the identical mutation (same operation_id) now
+        # succeeds and posts exactly one ledger row.
+        monkeypatch.setattr(CashboxService, "create_operation", original)
+        resp = _post_operation(api_client, cashbox["id"], payload)
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["balance_after_kopecks"] == 50000
+        assert _balance(api_client, cashbox["id"]) == 50000
+        assert len(_history(api_client, cashbox["id"])) == 1
+
+    def test_other_operational_error_keeps_catch_all_behavior(
+        self, api_client, monkeypatch
+    ) -> None:
+        """A non-lock OperationalError («no such table») is re-raised by
+        the handler — it keeps its current catch-all behavior (500
+        INTERNAL_ERROR via ServerErrorMiddleware), never a 503. With the
+        default ``raise_server_exceptions`` TestClient the re-raise
+        surfaces to the caller instead of producing a response."""
+        cashbox = _make_cashbox(api_client, "Касса Broken")
+
+        def _raise_other(*args, **kwargs):
+            raise OperationalError(
+                "SELECT 1",
+                {},
+                sqlite3.OperationalError("no such table: ghosts"),
+            )
+
+        monkeypatch.setattr(CashboxService, "create_operation", _raise_other)
+        with pytest.raises(OperationalError):
+            _post_operation(api_client, cashbox["id"], _adjustment(0, 1000))
+        assert _history(api_client, cashbox["id"]) == []

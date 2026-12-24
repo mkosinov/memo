@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -225,6 +225,32 @@ def create_app() -> FastAPI:
             content={"detail": ErrorDetail(
                 code=ErrorCode.INTEGRITY_VIOLATION.value,
                 message="Database integrity constraint violated",
+            ).model_dump()},
+        )
+
+    @app.exception_handler(OperationalError)
+    async def operational_error_handler(
+        request: Request, exc: OperationalError
+    ) -> JSONResponse:
+        """SQLite busy/locked database (SQLITE_BUSY) → 503 ``DB_BUSY`` (#850).
+
+        Spec «Данные и инварианты»: a mutation carries NO automatic
+        retry — when SQLite reports a locked database, the whole
+        ``@transactional`` Unit of Work is rolled back by
+        ``get_db_session`` (dependency teardown unwinds BEFORE the
+        exception middleware reaches this handler), so the 503 is
+        issued only after a confirmed rollback and a client retry
+        after it is safe. Any OTHER ``OperationalError`` (not
+        lock-related) is re-raised — it keeps its current behavior
+        (the catch-all 500), never a 503.
+        """
+        if "database is locked" not in str(exc):
+            raise exc
+        return JSONResponse(
+            status_code=503,
+            content={"detail": ErrorDetail(
+                code=ErrorCode.DB_BUSY.value,
+                message=ERROR_MESSAGES[ErrorCode.DB_BUSY],
             ).model_dump()},
         )
 

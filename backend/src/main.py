@@ -16,6 +16,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from src.admin.setup import setup_admin
 from src.api.v1.activities import router as activities_router
 from src.api.v1.audit_logs import router as audit_logs_router
+from src.api.v1.cashboxes import router as cashboxes_router
 from src.api.v1.clients import router as clients_router
 from src.api.v1.locations import router as locations_router
 from src.api.v1.masters import router as masters_router
@@ -313,6 +314,9 @@ def create_app() -> FastAPI:
     app.include_router(public_router, prefix="/api/v1/public")
     app.include_router(visits_router, prefix="/api/v1/visits")
     app.include_router(payments_router, prefix="/api/v1/payments")
+    # GH #850 — cashboxes directory: admin list + create/patch/archive/
+    # restore, /active for the payment-form audience (admin + master).
+    app.include_router(cashboxes_router, prefix="/api/v1/cashboxes")
     app.include_router(materials_router, prefix="/api/v1/materials")
     # GH #584 (spec §4.4) — settings under the branches: the former
     # /api/v1/user-settings island re-homes as ONE settings router on

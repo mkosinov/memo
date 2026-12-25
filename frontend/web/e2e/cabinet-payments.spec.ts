@@ -28,8 +28,9 @@
  *   and the spec pins exactly that. r6 belongs to client c4 «Дмитрий
  *   Козлов» (+79004567890), next to his p6 → r6: 1 500 ₽, cashbox
  *   «Наличные», record «Морской пейзаж» 2026-06-20 — so the legacy
- *   assertion rides a dedicated OTP login as c4 (ONE code request for
- *   c4's phone per run; c1 reuses the saved globalSetup session and
+ *   assertion rides a MINTED c4 session (no OTP send: the OTP wire
+ *   allows 5 distinct phones per IP per 15 min and the full serial suite
+ *   rides at that boundary; c1 reuses the saved globalSetup session and
  *   burns no OTP budget). A pre-#850 NULL-cashbox payment cannot be
  *   created through the API anymore (every POST resolves a cashbox),
  *   so the seed row is the only legacy specimen a browser can see.
@@ -41,15 +42,65 @@
  *   (to-my-payment-vm.test.ts).
  */
 import { test, expect, type Page } from 'playwright/test';
-import { resolveBackendUrl } from './lib/backend-url';
-import { resolveWebPort } from './lib/stack-port';
-import { readOtpCode } from './fixtures/otp-code';
-
-const BACKEND = resolveBackendUrl();
+import { randomBytes, randomUUID } from 'crypto';
+import { queryDB } from './fixtures/db-query';
 
 /** Seed client c4 «Дмитрий Козлов» — the only cabinet client carrying
  * the legacy NULL-cashbox payment p7 (seed _RECORD_RAW: r6 → c4). */
 const SEED_CLIENT_C4_PHONE = '+79004567890';
+const SEED_CLIENT_C4_CARD_ID = '3907069f-1446-407a-af00-6db6e8850a81';
+
+/**
+ * Mint c4's client session straight into the test DB (the client-name-
+ * booking mintClientLogin idiom, linked to the EXISTING seed card): a
+ * user row for c4's phone, the card's user_id link, the session row, the
+ * cookie on the context. NO OTP send — the backend's OTP wire allows
+ * 5 distinct phones per IP per 15 min (src/auth/service.py «не более 5
+ * разных номеров на один IP») and the full serial suite rides at that
+ * boundary: the former dedicated OTP login for c4 was the run's 6th
+ * distinct phone and tripped 429, starving this very test. The screen
+ * under test is the payments page, not the login flow (real OTP logins
+ * stay covered by the auth and booking specs).
+ */
+function mintC4ClientLogin(page: Page): string {
+  const userId = randomUUID();
+  const token = randomBytes(32).toString('base64url');
+  queryDB(
+    `INSERT INTO users (id, phone, password_hash, role, ` +
+      `email_is_confirmed, phone_is_confirmed, is_active, created_at, updated_at) ` +
+      `VALUES ('${userId}', '${SEED_CLIENT_C4_PHONE}', NULL, NULL, 0, 1, 1, ` +
+      `datetime('now'), datetime('now'))`,
+  );
+  queryDB(
+    `UPDATE clients SET user_id = '${userId}', updated_at = datetime('now') ` +
+      `WHERE id = '${SEED_CLIENT_C4_CARD_ID}'`,
+  );
+  queryDB(
+    `INSERT INTO sessions (token, user_id, audience, created_at, ` +
+      `last_extended_at, idle_deadline, absolute_deadline) VALUES ` +
+      `('${token}', '${userId}', 'client', datetime('now'), datetime('now'), ` +
+      `datetime('now', '+6 days'), datetime('now', '+29 days'))`,
+  );
+  page.context().addCookies([
+    {
+      name: 'memo_client_session',
+      value: token,
+      domain: '127.0.0.1',
+      path: '/',
+      httpOnly: true,
+      secure: false,
+      sameSite: 'Lax',
+    },
+  ]);
+  return token;
+}
+
+/** Remove the minted rows (unlink the seed card first — FK order). */
+function cleanupC4Login(token: string): void {
+  queryDB(`DELETE FROM sessions WHERE token = '${token}'`);
+  queryDB(`UPDATE clients SET user_id = NULL WHERE id = '${SEED_CLIENT_C4_CARD_ID}'`);
+  queryDB(`DELETE FROM users WHERE phone = '${SEED_CLIENT_C4_PHONE}'`);
+}
 
 /**
  * US-6 money discipline: the page's ONLY money figures are the rows'
@@ -130,82 +181,66 @@ test.describe('#513 С4 — client sees the payment history with lesson context'
 });
 
 test.describe('#850 US-6 — the legacy payment shows «Способ не указан»', () => {
-  // ANONYMOUS start, deliberately: the OTP verify below must NOT present
-  // the project-default c1 session. Presenting a live session to a login
-  // for ANOTHER phone retires it (the #771/#584 device-handover contract —
-  // «старая сессия погашена»), which would kill the saved c1 storageState
-  // for every later test of the serial local run. ONE OTP request for
-  // c4's phone per run — inside the 20/15-min budget.
+  // ANONYMOUS start, deliberately: the c4 session is MINTED (see
+  // mintC4ClientLogin) instead of riding the project-default c1
+  // storageState — presenting a live session to a login for ANOTHER
+  // phone retires it (the #771/#584 device-handover contract — «старая
+  // сессия погашена»), which would kill the saved c1 storageState for
+  // every later test of the serial local run.
   test.use({ storageState: { cookies: [], origins: [] } });
   test('c4 legacy p7 (no cashbox) falls back to «Способ не указан»; sibling p6 shows the cashbox name', async ({ page }) => {
-    const webOrigin = `http://127.0.0.1:${resolveWebPort()}`;
-    const otpHeaders = { 'Content-Type': 'application/json', Origin: webOrigin };
+    const token = mintC4ClientLogin(page);
+    try {
+      await page.goto('/cabinet/payments');
+      await expect(page).toHaveURL(/\/cabinet\/payments$/);
 
-    // The real #523 OTP flow, API-level (the globalSetup wire): request
-    // → code read straight from the test DB → verify.
-    const requestResp = await page.request.post(`${BACKEND}/api/v1/auth/otp/request`, {
-      data: { phone: SEED_CLIENT_C4_PHONE },
-      headers: otpHeaders,
-    });
-    expect(
-      requestResp.status(),
-      `OTP request body: ${(await requestResp.text()).slice(0, 200)}`,
-    ).toBe(202);
-    const code = readOtpCode(SEED_CLIENT_C4_PHONE);
+      // Identity pin: the session card is c4 — the minted link took effect.
+      await expect(page.locator('[data-testid="cabinet-phone"]')).toHaveText(
+        SEED_CLIENT_C4_PHONE,
+      );
 
-    const verifyResp = await page.request.post(`${BACKEND}/api/v1/auth/otp/verify`, {
-      data: { phone: SEED_CLIENT_C4_PHONE, code },
-      headers: otpHeaders,
-    });
-    expect(verifyResp.ok()).toBeTruthy();
-    expect(((await verifyResp.json()) as { phone?: string }).phone).toBe(SEED_CLIENT_C4_PHONE);
+      // Exactly c4's two payments: p6 (cashbox) + p7 (legacy).
+      const rows = page.locator('[data-testid="my-payment-row"]');
+      await expect(rows).toHaveCount(2);
 
-    await page.goto('/cabinet/payments');
-    await expect(page).toHaveURL(/\/cabinet\/payments$/);
+      // Row locating rides the amount CELL with an anchored regex, not a
+      // row hasText: «500 ₽» is a substring of «1 500 ₽» and would match
+      // both rows (the c1 amounts above have no such collision).
+      const amountCell = (rx: RegExp) =>
+        rows.filter({
+          has: page.locator('[data-testid="my-payment-amount"]', { hasText: rx }),
+        });
 
-    // Identity pin: the session card is c4, not the storageState's c1 —
-    // the cookie swap actually took effect.
-    await expect(page.locator('[data-testid="cabinet-phone"]')).toHaveText(
-      SEED_CLIENT_C4_PHONE,
-    );
+      // p6 — 1 500 ₽ via the «Наличные» cashbox, «Морской пейзаж» on
+      // 20 июня (r6 = ev_fixed_8, day 5 of the fixed week 2026-06-15).
+      const byCash = amountCell(/^1 500 ₽$/);
+      await expect(byCash).toHaveCount(1);
+      await expect(byCash.locator('[data-testid="my-payment-method"]')).toHaveText(
+        'Наличные',
+      );
+      await expect(byCash.locator('[data-testid="my-payment-lesson"]')).toHaveText(
+        'Морской пейзаж, 20 июня',
+      );
 
-    // Exactly c4's two payments: p6 (cashbox) + p7 (legacy).
-    const rows = page.locator('[data-testid="my-payment-row"]');
-    await expect(rows).toHaveCount(2);
+      // p7 — 500 ₽, the legacy payment: cashbox_id NULL and the derived
+      // method NULL (the seed yields the last label-priority tier) →
+      // «Способ не указан», same lesson.
+      const legacy = amountCell(/^500 ₽$/);
+      await expect(legacy).toHaveCount(1);
+      await expect(legacy.locator('[data-testid="my-payment-method"]')).toHaveText(
+        'Способ не указан',
+      );
+      await expect(legacy.locator('[data-testid="my-payment-lesson"]')).toHaveText(
+        'Морской пейзаж, 20 июня',
+      );
 
-    // Row locating rides the amount CELL with an anchored regex, not a
-    // row hasText: «500 ₽» is a substring of «1 500 ₽» and would match
-    // both rows (the c1 amounts above have no such collision).
-    const amountCell = (rx: RegExp) =>
-      rows.filter({
-        has: page.locator('[data-testid="my-payment-amount"]', { hasText: rx }),
-      });
-
-    // p6 — 1 500 ₽ via the «Наличные» cashbox, «Морской пейзаж» on
-    // 20 июня (r6 = ev_fixed_8, day 5 of the fixed week 2026-06-15).
-    const byCash = amountCell(/^1 500 ₽$/);
-    await expect(byCash).toHaveCount(1);
-    await expect(byCash.locator('[data-testid="my-payment-method"]')).toHaveText(
-      'Наличные',
-    );
-    await expect(byCash.locator('[data-testid="my-payment-lesson"]')).toHaveText(
-      'Морской пейзаж, 20 июня',
-    );
-
-    // p7 — 500 ₽, the legacy payment: cashbox_id NULL and the derived
-    // method NULL (the seed yields the last label-priority tier) →
-    // «Способ не указан», same lesson.
-    const legacy = amountCell(/^500 ₽$/);
-    await expect(legacy).toHaveCount(1);
-    await expect(legacy.locator('[data-testid="my-payment-method"]')).toHaveText(
-      'Способ не указан',
-    );
-    await expect(legacy.locator('[data-testid="my-payment-lesson"]')).toHaveText(
-      'Морской пейзаж, 20 июня',
-    );
-
-    // Same money discipline for the legacy mix: two rubles amounts, no
-    // commission/balance figures anywhere.
-    await assertRublesOnlyMoney(page, ['1 500 ₽', '500 ₽']);
+      // Same money discipline for the legacy mix: two rubles amounts, no
+      // commission/balance figures anywhere.
+      await assertRublesOnlyMoney(page, ['1 500 ₽', '500 ₽']);
+    } finally {
+      // Leave the seed canon intact: unlink the card, drop the minted
+      // user and session (the web suite has no per-test DB reset).
+      cleanupC4Login(token);
+    }
   });
 });

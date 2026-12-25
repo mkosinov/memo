@@ -231,6 +231,17 @@ describe('CashboxesTable', () => {
     expect(rowOf('Наличные')).toHaveTextContent('0');
   });
 
+  it('renders a per-row «История» link into the cashbox ledger page (Task 8)', async () => {
+    setupEnvelope();
+    await renderLoaded();
+
+    const link = screen.getByTestId('cashbox-history-link-cb-card');
+    expect(link).toHaveAttribute('href', '/cashboxes/cb-card');
+    expect(link).toHaveTextContent('История');
+    // One per row (the actionCellExtra seam, the Locations Карта precedent).
+    expect(screen.getAllByTestId(/^cashbox-history-link-/).length).toBe(TEST_CASHBOXES.length);
+  });
+
   it('renders status badges — active chip + archive pill for the archived row', async () => {
     setupEnvelope();
     const { container } = await renderLoaded();

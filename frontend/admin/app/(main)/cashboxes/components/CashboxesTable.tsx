@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import Link from 'next/link';
 import type { Cashbox, CashboxCreate, CashboxPatch } from '@memo/api-client';
 import {
   useArchiveCashbox,
@@ -114,6 +115,22 @@ export function CashboxesTable() {
         rowKey={(c) => c.id}
         rowTestId={(c) => `cashbox-row-${c.id}`}
         rowClassName={() => 'hover:opacity-80'}
+        // Addendum #10 seam (the Locations 🗺 Карта precedent): the per-row
+        // «История» link into the Task 8 ledger page (/cashboxes/[id]) — a
+        // read affordance for every role, so it rides NEXT to the write-only
+        // ⋯ menu instead of inside it.
+        actionCellExtra={(c) => (
+          <Link
+            href={`/cashboxes/${c.id}`}
+            data-testid={`cashbox-history-link-${c.id}`}
+            className="text-xs transition-colors hover:opacity-80"
+            style={{ color: 'var(--brand)' }}
+            aria-label="История"
+            onClick={(e) => e.stopPropagation()}
+          >
+            История
+          </Link>
+        )}
         emptyLabel="Нет касс"
         withStatus
         toolbarExtras={

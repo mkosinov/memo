@@ -44,12 +44,11 @@ export interface MyDataModalProps {
   onClose: () => void;
 }
 
-type TabId = 'main' | 'personal' | 'passport';
+type TabId = 'main' | 'passport';
 
-/** The three sections of «Мои данные» (#845 §4). */
+/** The two sections of «Мои данные» (#845 §4; «Личное» is removed). */
 const MYDATA_TABS = [
   { id: 'main', label: 'Основное' },
-  { id: 'personal', label: 'Личное' },
   { id: 'passport', label: 'Паспорт' },
 ] as const satisfies ReadonlyArray<{ id: TabId; label: string }>;
 
@@ -410,7 +409,7 @@ function MyDataForm({ profile, onClose }: { profile: MyStaffProfile; onClose: ()
         {/* The Modal body is a ROW (flex); tabs and the form must stack in a
             column so the tab strip sits above the active section. */}
         <div className="flex flex-col flex-1 min-w-0 min-h-0">
-        {/* Three equal columns, no horizontal scroll (#825), 44 px tall tabs. */}
+        {/* Two equal columns, no horizontal scroll (#825), 44 px tall tabs. */}
         <div data-testid="mydata-tabs" className="shrink-0">
           <Tabs<TabId>
             tabs={MYDATA_TABS}
@@ -418,7 +417,7 @@ function MyDataForm({ profile, onClose }: { profile: MyStaffProfile; onClose: ()
             onChange={setActiveTab}
             ariaLabel="Разделы «Мои данные»"
             idPrefix="mydata"
-            className="grid grid-cols-3 border-b px-2"
+            className="grid grid-cols-2 border-b px-2"
           />
         </div>
 
@@ -485,9 +484,11 @@ function MyDataForm({ profile, onClose }: { profile: MyStaffProfile; onClose: ()
             </div>
             )}
 
-            {readOnlyField('role', 'Роль', profile.role)}
+            {readOnlyField('role', 'Права доступа', profile.role)}
             {hasCard && nameField('first_name', 'Имя')}
             {hasCard && nameField('last_name', 'Фамилия')}
+            {/* Отчество: optional, always editable — the private half (#845). */}
+            {MYDATA_MAIN_FIELDS.map(renderField)}
 
             {/* Positions: null = no card (no element); [] = «—». */}
             {profile.positions !== null &&
@@ -532,12 +533,7 @@ function MyDataForm({ profile, onClose }: { profile: MyStaffProfile; onClose: ()
             )}
           </section>
 
-          {/* ── «Личное» ── */}
-          <section {...panelProps('personal')}>
-            {MYDATA_MAIN_FIELDS.map(renderField)}
-          </section>
-
-          {/* ── «Паспорт» ── */}
+                    {/* ── «Паспорт» ── */}
           <section {...panelProps('passport')}>
             {MYDATA_PASSPORT_FIELDS.map(renderField)}
             {/* Placeholder row — v1 has no passport-file infrastructure

@@ -1,6 +1,6 @@
 /**
  * MyDataModal — #845 §4 (reshaped from GH #262 T7). Three tabs on the shared
- * Tabs: «Основное», «Личное», «Паспорт». Read-only account data and the card
+ * Tabs: «Основное», «Паспорт». Read-only account data and the card
  * identity follow the rules in the component header; PUT carries only changed
  * editable keys.
  */
@@ -66,7 +66,7 @@ async function waitForForm() {
   await screen.findByTestId('mydata-tabs');
 }
 
-function tab(name: 'Основное' | 'Личное' | 'Паспорт') {
+function tab(name: 'Основное' | 'Паспорт') {
   return screen.getByRole('tab', { name });
 }
 
@@ -78,27 +78,25 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('MyDataModal — tabs', () => {
-  it('shows three tabs with «Основное» selected and the other panels hidden', async () => {
+  it('shows two tabs with «Основное» selected and the other panels hidden', async () => {
     renderModal();
     await waitForForm();
-    expect(screen.getAllByRole('tab')).toHaveLength(3);
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
     expect(tab('Основное')).toHaveAttribute('aria-selected', 'true');
     expect(tab('Основное')).toHaveAttribute('data-testid', 'mydata-tab-main');
-    expect(tab('Личное')).toHaveAttribute('data-testid', 'mydata-tab-personal');
     expect(tab('Паспорт')).toHaveAttribute('data-testid', 'mydata-tab-passport');
-    expect(document.getElementById('mydata-panel-personal')).toHaveAttribute('hidden');
     expect(document.getElementById('mydata-panel-passport')).toHaveAttribute('hidden');
   });
 
   it('keeps typed values when switching between tabs', async () => {
     renderModal();
     await waitForForm();
-    fireEvent.click(tab('Личное'));
-    const patronymic = screen.getByTestId('mydata-patronymic');
-    fireEvent.change(patronymic, { target: { value: 'Петровна' } });
+    fireEvent.click(tab('Паспорт'));
+    const birth = screen.getByTestId('mydata-birth_place');
+    fireEvent.change(birth, { target: { value: 'Москва' } });
     fireEvent.click(tab('Основное'));
-    fireEvent.click(tab('Личное'));
-    expect(screen.getByTestId('mydata-patronymic')).toHaveValue('Петровна');
+    fireEvent.click(tab('Паспорт'));
+    expect(screen.getByTestId('mydata-birth_place')).toHaveValue('Москва');
   });
 
   it('renders the passport placeholder row on «Паспорт»', async () => {
@@ -169,7 +167,7 @@ describe('MyDataModal — card identity without an active card', () => {
   it('sends only the private keys on save when the card is not active', async () => {
     renderModal(createMockMyStaffProfile({ has_staff: false, first_name: 'Ольга', last_name: 'Середа' }));
     await waitForForm();
-    fireEvent.click(tab('Личное'));
+    fireEvent.click(tab('Паспорт'));
     fireEvent.change(screen.getByTestId('mydata-residence_address'), { target: { value: 'ул. Новая, 1' } });
     fireEvent.click(screen.getByTestId('mydata-submit'));
     await waitFor(() => expect(mockUpdateMyStaffProfile).toHaveBeenCalledTimes(1));
@@ -181,7 +179,7 @@ describe('MyDataModal — validation', () => {
   it('opens «Основное», focuses the first invalid name, and clears the error on edit', async () => {
     renderModal();
     await waitForForm();
-    fireEvent.click(tab('Личное'));
+    fireEvent.click(tab('Паспорт'));
     fireEvent.click(tab('Основное'));
     fireEvent.change(screen.getByTestId('mydata-first_name'), { target: { value: '   ' } });
     fireEvent.click(screen.getByTestId('mydata-submit'));
@@ -209,7 +207,6 @@ describe('MyDataModal — save', () => {
   it('sends only the changed editable keys', async () => {
     renderModal();
     await waitForForm();
-    fireEvent.click(tab('Личное'));
     fireEvent.change(screen.getByTestId('mydata-patronymic'), { target: { value: 'Иванова' } });
     fireEvent.click(screen.getByTestId('mydata-submit'));
     await waitFor(() => expect(mockUpdateMyStaffProfile).toHaveBeenCalledTimes(1));
@@ -221,7 +218,6 @@ describe('MyDataModal — save', () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const { onClose } = renderModal();
     await waitForForm();
-    fireEvent.click(tab('Личное'));
     fireEvent.change(screen.getByTestId('mydata-patronymic'), { target: { value: 'X' } });
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(confirmSpy).toHaveBeenCalled();

@@ -391,8 +391,8 @@ test.describe('S4 — private fields persist; /my 401; /masters leaks nothing pr
       await expect(page.locator('[data-testid="mydata-form"]')).toBeVisible({ timeout: 10_000 });
 
       // ── Fill the private half (#845: three tabs — switch before filling) ─
-      await page.getByRole('tab', { name: 'Личное' }).click();
       await page.locator('[data-testid="mydata-patronymic"]').fill(patronymic);
+      await page.getByRole('tab', { name: 'Паспорт' }).click();
       // birth_date — read-only input driven by the CalendarPopover.
       await page.locator('[data-testid="mydata-birth_date-toggle"]').click();
       const popover = page.locator('[data-testid="calendar-popover"]');
@@ -418,8 +418,8 @@ test.describe('S4 — private fields persist; /my 401; /masters leaks nothing pr
       const popup2 = await openUserMenu(page);
       await popup2.getByRole('menuitem', { name: 'Мои данные' }).click();
       await expect(page.locator('[data-testid="mydata-form"]')).toBeVisible({ timeout: 10_000 });
-      await page.getByRole('tab', { name: 'Личное' }).click();
       await expect(page.locator('[data-testid="mydata-patronymic"]')).toHaveValue(patronymic);
+      await page.getByRole('tab', { name: 'Паспорт' }).click();
       await expect(page.locator('[data-testid="mydata-residence_address"]')).toHaveValue(residence);
       await page.getByRole('tab', { name: 'Паспорт' }).click();
       await expect(page.locator('[data-testid="mydata-birth_place"]')).toHaveValue(birthPlace);
@@ -516,8 +516,7 @@ test.describe('S6 — cardless user', () => {
       await expect(page.locator('[data-testid="mydata-last_name"]')).toHaveCount(0);
       await expect(page.locator('[data-testid="mydata-specialties"]')).toHaveCount(0);
       await expect(page.locator('[data-testid="mydata-portrait-block"]')).toHaveCount(0);
-      // The private half IS present — on the «Личное» tab (#845).
-      await page.getByRole('tab', { name: 'Личное' }).click();
+      // The private half IS present — the patronymic is on «Основное» (#845).
       await expect(page.locator('[data-testid="mydata-patronymic"]')).toBeVisible();
 
       // ── Private fields save and persist ──────────────────────────────────
@@ -530,7 +529,6 @@ test.describe('S6 — cardless user', () => {
       const popup2 = await openUserMenu(page);
       await popup2.getByRole('menuitem', { name: 'Мои данные' }).click();
       await expect(page.locator('[data-testid="mydata-form"]')).toBeVisible({ timeout: 10_000 });
-      await page.getByRole('tab', { name: 'Личное' }).click();
       await expect(page.locator('[data-testid="mydata-patronymic"]')).toHaveValue(patronymic);
 
       // Plate is STILL «Аноним» (a cardless user has no public name to show).
@@ -619,7 +617,6 @@ test.describe('S8 — archived card, live account', () => {
       await expect(page.locator('[data-testid="mydata-email"]')).toBeDisabled();
 
       // The private tabs stay editable and persist.
-      await page.getByRole('tab', { name: 'Личное' }).click();
       await page.locator('[data-testid="mydata-patronymic"]').fill('Архивовна');
       await page.locator('[data-testid="mydata-submit"]').click();
       await expect(page.locator('[data-testid="toast-success"]'))
@@ -627,7 +624,6 @@ test.describe('S8 — archived card, live account', () => {
       await expect(page.locator('[data-testid="mydata-modal"]')).toBeHidden({ timeout: 10_000 });
 
       await openMyData(page);
-      await page.getByRole('tab', { name: 'Личное' }).click();
       await expect(page.locator('[data-testid="mydata-patronymic"]')).toHaveValue('Архивовна');
     } finally {
       deleteUser(phone);
@@ -660,16 +656,15 @@ test.describe('S9 — «Мои данные» on a 390 px phone', () => {
       const overflow = await tablist.evaluate((el) => el.scrollWidth - el.clientWidth);
       expect(overflow).toBeLessThanOrEqual(1);
       // Inactive panels are not visible; the footer stays reachable.
-      await expect(page.locator('#mydata-panel-personal')).toBeHidden();
       await expect(page.locator('#mydata-panel-passport')).toBeHidden();
       await expect(page.locator('[data-testid="mydata-submit"]')).toBeVisible();
 
       // Typed values survive tab switches.
-      await page.getByRole('tab', { name: 'Личное' }).click();
-      await page.locator('[data-testid="mydata-patronymic"]').fill('Тестовна');
+      await page.getByRole('tab', { name: 'Паспорт' }).click();
+      await page.locator('[data-testid="mydata-birth_place"]').fill('Тестовск');
       await page.getByRole('tab', { name: 'Основное' }).click();
-      await page.getByRole('tab', { name: 'Личное' }).click();
-      await expect(page.locator('[data-testid="mydata-patronymic"]')).toHaveValue('Тестовна');
+      await page.getByRole('tab', { name: 'Паспорт' }).click();
+      await expect(page.locator('[data-testid="mydata-birth_place"]')).toHaveValue('Тестовск');
 
       // An empty first name: save opens «Основное» and marks the field.
       await page.getByRole('tab', { name: 'Основное' }).click();

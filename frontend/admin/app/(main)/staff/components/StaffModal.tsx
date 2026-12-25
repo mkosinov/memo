@@ -565,6 +565,7 @@ export function StaffModal({
           </div>
         }
       >
+        <div className="flex flex-col flex-1 min-w-0 min-h-0">
         <Tabs
           tabs={STAFF_TABS}
           active={activeTab}
@@ -917,6 +918,7 @@ export function StaffModal({
           )}
           </section>
         </div>
+      </div>
       </Modal>
 
       {/* One-time link handover (#348 spec §6): rendered from a live issue

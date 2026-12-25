@@ -516,7 +516,8 @@ test.describe('S6 — cardless user', () => {
       await expect(page.locator('[data-testid="mydata-last_name"]')).toHaveCount(0);
       await expect(page.locator('[data-testid="mydata-specialties"]')).toHaveCount(0);
       await expect(page.locator('[data-testid="mydata-portrait-block"]')).toHaveCount(0);
-      // The private half IS present.
+      // The private half IS present — on the «Личное» tab (#845).
+      await page.getByRole('tab', { name: 'Личное' }).click();
       await expect(page.locator('[data-testid="mydata-patronymic"]')).toBeVisible();
 
       // ── Private fields save and persist ──────────────────────────────────
@@ -529,6 +530,7 @@ test.describe('S6 — cardless user', () => {
       const popup2 = await openUserMenu(page);
       await popup2.getByRole('menuitem', { name: 'Мои данные' }).click();
       await expect(page.locator('[data-testid="mydata-form"]')).toBeVisible({ timeout: 10_000 });
+      await page.getByRole('tab', { name: 'Личное' }).click();
       await expect(page.locator('[data-testid="mydata-patronymic"]')).toHaveValue(patronymic);
 
       // Plate is STILL «Аноним» (a cardless user has no public name to show).

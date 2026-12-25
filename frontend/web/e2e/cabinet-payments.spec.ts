@@ -46,9 +46,10 @@ import { randomBytes, randomUUID } from 'crypto';
 import { queryDB } from './fixtures/db-query';
 
 /** Seed client c4 «Дмитрий Козлов» — the only cabinet client carrying
- * the legacy NULL-cashbox payment p7 (seed _RECORD_RAW: r6 → c4). */
+ * the legacy NULL-cashbox payment p7 (seed _RECORD_RAW: r6 → c4). The
+ * seed mints RANDOM client uuids per database (only the built-in
+ * cashboxes carry fixed ids) — the PHONE is the stable key. */
 const SEED_CLIENT_C4_PHONE = '+79004567890';
-const SEED_CLIENT_C4_CARD_ID = '3907069f-1446-407a-af00-6db6e8850a81';
 
 /**
  * Mint c4's client session straight into the test DB (the client-name-
@@ -73,7 +74,7 @@ function mintC4ClientLogin(page: Page): string {
   );
   queryDB(
     `UPDATE clients SET user_id = '${userId}', updated_at = datetime('now') ` +
-      `WHERE id = '${SEED_CLIENT_C4_CARD_ID}'`,
+      `WHERE phone = '${SEED_CLIENT_C4_PHONE}'`,
   );
   queryDB(
     `INSERT INTO sessions (token, user_id, audience, created_at, ` +
@@ -98,7 +99,7 @@ function mintC4ClientLogin(page: Page): string {
 /** Remove the minted rows (unlink the seed card first — FK order). */
 function cleanupC4Login(token: string): void {
   queryDB(`DELETE FROM sessions WHERE token = '${token}'`);
-  queryDB(`UPDATE clients SET user_id = NULL WHERE id = '${SEED_CLIENT_C4_CARD_ID}'`);
+  queryDB(`UPDATE clients SET user_id = NULL WHERE phone = '${SEED_CLIENT_C4_PHONE}'`);
   queryDB(`DELETE FROM users WHERE phone = '${SEED_CLIENT_C4_PHONE}'`);
 }
 

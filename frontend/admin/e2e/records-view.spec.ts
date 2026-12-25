@@ -393,6 +393,11 @@ test.describe('Records View Endpoint — GH #213 US-1..US-6', () => {
       await switchToRecordsTab(page);
       await expect(page.locator('[data-testid="record-payments-table"]')).toBeVisible();
       await page.locator('[data-testid="btn-add-payment"]').click();
+      // #850: the form posts only the cashbox contract — pick a cashbox or
+      // the row stays editable with the «Выберите кассу» toast.
+      await page
+        .locator('[data-testid="add-payment-cashbox"]')
+        .selectOption({ label: 'Наличные' });
       const amountInput = page.locator('[data-testid="add-payment-amount"]');
       await expect(amountInput).toBeVisible();
       await amountInput.fill('1500');
@@ -425,6 +430,10 @@ test.describe('Records View Endpoint — GH #213 US-1..US-6', () => {
       await switchToRecordsTab(page);
       await expect(page.locator('[data-testid="record-payments-table"]')).toBeVisible();
       await page.locator('[data-testid="btn-add-payment"]').click();
+      // #850: same cashbox contract as Round 1.
+      await page
+        .locator('[data-testid="add-payment-cashbox"]')
+        .selectOption({ label: 'Наличные' });
       const amountInput2 = page.locator('[data-testid="add-payment-amount"]');
       await expect(amountInput2).toBeVisible();
       await amountInput2.fill('2000');

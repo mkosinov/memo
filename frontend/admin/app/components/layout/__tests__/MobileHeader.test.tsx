@@ -111,6 +111,8 @@ describe('Menubar menu-item exports (GH #808)', () => {
       ['Локации', '/locations'],
       ['Теги', '/tags'],
       ['Должности', '/positions'],
+      // GH #850: cashboxes directory — single source, both menu surfaces.
+      ['Кассы', '/cashboxes'],
     ]);
     expect(PHOTO_ITEM).toMatchObject({ label: 'Фото', href: '/photos' });
     expect(AUDIT_ITEM).toMatchObject({ label: 'Журнал', href: '/audit' });
@@ -120,7 +122,7 @@ describe('Menubar menu-item exports (GH #808)', () => {
     const { nav, directories } = getMenuItems(true);
     expect(nav.map((i) => i.label)).toEqual(['Расписание', 'Записи', 'Клиенты']);
     expect(directories.map((i) => i.label)).toEqual([
-      'Сотрудники', 'Услуги', 'Локации', 'Теги', 'Должности',
+      'Сотрудники', 'Услуги', 'Локации', 'Теги', 'Должности', 'Кассы',
     ]);
   });
 
@@ -142,6 +144,7 @@ describe('Menubar menu-item exports (GH #808)', () => {
     expect(getSectionTitle('/clients/123', true)).toBe('Клиенты');
     expect(getSectionTitle('/staff', true)).toBe('Сотрудники');
     expect(getSectionTitle('/positions', true)).toBe('Должности');
+    expect(getSectionTitle('/cashboxes', true)).toBe('Кассы');
     expect(getSectionTitle('/photos', true)).toBe('Фото');
     expect(getSectionTitle('/audit', true)).toBe('Журнал');
     expect(getSectionTitle('/settings', true)).toBe('');
@@ -215,6 +218,9 @@ describe('MobileHeader', () => {
     expectLink('Локации', '/locations');
     expectLink('Теги', '/tags');
     expectLink('Должности', '/positions');
+    // GH #850: the cashboxes entry rides DIRECTORY_ITEMS — the drawer's
+    // machine Visual-Compliance hint `a[href="/cashboxes"]` comes from here.
+    expectLink('Кассы', '/cashboxes');
     expectLink('Фото', '/photos');
     expectLink('Журнал', '/audit');
   });
@@ -230,6 +236,7 @@ describe('MobileHeader', () => {
     expect(screen.queryByRole('link', { name: 'Клиенты' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Сотрудники' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Услуги' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Кассы' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Фото' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Журнал' })).not.toBeInTheDocument();
     expect(screen.queryByText('Справочники')).not.toBeInTheDocument();

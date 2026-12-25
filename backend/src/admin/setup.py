@@ -365,11 +365,16 @@ class VisitAdmin(ModelView, model=Visit):
 
 
 class PaymentAdmin(ModelView, model=Payment):
+    # read-only per spec "API и безопасность" (#850): the ledger is the only
+    # writer; SQLAdmin must not bypass the financial flow
+    can_create = False
+    can_edit = False
+    can_delete = False
     column_list: ClassVar[Sequence[_AdminAttr]] = [
         Payment.id,
         Payment.record_id,
         Payment.amount,
-        Payment.cashbox_id,  # interim: Task 5 (#850) reworks this view read-only
+        Payment.cashbox_id,
     ]
     name = "Payment"
     name_plural = "Payments"

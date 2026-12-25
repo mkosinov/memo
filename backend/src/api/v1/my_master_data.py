@@ -194,7 +194,7 @@ async def get_my_master_record_route(
             amount=p.amount,
             # #850: the cashbox label pair — the master's payment rows show
             # the REAL cashbox name (a legacy payment keeps both null and
-            # renders «Касса не указана»); no commission and no balance
+            # renders the no-cashbox fallback label); no commission and no balance
             # ride along (the label-only pair, the MyPaymentItem idiom).
             cashbox_id=str(p.cashbox_id) if p.cashbox_id is not None else None,
             cashbox_name=p.cashbox_name,

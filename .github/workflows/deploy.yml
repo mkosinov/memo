@@ -186,38 +186,99 @@ jobs:
           cache-from: type=gha,scope=memo-admin
           cache-to: type=gha,mode=max,scope=memo-admin
 
-      - name: Build & push edge image
+      # GH #858/#716: build and push are SEPARATE steps — a broken edge conf
+      # must fail the gate BEFORE the image reaches the registry (the old
+      # single `push: true` step pushed first and gated after). `load: true`
+      # materializes the image in the local daemon for the gate's
+      # docker create/cp/run; the push step is a plain `docker push` of the
+      # SAME local tag, so the registry receives exactly the artifact that
+      # passed the gate (same digest, no rebuild).
+      - name: Build edge image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: deploy/Dockerfile.edge
-          push: true
+          push: false
+          load: true
           tags: ${{ steps.registry.outputs.prefix }}/edge:${{ steps.tag.outputs.tag }}
           build-args: |
             NEXT_PUBLIC_APP_VERSION=${{ steps.tag.outputs.tag }}
           cache-from: type=gha,scope=memo-edge
           cache-to: type=gha,mode=max,scope=memo-edge
 
-      # Conf gate (GH #769): the stage 443 server block lives in the SAME
-      # nginx.conf as prod — a conf that parses nowhere would take prod DOWN
-      # at deploy time (the fresh edge container refuses to start). Catch it
-      # before the rollout: `nginx -t` inside the freshly built image with a
-      # throwaway self-signed pair at the contract paths (the 443 servers
-      # refuse to parse without certs; same mechanism as deploy/verify-edge.sh
-      # stage 3).
-      - name: nginx -t inside the edge image (conf gate)
+      # Conf gate (GH #769, extended by GH #858/#716): four checks, each with
+      # a named [conf-gate] marker in the log — a red job names its check.
+      # (1) syntax-prod: nginx -t inside the freshly built image with a
+      #     throwaway self-signed pair at the contract paths (the 443 servers
+      #     refuse to parse without certs; same mechanism as
+      #     deploy/verify-edge.sh stage 3).
+      # (2) drift: nginx.conf AS BAKED IN THE IMAGE vs deploy/nginx.smoke.conf
+      #     — verify-edge.sh stage 1 in --drift-only mode (all its invariants:
+      #     443 locations verbatim, no extra smoke locations, health route
+      #     present and non-empty).
+      # (3) syntax-smoke: nginx -t with the smoke conf mounted over
+      #     conf.d/default.conf (port-80 config — no certs needed; same mount
+      #     path as the PR smoke job, test.yml).
+      # (4) http2-count: exactly 2 `http2 on;` in the baked conf (GH #858
+      #     regression guard — silent removal fails here, not post-release).
+      - name: nginx conf gate (syntax-prod, drift, syntax-smoke, http2-count)
         env:
           EDGE_IMAGE: ${{ steps.registry.outputs.prefix }}/edge:${{ steps.tag.outputs.tag }}
         run: |
+          set -e
+
+          # (1) syntax-prod
           CERTDIR="$(mktemp -d)"
           openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
             -keyout "$CERTDIR/privkey.pem" -out "$CERTDIR/fullchain.pem" \
             -subj "/CN=edge-conf-gate.local" >/dev/null 2>&1
           CID=memo-edge-conf-gate
+          docker rm -f "$CID" >/dev/null 2>&1 || true
           docker create --name "$CID" "$EDGE_IMAGE" nginx -t >/dev/null
           docker cp "$CERTDIR" "$CID:/etc/nginx/certs"
-          docker start -a "$CID"
+          docker cp "$CID:/etc/nginx/conf.d/default.conf" /tmp/baked-nginx.conf
+          if docker start -a "$CID"; then
+            echo "[conf-gate] syntax-prod: PASS"
+          else
+            docker rm -f "$CID" >/dev/null 2>&1 || true
+            echo "[conf-gate] syntax-prod: FAIL"
+            exit 1
+          fi
           docker rm "$CID" >/dev/null
+          rm -rf "$CERTDIR"
+
+          # (2) drift — verify-edge.sh stage 1 with --drift-only
+          if PROD_CONF=/tmp/baked-nginx.conf \
+             SMOKE_CONF="$GITHUB_WORKSPACE/deploy/nginx.smoke.conf" \
+             bash deploy/verify-edge.sh --drift-only; then
+            echo "[conf-gate] drift: PASS"
+          else
+            echo "[conf-gate] drift: FAIL"
+            exit 1
+          fi
+
+          # (3) syntax-smoke — smoke conf over conf.d/default.conf, no certs
+          if docker run --rm \
+               -v "$GITHUB_WORKSPACE/deploy/nginx.smoke.conf:/etc/nginx/conf.d/default.conf:ro" \
+               "$EDGE_IMAGE" nginx -t; then
+            echo "[conf-gate] syntax-smoke: PASS"
+          else
+            echo "[conf-gate] syntax-smoke: FAIL"
+            exit 1
+          fi
+
+          # (4) http2-count — exactly two directives (both 443 servers);
+          # prefix match: a trailing comment on the directive line is fine
+          COUNT=$(grep -c '^[[:space:]]*http2 on;' /tmp/baked-nginx.conf || true)
+          if [ "$COUNT" = "2" ]; then
+            echo "[conf-gate] http2-count: PASS"
+          else
+            echo "[conf-gate] http2-count: FAIL (got '$COUNT', expected 2)"
+            exit 1
+          fi
+
+      - name: Push edge image
+        run: docker push "${{ steps.registry.outputs.prefix }}/edge:${{ steps.tag.outputs.tag }}"
 
     outputs:
       # Plain strings: job outputs accept no description metadata.

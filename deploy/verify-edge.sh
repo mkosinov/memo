@@ -16,6 +16,11 @@
 # to point the drift stage at throwaway copies when proving it catches
 # divergence.
 #
+# `--drift-only` (deploy.yml conf gate): run ONLY stage 1 (the drift guard)
+# and exit. PROD_CONF points at the conf extracted from the built image,
+# SMOKE_CONF at the repo smoke conf. The full run (build + nginx -t + serve)
+# stays the manual/local instrument.
+#
 # Configs/certs reach the container via `docker cp`, NOT bind mounts: the
 # docker daemon in this environment only shares a subset of host paths (the
 # worktree is not among them), while docker cp works regardless. The files
@@ -27,6 +32,9 @@ set -euo pipefail
 TAG="memo-edge:test"
 PROD_CONF="${PROD_CONF:-$(cd "$(dirname "$0")" && pwd)/nginx.conf}"
 SMOKE_CONF="${SMOKE_CONF:-$(cd "$(dirname "$0")" && pwd)/nginx.smoke.conf}"
+
+DRIFT_ONLY=0
+[ "${1:-}" = "--drift-only" ] && DRIFT_ONLY=1
 
 note() { printf '[verify-edge] %s\n' "$*"; }
 
@@ -40,7 +48,11 @@ cleanup() {
         # best-effort cleanup: skip empty names, ignore rm failures
         if [ -n "$c" ]; then docker rm -f "$c" >/dev/null 2>&1 || true; fi
     done
-    [ -n "$CERTDIR" ] && rm -rf "$CERTDIR"
+    # `&&`-list as the last trap statement would return 1 when CERTDIR is
+    # empty (drift-only mode never sets it) and OVERRIDE the script's exit
+    # status — the trap must end with a guaranteed-true command.
+    if [ -n "$CERTDIR" ]; then rm -rf "$CERTDIR"; fi
+    return 0
 }
 trap cleanup EXIT
 
@@ -159,6 +171,11 @@ if ! printf '%s\n' "$SMOKE_ALL" | grep -qFx -- "$PROD_80_HEALTH"; then
 fi
 [ "$drift" = 0 ] || exit 1
 note "    routing mirrors in sync (443 locations verbatim + health route)"
+
+if [ "$DRIFT_ONLY" = 1 ]; then
+    note "drift-only mode: exit after stage 1/6"
+    exit 0
+fi
 
 # --- 2/6 Image builds from the repo-root context -----------------------------
 note "2/6 docker build -f deploy/Dockerfile.edge -t $TAG ."

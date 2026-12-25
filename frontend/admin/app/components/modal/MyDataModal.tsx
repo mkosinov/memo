@@ -407,8 +407,11 @@ function MyDataForm({ profile, onClose }: { profile: MyStaffProfile; onClose: ()
           </div>
         }
       >
+        {/* The Modal body is a ROW (flex); tabs and the form must stack in a
+            column so the tab strip sits above the active section. */}
+        <div className="flex flex-col flex-1 min-w-0 min-h-0">
         {/* Three equal columns, no horizontal scroll (#825), 44 px tall tabs. */}
-        <div data-testid="mydata-tabs">
+        <div data-testid="mydata-tabs" className="shrink-0">
           <Tabs<TabId>
             tabs={MYDATA_TABS}
             active={activeTab}
@@ -548,6 +551,7 @@ function MyDataForm({ profile, onClose }: { profile: MyStaffProfile; onClose: ()
               {PASSPORT_PHOTO_PLACEHOLDER}
             </div>
           </section>
+        </div>
         </div>
       </Modal>
     </div>

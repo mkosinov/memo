@@ -173,7 +173,7 @@ describe('Schedule Page', () => {
       vi.mocked(useIsMobile).mockReturnValue({ isMobile: false, isReady: true });
       renderPage();
       expect(await screen.findByTestId('schedule-empty-hint')).toBeInTheDocument();
-      expect(screen.getByTestId('day-view-column-m1')).toBeInTheDocument();
+      expect(await screen.findByTestId('day-view-column-m1')).toBeInTheDocument();
       expect(screen.queryByTestId('mobile-day-view')).not.toBeInTheDocument();
     });
   });

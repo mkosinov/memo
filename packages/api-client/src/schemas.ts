@@ -1112,23 +1112,14 @@ export const AuthUserSchema = z.object({
 });
 export type AuthUser = z.infer<typeof AuthUserSchema>;
 
-export const MasterSnapshotSchema = z.object({
-  first_name: z.string(),
-  last_name: z.string(),
-  // GH #262: the card portrait served under /api/v1/files/avatar/… — null
-  // when the card has none. Optional for old bodies (additive field).
-  avatar_url: z.string().nullable().optional(),
-});
-export type MasterSnapshot = z.infer<typeof MasterSnapshotSchema>;
-
 export const AuthMeSchema = z.object({
   user: AuthUserSchema,
   permissions: z.array(z.string()),
-  master: MasterSnapshotSchema.nullable().optional(),
 });
 export type AuthMe = z.infer<typeof AuthMeSchema>;
 // #584 §4.5: /auth/me is deleted — this shape now parses ONLY the login
-// response. The guest bootstrap is the whoami chain (MyWhoamiSchema →
+// response (#845: no card snapshot; identity comes from /my/{branch}).
+// The guest bootstrap is the whoami chain (MyWhoamiSchema →
 // MyStaffProfileSchema).
 
 // The staff branch literal union (#584 §4.3): the staff surface mounts under
@@ -1179,6 +1170,9 @@ export const MyProfileSchema = z.object({
   last_name: z.string().nullable(),
   avatar_url: z.string().nullable(),
   specialties: z.array(z.string()).nullable(),
+  // #845: card position titles, read-only. Missing key (an old backend)
+  // parses to null, so the interface sees one shape.
+  positions: z.array(z.string()).nullable().default(null),
   // Private half — the owner-only user_profiles columns.
   patronymic: z.string().nullable(),
   birth_date: isoDate.nullable(),
@@ -1232,9 +1226,6 @@ export const MyStaffProfileSchema = MyProfileSchema.extend({
   email: z.string().nullable(),
   permissions: z.array(z.string()),
   master_section: MyMasterSectionSchema.nullable(),
-  // The login-shaped card snapshot the admin shell renders
-  // (archive-independent Display rule, backend MasterSnapshot).
-  master: MasterSnapshotSchema.nullable(),
 });
 export type MyStaffProfile = z.infer<typeof MyStaffProfileSchema>;
 

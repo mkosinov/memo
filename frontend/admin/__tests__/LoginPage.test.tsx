@@ -32,6 +32,13 @@ const mockGetMyWhoami = vi.mocked(getMyWhoami);
 const mockGetMyStaffProfile = vi.mocked(getMyStaffProfile);
 const mockLogin = vi.mocked(login);
 
+// #845: login reads the identity through the chain (whoami → profile). The
+// bootstrap runs first as a guest (one null whoami); the login step gets the admin.
+function wireLoginChain() {
+  mockGetMyWhoami.mockResolvedValueOnce(null).mockResolvedValue(whoamiAdmin);
+  mockGetMyStaffProfile.mockResolvedValue(mockMyStaffProfileStaffNoMaster);
+}
+
 // Bootstrap chain fixtures (#584 §5): whoami → branch profile.
 const whoamiAdmin: MyWhoami = {
   id: 'user-uuid-1',
@@ -49,7 +56,6 @@ const mockAuthMe: AuthMe = {
     email: null,
   },
   permissions: ['*'],
-  master: null,
 };
 
 // GH #414: the phone field is the PhoneField widget — the helper types the
@@ -152,7 +158,7 @@ describe('LoginPage', () => {
   it('rejects an off-site returnTo (open-redirect hardening) and falls back to /', async () => {
     // Review #3: only same-origin absolute paths pass sanitization.
     window.history.replaceState(null, '', '/login?returnTo=%2F%2Fevil.example.com%2Fphish');
-    mockLogin.mockResolvedValue(mockAuthMe);
+    wireLoginChain();    mockLogin.mockResolvedValue(mockAuthMe);
     renderLogin();
     fillForm('9990000001', 'secret123');
     clickSubmit();
@@ -163,7 +169,7 @@ describe('LoginPage', () => {
 
   it('accepts a same-origin returnTo path (positive sanitization case)', async () => {
     window.history.replaceState(null, '', '/login?returnTo=%2Frecords');
-    mockLogin.mockResolvedValue(mockAuthMe);
+    wireLoginChain();    mockLogin.mockResolvedValue(mockAuthMe);
     renderLogin();
     fillForm('9990000001', 'secret123');
     clickSubmit();
@@ -174,7 +180,7 @@ describe('LoginPage', () => {
 
   it('submits via AuthContext login: context flips to authenticated and routes to returnTo', async () => {
     window.history.replaceState(null, '', '/login?returnTo=%2Fclients');
-    mockLogin.mockResolvedValue(mockAuthMe);
+    wireLoginChain();    mockLogin.mockResolvedValue(mockAuthMe);
     renderLogin();
     await waitFor(() => {
       expect(screen.getByTestId('auth-probe')).toHaveTextContent('guest');
@@ -193,7 +199,7 @@ describe('LoginPage', () => {
   });
 
   it('routes to / on success without returnTo', async () => {
-    mockLogin.mockResolvedValue(mockAuthMe);
+    wireLoginChain();    mockLogin.mockResolvedValue(mockAuthMe);
     renderLogin();
     fillForm('9990000001', 'secret123');
     clickSubmit();

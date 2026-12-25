@@ -58,7 +58,9 @@ test.describe('GH #263 T8 — master session smoke', () => {
     // is pinned through the DB (names below prove WHICH card on the wire).
     expect(prof?.first_name).toBe('Ольга');
     expect(prof?.last_name).toBe('Середа');
-    expect(prof?.master).toMatchObject({ first_name: 'Ольга', last_name: 'Середа' });
+    // #845: the card identity is in the flat profile; the old `master`
+    // snapshot is gone from the wire.
+    expect(prof).not.toHaveProperty('master');
     expect(prof?.master_section, 'the seed master carries a masters section')
       .not.toBeNull();
     const link = queryDBRow(

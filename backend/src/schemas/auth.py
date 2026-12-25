@@ -49,26 +49,16 @@ class AuthUser(BaseModel):
     email: str | None
 
 
-class MasterSnapshot(BaseModel):
-    """Linked staff card snapshot — display only (spec §3.6 + #262 §4).
-
-    ``avatar_url`` (GH #262): the staff card portrait, served under
-    ``/api/v1/files/avatar/…`` — ``null`` when the card has none. The
-    snapshot is read from the card **regardless of its archive flag**
-    (Display rule: one's own name/avatar never blanks).
-    """
-
-    first_name: str
-    last_name: str
-    avatar_url: str | None = None
-
-
 class AuthMeResponse(BaseModel):
-    """Login/me success body: ``{user, permissions, master?}``."""
+    """Login/me success body: ``{user, permissions}``.
+
+    The staff card identity (name, avatar) is NOT part of the login
+    response (#845): the client reads it from ``/my/{branch}`` right
+    after login, the same chain the bootstrap and ``refresh()`` use.
+    """
 
     user: AuthUser
     permissions: list[str]
-    master: MasterSnapshot | None = None
 
 
 class PasswordSetupValidateRequest(BaseModel):

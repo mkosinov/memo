@@ -32,7 +32,7 @@
 import { SEED_WEEK_MONDAY } from './fixtures/seed-week';
 import { resolveBackendUrl } from './lib/backend-url';
 import { test, expect } from './fixtures/test';
-import { request as apiRequest, type Page } from '@playwright/test';
+import { request as apiRequest, type APIRequestContext, type Page } from '@playwright/test';
 import {
   cleanup,
   createTestStaff,
@@ -40,7 +40,7 @@ import {
   E2E_PASSWORD,
 } from './fixtures/factories';
 import { waitForStaffReady } from './fixtures/helpers';
-import { queryDBRow, queryDBRows } from './fixtures/db-query';
+import { queryDB, queryDBRow, queryDBRows } from './fixtures/db-query';
 
 const BACKEND = resolveBackendUrl();
 
@@ -390,7 +390,8 @@ test.describe('S4 — private fields persist; /my 401; /masters leaks nothing pr
       await popup.getByRole('menuitem', { name: 'Мои данные' }).click();
       await expect(page.locator('[data-testid="mydata-form"]')).toBeVisible({ timeout: 10_000 });
 
-      // ── Fill the private half ────────────────────────────────────────────
+      // ── Fill the private half (#845: three tabs — switch before filling) ─
+      await page.getByRole('tab', { name: 'Личное' }).click();
       await page.locator('[data-testid="mydata-patronymic"]').fill(patronymic);
       // birth_date — read-only input driven by the CalendarPopover.
       await page.locator('[data-testid="mydata-birth_date-toggle"]').click();
@@ -400,6 +401,7 @@ test.describe('S4 — private fields persist; /my 401; /masters leaks nothing pr
       await expect(page.locator('[data-testid="mydata-birth_date"]')).not.toHaveValue('');
 
       await page.locator('[data-testid="mydata-residence_address"]').fill(residence);
+      await page.getByRole('tab', { name: 'Паспорт' }).click();
       await page.locator('[data-testid="mydata-birth_place"]').fill(birthPlace);
       await page.locator('[data-testid="mydata-passport_series_number"]').fill(seriesNumber);
       await page.locator('[data-testid="mydata-passport_issued_date"]').fill(issuedDate);
@@ -416,8 +418,10 @@ test.describe('S4 — private fields persist; /my 401; /masters leaks nothing pr
       const popup2 = await openUserMenu(page);
       await popup2.getByRole('menuitem', { name: 'Мои данные' }).click();
       await expect(page.locator('[data-testid="mydata-form"]')).toBeVisible({ timeout: 10_000 });
+      await page.getByRole('tab', { name: 'Личное' }).click();
       await expect(page.locator('[data-testid="mydata-patronymic"]')).toHaveValue(patronymic);
       await expect(page.locator('[data-testid="mydata-residence_address"]')).toHaveValue(residence);
+      await page.getByRole('tab', { name: 'Паспорт' }).click();
       await expect(page.locator('[data-testid="mydata-birth_place"]')).toHaveValue(birthPlace);
       await expect(page.locator('[data-testid="mydata-passport_series_number"]')).toHaveValue(seriesNumber);
       await expect(page.locator('[data-testid="mydata-passport_issued_date"]')).toHaveValue(issuedDate);
@@ -512,7 +516,8 @@ test.describe('S6 — cardless user', () => {
       await expect(page.locator('[data-testid="mydata-last_name"]')).toHaveCount(0);
       await expect(page.locator('[data-testid="mydata-specialties"]')).toHaveCount(0);
       await expect(page.locator('[data-testid="mydata-portrait-block"]')).toHaveCount(0);
-      // The private half IS present.
+      // The private half IS present — on the «Личное» tab (#845).
+      await page.getByRole('tab', { name: 'Личное' }).click();
       await expect(page.locator('[data-testid="mydata-patronymic"]')).toBeVisible();
 
       // ── Private fields save and persist ──────────────────────────────────
@@ -525,12 +530,259 @@ test.describe('S6 — cardless user', () => {
       const popup2 = await openUserMenu(page);
       await popup2.getByRole('menuitem', { name: 'Мои данные' }).click();
       await expect(page.locator('[data-testid="mydata-form"]')).toBeVisible({ timeout: 10_000 });
+      await page.getByRole('tab', { name: 'Личное' }).click();
       await expect(page.locator('[data-testid="mydata-patronymic"]')).toHaveValue(patronymic);
 
       // Plate is STILL «Аноним» (a cardless user has no public name to show).
       await expect(plate).toContainText('Аноним');
     } finally {
       deleteUser(phone);
+    }
+  });
+});
+
+// ===========================================================================
+// #845 — card identity on /my and the «Мои данные» tabs (S7–S12, spec US-1…7)
+// ===========================================================================
+
+/** The plate's text container (the parent of the avatar/initials element). */
+function platePanel(page: Page) {
+  return page.locator('[data-testid="user-avatar"]').locator('..');
+}
+
+/** Archive a staff card. `keepAccount` = true archives the account too (D6). */
+async function archiveCard(
+  api: APIRequestContext,
+  staffId: string,
+  keepAccount: boolean,
+): Promise<void> {
+  const res = await api.post(`${BACKEND}/api/v1/staff/${staffId}/archive`, {
+    data: { archive_master: true, archive_user: !keepAccount },
+  });
+  expect(res.ok(), `archive staff ${staffId} → HTTP ${res.status()}`).toBeTruthy();
+}
+
+/** Open «Мои данные» from the user menu and wait for the form to mount. */
+async function openMyData(page: Page) {
+  const popup = await openUserMenu(page);
+  await popup.getByRole('menuitem', { name: 'Мои данные' }).click();
+  await expect(page.locator('[data-testid="mydata-form"]')).toBeVisible({ timeout: 15_000 });
+}
+
+test.describe('S7 — admin with a card: the plate shows name and avatar before and after reload', () => {
+  test('plate name and avatar survive a page reload', async ({ page, request }) => {
+    const phone = uniquePhone();
+    const staff = await createTestStaff(request, {
+      first_name: 'Анна',
+      last_name: `Плашка${Date.now()}`,
+      avatar_url: '/api/v1/files/avatar/s7-avatar.png',
+    });
+    seedUser({ phone, role: 'admin', masterId: staff.id });
+    try {
+      await loginAsUser(page, phone, E2E_PASSWORD);
+      await expect(platePanel(page)).toContainText('Анна');
+      await expect(page.locator('img[data-testid="user-avatar"]')).toHaveCount(1);
+
+      await page.reload();
+      await expect(page.locator('[data-testid="menubar"]')).toBeVisible({ timeout: 30_000 });
+      await expect(platePanel(page)).toContainText('Анна');
+      await expect(page.locator('img[data-testid="user-avatar"]')).toHaveCount(1);
+    } finally {
+      deleteUser(phone);
+      await cleanup(request, `/api/v1/staff/${staff.id}`);
+    }
+  });
+});
+
+test.describe('S8 — archived card, live account', () => {
+  test('plate shows the name; card identity is read-only; private tabs save', async ({ page, request }) => {
+    const phone = uniquePhone();
+    const staff = await createTestStaff(request, {
+      first_name: 'Ольга',
+      last_name: `Архивная${Date.now()}`,
+      master: { specialty: 'керамика', color: '#5B8C7A' },
+    });
+    seedUser({ phone, role: 'master', masterId: staff.id });
+    await archiveCard(request, staff.id, true);
+    try {
+      await loginAsUser(page, phone, E2E_PASSWORD);
+      await expect(platePanel(page)).toContainText('Ольга');
+
+      await openMyData(page);
+      // Card identity: shown, read-only (the card is archived).
+      await expect(page.locator('[data-testid="mydata-first_name"]')).toHaveValue('Ольга');
+      await expect(page.locator('[data-testid="mydata-first_name"]')).toBeDisabled();
+      await expect(page.locator('[data-testid="mydata-portrait-delete"]')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Загрузить фото' })).toHaveCount(0);
+      // Account data is read-only in every case.
+      await expect(page.locator('[data-testid="mydata-phone"]')).toBeDisabled();
+      await expect(page.locator('[data-testid="mydata-email"]')).toBeDisabled();
+
+      // The private tabs stay editable and persist.
+      await page.getByRole('tab', { name: 'Личное' }).click();
+      await page.locator('[data-testid="mydata-patronymic"]').fill('Архивовна');
+      await page.locator('[data-testid="mydata-submit"]').click();
+      await expect(page.locator('[data-testid="toast-success"]'))
+        .toContainText('Данные сохранены', { timeout: 10_000 });
+      await expect(page.locator('[data-testid="mydata-modal"]')).toBeHidden({ timeout: 10_000 });
+
+      await openMyData(page);
+      await page.getByRole('tab', { name: 'Личное' }).click();
+      await expect(page.locator('[data-testid="mydata-patronymic"]')).toHaveValue('Архивовна');
+    } finally {
+      deleteUser(phone);
+      await cleanup(request, `/api/v1/staff/${staff.id}`);
+    }
+  });
+});
+
+test.describe('S9 — «Мои данные» on a 390 px phone', () => {
+  // The phone has no user menu: «Мои данные» lives in the mobile drawer
+  // (MobileHeader, #845 US-4). The login runs on the desktop viewport (the
+  // helper waits for the desktop menubar), then the viewport narrows to 390 px.
+  test('three tabs fit without horizontal scroll; values survive tab switches; empty name opens «Основное» with the error', async ({ page, request }) => {
+    const phone = uniquePhone();
+    const staff = await createTestStaff(request, {
+      first_name: 'Мария',
+      last_name: `Мобильная${Date.now()}`,
+    });
+    seedUser({ phone, role: 'admin', masterId: staff.id });
+    try {
+      await loginAsUser(page, phone, E2E_PASSWORD);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator('[data-testid="mobile-menu-btn"]').click();
+      await page.locator('[data-testid="mobile-mydata-btn"]').click();
+      await expect(page.locator('[data-testid="mydata-form"]')).toBeVisible({ timeout: 15_000 });
+
+      const tablist = page.getByRole('tablist', { name: 'Разделы «Мои данные»' });
+      await expect(tablist).toBeVisible();
+      // The tab strip does not overflow horizontally.
+      const overflow = await tablist.evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(1);
+      // Inactive panels are not visible; the footer stays reachable.
+      await expect(page.locator('#mydata-panel-personal')).toBeHidden();
+      await expect(page.locator('#mydata-panel-passport')).toBeHidden();
+      await expect(page.locator('[data-testid="mydata-submit"]')).toBeVisible();
+
+      // Typed values survive tab switches.
+      await page.getByRole('tab', { name: 'Личное' }).click();
+      await page.locator('[data-testid="mydata-patronymic"]').fill('Тестовна');
+      await page.getByRole('tab', { name: 'Основное' }).click();
+      await page.getByRole('tab', { name: 'Личное' }).click();
+      await expect(page.locator('[data-testid="mydata-patronymic"]')).toHaveValue('Тестовна');
+
+      // An empty first name: save opens «Основное» and marks the field.
+      await page.getByRole('tab', { name: 'Основное' }).click();
+      await page.locator('[data-testid="mydata-first_name"]').fill('');
+      await page.getByRole('tab', { name: 'Паспорт' }).click();
+      await page.locator('[data-testid="mydata-submit"]').click();
+      await expect(page.getByRole('tab', { name: 'Основное' })).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('[data-testid="mydata-first_name-error"]')).toBeVisible();
+      await expect(page.locator('[data-testid="mydata-first_name"]')).toBeFocused();
+    } finally {
+      deleteUser(phone);
+      await cleanup(request, `/api/v1/staff/${staff.id}`);
+    }
+  });
+});
+
+test.describe('S10 — positions, phone and email; master specialty and colour', () => {
+  test('positions, phone and email are read-only; a master sees specialty and colour', async ({ page, request }) => {
+    const phone = uniquePhone();
+    const stamp = Date.now();
+    const positionTitle = `Должность${stamp}`;
+    const positionId = `pos-s10-${stamp}`;
+    queryDB(
+      `INSERT INTO positions (id, title, is_system, created_at, updated_at) ` +
+        `VALUES ('${positionId}', '${positionTitle}', 0, datetime('now'), datetime('now'))`,
+    );
+    const staff = await createTestStaff(request, {
+      first_name: 'Елена',
+      last_name: `Позиции${stamp}`,
+      master: { specialty: 'живопись', color: '#5B8C7A' },
+      positions: [positionId],
+    });
+    seedUser({ phone, role: 'master', masterId: staff.id });
+    try {
+      await loginAsUser(page, phone, E2E_PASSWORD);
+      await openMyData(page);
+
+      const positions = page.locator('[data-testid="mydata-positions"]');
+      await expect(positions).toHaveValue(positionTitle);
+      await expect(positions).toBeDisabled();
+      await expect(page.locator('[data-testid="mydata-phone"]')).toHaveValue(phone);
+      await expect(page.locator('[data-testid="mydata-email"]')).toHaveValue('—');
+
+      await expect(page.locator('[data-testid="mydata-specialties"]')).toHaveValue('Живопись');
+      await expect(page.locator('[data-testid="mydata-specialties"]')).toBeDisabled();
+      await expect(page.locator('[data-testid="mydata-color"]')).toHaveValue('#5B8C7A');
+    } finally {
+      deleteUser(phone);
+      await cleanup(request, `/api/v1/staff/${staff.id}`);
+    }
+  });
+});
+
+test.describe('S11 — archived account: the live session stops and login is refused', () => {
+  test('after the card and account are archived, the session is refused and login fails', async ({ page, request }) => {
+    const phone = uniquePhone();
+    const staff = await createTestStaff(request, {
+      first_name: 'Игорь',
+      last_name: `Сессия${Date.now()}`,
+    });
+    seedUser({ phone, role: 'admin', masterId: staff.id });
+    const anon = await apiRequest.newContext({
+      baseURL: BACKEND,
+      extraHTTPHeaders: { Origin: BACKEND, 'Sec-Fetch-Site': 'same-origin' },
+    });
+    try {
+      await loginAsUser(page, phone, E2E_PASSWORD);
+      await expect(platePanel(page)).toContainText('Игорь');
+
+      // Archive the card together with the account (D6 default).
+      await archiveCard(request, staff.id, false);
+
+      // The live session stops working: the next guarded load goes to /login.
+      await page.reload();
+      await expect(page).toHaveURL(/\/login/, { timeout: 15_000 });
+
+      // A fresh login is refused.
+      const login = await anon.post('/api/v1/auth/login', {
+        data: { phone, password: E2E_PASSWORD },
+      });
+      expect(login.status()).toBe(401);
+    } finally {
+      await anon.dispose();
+      deleteUser(phone);
+      await cleanup(request, `/api/v1/staff/${staff.id}`);
+    }
+  });
+});
+
+test.describe('S12 — admin with a master card lands on the master branch', () => {
+  test('after login the profile is read from GET /my/master and the master block shows', async ({ page, request }) => {
+    const phone = uniquePhone();
+    const staff = await createTestStaff(request, {
+      first_name: 'Роман',
+      last_name: `Двойная${Date.now()}`,
+      master: { specialty: 'живопись', color: '#5B8C7A' },
+    });
+    seedUser({ phone, role: 'admin', masterId: staff.id });
+    try {
+      const masterCall = page.waitForResponse(
+        (r) => r.url().includes('/api/v1/my/master'),
+        { timeout: 60_000 },
+      );
+      await loginAsUser(page, phone, E2E_PASSWORD);
+      expect((await masterCall).status()).toBe(200);
+      await expect(platePanel(page)).toContainText('Роман');
+
+      await openMyData(page);
+      await expect(page.locator('[data-testid="mydata-master-block"]')).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('[data-testid="mydata-specialties"]')).toHaveValue('Живопись');
+    } finally {
+      deleteUser(phone);
+      await cleanup(request, `/api/v1/staff/${staff.id}`);
     }
   });
 });

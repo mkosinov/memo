@@ -55,9 +55,9 @@ const staffProfileAdmin = createMockMyStaffProfile({
   has_master: false,
   specialties: null,
   master_section: null,
-  master: null,
 });
 
+// Login returns only {user, permissions} (#845): no card in the body.
 const loginMeAdmin: AuthMe = {
   user: {
     id: 'user-uuid-1',
@@ -67,13 +67,11 @@ const loginMeAdmin: AuthMe = {
     email: null,
   },
   permissions: ['*'],
-  master: null,
 };
 
 const loginMeMaster: AuthMe = {
   ...loginMeAdmin,
   user: { ...loginMeAdmin.user, role: 'master' },
-  master: { first_name: 'Анна', last_name: 'Петрова' },
 };
 
 /** Wire the happy chain: whoami → profile (spec §5 success path). */
@@ -87,7 +85,7 @@ function AuthConsumer() {
   const {
     user,
     permissions,
-    master,
+    card,
     status,
     branch,
     login: doLogin,
@@ -101,8 +99,8 @@ function AuthConsumer() {
       <span data-testid="user-id">{user?.id ?? 'none'}</span>
       <span data-testid="user-phone">{user?.phone ?? 'none'}</span>
       <span data-testid="permissions">{permissions.join(',')}</span>
-      <span data-testid="master">{master ? `${master.first_name} ${master.last_name}` : 'none'}</span>
-      <span data-testid="master-avatar">{master?.avatar_url ?? 'none'}</span>
+      <span data-testid="card">{card ? `${card.first_name} ${card.last_name}` : 'none'}</span>
+      <span data-testid="card-avatar">{card?.avatar_url ?? 'none'}</span>
       <span data-testid="branch">{branch ?? 'none'}</span>
       <span data-testid="can-payments">{can('payments:read').toString()}</span>
       <span data-testid="can-materials">{can('materials:read').toString()}</span>
@@ -176,7 +174,7 @@ describe('AuthProvider — whoami bootstrap chain (#584 §5)', () => {
     expect(screen.getByTestId('user-id')).toHaveTextContent('user-uuid-1');
     expect(screen.getByTestId('user-phone')).toHaveTextContent('+79990000001');
     expect(screen.getByTestId('permissions')).toHaveTextContent('*');
-    expect(screen.getByTestId('master')).toHaveTextContent('Ольга Середа');
+    expect(screen.getByTestId('card')).toHaveTextContent('Ольга Середа');
     expect(screen.getByTestId('branch')).toHaveTextContent('master');
   });
 
@@ -198,8 +196,8 @@ describe('AuthProvider — whoami bootstrap chain (#584 §5)', () => {
     });
     expect(mockGetMyStaffProfile).toHaveBeenCalledWith('admin');
     expect(screen.getByTestId('branch')).toHaveTextContent('admin');
-    // The admin branch carries no master section → no plate snapshot.
-    expect(screen.getByTestId('master')).toHaveTextContent('none');
+    // #845: the card identity shows in the admin branch too (only the section is null).
+    expect(screen.getByTestId('card')).toHaveTextContent('Ольга Середа');
   });
 
   it('whoami 401 (null) → guest; the profile step never fires', async () => {
@@ -300,12 +298,13 @@ describe('AuthProvider — whoami bootstrap chain (#584 §5)', () => {
       mockGetMyWhoami.mockResolvedValue(null);
     });
 
-    it('updates state to authenticated and derives the master branch', async () => {
+    it('updates state to authenticated after the chain (identity from the profile)', async () => {
       mockLogin.mockResolvedValue(loginMeMaster);
       renderAuth();
       await waitFor(() => {
         expect(screen.getByTestId('status')).toHaveTextContent('guest');
       });
+      mockChain(whoamiMaster);
       act(() => {
         screen.getByTestId('do-login-return').click();
       });
@@ -313,7 +312,7 @@ describe('AuthProvider — whoami bootstrap chain (#584 §5)', () => {
         expect(screen.getByTestId('status')).toHaveTextContent('authenticated');
       });
       expect(screen.getByTestId('user-id')).toHaveTextContent('user-uuid-1');
-      expect(screen.getByTestId('master')).toHaveTextContent('Анна Петрова');
+      expect(screen.getByTestId('card')).toHaveTextContent('Ольга Середа');
       expect(screen.getByTestId('branch')).toHaveTextContent('master');
       expect(document.body.dataset.loginReturn).toBe('user-uuid-1');
       expect(mockLogin).toHaveBeenCalledWith('+79990000001', 'secret123');
@@ -325,6 +324,7 @@ describe('AuthProvider — whoami bootstrap chain (#584 §5)', () => {
       await waitFor(() => {
         expect(screen.getByTestId('status')).toHaveTextContent('guest');
       });
+      mockChain(whoamiAdmin, staffProfileAdmin);
       act(() => {
         screen.getByTestId('do-login-return').click();
       });
@@ -393,18 +393,18 @@ describe('AuthProvider — whoami bootstrap chain (#584 §5)', () => {
   describe('refresh()', () => {
     it('re-runs the chain and updates the master snapshot', async () => {
       mockChain(whoamiMaster, createMockMyStaffProfile({
-        master: { first_name: 'Ольга', last_name: 'Середа', avatar_url: null },
+        first_name: 'Ольга', last_name: 'Середа', avatar_url: null,
       }));
       renderAuth();
       await waitFor(() => {
         expect(screen.getByTestId('status')).toHaveTextContent('authenticated');
       });
-      expect(screen.getByTestId('master-avatar')).toHaveTextContent('none');
+      expect(screen.getByTestId('card-avatar')).toHaveTextContent('none');
 
       // Server now returns an uploaded avatar + a new name.
       mockGetMyStaffProfile.mockResolvedValue({
         ...staffProfileMaster,
-        master: { first_name: 'Ольга', last_name: 'Новая', avatar_url: '/api/v1/files/avatar/n.png' },
+        first_name: 'Ольга', last_name: 'Новая', avatar_url: '/api/v1/files/avatar/n.png',
       });
       mockGetMyWhoami.mockClear();
       mockGetMyStaffProfile.mockClear();
@@ -415,8 +415,8 @@ describe('AuthProvider — whoami bootstrap chain (#584 §5)', () => {
       expect(mockGetMyWhoami).toHaveBeenCalledTimes(1);
       expect(mockGetMyStaffProfile).toHaveBeenCalledWith('master');
       await waitFor(() => {
-        expect(screen.getByTestId('master-avatar')).toHaveTextContent('/api/v1/files/avatar/n.png');
-        expect(screen.getByTestId('master')).toHaveTextContent('Ольга Новая');
+        expect(screen.getByTestId('card-avatar')).toHaveTextContent('/api/v1/files/avatar/n.png');
+        expect(screen.getByTestId('card')).toHaveTextContent('Ольга Новая');
       });
     });
 
@@ -574,11 +574,11 @@ describe('AuthProvider — whoami bootstrap chain (#584 §5)', () => {
         .mockReset()
         .mockImplementationOnce(async () => ({
           ...staffProfileMaster,
-          master: { first_name: 'Новая', last_name: 'Ф', avatar_url: null },
+          first_name: 'Новая', last_name: 'Ф', avatar_url: null,
         }))
         .mockImplementationOnce(async () => ({
           ...staffProfileMaster,
-          master: { first_name: 'Старая', last_name: 'Ф', avatar_url: null },
+          first_name: 'Старая', last_name: 'Ф', avatar_url: null,
         }));
 
       // Fire two overlapping refreshes (both call getMyWhoami synchronously).
@@ -598,7 +598,7 @@ describe('AuthProvider — whoami bootstrap chain (#584 §5)', () => {
 
       // Final state = the LATER call's snapshot, not the stale earlier one.
       await waitFor(() => {
-        expect(screen.getByTestId('master')).toHaveTextContent('Новая Ф');
+        expect(screen.getByTestId('card')).toHaveTextContent('Новая Ф');
       });
     });
   });

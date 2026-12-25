@@ -1,32 +1,29 @@
 'use client';
 
-// GH #262 T7 — MyDataModal (spec §5.2, D2/D4/D7/D12).
+// GH #262 T7 — MyDataModal (spec §5.2, D2/D4/D7/D12), reshaped by #845 §4.
 //
-// «Мои данные» — the cabinet form over GET/PUT /api/v1/my. Field-config
-// pattern of PhotoModal (per-field errors, dirty-guard confirm on close,
-// Escape). Layout rules:
-//  - Роль — read-only (the role is not editable anywhere);
-//  - Имя*/Фамилия* — the STAFF CARD half; hidden ENTIRELY when
-//    has_staff=false (D7/S6: a cardless user edits private fields only);
-//  - Специализация — read-only string (array joined with a comma), visible
-//    only when has_master=true; the admin owns it in the staff card (D4) —
-//    it is NEVER part of the PUT payload;
-//  - portrait block (preview + «Загрузить фото» + «Удалить») — only with a
-//    card; upload → POST /my/{branch}/avatar (#584 rename), delete → PUT
-//    {avatar_url: null}; both
-//    call AuthContext.refresh() so the sidebar plate updates immediately
-//    (the plate reads the snapshot STATE, not react-query — pinned T7);
-//  - «Паспорт» section — private fields + the disabled placeholder row
-//    «Фото первой страницы паспорта — появится позже» (domain-rules/
-//    profile.md: no passport-file infrastructure in v1).
+// «Мои данные» — the cabinet form over GET/PUT /api/v1/my. Three tabs on the
+// shared Tabs (#845): «Основное» (identity, read-only account data, portrait),
+// «Личное», «Паспорт». Inactive panels stay mounted with `hidden`, so typed
+// values survive switching tabs.
 //
-// PUT semantics (domain-rules/profile.md): only CHANGED keys are sent —
-// an omitted key keeps its value, a cleared text field travels as an
-// explicit null.
+// Visibility and editability (#845):
+//  - the card identity (name, portrait) shows whenever the card EXISTS, an
+//    archived card included; it is editable only while the card is active
+//    (has_staff). An archived card with a live account is read-only there;
+//  - role, phone, email, positions are read-only (`disabled`);
+//  - positions: null (no card) → no element; [] → «—»;
+//  - master section (specialties, colour): read-only, only when present;
+//  - portrait upload/delete buttons — only with an active card.
+//
+// PUT semantics (domain-rules/profile.md): only CHANGED keys are sent — an
+// omitted key keeps its value, a cleared text field travels as an explicit
+// null. Read-only keys are never in the payload.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { Modal } from '@/app/components/shared/modal/Modal';
+import { Tabs } from '@/app/components/shared/Tabs';
 import { CalendarPopover } from '@/app/components/shared/CalendarPopover';
 import { useMyProfile, useUpdateMyProfile, useUploadAvatar } from '@/hooks/useMyProfile';
 import { useAuth } from '@/contexts/AuthContext';
@@ -35,7 +32,7 @@ import { parseApiError } from '@/app/lib/api/parseApiError';
 import { toISODate } from '@/lib/datetime';
 import { toAvatarSrc } from '@/lib/avatar';
 import { useErrorReveal } from '@/app/components/shared/errorReveal';
-import type { MyProfile, MyProfileUpdate } from '@memo/api-client';
+import type { MyStaffProfile, MyProfileUpdate } from '@memo/api-client';
 import {
   MYDATA_MAIN_FIELDS,
   MYDATA_PASSPORT_FIELDS,
@@ -47,22 +44,30 @@ export interface MyDataModalProps {
   onClose: () => void;
 }
 
-/** The private-half keys (always editable) + the card names (has_staff only). */
-const PRIVATE_KEYS = [
-  ...MYDATA_MAIN_FIELDS,
-  ...MYDATA_PASSPORT_FIELDS,
-].map((f) => f.key);
+type TabId = 'main' | 'personal' | 'passport';
+
+/** The three sections of «Мои данные» (#845 §4). */
+const MYDATA_TABS = [
+  { id: 'main', label: 'Основное' },
+  { id: 'personal', label: 'Личное' },
+  { id: 'passport', label: 'Паспорт' },
+] as const satisfies ReadonlyArray<{ id: TabId; label: string }>;
+
+/** The editable private-half keys (personal + passport tabs). */
+const PRIVATE_KEYS = [...MYDATA_MAIN_FIELDS, ...MYDATA_PASSPORT_FIELDS].map((f) => f.key);
 
 type FormState = Record<string, string>;
 
-function initialForm(profile: MyProfile): FormState {
-  const form: FormState = {};
-  if (profile.has_staff) {
-    form.first_name = profile.first_name ?? '';
-    form.last_name = profile.last_name ?? '';
-  }
+function initialForm(profile: MyStaffProfile): FormState {
+  // The card names are kept in the form whatever has_staff is: the inputs
+  // are only editable when the card is active, and buildPayload() sends
+  // them only then.
+  const form: FormState = {
+    first_name: profile.first_name ?? '',
+    last_name: profile.last_name ?? '',
+  };
   for (const key of PRIVATE_KEYS) {
-    form[key] = (profile[key as keyof MyProfile] as string | null) ?? '';
+    form[key] = (profile[key as keyof MyStaffProfile] as string | null) ?? '';
   }
   return form;
 }
@@ -76,6 +81,7 @@ function parseISODate(iso: string): Date {
 }
 
 const inputClasses = 'w-full rounded-lg border px-3 py-2 text-sm transition-colors';
+const readOnlyClasses = `${inputClasses} opacity-60 cursor-not-allowed`;
 
 function inputStyle(error?: string): React.CSSProperties {
   return {
@@ -112,15 +118,15 @@ function FieldError({ testId, error }: { testId: string; error?: string }) {
 
 /* ── Inner form (mounted only once the profile query resolved) ─────── */
 
-function MyDataForm({ profile, onClose }: { profile: MyProfile; onClose: () => void }) {
+function MyDataForm({ profile, onClose }: { profile: MyStaffProfile; onClose: () => void }) {
   const { refresh } = useAuth();
   const { showToast } = useUI();
   const updateProfile = useUpdateMyProfile();
   const uploadAvatar = useUploadAvatar();
-
   const [form, setForm] = useState<FormState>(() => initialForm(profile));
   const initial = useRef<FormState>(form).current;
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [activeTab, setActiveTab] = useState<TabId>('main');
   // Portrait preview is local state so an upload/delete updates the block
   // immediately (the query refetch converges in the background).
   const [avatarUrl, setAvatarUrl] = useState<string | null>(profile.avatar_url);
@@ -140,7 +146,10 @@ function MyDataForm({ profile, onClose }: { profile: MyProfile; onClose: () => v
 
   const buildPayload = useCallback((): MyProfileUpdate => {
     const payload: MyProfileUpdate = {};
-    const keys = profile.has_staff ? ['first_name', 'last_name', ...PRIVATE_KEYS] : PRIVATE_KEYS;
+    // Card names are part of the PUT only while the card is active.
+    const keys: string[] = profile.has_staff
+      ? ['first_name', 'last_name', ...PRIVATE_KEYS]
+      : PRIVATE_KEYS;
     for (const key of keys) {
       if (form[key] !== initial[key]) {
         // A cleared field travels as an explicit null (clears server-side);
@@ -148,7 +157,8 @@ function MyDataForm({ profile, onClose }: { profile: MyProfile; onClose: () => v
         Object.assign(payload, { [key]: form[key] === '' ? null : form[key] });
       }
     }
-    // specialties is read-only (D4) — structurally never part of the payload.
+    // Read-only account data and the master section are structurally never
+    // part of the payload.
     return payload;
     // `initial` is useRef(form).current — captured once on mount, referential
     // identity never changes, so listing it is lint-honest and behavior-free.
@@ -166,14 +176,15 @@ function MyDataForm({ profile, onClose }: { profile: MyProfile; onClose: () => v
     });
   }, []);
 
-  const validate = useCallback((): boolean => {
-    // Required: only Имя/Фамилия, and only while has_staff (spec §5.2).
-    if (!profile.has_staff) return true;
+  /** Returns the first invalid field key, or null. Errors survive tab switches. */
+  const validate = useCallback((): string | null => {
+    // Required: only Имя/Фамилия, and only while the card is active.
+    if (!profile.has_staff) return null;
     const next: Record<string, string> = {};
     if (!form.first_name.trim()) next.first_name = 'Обязательное поле';
     if (!form.last_name.trim()) next.last_name = 'Обязательное поле';
     setErrors(next);
-    return Object.keys(next).length === 0;
+    return Object.keys(next)[0] ?? null;
   }, [profile.has_staff, form.first_name, form.last_name]);
 
   const handleClose = useCallback(() => {
@@ -192,8 +203,13 @@ function MyDataForm({ profile, onClose }: { profile: MyProfile; onClose: () => v
   }, [handleClose]);
 
   const handleSubmit = useCallback(async () => {
-    if (!validate()) {
+    const invalid = validate();
+    if (invalid) {
+      // A validation error opens «Основное» and focuses the first bad field.
+      // The focus waits one tick so the panel is visible first.
+      setActiveTab('main');
       revealAfterSubmit();
+      window.setTimeout(() => document.getElementById(`mydata-${invalid}`)?.focus(), 0);
       return;
     }
     try {
@@ -236,6 +252,9 @@ function MyDataForm({ profile, onClose }: { profile: MyProfile; onClose: () => v
   }, [updateProfile, refresh, showToast]);
 
   const busy = updateProfile.isPending;
+  // The card identity (name, portrait) exists only for a user with a card
+  // (archived included). No card → the form is role + private fields only (S6).
+  const hasCard = profile.first_name !== null;
   // Fix-round issue 4: BOTH portrait buttons disable while ANY portrait
   // mutation is in flight — the upload (uploadAvatar) and the delete
   // (updateProfile with avatar_url:null) share one busy flag.
@@ -309,6 +328,56 @@ function MyDataForm({ profile, onClose }: { profile: MyProfile; onClose: () => v
     );
   };
 
+  /** A read-only account or card value: disabled, never in the payload. */
+  const readOnlyField = (id: string, label: string, value: string) => (
+    <div key={id} className="flex flex-col gap-1">
+      <FieldLabel htmlFor={`mydata-${id}`} label={label} />
+      <input
+        id={`mydata-${id}`}
+        data-testid={`mydata-${id}`}
+        type="text"
+        value={value}
+        disabled
+        className={readOnlyClasses}
+        style={inputStyle()}
+      />
+    </div>
+  );
+
+  /** Имя / Фамилия: editable only while the card is active (has_staff). */
+  const nameField = (key: 'first_name' | 'last_name', label: string) => {
+    if (!profile.has_staff) return readOnlyField(key, label, profile[key] ?? '');
+    const testId = `mydata-${key}`;
+    const error = errors[key];
+    return (
+      <div key={key} className="flex flex-col gap-1">
+        <FieldLabel htmlFor={testId} label={label} required />
+        <input
+          id={testId}
+          data-testid={testId}
+          type="text"
+          value={form[key] ?? ''}
+          onChange={(e) => handleChange(key, e.target.value)}
+          className={inputClasses}
+          style={inputStyle(error)}
+          aria-invalid={!!error}
+          aria-describedby={error ? `${testId}-error` : undefined}
+        />
+        <FieldError testId={`${testId}-error`} error={error} />
+      </div>
+    );
+  };
+
+  /** Props shared by the three tab panels (`hidden` keeps them mounted). */
+  const panelProps = (tab: TabId) => ({
+    id: `mydata-panel-${tab}`,
+    role: 'tabpanel' as const,
+    'aria-labelledby': `mydata-tab-${tab}`,
+    tabIndex: activeTab === tab ? 0 : -1,
+    hidden: activeTab !== tab,
+    className: 'space-y-4',
+  });
+
   return (
     <div ref={dialogRef} className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center" role="dialog" aria-modal="true">
       <div className="absolute inset-0 bg-black/30 backdrop-blur-sm" onClick={handleClose} />
@@ -316,6 +385,7 @@ function MyDataForm({ profile, onClose }: { profile: MyProfile; onClose: () => v
         title="Мои данные"
         onClose={handleClose}
         testId="mydata-modal"
+        fullScreenOnMobile
         footer={
           <div className="flex justify-end gap-2">
             <button
@@ -337,9 +407,22 @@ function MyDataForm({ profile, onClose }: { profile: MyProfile; onClose: () => v
           </div>
         }
       >
-        <div className="flex-1 overflow-y-auto px-6 pb-4 space-y-4" data-testid="mydata-form">
-          {/* ── Portrait (card owners only, D7) ── */}
-          {profile.has_staff && (
+        {/* Three equal columns, no horizontal scroll (#825), 44 px tall tabs. */}
+        <div data-testid="mydata-tabs">
+          <Tabs<TabId>
+            tabs={MYDATA_TABS}
+            active={activeTab}
+            onChange={setActiveTab}
+            ariaLabel="Разделы «Мои данные»"
+            idPrefix="mydata"
+            className="grid grid-cols-3 border-b px-2"
+          />
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-6 py-4" data-testid="mydata-form">
+          {/* ── «Основное»: identity, account data, portrait ── */}
+          <section {...panelProps('main')}>
+            {hasCard && (
             <div className="flex items-center gap-4" data-testid="mydata-portrait-block">
               {avatarUrl ? (
                 /* GH #301: optimized Image (spec §4.3). toAvatarSrc
@@ -362,128 +445,109 @@ function MyDataForm({ profile, onClose }: { profile: MyProfile; onClose: () => v
                   {(form.first_name || 'А').charAt(0).toUpperCase()}
                 </div>
               )}
-              <div className="flex flex-col gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={portraitBusy}
-                  className="px-3 py-1.5 text-xs rounded-lg border transition-colors disabled:opacity-50"
-                  style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}
-                >
-                  {uploadAvatar.isPending ? 'Загрузка...' : 'Загрузить фото'}
-                </button>
-                {avatarUrl && (
+              {/* Portrait changes need an active card (D7). */}
+              {profile.has_staff && (
+                <div className="flex flex-col gap-1.5">
                   <button
                     type="button"
-                    data-testid="mydata-portrait-delete"
-                    onClick={() => void handleDeleteAvatar()}
+                    onClick={() => fileInputRef.current?.click()}
                     disabled={portraitBusy}
                     className="px-3 py-1.5 text-xs rounded-lg border transition-colors disabled:opacity-50"
-                    style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                    style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}
                   >
-                    Удалить
+                    {uploadAvatar.isPending ? 'Загрузка...' : 'Загрузить фото'}
                   </button>
+                  {avatarUrl && (
+                    <button
+                      type="button"
+                      data-testid="mydata-portrait-delete"
+                      onClick={() => void handleDeleteAvatar()}
+                      disabled={portraitBusy}
+                      className="px-3 py-1.5 text-xs rounded-lg border transition-colors disabled:opacity-50"
+                      style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                    >
+                      Удалить
+                    </button>
+                  )}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    data-testid="mydata-portrait-file"
+                    onChange={(e) => void handleFileChange(e)}
+                    className="hidden"
+                  />
+                </div>
+              )}
+            </div>
+            )}
+
+            {readOnlyField('role', 'Роль', profile.role)}
+            {hasCard && nameField('first_name', 'Имя')}
+            {hasCard && nameField('last_name', 'Фамилия')}
+
+            {/* Positions: null = no card (no element); [] = «—». */}
+            {profile.positions !== null &&
+              readOnlyField(
+                'positions',
+                'Должности',
+                profile.positions.length > 0 ? profile.positions.join(', ') : '—',
+              )}
+
+            {readOnlyField('phone', 'Телефон', profile.phone)}
+            {readOnlyField('email', 'Почта', profile.email ?? '—')}
+
+            {/* Master section: specialties and colour, read-only, only when present. */}
+            {profile.master_section && (
+              <div className="space-y-4" data-testid="mydata-master-block">
+                {readOnlyField(
+                  'specialties',
+                  'Специализация',
+                  profile.master_section.specialties.join(', '),
                 )}
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  data-testid="mydata-portrait-file"
-                  onChange={(e) => void handleFileChange(e)}
-                  className="hidden"
-                />
+                <div className="flex flex-col gap-1">
+                  <FieldLabel htmlFor="mydata-color" label="Цвет" />
+                  <div className="flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      data-testid="mydata-color-swatch"
+                      className="w-5 h-5 rounded-full border flex-shrink-0"
+                      style={{ backgroundColor: profile.master_section.color, borderColor: 'var(--line)' }}
+                    />
+                    <input
+                      id="mydata-color"
+                      data-testid="mydata-color"
+                      type="text"
+                      value={profile.master_section.color}
+                      disabled
+                      className={readOnlyClasses}
+                      style={inputStyle()}
+                    />
+                  </div>
+                </div>
               </div>
+            )}
+          </section>
+
+          {/* ── «Личное» ── */}
+          <section {...panelProps('personal')}>
+            {MYDATA_MAIN_FIELDS.map(renderField)}
+          </section>
+
+          {/* ── «Паспорт» ── */}
+          <section {...panelProps('passport')}>
+            {MYDATA_PASSPORT_FIELDS.map(renderField)}
+            {/* Placeholder row — v1 has no passport-file infrastructure
+                (domain-rules/profile.md): disabled, no interaction. */}
+            <div
+              data-testid="mydata-passport-photo-placeholder"
+              aria-disabled="true"
+              className="rounded-lg border border-dashed px-3 py-2 text-sm select-none"
+              style={{ borderColor: 'var(--line)', color: 'var(--ink-light)' }}
+            >
+              {PASSPORT_PHOTO_PLACEHOLDER}
             </div>
-          )}
-
-          {/* ── Роль — read-only ── */}
-          <div className="flex flex-col gap-1">
-            <FieldLabel htmlFor="mydata-role" label="Роль" />
-            <input
-              id="mydata-role"
-              data-testid="mydata-role"
-              type="text"
-              value={profile.role}
-              disabled
-              className={`${inputClasses} opacity-60 cursor-not-allowed`}
-              style={inputStyle()}
-            />
-          </div>
-
-          {/* ── Имя / Фамилия — the card half, hidden without a card (D7) ── */}
-          {profile.has_staff && (
-            <>
-              <div className="flex flex-col gap-1">
-                <FieldLabel htmlFor="mydata-first_name" label="Имя" required />
-                <input
-                  id="mydata-first_name"
-                  data-testid="mydata-first_name"
-                  type="text"
-                  value={form.first_name ?? ''}
-                  onChange={(e) => handleChange('first_name', e.target.value)}
-                  className={inputClasses}
-                  style={inputStyle(errors.first_name)}
-                  aria-invalid={!!errors.first_name}
-                  aria-describedby={errors.first_name ? 'mydata-first_name-error' : undefined}
-                />
-                <FieldError testId="mydata-first_name-error" error={errors.first_name} />
-              </div>
-              <div className="flex flex-col gap-1">
-                <FieldLabel htmlFor="mydata-last_name" label="Фамилия" required />
-                <input
-                  id="mydata-last_name"
-                  data-testid="mydata-last_name"
-                  type="text"
-                  value={form.last_name ?? ''}
-                  onChange={(e) => handleChange('last_name', e.target.value)}
-                  className={inputClasses}
-                  style={inputStyle(errors.last_name)}
-                  aria-invalid={!!errors.last_name}
-                  aria-describedby={errors.last_name ? 'mydata-last_name-error' : undefined}
-                />
-                <FieldError testId="mydata-last_name-error" error={errors.last_name} />
-              </div>
-            </>
-          )}
-
-          {/* ── Специализация — read-only string, master section only (D4) ── */}
-          {profile.has_master && (
-            <div className="flex flex-col gap-1">
-              <FieldLabel htmlFor="mydata-specialties" label="Специализация" />
-              <input
-                id="mydata-specialties"
-                data-testid="mydata-specialties"
-                type="text"
-                value={(profile.specialties ?? []).join(', ')}
-                disabled
-                className={`${inputClasses} opacity-60 cursor-not-allowed`}
-                style={inputStyle()}
-              />
-            </div>
-          )}
-
-          {/* ── Private half — main section ── */}
-          {MYDATA_MAIN_FIELDS.map(renderField)}
-
-          {/* ── Паспорт ── */}
-          <div className="pt-2 border-t" style={{ borderColor: 'var(--line)' }}>
-            <h3 className="text-sm font-semibold mb-3" style={{ color: 'var(--ink)' }}>
-              Паспорт
-            </h3>
-            <div className="space-y-4">
-              {MYDATA_PASSPORT_FIELDS.map(renderField)}
-              {/* Placeholder row — v1 has no passport-file infrastructure
-                  (domain-rules/profile.md): disabled, no interaction. */}
-              <div
-                data-testid="mydata-passport-photo-placeholder"
-                aria-disabled="true"
-                className="rounded-lg border border-dashed px-3 py-2 text-sm select-none"
-                style={{ borderColor: 'var(--line)', color: 'var(--ink-light)' }}
-              >
-                {PASSPORT_PHOTO_PLACEHOLDER}
-              </div>
-            </div>
-          </div>
+          </section>
         </div>
       </Modal>
     </div>

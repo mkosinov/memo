@@ -8,6 +8,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { getMenuItems, getSectionTitle, PHOTO_ITEM, AUDIT_ITEM, NOTIFICATIONS_ITEM } from './Menubar';
 import { Drawer } from '../shared/drawer/Drawer';
 import { MobileCreateButton } from '../schedule/MobileCreateButton';
+import { MyDataModal } from '../modal/MyDataModal';
 
 /**
  * #808: mobile shell header for the whole `(main)` group — hamburger + current
@@ -78,8 +79,17 @@ export function MobileHeader({ action }: MobileHeaderProps) {
   };
 
   const closeDrawer = () => setDrawerOpen(false);
+  // «Мои данные» (#845 US-4): the phone has no user menu, so the drawer carries
+  // the entry. The modal is rendered OUTSIDE the sticky header (its stacking
+  // context would otherwise trap the overlay below the topbar).
+  const [myDataOpen, setMyDataOpen] = useState(false);
+  const openMyData = () => {
+    closeDrawer();
+    setMyDataOpen(true);
+  };
 
   return (
+    <>
     <header
       data-testid="mobile-header"
       className="sticky top-0 z-[var(--z-topbar)] flex items-center gap-2 text-white md:hidden"
@@ -176,7 +186,21 @@ export function MobileHeader({ action }: MobileHeaderProps) {
             </nav>
           </>
         )}
+
+        <div className="border-t border-white/10 mx-3" />
+        <div className="px-3 py-3">
+          <button
+            type="button"
+            data-testid="mobile-mydata-btn"
+            onClick={openMyData}
+            className="w-full text-left px-3 py-2 text-sm rounded-lg text-white/90 hover:bg-white/5 transition-colors"
+          >
+            Мои данные
+          </button>
+        </div>
       </Drawer>
     </header>
+      {myDataOpen && <MyDataModal onClose={() => setMyDataOpen(false)} />}
+    </>
   );
 }

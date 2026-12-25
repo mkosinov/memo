@@ -510,6 +510,7 @@ export const mockMyProfileMaster: MyProfile = {
   last_name: 'Середа',
   avatar_url: '/api/v1/files/avatar/o.png',
   specialties: ['живопись', 'графика'],
+  positions: ['Мастер', 'Администратор'],
   patronymic: 'Ивановна',
   birth_date: '1990-05-13',
   residence_address: 'Невский пр. 28',
@@ -538,6 +539,7 @@ export const mockMyProfileNoCard: MyProfile = {
   last_name: null,
   avatar_url: null,
   specialties: null,
+  positions: null,
 };
 
 /** Factory for creating MyProfile objects with overrides. */
@@ -553,8 +555,8 @@ export function createMockMyProfile(
 // ─── MyStaffProfile (#584 §4.3 — GET/PUT /api/v1/my/{branch}) ────────────────
 // The branch profile = the flat MyProfile PLUS the account half that moved
 // from /auth/me (user_id/phone/email/permissions) and the master-branch
-// additions (master_section + master snapshot; null in the admin branch —
-// the backend serializes the None defaults).
+// section (master_section; null in the admin branch — the backend serializes
+// the None defaults). The card identity lives in the flat half (#845).
 
 /** A master with a linked staff card — the full master-branch profile. */
 export const mockMyStaffProfileMaster: MyStaffProfile = {
@@ -564,7 +566,6 @@ export const mockMyStaffProfileMaster: MyStaffProfile = {
   email: null,
   permissions: ['*'],
   master_section: { specialties: ['живопись', 'графика'], color: '#004D56' },
-  master: { first_name: 'Ольга', last_name: 'Середа', avatar_url: '/api/v1/files/avatar/o.png' },
 };
 
 /** A staff member WITHOUT a master section — the admin-branch shape. */
@@ -572,7 +573,6 @@ export const mockMyStaffProfileStaffNoMaster: MyStaffProfile = {
   ...mockMyStaffProfileMaster,
   ...mockMyProfileStaffNoMaster,
   master_section: null,
-  master: null,
 };
 
 /** A user with no staff card (D7/S6) — names/specialties/portrait hidden. */
@@ -580,7 +580,6 @@ export const mockMyStaffProfileNoCard: MyStaffProfile = {
   ...mockMyStaffProfileMaster,
   ...mockMyProfileNoCard,
   master_section: null,
-  master: null,
 };
 
 /** Factory for creating MyStaffProfile objects with overrides. */

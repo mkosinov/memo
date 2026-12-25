@@ -38,7 +38,7 @@ vi.mock('@memo/api-client', async (importOriginal) => {
 // `authenticated` so the settings provider settles.
 vi.mock('../contexts/AuthContext', () => ({
   useAuth: vi.fn(() => ({
-    user: { id: 'u1' }, permissions: [], master: null, status: 'authenticated', branch: 'master' as const,
+    user: { id: 'u1' }, permissions: [], card: null, status: 'authenticated', branch: 'master' as const,
     login: vi.fn(), logout: vi.fn(), can: vi.fn(() => false), refresh: vi.fn(),
   })),
 }));
@@ -173,7 +173,7 @@ describe('Schedule Page', () => {
       vi.mocked(useIsMobile).mockReturnValue({ isMobile: false, isReady: true });
       renderPage();
       expect(await screen.findByTestId('schedule-empty-hint')).toBeInTheDocument();
-      expect(screen.getByTestId('day-view-column-m1')).toBeInTheDocument();
+      expect(await screen.findByTestId('day-view-column-m1')).toBeInTheDocument();
       expect(screen.queryByTestId('mobile-day-view')).not.toBeInTheDocument();
     });
   });

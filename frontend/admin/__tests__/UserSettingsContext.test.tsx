@@ -56,7 +56,7 @@ function mockAuthState(
   return {
     user: status === 'authenticated' ? { ...authUser } : null,
     permissions: ['*'],
-    master: null,
+    card: null,
     status,
     branch,
     login: vi.fn(),

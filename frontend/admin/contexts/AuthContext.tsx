@@ -10,24 +10,35 @@ import {
   logout as apiLogout,
   setUnauthorizedHandler,
 } from '@memo/api-client';
-import type { AuthUser, MasterSnapshot, MyStaffProfile, MyWhoami, StaffBranch } from '@memo/api-client';
+import type { AuthUser, MyStaffProfile, MyWhoami, StaffBranch } from '@memo/api-client';
 import { markForcedNavigation } from '@/lib/forcedNavigation';
 import { clearMasterOfflineStorage } from '@/lib/offlineCache';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'guest';
 
-/** Snapshot applied by the bootstrap chain and refresh (#584 §5). */
+/**
+ * The owner's staff card for display (#845): name and avatar, whatever the
+ * card's archive flag. `null` in the session means there is no card at all.
+ */
+export interface StaffCardView {
+  first_name: string;
+  last_name: string;
+  avatar_url: string | null;
+}
+
+/** Snapshot applied by the bootstrap chain, the login chain and refresh (#584 §5). */
 interface StaffSnapshot {
   user: AuthUser;
   permissions: string[];
-  master: MasterSnapshot | null;
+  card: StaffCardView | null;
   branch: StaffBranch;
 }
 
 interface AuthContextType {
   user: AuthUser | null;
   permissions: string[];
-  master: MasterSnapshot | null | undefined;
+  /** The staff card identity (#845); null when the account has no card. */
+  card: StaffCardView | null;
   status: AuthStatus;
   /** #584 §5: the computed staff branch ("master" ∈ roles ? "master" :
    *  "admin") — the audience address for the staff profile / settings
@@ -61,10 +72,17 @@ function staffBranchFromRoles(roles: MyWhoami['roles']): StaffBranch | null {
 }
 
 // Map the branch profile onto the shell snapshot. user_id is the account id.
-// #584: the profile wire carries no master_id (the /auth/me legacy field);
-// no admin-app consumer reads user.master_id — the plate uses the master
-// snapshot below.
+// The card identity (#845) comes from the flat profile: first/last name are
+// null exactly when the account has no card, archived cards included.
 function staffSnapshotFromProfile(profile: MyStaffProfile, branch: StaffBranch): StaffSnapshot {
+  const card: StaffCardView | null =
+    profile.first_name !== null && profile.last_name !== null
+      ? {
+          first_name: profile.first_name,
+          last_name: profile.last_name,
+          avatar_url: profile.avatar_url,
+        }
+      : null;
   return {
     user: {
       id: profile.user_id,
@@ -74,7 +92,7 @@ function staffSnapshotFromProfile(profile: MyStaffProfile, branch: StaffBranch):
       email: profile.email,
     },
     permissions: profile.permissions,
-    master: profile.master ?? null,
+    card,
     branch,
   };
 }
@@ -101,7 +119,7 @@ async function fetchStaffSnapshot(): Promise<StaffSnapshot | null> {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [permissions, setPermissions] = useState<string[]>([]);
-  const [master, setMaster] = useState<MasterSnapshot | null | undefined>(undefined);
+  const [card, setCard] = useState<StaffCardView | null>(null);
   const [status, setStatus] = useState<AuthStatus>('loading');
   const [branch, setBranch] = useState<StaffBranch | null>(null);
   // GH #262 T7 fix-round (issue 3): monotonic counter for refresh() — only
@@ -116,7 +134,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const resetSession = useCallback(() => {
     setUser(null);
     setPermissions([]);
-    setMaster(undefined);
+    setCard(null);
     setBranch(null);
     setStatus('guest');
   }, []);
@@ -135,7 +153,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (snap) {
           setUser(snap.user);
           setPermissions(snap.permissions);
-          setMaster(snap.master);
+          setCard(snap.card);
           setBranch(snap.branch);
           setStatus('authenticated');
         } else {
@@ -170,29 +188,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // login/logout are UNCHANGED (#584 §5) — the login response keeps the
-  // AuthMe shape. The branch is derived from the login role (staff-only
-  // surface: client accounts carry no password, so role ∈ master|admin).
-  // A combined admin+master therefore starts on the admin branch here; the
-  // next refresh() re-derives "master" from whoami. Both branches serve the
-  // same account/rows (§4.4), so settings are unaffected.
+  // login (#845, spec §3.4): apiLogin only sets the cookie and returns
+  // {user, permissions}; the identity is then read through the same chain
+  // the bootstrap uses (whoami → branch profile). The state is written in
+  // ONE block after the chain succeeds, so a half-loaded session never shows.
+  // The branch is the one the chain derives ("master" wins over "admin").
+  // Failure rules:
+  // - apiLogin parse error → fail-closed reset + rethrow (as before);
+  // - apiLogin 401 / network → rethrow, state untouched;
+  // - chain failure or empty chain (null) after a good login → if this login
+  //   is still the latest (seq), best-effort apiLogout() then reset to guest,
+  //   and rethrow. A newer refresh()/login owns the state otherwise.
   const login = useCallback(
     async (phone: string, password: string): Promise<AuthUser> => {
       try {
-        const me = await apiLogin(phone, password);
-        setUser(me.user);
-        setPermissions(me.permissions);
-        setMaster(me.master);
-        setBranch(me.user.role === 'master' ? 'master' : 'admin');
-        setStatus('authenticated');
-        return me.user;
+        await apiLogin(phone, password);
       } catch (error) {
-        // Fail-closed (#480 §3.3): a parse error of the login response means
-        // the auth contract is broken — reset the session (never leave a
-        // half-trusted state) and rethrow so the login page shows the error.
-        // Other errors (ApiError 401, network) keep the previous behavior:
-        // no state written, the error propagates as-is.
         if (error instanceof ZodError) resetSession();
+        throw error;
+      }
+      const seq = ++refreshSeq.current;
+      try {
+        const snap = await fetchStaffSnapshot();
+        if (!snap) throw new Error('Профиль сотрудника недоступен');
+        if (seq === refreshSeq.current) {
+          setUser(snap.user);
+          setPermissions(snap.permissions);
+          setCard(snap.card);
+          setBranch(snap.branch);
+          setStatus('authenticated');
+        }
+        return snap.user;
+      } catch (error) {
+        if (seq === refreshSeq.current) {
+          await apiLogout().catch(() => undefined);
+          clearMasterOfflineStorage();
+          resetSession();
+        }
         throw error;
       }
     },
@@ -235,7 +267,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (snap) {
         setUser(snap.user);
         setPermissions(snap.permissions);
-        setMaster(snap.master);
+        setCard(snap.card);
         setBranch(snap.branch);
         setStatus('authenticated');
       } else {
@@ -267,7 +299,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, permissions, master, status, branch, login, logout, can, refresh }}
+      value={{ user, permissions, card, status, branch, login, logout, can, refresh }}
     >
       {children}
     </AuthContext.Provider>

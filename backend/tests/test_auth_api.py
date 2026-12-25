@@ -190,7 +190,7 @@ class TestLogin:
         assert body["user"]["role"] == "admin"
         assert body["user"]["master_id"] is None
         assert body["permissions"] == ["*"]
-        assert body["master"] is None
+        assert "master" not in body
 
         cookie = _cookie_header(resp)
         assert "memo_staff_session=" in cookie
@@ -199,22 +199,18 @@ class TestLogin:
         assert "secure" not in cookie.lower()  # ENV=testing → no Secure flag
         assert f"max-age={int(ABSOLUTE_CAP.total_seconds())}" in cookie.lower()
 
-    def test_login_master_returns_linked_master_snapshot(
+    def test_login_master_body_has_no_card_snapshot(
         self, anon_client, _master_user, _master_profile,
     ) -> None:
+        """T6 (#845): the login body is exactly {user, permissions}; the
+        card identity is read from /my after login, not from this body."""
         resp = _login(anon_client, _master_user["phone"])
         assert resp.status_code == 200, resp.text
 
         body = resp.json()
+        assert set(body) == {"user", "permissions"}
         assert body["user"]["role"] == "master"
         assert body["user"]["master_id"] == _master_profile
-        # GH #262: the snapshot gained ``avatar_url`` (None — the fixture
-        # card has no portrait); name+avatar come from the card itself.
-        assert body["master"] == {
-            "first_name": "Ольга",
-            "last_name": "Иванова",
-            "avatar_url": None,
-        }
         assert "records:read" in body["permissions"]
         # GH #263 T1 delta: master now HOLDS payments:write (scope cuts it
         # to own records' payments at the router layer, D5).

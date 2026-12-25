@@ -26,7 +26,7 @@ interface UserMenuProps {
 }
 
 export function UserMenu({ collapsed }: UserMenuProps) {
-  const { master, logout } = useAuth();
+  const { card, logout } = useAuth();
   const { theme, toggleTheme } = useUI();
 
   const [open, setOpen] = useState(false);
@@ -38,14 +38,12 @@ export function UserMenu({ collapsed }: UserMenuProps) {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
-  // Plate content per spec rev 3 (D9): first + last name from the
-  // branch-profile snapshot (#584: the whoami chain
-  // getMyWhoami() → getMyStaffProfile(branch) supplies archived-card names
-  // too); «Аноним» only when the card carries no name — in practice, when
-  // there is no card at all.
-  const fullName = master ? `${master.first_name} ${master.last_name}`.trim() : '';
+  // Plate content (#845): the name and avatar come from the staff card in
+  // the session snapshot (`card`), which the login chain and bootstrap fill
+  // whatever the card's archive flag. «Аноним» only when there is no card.
+  const fullName = card ? `${card.first_name} ${card.last_name}`.trim() : '';
   const displayName = fullName || 'Аноним';
-  const avatarUrl = master?.avatar_url ?? null;
+  const avatarUrl = card?.avatar_url ?? null;
 
   // Outside mousedown closes the popup (DataTable action-menu pattern).
   useEffect(() => {
@@ -179,7 +177,10 @@ export function UserMenu({ collapsed }: UserMenuProps) {
       >
         {avatar}
         {!collapsed && (
-          <span className="flex-1 min-w-0 text-xs text-white/90 truncate text-left">
+          <span
+            data-testid="user-menu-name"
+            className="flex-1 min-w-0 text-xs text-white/90 truncate text-left"
+          >
             {displayName}
           </span>
         )}

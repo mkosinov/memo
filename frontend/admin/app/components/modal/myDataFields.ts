@@ -22,16 +22,17 @@ export interface MyDataFieldConfig {
   required?: boolean;
 }
 
-/** The main-section private fields, in spec order. The card names
+/** «Основное»: the optional patronymic, rendered under Фамилия. The card names
  *  (first_name/last_name) are rendered separately by the modal — they are
  *  required and conditionally visible (has_staff only). */
 export const MYDATA_MAIN_FIELDS: MyDataFieldConfig[] = [
   { key: 'patronymic', label: 'Отчество', type: 'text' },
-  { key: 'birth_date', label: 'Дата рождения', type: 'calendar' },
-  { key: 'residence_address', label: 'Адрес проживания', type: 'text' },
 ];
 
+/** «Паспорт»: the birth date and the actual residence, then the passport data. */
 export const MYDATA_PASSPORT_FIELDS: MyDataFieldConfig[] = [
+  { key: 'birth_date', label: 'Дата рождения', type: 'calendar' },
+  { key: 'residence_address', label: 'Адрес фактического проживания', type: 'text' },
   { key: 'birth_place', label: 'Место рождения', type: 'text' },
   { key: 'passport_series_number', label: 'Серия и номер', type: 'text' },
   { key: 'passport_issued_date', label: 'Когда выдан', type: 'date' },

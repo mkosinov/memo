@@ -115,7 +115,13 @@ describe('LoginPage', () => {
     mockGetMyWhoami.mockResolvedValue(null);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Let the in-flight submit handler settle while the DOM is still mounted: a
+    // late setState after the environment is torn down throws "window is not
+    // defined" (CI flake, #845).
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     vi.clearAllMocks();
     window.history.replaceState(null, '', '/login');
   });
@@ -245,7 +251,13 @@ describe('LoginPage — phone widget (GH #414, spec §Экран входа)', (
     mockGetMyWhoami.mockResolvedValue(null);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Let the in-flight submit handler settle while the DOM is still mounted: a
+    // late setState after the environment is torn down throws "window is not
+    // defined" (CI flake, #845).
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     vi.clearAllMocks();
     window.history.replaceState(null, '', '/login');
   });

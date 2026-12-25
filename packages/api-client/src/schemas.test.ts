@@ -25,7 +25,6 @@ import {
   type MasterViewResponse,
   LocationResponseSchema,
   type LocationResponse,
-  TagResponseSchema,
   ServiceResponseSchema,
   type ServiceResponse,
   ActivityCreateSchema,
@@ -98,7 +97,6 @@ import {
   MyPaymentListResponseSchema,
   MyMasterActivitySchema,
   MyMasterActivityListSchema,
-  MyMasterVisitRowSchema,
   MyMasterRecordSummarySchema,
   MyMasterRecordDetailSchema,
   MyMasterRecordListSchema,
@@ -569,7 +567,7 @@ describe('StaffResponseSchema', () => {
   });
 
   it('rejects missing required field', () => {
-    const { first_name, ...without } = validStaff;
+    const { first_name: _first_name, ...without } = validStaff;
     expect(() => StaffResponseSchema.parse(without)).toThrow();
   });
 
@@ -1252,7 +1250,7 @@ describe('LocationResponseSchema', () => {
   });
 
   it('rejects missing title', () => {
-    const { title, ...without } = validLocation;
+    const { title: _title, ...without } = validLocation;
     expect(() => LocationResponseSchema.parse(without)).toThrow();
   });
 
@@ -1621,7 +1619,7 @@ describe('ActivityCreateSchema', () => {
   });
 
   it('rejects missing required fields', () => {
-    const { master_id, ...without } = validActivityCreate;
+    const { master_id: _master_id, ...without } = validActivityCreate;
     expect(() => ActivityCreateSchema.parse(without)).toThrow();
   });
 
@@ -1739,7 +1737,7 @@ describe('PhotoResponseSchema', () => {
   });
 
   it('rejects missing required field', () => {
-    const { id, ...without } = validPhoto;
+    const { id: _id, ...without } = validPhoto;
     expect(() => PhotoResponseSchema.parse(without)).toThrow();
   });
 });
@@ -1916,7 +1914,7 @@ describe('VisitResponseSchema', () => {
   });
 
   it('rejects missing required field', () => {
-    const { id, ...without } = validVisit;
+    const { id: _id, ...without } = validVisit;
     expect(() => VisitResponseSchema.parse(without)).toThrow();
   });
 });
@@ -1964,7 +1962,7 @@ describe('RecordResponseSchema', () => {
   });
 
   it('rejects missing required field', () => {
-    const { id, ...without } = validRecord;
+    const { id: _id, ...without } = validRecord;
     expect(() => RecordResponseSchema.parse(without)).toThrow();
   });
 
@@ -2258,7 +2256,7 @@ describe('ClientResponseSchema', () => {
   });
 
   it('rejects missing required field', () => {
-    const { id, ...without } = validClient;
+    const { id: _id, ...without } = validClient;
     expect(() => ClientResponseSchema.parse(without)).toThrow();
   });
 });
@@ -2334,7 +2332,7 @@ describe('PaymentResponseSchema', () => {
   });
 
   it('rejects missing required field', () => {
-    const { id, ...without } = validPayment;
+    const { id: _id, ...without } = validPayment;
     expect(() => PaymentResponseSchema.parse(without)).toThrow();
   });
 });
@@ -2601,7 +2599,7 @@ describe('ServiceCreateSchema', () => {
   });
 
   it('rejects missing duration', () => {
-    const { duration, ...data } = validServiceCreate;
+    const { duration: _duration, ...data } = validServiceCreate;
     expect(() => ServiceCreateSchema.parse(data)).toThrow();
   });
 
@@ -2766,7 +2764,7 @@ describe('LocationCreateSchema', () => {
   });
 
   it('rejects missing capacity', () => {
-    const { capacity, ...data } = validLocationCreate;
+    const { capacity: _capacity, ...data } = validLocationCreate;
     expect(() => LocationCreateSchema.parse(data)).toThrow();
   });
 

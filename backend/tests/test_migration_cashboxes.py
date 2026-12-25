@@ -339,7 +339,10 @@ class TestCashboxesPaymentLedgerMigration:
 
     def test_ledger_rows_are_immutable(self, tmp_path: Path) -> None:
         """UPDATE and DELETE on a ledger row both hit the RAISE(ABORT)
-        triggers; the row itself survives untouched."""
+        triggers; the row itself survives untouched. The seed-reset unlock
+        marker (a DATA row in cashbox_operations_unlock — the e2e canon's
+        schema-stable stand-down, GH #850 Task 11) lifts the guards, and
+        its removal re-arms them."""
         db = tmp_path / "cashbox_immutable.db"
         _migrate_from_legacy(db)
 
@@ -357,6 +360,29 @@ class TestCashboxesPaymentLedgerMigration:
             ):
                 conn.execute(text(
                     "DELETE FROM cashbox_operations WHERE id = 'p1'"
+                ))
+            # The unlock marker ships ABSENT — the immutability contract
+            # holds everywhere outside a reset.
+            assert _scalar(db, "SELECT COUNT(*) FROM cashbox_operations_unlock") == 0
+            # DATA marker → the guards stand down (the reset's DELETE path).
+            with engine.begin() as conn:
+                conn.execute(text(
+                    "INSERT INTO cashbox_operations_unlock (id)"
+                    " VALUES ('cashbox-unlock-seed-reset-marker')"
+                ))
+                conn.execute(text(
+                    "UPDATE cashbox_operations SET amount_kopecks = amount_kopecks"
+                    " WHERE id = 'p1'"
+                ))
+            # Marker removed → armed again.
+            with engine.begin() as conn:
+                conn.execute(text("DELETE FROM cashbox_operations_unlock"))
+            with engine.begin() as conn, pytest.raises(
+                IntegrityError, match="cashbox_operations immutable"
+            ):
+                conn.execute(text(
+                    "UPDATE cashbox_operations SET amount_kopecks = 0"
+                    " WHERE id = 'p1'"
                 ))
         finally:
             engine.dispose()

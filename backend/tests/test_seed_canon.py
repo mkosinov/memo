@@ -6,13 +6,14 @@ schema and the REAL seed (not the vitest hand-made mini-schema):
   - scripts/gen_seed_canon.py snapshots a pristine seeded DB into a canon
     SQL file (DELETE + re-INSERT for every non-blacklisted table);
   - frontend/admin/e2e/fixtures/seed-reset.ts (resetToSeed) applies that
-    file through the sqlite3 CLI before every e2e test.
+    file through PYTHON sqlite3 with the backend's ``lower()`` UDF
+    registered (scripts/apply_seed_canon.py) before every e2e test.
 
 The fixture builds a throwaway DB under pytest's tmp_path, generates the
-canon with the real generator subprocess, and the helper applies it with
-the exact same command the TS wrapper uses. Pollution techniques are
-ported from frontend/admin/__tests__/seed-reset.test.ts (resetToSeed
-group) — techniques, not verbatim TS.
+canon with the real generator subprocess, and the helper applies it the
+same way the TS wrapper does (python sqlite3 + the UDF). Pollution
+techniques are ported from frontend/admin/__tests__/seed-reset.test.ts
+(resetToSeed group) — techniques, not verbatim TS.
 """
 
 import hashlib
@@ -65,21 +66,6 @@ FIXED_IDS = {
 }
 
 
-def _require_sqlite3_cli() -> None:
-    """Fail with ONE named reason when the sqlite3 CLI is missing.
-
-    Without the utility both the apply helper and these tests collapse
-    into a pile of confusing errors; a single named failure is the spec
-    (design doc §Риски).
-    """
-    try:
-        subprocess.run(
-            ["sqlite3", "--version"], check=True, capture_output=True, shell=False
-        )
-    except (FileNotFoundError, subprocess.CalledProcessError) as exc:
-        pytest.fail(f"sqlite3 CLI is not available (`sqlite3 --version`): {exc!r}")
-
-
 @dataclass(frozen=True)
 class CanonStack:
     """Paths of a canon test + canon application exactly like resetToSeed."""
@@ -89,7 +75,12 @@ class CanonStack:
     sandbox: Path  # the test's tmp_path — a destructive canon must not escape it
 
     def apply(self) -> None:
-        """Apply the canon with the very command resetToSeed uses."""
+        """Apply the canon the way resetToSeed does — through PYTHON
+        sqlite3 with the backend's ``lower()`` UDF registered
+        (scripts/apply_seed_canon.py; GH #850 Task 11: the sqlite3 CLI's
+        builtin ``lower`` writes functional-index entries
+        (ux_cashboxes_active_lower_name / ux_specialties_lower_title) that
+        the backend's UDF-registered connections cannot maintain)."""
         # The retry wrapper (sqliteExecWithRetry) is a TS-side concern and is deliberately not reproduced here.
         sandbox = self.sandbox.resolve()
         assert self.db.resolve().is_relative_to(sandbox), (
@@ -98,11 +89,18 @@ class CanonStack:
         assert self.canon.resolve().is_relative_to(sandbox), (
             f"canon file is outside tmp_path: {self.canon}"
         )
-        subprocess.run(
-            ["sqlite3", str(self.db), f".read '{self.canon}'"],
-            check=True,
-            shell=False,
-        )
+        conn = sqlite3.connect(str(self.db))
+        try:
+            conn.create_function(
+                "lower",
+                1,
+                lambda s: s.lower() if s is not None else None,
+                deterministic=True,
+            )
+            conn.executescript(self.canon.read_text(encoding="utf-8"))
+            conn.commit()
+        finally:
+            conn.close()
 
 
 def scalar(db: Path, sql: str) -> Any:
@@ -302,8 +300,6 @@ async def canon_stack(tmp_path: Path) -> CanonStack:
          shell=False, sys.executable, check=True, timeout as a
          hang-guard).
     """
-    _require_sqlite3_cli()
-
     db = tmp_path / "canon-test.db"
     canon = tmp_path / "canon-test.db.canon.sql"
 

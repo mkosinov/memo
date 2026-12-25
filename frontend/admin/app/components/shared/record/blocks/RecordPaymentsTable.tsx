@@ -185,7 +185,12 @@ export function RecordPaymentsTable({
   // Spec US-7: no active cashboxes → the new-payment form is BLOCKED (already
   // saved payments stay visible); admin gets the «Создать кассу» link, master
   // the message. While the list is still loading the form stays available.
-  const creationBlocked = !isReadOnly && cashboxesLoaded && activeCashboxes.length === 0;
+  // NOT gated on isReadOnly (#850 e2e US-7): the master's only live payments
+  // surface is the read-only record card — the spec's «мастер — сообщение
+  // "Обратитесь к администратору"» must reach it there. The banner is
+  // informational; the mutational parts (totals row, add button) stay behind
+  // their own !isReadOnly gates below.
+  const creationBlocked = cashboxesLoaded && activeCashboxes.length === 0;
   // Spec «Сбои и восстановление»: a LOAD failure of the active list blocks
   // creation too (explainable error + «Повторить»), without hiding already
   // saved payments. Only a list with NO usable data blocks — a stale list

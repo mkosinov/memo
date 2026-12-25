@@ -16,6 +16,21 @@ Output file layout (one statement stream, applied by `sqlite3` CLI):
     INSERT INTO "<table>" ("<col>", ...) VALUES (...);  -- seed rows
     COMMIT;
 
+The data block carries the LEDGER UNLOCK MARKER protocol (GH #850
+Task 11): the ledger's immutability triggers (`cashbox_operations_no_*`
+— RAISE(ABORT) on UPDATE/DELETE unless the marker row exists — see
+migration c8a4e2f6b0d9) would abort the reset's own DELETE. The
+generator emits two PLAIN DATA statements around the transaction when
+the source schema carries `cashbox_operations_unlock` (an alembic DB —
+on a create_all DB there are no triggers and no marker table, so the
+canon stays exactly as before): `INSERT OR REPLACE` of the marker row
+before `BEGIN IMMEDIATE` lifts the guard, `DELETE` of the same row after
+`COMMIT` restores it. DATA writes from a second process keep the live
+backend's connections healthy — a schema change (DROP/CREATE TRIGGER)
+from outside provably poisons them ("database disk image is malformed"
+on their next write, reproduced deterministically), which is why the
+marker is DATA, never DDL.
+
 Blacklist (spec rev 4 §Решение п.3; #482 spec §5; #581 rename):
   - audit_logs — append-only journal, never wiped by design;
   - sessions   — the auth-cookie invariant (GH #252 §3.1): storageState
@@ -82,6 +97,33 @@ def list_tables(conn: sqlite3.Connection) -> list[str]:
     return [r[0] for r in rows if r[0] not in BLACKLIST_TABLES]
 
 
+def list_triggers(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    """(Kept for the docstring contract) — unused since the marker
+    protocol replaced the DDL snapshot; the marker needs NO schema
+    knowledge beyond the marker table's existence."""
+    rows = conn.execute(
+        "SELECT name, sql FROM sqlite_master "
+        "WHERE type = 'trigger' AND sql IS NOT NULL "
+        "ORDER BY name"
+    ).fetchall()
+    return [(str(r[0]), str(r[1])) for r in rows]
+
+
+def has_unlock_marker_table(conn: sqlite3.Connection) -> bool:
+    """Does the source schema carry the ledger unlock marker table?
+
+    Migration c8a4e2f6b0d9 creates it together with the ledger
+    immutability triggers; a create_all schema (backend unit tests) has
+    neither — the marker protocol must not emit statements against a
+    missing table there.
+    """
+    row = conn.execute(
+        "SELECT COUNT(*) FROM sqlite_master "
+        "WHERE type = 'table' AND name = 'cashbox_operations_unlock'"
+    ).fetchone()
+    return bool(row and row[0])
+
+
 def dump_table(conn: sqlite3.Connection, table: str, out) -> None:
     cols = [r[1] for r in conn.execute(f'PRAGMA table_info("{table}")').fetchall()]
     if not cols:
@@ -102,6 +144,7 @@ def main() -> None:
         tables = list_tables(conn)
         if not tables:
             sys.exit(f"[gen_seed_canon] no tables found in {db_path} — was the stack seeded?")
+        unlock_marker = has_unlock_marker_table(conn)
 
         # Remove a stale canon up front: a failed generation must abort the
         # stack (set -e in the shard script), never silently keep the old file.
@@ -124,12 +167,26 @@ def main() -> None:
                 # hundreds of times per shard; crash-durability of a throwaway
                 # test DB is worthless, lock-safety is fully preserved).
                 out.write("PRAGMA synchronous=NORMAL;\n")
+                # Ledger unlock marker (#850): a DATA stand-down for the
+                # immutability triggers — lift before the transaction,
+                # restore after COMMIT (see the module docstring). The
+                # emitted DELETE also keeps the globalSetup canon-sanity
+                # table-coverage check satisfied for the marker table.
+                if unlock_marker:
+                    out.write(
+                        "INSERT OR REPLACE INTO cashbox_operations_unlock (id)"
+                        " VALUES ('cashbox-unlock-seed-reset-marker');\n"
+                    )
                 out.write("BEGIN IMMEDIATE;\n")
                 for t in tables:
                     out.write(f'DELETE FROM "{t}";\n')
                 for t in tables:
                     dump_table(conn, t, out)
                 out.write("COMMIT;\n")
+                if unlock_marker:
+                    out.write(
+                        "DELETE FROM cashbox_operations_unlock;\n"
+                    )
             os.replace(tmp_path, out_path)
         except BaseException:
             try:

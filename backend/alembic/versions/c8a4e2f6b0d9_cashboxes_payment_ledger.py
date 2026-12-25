@@ -125,9 +125,38 @@ CREATE TABLE cashbox_operations (
 )
 """
 
+"""
+The seed-reset UNLOCK MARKER (GH #850 Task 11). The e2e canon reset clears
+the ledger with a plain ``DELETE`` — but a BEFORE DELETE trigger with no
+way to stand down would abort it. Dropping/recreating the triggers from
+the reset side (the only alternative) bumps the schema cookie from a
+SECOND process, which poisons the live backend's pooled connections
+("database disk image is malformed" on their next write — reproduced
+deterministically). A DATA marker row is the schema-stable stand-down:
+the guards fire only while the marker row is ABSENT, the app never
+touches the table, and the reset lifts/restores the guard with two plain
+data statements (gen_seed_canon.py emits them; no DDL involved). The
+table ships EMPTY — the DB-level immutability contract ("a raw
+UPDATE/DELETE hits the trigger") holds everywhere outside a reset.
+"""
+
+_UNLOCK_TABLE_DDL = """
+CREATE TABLE cashbox_operations_unlock (
+    id VARCHAR(36) PRIMARY KEY
+)
+"""
+
+_UNLOCK_MARKER_ID = "cashbox-unlock-seed-reset-marker"
+
+_UNLOCK_MARKER_INSERT_SQL = (
+    "INSERT OR REPLACE INTO cashbox_operations_unlock (id) VALUES"
+    " ('" + _UNLOCK_MARKER_ID + "')"
+)
+
 _NO_UPDATE_TRIGGER_DDL = """
 CREATE TRIGGER cashbox_operations_no_update
 BEFORE UPDATE ON cashbox_operations
+WHEN NOT EXISTS (SELECT 1 FROM cashbox_operations_unlock)
 BEGIN
     SELECT RAISE(ABORT, 'cashbox_operations immutable');
 END
@@ -136,6 +165,7 @@ END
 _NO_DELETE_TRIGGER_DDL = """
 CREATE TRIGGER cashbox_operations_no_delete
 BEFORE DELETE ON cashbox_operations
+WHEN NOT EXISTS (SELECT 1 FROM cashbox_operations_unlock)
 BEGIN
     SELECT RAISE(ABORT, 'cashbox_operations immutable');
 END
@@ -217,6 +247,9 @@ def upgrade() -> None:
     # 1) Tables (column-for-column mirrors of the ORM models).
     op.execute(sa.text(_CASHBOXES_DDL))
     op.execute(sa.text(_CASHBOX_OPERATIONS_DDL))
+    # 1a) The seed-reset unlock marker (empty — the reset inserts the row
+    #     as DATA around the ledger DELETE; see the docstring above).
+    op.execute(sa.text(_UNLOCK_TABLE_DDL))
 
     # 1b) The new payments link — nullable (legacy payments stay
     #     unassigned until a manual PATCH). SQLite takes a REFERENCES
@@ -317,5 +350,6 @@ def downgrade() -> None:
     op.execute(sa.text("DROP TRIGGER IF EXISTS cashbox_operations_no_update"))
     op.execute(sa.text("DROP INDEX IF EXISTS uq_cashbox_operations_posting"))
     op.execute(sa.text("DROP INDEX IF EXISTS ux_cashboxes_active_lower_name"))
+    op.execute(sa.text("DROP TABLE cashbox_operations_unlock"))
     op.execute(sa.text("DROP TABLE cashbox_operations"))
     op.execute(sa.text("DROP TABLE cashboxes"))

@@ -29,6 +29,13 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
 WEB_DIR="$ROOT_DIR/frontend/web"
 
+# shard-helpers contract: the CALLER owns ROOT (the admin donor defines it
+# the same way, scripts/test-all.sh) — dead-run sweeps and the tail audit
+# remove tag-suffixed resources by "$ROOT"-rooted globs. The container env
+# happens to export ROOT, masking the miss; on a bare host `set -u` kills
+# the sweep with «ROOT: unbound variable» (found running #850 Task 11).
+ROOT="$ROOT_DIR"
+
 export PATH="/root/.npm-global/bin:$PATH"
 
 source "$ROOT_DIR/scripts/lib/shard-helpers.sh"

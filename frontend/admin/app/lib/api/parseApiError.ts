@@ -63,6 +63,13 @@ const CODE_DEFAULTS: Record<string, string> = {
   CASHBOX_NOT_FOUND: 'Касса не найдена',
   CASHBOX_BALANCE_NEGATIVE: 'Недостаточно средств в кассе',
   CASHBOX_NO_CHANGE: 'Остаток совпадает с целевым — нет изменений',
+  // GH #850 Task 9 — the record payment form (RecordPaymentsTable). The
+  // stale-cashbox codes toast with the select reverting to the previous
+  // value; the 409 keeps the failed form as typed. Copy mirrors the backend
+  // errors.py map (CASHBOX_NOT_FOUND already above).
+  CASHBOX_UNAVAILABLE: 'Касса недоступна для новых поступлений',
+  CASHBOX_REQUIRED: 'Не указана касса',
+  PAYMENT_SERVICE_UNAVAILABLE: 'Услуга записи недоступна — исправьте запись',
 };
 
 /**

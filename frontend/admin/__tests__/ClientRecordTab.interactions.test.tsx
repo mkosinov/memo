@@ -4,6 +4,13 @@ import React from 'react';
 import { createMockGridSettings } from './helpers/mockContexts';
 
 // ─── Mock UIContext ────────────────────────────────────────────────────────
+
+// #850: RecordPaymentsTable reads the session role for the US-7 empty-list
+// branch — tests run as admin (the clients surfaces are admin-only).
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { role: 'admin' } }),
+}));
+
 vi.mock('@/contexts/UIContext', () => ({
   useUI: () => ({
     deleteMode: false,

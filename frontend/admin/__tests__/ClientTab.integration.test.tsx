@@ -58,6 +58,13 @@ vi.mock('@memo/api-client', async (importOriginal) => ({
 const mockEnqueuePendingAction = vi.fn();
 
 vi.mock('@/contexts/RecordsContext', () => ({ useRecords: vi.fn() }));
+
+// #850: RecordPaymentsTable reads the session role for the US-7 empty-list
+// branch — tests run as admin (the clients surfaces are admin-only).
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { role: 'admin' } }),
+}));
+
 vi.mock('@/contexts/UIContext', () => ({ useUI: vi.fn() }));
 vi.mock('@/contexts/PendingActionsContext', () => ({
   usePendingActions: () => ({ enqueuePendingAction: mockEnqueuePendingAction }),

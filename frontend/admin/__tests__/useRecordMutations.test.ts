@@ -823,18 +823,22 @@ describe('useRecordMutations', () => {
   });
 
   describe('addPayment', () => {
-    it('calls createPayment with record id, amount and method', async () => {
+    // #850: the payment carries an ACTIVE cashbox id — the legacy `method`
+    // enum never rides the create body.
+    const CASHBOX_ID = 'cb-active-1';
+
+    it('calls createPayment with record id, amount and cashbox_id', async () => {
       const { wrapper } = createQueryClientWrapper();
       const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });
 
       await act(async () => {
-        await result.current.addPayment(3500, 'card');
+        await result.current.addPayment(3500, CASHBOX_ID);
       });
 
       expect(mockCreatePayment).toHaveBeenCalledWith({
         record_id: recordId,
         amount: 3500,
-        method: 'card',
+        cashbox_id: CASHBOX_ID,
       });
     });
 
@@ -844,7 +848,7 @@ describe('useRecordMutations', () => {
       const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });
 
       await act(async () => {
-        await result.current.addPayment(3500, 'cash');
+        await result.current.addPayment(3500, CASHBOX_ID);
       });
 
       // Reader: RecordModal visit + visit cells use ['record',id] only.
@@ -862,7 +866,7 @@ describe('useRecordMutations', () => {
 
       let returned: unknown;
       await act(async () => {
-        returned = await result.current.addPayment(3500, 'card');
+        returned = await result.current.addPayment(3500, CASHBOX_ID);
       });
 
       expect(returned).toEqual(mockPaymentResponse);
@@ -874,7 +878,7 @@ describe('useRecordMutations', () => {
       const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });
 
       await act(async () => {
-        await result.current.addPayment(3500, 'card');
+        await result.current.addPayment(3500, CASHBOX_ID);
       });
 
       // Reader: RecordsTable reads `paid` from the view row — prefix ['records']
@@ -896,7 +900,7 @@ describe('useRecordMutations', () => {
       const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });
 
       await act(async () => {
-        await result.current.addPayment(3500, 'card');
+        await result.current.addPayment(3500, CASHBOX_ID);
       });
 
       // Per-record cache contains the new payment
@@ -1484,7 +1488,7 @@ describe('useRecordMutations', () => {
       const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });
 
       await act(async () => {
-        await result.current.addPayment(3500, 'card');
+        await result.current.addPayment(3500, 'cb-active-1');
       });
 
       // Per-record + global ['payments']

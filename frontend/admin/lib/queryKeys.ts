@@ -104,6 +104,12 @@ export const qk = {
   // mutation invalidates the prefix once and refreshes the header, the
   // ledger AND the directory together.
   cashboxCurrent: (id: string) => ['cashboxes', 'current', id] as const,
+  // GH #850 Task 9: the payment form's cashbox select source (GET
+  // /cashboxes/active — id+name of ACTIVE cashboxes only, admin AND master).
+  // NESTED under the ['cashboxes'] prefix like cashboxOperations — the
+  // archive/restore mutations' prefix invalidation drops an archived cashbox
+  // from the payment select without touching invalidate.ts.
+  cashboxesActive: ['cashboxes', 'active'] as const,
   // GH #344 §7: the «Журнал» paged-list family prefix. The journal is
   // append-only and has no invalidation sources of its own (reads age out
   // via the standard staleTime) — own fetches key under this prefix only.

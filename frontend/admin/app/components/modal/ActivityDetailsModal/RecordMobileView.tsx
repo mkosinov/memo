@@ -13,6 +13,7 @@ import { safeStatus } from '@/app/lib/status-utils';
 import { ClientLabelById } from './ClientLabelById';
 import { useRecordData } from '@/hooks/useRecordData';
 import { useRecordMutations } from '@/hooks/useRecordMutations';
+import { useActiveCashboxes } from '@/hooks/useActiveCashboxes';
 import { useDeleteRecord } from '@/hooks/useDeleteRecord';
 import { useActivity } from '@/hooks/useActivities';
 import { useUI } from '@/contexts/UIContext';
@@ -61,12 +62,18 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
   const queryClient = useQueryClient();
   const { showToast } = useUI();
   const { data: activity } = useActivity(record?.activity_id ?? '');
+  // #850: the payment form's cashbox options (active only).
+  const { data: activeCashboxes } = useActiveCashboxes();
 
   // ── Local state ──────────────────────────────────────────────────────
   const [editingVisitId, setEditingVisitId] = useState<string | null>(null);
   const [payOpen, setPayOpen] = useState(false);
   const [payAmount, setPayAmount] = useState('');
-  const [payMethod, setPayMethod] = useState<PaymentMethod>('cash');
+  // #850: the mobile form picks an ACTIVE cashbox (the same useActiveCashboxes
+  // source as the desktop table) — the legacy method enum is gone from the
+  // send path. Labels of saved rows stay on the read-side `method` bridge
+  // until the dedicated labels pass.
+  const [payCashboxId, setPayCashboxId] = useState('');
   const [addVisitorOpen, setAddVisitorOpen] = useState(false);
   const [newVisitorName, setNewVisitorName] = useState('');
   const [newVisitorAge, setNewVisitorAge] = useState('');
@@ -171,14 +178,15 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
   const handleSubmitPayment = useCallback(() => {
     const amount = Number(payAmount);
     if (!Number.isFinite(amount) || amount <= 0) return;
-    addPayment(amount, payMethod)
+    if (!payCashboxId) return; // no active cashbox — the select is the gate
+    addPayment(amount, payCashboxId)
       .then(() => {
         setPayOpen(false);
         setPayAmount('');
         showToast('Оплата внесена');
       })
       .catch((err) => showToast(parseApiError(err).message, 'error'));
-  }, [payAmount, payMethod, addPayment, showToast]);
+  }, [payAmount, payCashboxId, addPayment, showToast]);
 
   // Wrong-method fix: payments are deletable right from the list. The shared
   // deferred flow IS the accidental-delete guard — the row vanishes at once,
@@ -462,13 +470,14 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
               <select
                 className="w-full rounded-lg border px-3 py-2 text-sm max-md:min-h-11"
                 style={{ borderColor: 'var(--line)' }}
-                value={payMethod}
-                onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
-                data-testid="record-payment-method"
+                value={payCashboxId}
+                onChange={(e) => setPayCashboxId(e.target.value)}
+                data-testid="record-payment-cashbox"
               >
-                <option value="cash">Наличные</option>
-                <option value="card">Карта</option>
-                <option value="transfer">Перевод</option>
+                <option value="" disabled={payCashboxId !== ''}>Касса не указана</option>
+                {(activeCashboxes ?? []).map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
               </select>
               <div className="flex items-center gap-3">
                 <button
@@ -495,6 +504,7 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
               type="button"
               onClick={() => {
                 setPayAmount(toPay > 0 ? String(toPay) : '');
+                setPayCashboxId(activeCashboxes?.[0]?.id ?? '');
                 setPayOpen(true);
               }}
               className="w-full py-2.5 rounded-lg text-sm font-medium text-white max-md:min-h-11"

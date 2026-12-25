@@ -132,6 +132,20 @@ export function buildDefaultQueryImpl(
     if (key === 'payments') {
       return { data: mockPayments, isLoading: false, error: null } as any;
     }
+    // #850: useActiveCashboxes (['cashboxes', 'active']) — a normal non-empty
+    // active list keeps the payment form's «+ Добавить» available by default
+    // (the empty-list US-7 branch belongs to RecordPaymentsTable.test); the
+    // catch-all row shape below is not an array and would crash the map.
+    if (key === 'cashboxes') {
+      return {
+        data: [
+          { id: 'cb-1', name: 'Основная касса' },
+          { id: 'cb-2', name: 'Эквайринг' },
+        ],
+        isLoading: false,
+        error: null,
+      } as any;
+    }
     return { data: mockRecord, isLoading: false, error: null } as any;
   });
 }

@@ -4,6 +4,13 @@ import React from 'react';
 import { createMockGridSettings } from './helpers/mockContexts';
 
 // ─── Mock UIContext ────────────────────────────────────────────────────────
+
+// #850: RecordPaymentsTable reads the session role for the US-7 empty-list
+// branch — tests run as admin (the clients surfaces are admin-only).
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { role: 'admin' } }),
+}));
+
 vi.mock('@/contexts/UIContext', () => ({
   useUI: () => ({
     deleteMode: false,
@@ -209,8 +216,13 @@ describe('ClientRecordTab — integration with shared atoms', () => {
   // ─── Mutations wiring ──────────────────────────────────────────────
 
   it('addPayment fires createPayment mutation', async () => {
+    // #850: the new-payment form needs an active cashbox — feed one via the
+    // keyed useQuery override (['cashboxes', 'active'] → first key 'cashboxes').
+    buildDefaultQueryImpl(mockUseQuery, {
+      cashboxes: { data: [{ id: 'cb-1', name: 'Основная касса' }], isLoading: false, error: null },
+    });
     render(<ClientRecordTab recordId="r1" clientId="c1" />);
-    // Open new payment row
+    // Open new payment row (the cashbox prefills with the first active one)
     fireEvent.click(screen.getByTestId('btn-add-payment'));
     const amountInput = screen.getByTestId('add-payment-amount');
     fireEvent.change(amountInput, { target: { value: '2000' } });
@@ -220,7 +232,7 @@ describe('ClientRecordTab — integration with shared atoms', () => {
       expect(createPayment).toHaveBeenCalledWith({
         record_id: 'r1',
         amount: 2000,
-        method: 'card',
+        cashbox_id: 'cb-1',
         created_at: expect.any(String),
       });
     });

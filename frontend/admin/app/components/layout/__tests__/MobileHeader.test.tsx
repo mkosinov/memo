@@ -331,3 +331,35 @@ describe('MobileHeader «+» create button (GH #808 Task 5)', () => {
     expect(screen.getByTestId('create-datetime')).toHaveValue('2026-06-01T00:00');
   });
 });
+
+describe('MobileHeader drawer — user plate and release tag (#845)', () => {
+  beforeEach(() => {
+    __resetNavigation('', '/schedule');
+  });
+
+  it('shows the staff card name and avatar initial in the drawer plate', () => {
+    mockUseAuth.mockReturnValue({
+      ...mockAuthState('admin'),
+      card: { first_name: 'Ольга', last_name: 'Середа', avatar_url: null },
+    } as unknown as ReturnType<typeof useAuth>);
+    renderHeader();
+    fireEvent.click(screen.getByTestId('mobile-menu-btn'));
+    expect(screen.getByTestId('mobile-user-plate')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-user-name')).toHaveTextContent('Ольга Середа');
+    expect(screen.getByTestId('mobile-user-avatar')).toHaveTextContent('О');
+  });
+
+  it('falls back to «Аноним» when the account has no card', () => {
+    mockUseAuth.mockReturnValue({ ...mockAuthState('admin'), card: null } as unknown as ReturnType<typeof useAuth>);
+    renderHeader();
+    fireEvent.click(screen.getByTestId('mobile-menu-btn'));
+    expect(screen.getByTestId('mobile-user-name')).toHaveTextContent('Аноним');
+  });
+
+  it('shows the release tag at the bottom of the drawer', () => {
+    mockUseAuth.mockReturnValue(mockAuthState('admin'));
+    renderHeader();
+    fireEvent.click(screen.getByTestId('mobile-menu-btn'));
+    expect(screen.getByTestId('mobile-app-version')).toHaveTextContent(/^memo /);
+  });
+});

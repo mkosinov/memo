@@ -636,7 +636,7 @@ test.describe('S9 — «Мои данные» on a 390 px phone', () => {
   // The phone has no user menu: «Мои данные» lives in the mobile drawer
   // (MobileHeader, #845 US-4). The login runs on the desktop viewport (the
   // helper waits for the desktop menubar), then the viewport narrows to 390 px.
-  test('three tabs fit without horizontal scroll; values survive tab switches; empty name opens «Основное» with the error', async ({ page, request }) => {
+  test('two tabs fit without horizontal scroll; values survive tab switches; empty name opens «Основное» with the error', async ({ page, request }) => {
     const phone = uniquePhone();
     const staff = await createTestStaff(request, {
       first_name: 'Мария',
@@ -647,6 +647,9 @@ test.describe('S9 — «Мои данные» on a 390 px phone', () => {
       await loginAsUser(page, phone, E2E_PASSWORD);
       await page.setViewportSize({ width: 390, height: 844 });
       await page.locator('[data-testid="mobile-menu-btn"]').click();
+      // The drawer carries the same identity plate as the desktop sidebar.
+      await expect(page.locator('[data-testid="mobile-user-name"]')).toContainText('Мария');
+      await expect(page.locator('[data-testid="mobile-app-version"]')).toBeVisible();
       await page.locator('[data-testid="mobile-mydata-btn"]').click();
       await expect(page.locator('[data-testid="mydata-form"]')).toBeVisible({ timeout: 15_000 });
 

@@ -66,6 +66,9 @@
 #      the notification subsystem (GH #818: redis + relay/dispatcher/worker
 #      compose healthchecks) never turned healthy in time; inspect with
 #      `docker compose ps` and `docker compose logs <service>`
+#   7  edge conf gate — the freshly pulled edge image carries an invalid
+#      nginx.conf (nginx -t failed inside it); migrations NOT run, the
+#      previous release keeps running untouched (GH #716)
 #
 # Compose CLI: `docker compose` (v2 plugin) when available, else standalone
 # `docker-compose` — the VPS docker vintage is unknown, both must work.
@@ -219,6 +222,29 @@ done
 if [ -n "${REGISTRY_TOKEN:-}" ]; then
   docker logout "$registry_host" >/dev/null 2>&1 || true
 fi
+
+# ── edge conf gate BEFORE migrations (GH #716, spec 2026-12-25 §3) ──────────
+# The edge image is already pulled; validate its baked nginx.conf before
+# migrations touch the DB. Without this, a broken conf surfaces at
+# `compose up` (exit 5) AFTER migrations have run. Same mechanism as the
+# deploy.yml conf gate: nginx -t with a throwaway self-signed pair at the
+# contract paths (the 443 servers refuse to parse without certs).
+log "edge conf gate: nginx -t inside ${REGISTRY_PREFIX}/edge:${tag}"
+CERTDIR="$(mktemp -d)"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+  -keyout "$CERTDIR/privkey.pem" -out "$CERTDIR/fullchain.pem" \
+  -subj "/CN=edge-conf-gate.local" >/dev/null 2>&1
+CONF_GATE_CID="memo-edge-conf-gate-deploy"
+docker rm -f "$CONF_GATE_CID" >/dev/null 2>&1 || true
+docker create --name "$CONF_GATE_CID" "${REGISTRY_PREFIX}/edge:${tag}" nginx -t >/dev/null
+docker cp "$CERTDIR" "$CONF_GATE_CID:/etc/nginx/certs"
+conf_gate_ok=1
+if ! docker start -a "$CONF_GATE_CID"; then
+  conf_gate_ok=0
+fi
+docker rm -f "$CONF_GATE_CID" >/dev/null 2>&1 || true
+rm -rf "$CERTDIR"
+[ "$conf_gate_ok" = 1 ] || die 7 "edge image conf invalid — migrations NOT run, the previous release keeps running; fix the conf and re-deploy"
 
 # ── migrations BEFORE up -d (spec §3.2/§4.2) ───────────────────────────────
 log "migrations: compose run --rm backend alembic upgrade head"

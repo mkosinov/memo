@@ -188,7 +188,7 @@ describe('ClientRecordTab — API interactions', () => {
     vi.mocked(resolveDeleteRecord).mockResolvedValue(undefined);
     vi.mocked(createPayment).mockResolvedValue({
       id: 'p1', record_id: 'r1', amount: 1000, method: 'card',
-      created_at: '', updated_at: '',
+      created_at: '', updated_at: '', cashbox_id: null, cashbox_name: null,
     });
     vi.mocked(deletePayment).mockResolvedValue(undefined);
     vi.mocked(createVisitor).mockResolvedValue({

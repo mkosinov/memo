@@ -116,7 +116,7 @@ describe('ClientRecordTab — integration with shared atoms', () => {
     vi.mocked(dryRunDeleteRecord).mockResolvedValue(undefined);
     vi.mocked(createPayment).mockResolvedValue({
       id: 'p_new', record_id: 'r1', amount: 1000, method: 'card',
-      created_at: '', updated_at: '',
+      created_at: '', updated_at: '', cashbox_id: null, cashbox_name: null,
     });
     vi.mocked(deletePayment).mockResolvedValue(undefined);
     vi.mocked(createVisitor).mockResolvedValue({

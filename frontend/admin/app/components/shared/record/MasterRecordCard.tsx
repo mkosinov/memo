@@ -168,7 +168,7 @@ function MasterRecordCompositionBody({ detail }: { detail: MyMasterRecordDetail 
     amount: p.amount,
     method: p.method as PaymentResponse['method'],
     created_at: p.created_at ?? '',
-    updated_at: '',
+    updated_at: '', cashbox_id: null, cashbox_name: null,
   }));
 
   return (

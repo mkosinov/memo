@@ -229,7 +229,7 @@ describe('RecordPaymentsTable — amount > 0 guard', () => {
       amount: 5000,
       method: 'card',
       created_at: '2026-07-01T10:00:00',
-      updated_at: '2026-07-01T10:00:00',
+      updated_at: '2026-07-01T10:00:00', cashbox_id: null, cashbox_name: null,
     };
 
     const { onPatchPayment } = renderPaymentsTable({
@@ -287,7 +287,7 @@ describe('RecordPaymentsTable — editable payment date on new rows', () => {
       amount: 5000,
       method: 'card',
       created_at: '2026-07-01T10:00:00',
-      updated_at: '2026-07-01T10:00:00',
+      updated_at: '2026-07-01T10:00:00', cashbox_id: null, cashbox_name: null,
     };
 
     renderPaymentsTable({ payments: [existingPayment] });
@@ -367,8 +367,8 @@ describe('RecordPaymentsTable — saved rows derive from payments prop (useMemo)
 
   it('renders saved rows derived from payments prop', () => {
     const payments: PaymentResponse[] = [
-      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00' },
-      { id: 'p2', record_id: 'r1', amount: 2000, method: 'cash', created_at: '2026-07-02T10:00:00', updated_at: '2026-07-02T10:00:00' },
+      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00', cashbox_id: null, cashbox_name: null },
+      { id: 'p2', record_id: 'r1', amount: 2000, method: 'cash', created_at: '2026-07-02T10:00:00', updated_at: '2026-07-02T10:00:00', cashbox_id: null, cashbox_name: null },
     ];
     renderRaw({ payments });
 
@@ -378,8 +378,8 @@ describe('RecordPaymentsTable — saved rows derive from payments prop (useMemo)
 
   it('saved row disappears when payments prop no longer contains it (cache update)', () => {
     const payments: PaymentResponse[] = [
-      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00' },
-      { id: 'p2', record_id: 'r1', amount: 2000, method: 'cash', created_at: '2026-07-02T10:00:00', updated_at: '2026-07-02T10:00:00' },
+      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00', cashbox_id: null, cashbox_name: null },
+      { id: 'p2', record_id: 'r1', amount: 2000, method: 'cash', created_at: '2026-07-02T10:00:00', updated_at: '2026-07-02T10:00:00', cashbox_id: null, cashbox_name: null },
     ];
     const { onDeletePayment, utils } = renderRaw({ payments });
     expect(screen.getByTestId('payment-p1')).toBeInTheDocument();
@@ -387,7 +387,7 @@ describe('RecordPaymentsTable — saved rows derive from payments prop (useMemo)
     // Simulate the parent re-rendering after p1 was removed from the cache
     // (e.g. by the optimistic `removePayment` helper from Task 4).
     const remaining: PaymentResponse[] = [
-      { id: 'p2', record_id: 'r1', amount: 2000, method: 'cash', created_at: '2026-07-02T10:00:00', updated_at: '2026-07-02T10:00:00' },
+      { id: 'p2', record_id: 'r1', amount: 2000, method: 'cash', created_at: '2026-07-02T10:00:00', updated_at: '2026-07-02T10:00:00', cashbox_id: null, cashbox_name: null },
     ];
     rerenderRaw(utils, remaining, onDeletePayment);
 
@@ -397,8 +397,8 @@ describe('RecordPaymentsTable — saved rows derive from payments prop (useMemo)
 
   it('does not keep a stale local copy of a deleted saved row', async () => {
     const payments: PaymentResponse[] = [
-      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00' },
-      { id: 'p2', record_id: 'r1', amount: 2000, method: 'cash', created_at: '2026-07-02T10:00:00', updated_at: '2026-07-02T10:00:00' },
+      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00', cashbox_id: null, cashbox_name: null },
+      { id: 'p2', record_id: 'r1', amount: 2000, method: 'cash', created_at: '2026-07-02T10:00:00', updated_at: '2026-07-02T10:00:00', cashbox_id: null, cashbox_name: null },
     ];
     const { onDeletePayment, utils } = renderRaw({ payments });
 
@@ -408,7 +408,7 @@ describe('RecordPaymentsTable — saved rows derive from payments prop (useMemo)
 
     // Parent rerenders without p1 (optimistic cache update)
     const remaining: PaymentResponse[] = [
-      { id: 'p2', record_id: 'r1', amount: 2000, method: 'cash', created_at: '2026-07-02T10:00:00', updated_at: '2026-07-02T10:00:00' },
+      { id: 'p2', record_id: 'r1', amount: 2000, method: 'cash', created_at: '2026-07-02T10:00:00', updated_at: '2026-07-02T10:00:00', cashbox_id: null, cashbox_name: null },
     ];
     rerenderRaw(utils, remaining, onDeletePayment);
 
@@ -422,8 +422,8 @@ describe('RecordPaymentsTable — saved rows derive from payments prop (useMemo)
     // Spec (Task 6): "handleDeleteRow (saved) → call onDeletePayment(id) — do NOT
     // locally filter saved rows; the useMemo reacts to the cache change."
     const payments: PaymentResponse[] = [
-      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00' },
-      { id: 'p2', record_id: 'r1', amount: 2000, method: 'cash', created_at: '2026-07-02T10:00:00', updated_at: '2026-07-02T10:00:00' },
+      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00', cashbox_id: null, cashbox_name: null },
+      { id: 'p2', record_id: 'r1', amount: 2000, method: 'cash', created_at: '2026-07-02T10:00:00', updated_at: '2026-07-02T10:00:00', cashbox_id: null, cashbox_name: null },
     ];
     const { onDeletePayment, utils } = renderRaw({ payments });
 
@@ -446,7 +446,7 @@ describe('RecordPaymentsTable — saved rows derive from payments prop (useMemo)
 describe('RecordPaymentsTable — drafts isolated from payments prop', () => {
   it('draft row renders alongside saved rows', () => {
     const payments: PaymentResponse[] = [
-      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00' },
+      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00', cashbox_id: null, cashbox_name: null },
     ];
     renderPaymentsTable({ payments });
 
@@ -462,7 +462,7 @@ describe('RecordPaymentsTable — drafts isolated from payments prop', () => {
     // Reproduces Bug #3: in the old code, a useEffect on `payments` re-derived
     // local state and clobbered the user's in-progress draft.
     const payments: PaymentResponse[] = [
-      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00' },
+      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00', cashbox_id: null, cashbox_name: null },
     ];
     const onDeletePayment = vi.fn().mockResolvedValue(undefined);
     mockUseUI.mockReturnValue({
@@ -496,7 +496,7 @@ describe('RecordPaymentsTable — drafts isolated from payments prop', () => {
     // Parent rerenders with the same payments (new array reference — common after
     // unrelated refetches). The draft input must keep its value.
     const samePaymentsRef: PaymentResponse[] = [
-      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00' },
+      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00', cashbox_id: null, cashbox_name: null },
     ];
     utils.rerender(
       <RecordPaymentsTable
@@ -516,7 +516,7 @@ describe('RecordPaymentsTable — drafts isolated from payments prop', () => {
 
   it('handleRemove on a draft row removes only the draft (saved rows untouched)', () => {
     const payments: PaymentResponse[] = [
-      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00' },
+      { id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '2026-07-01T10:00:00', updated_at: '2026-07-01T10:00:00', cashbox_id: null, cashbox_name: null },
     ];
     renderPaymentsTable({ payments });
 

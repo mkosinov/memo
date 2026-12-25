@@ -114,7 +114,7 @@ describe('ClientRecordTab — layout', () => {
     vi.mocked(dryRunDeleteRecord).mockResolvedValue(undefined);
     vi.mocked(createPayment).mockResolvedValue({
       id: 'p1', record_id: 'r1', amount: 1000, method: 'card',
-      created_at: '', updated_at: '',
+      created_at: '', updated_at: '', cashbox_id: null, cashbox_name: null,
     });
     vi.mocked(createVisit).mockResolvedValue({
       id: 'v_new', record_id: 'r1', visitor_id: 'vis_new', tariff_id: 't1',

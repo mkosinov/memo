@@ -64,7 +64,7 @@ function makePayment(
     amount: 3500,
     method: 'card',
     created_at: '',
-    updated_at: '',
+    updated_at: '', cashbox_id: null, cashbox_name: null,
     ...overrides,
   };
 }

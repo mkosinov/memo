@@ -380,7 +380,7 @@ describe('ClientCardModal ↔ ClientRecordTab integration (real components)', ()
       amount: 1000,
       method: 'card',
       created_at: '',
-      updated_at: '',
+      updated_at: '', cashbox_id: null, cashbox_name: null,
     });
     vi.mocked(getClientVisitors).mockResolvedValue(mockVisitors);
     vi.mocked(patchVisit).mockResolvedValue({ ...mockRecord.visits[0], status: 'visited' });
@@ -599,7 +599,7 @@ describe('Cross-page integration: create client → view → edit → save', () 
       amount: 1000,
       method: 'card',
       created_at: '',
-      updated_at: '',
+      updated_at: '', cashbox_id: null, cashbox_name: null,
     });
     vi.mocked(getClientVisitors).mockResolvedValue(mockVisitors);
     vi.mocked(apiUpdateClient).mockResolvedValue(mockClient);
@@ -709,7 +709,7 @@ describe('Error scenarios: create client fails', () => {
       amount: 1000,
       method: 'card',
       created_at: '',
-      updated_at: '',
+      updated_at: '', cashbox_id: null, cashbox_name: null,
     });
     vi.mocked(getClientVisitors).mockResolvedValue(mockVisitors);
     vi.mocked(apiUpdateClient).mockResolvedValue(mockClient);

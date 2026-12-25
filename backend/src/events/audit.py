@@ -205,7 +205,12 @@ ENTITY_SIGNATURES: dict[str, EntitySignature] = {
     "payments": EntitySignature(
         title="Платёж",
         label_fields=("amount", "method"),
-        snapshot_fields=("record_id", "amount", "method"),
+        # #850: the create snapshot carries the cashbox link — the journal
+        # shows WHICH cashbox took the payment (spec «API и безопасность»:
+        # payment audit adds the old/new cashbox_id); update diffs stage
+        # cashbox_id off ``_raw_diff`` whenever the payload changes it.
+        # 4 of the 4-field signature budget.
+        snapshot_fields=("record_id", "amount", "method", "cashbox_id"),
         titled_label=True,
     ),
     "photos": EntitySignature(

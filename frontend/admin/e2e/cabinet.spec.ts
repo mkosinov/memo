@@ -637,9 +637,9 @@ test.describe('S8 — archived card, live account', () => {
 });
 
 test.describe('S9 — «Мои данные» on a 390 px phone', () => {
-  // The mobile shell keeps the user menu in the drawer and hides the desktop
-  // menubar, so the scenario opens the modal on desktop and then narrows the
-  // viewport: the modal's own media rules (fullScreenOnMobile) apply live.
+  // The phone has no user menu: «Мои данные» lives in the mobile drawer
+  // (MobileHeader, #845 US-4). The login runs on the desktop viewport (the
+  // helper waits for the desktop menubar), then the viewport narrows to 390 px.
   test('three tabs fit without horizontal scroll; values survive tab switches; empty name opens «Основное» with the error', async ({ page, request }) => {
     const phone = uniquePhone();
     const staff = await createTestStaff(request, {
@@ -649,8 +649,10 @@ test.describe('S9 — «Мои данные» on a 390 px phone', () => {
     seedUser({ phone, role: 'admin', masterId: staff.id });
     try {
       await loginAsUser(page, phone, E2E_PASSWORD);
-      await openMyData(page);
       await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator('[data-testid="mobile-menu-btn"]').click();
+      await page.locator('[data-testid="mobile-mydata-btn"]').click();
+      await expect(page.locator('[data-testid="mydata-form"]')).toBeVisible({ timeout: 15_000 });
 
       const tablist = page.getByRole('tablist', { name: 'Разделы «Мои данные»' });
       await expect(tablist).toBeVisible();

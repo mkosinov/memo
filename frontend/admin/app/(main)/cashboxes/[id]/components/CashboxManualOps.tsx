@@ -5,6 +5,7 @@ import { Modal } from '@/app/components/shared/modal/Modal';
 import { useAuth } from '@/contexts/AuthContext';
 import { useUI } from '@/contexts/UIContext';
 import { useCreateCashboxOperation } from '@/hooks/useCashboxesMutations';
+import { useCashboxCurrent } from '@/hooks/useCashboxOperations';
 import { parseRubToKopecks, formatKopecks } from '@/app/lib/format/money';
 import { parseApiError } from '@/app/lib/api/parseApiError';
 import type { CashboxOperationCreate } from '@memo/api-client';
@@ -36,6 +37,24 @@ import type { CashboxOperationCreate } from '@memo/api-client';
  * `operation_id` (the idempotency key) is generated per submission — each
  * built payload carries a fresh crypto.randomUUID, so a cancelled and re-built
  * submission is a NEW operation, never an accidental replay.
+ *
+ * Failure contract (Task 8 dispatch 3, spec «Сбои и восстановление»): a failed
+ * POST closes the confirmation dialog and surfaces the mapped message INSIDE
+ * the form (the CashboxModal error-strip idiom) with the typed state untouched
+ * — the amount/reason inputs stay exactly as the user entered them and
+ * `expected_balance_kopecks` is NOT silently refreshed (the STALE affordance
+ * is the explicit refresh path). Per code:
+ *  - 409 CASHBOX_STALE — message + «Обновить данные», which refetches the
+ *    narrowed header query (qk.cashboxCurrent — the fresh balance), updates
+ *    the form's expected snapshot and clears only the warning (the form stays
+ *    open);
+ *  - 409 CASHBOX_OPERATION_CONFLICT — message only (the id already exists with
+ *    different content);
+ *  - 422 CASHBOX_BALANCE_NEGATIVE / CASHBOX_NO_CHANGE — the canonical Russian
+ *    messages (parseApiError CODE_DEFAULTS mirror backend/src/errors.py);
+ *  - anything else (404 CASHBOX_NOT_FOUND, network, 5xx, DB_BUSY) — the
+ *    parseApiError message + «Повторить», which re-opens the confirmation with
+ *    a freshly built payload (a NEW operation_id — never a replay).
  *
  * All three actions are ADMIN-ONLY: without `cashboxes:write` the component
  * renders nothing (the backend is the enforcement point; this keeps a
@@ -76,6 +95,22 @@ const FORM_TITLES: Record<CashboxManualOpKind, string> = {
   withdraw: 'Снять',
 };
 
+/** A server failure surfaced inside the form (the parseApiError output). */
+interface OpError {
+  message: string;
+  code?: string;
+}
+
+/** Codes whose strip needs NO action button — the message is the whole story
+ *  (the user must resolve the conflict themselves or abandon the attempt).
+ *  CASHBOX_STALE gets the «Обновить данные» refresh affordance, everything
+ *  outside this set gets «Повторить». */
+const MESSAGE_ONLY_CODES = new Set([
+  'CASHBOX_OPERATION_CONFLICT',
+  'CASHBOX_BALANCE_NEGATIVE',
+  'CASHBOX_NO_CHANGE',
+]);
+
 const inputBaseClasses =
   'w-full rounded-lg border px-3 py-2 text-sm transition-colors disabled:opacity-50';
 
@@ -87,6 +122,10 @@ export function CashboxManualOps({
 }: CashboxManualOpsProps) {
   const { can } = useAuth();
   const { showToast } = useUI();
+  // Second observer of the header's narrowed query (qk.cashboxCurrent — the
+  // page observes the same key; react-query dedupes). Only its `refetch` is
+  // consumed — the explicit CASHBOX_STALE refresh path below.
+  const current = useCashboxCurrent(cashboxId);
   const operation = useCreateCashboxOperation();
 
   // ─── Layered dialogs: form modal → confirmation on top ─────────────────
@@ -96,7 +135,10 @@ export function CashboxManualOps({
   /** Balance snapshot taken when the form opened — `expected_balance_kopecks` and the «before». */
   const [expectedKopecks, setExpectedKopecks] = useState(0);
   const [pending, setPending] = useState<PendingOperation | null>(null);
-  const [serverError, setServerError] = useState<string | null>(null);
+  /** The failed POST's message, rendered INSIDE the form (never touches `form`). */
+  const [opError, setOpError] = useState<OpError | null>(null);
+  /** «Обновить данные» in flight — the header query refetch, not the mutation. */
+  const [refreshingHeader, setRefreshingHeader] = useState(false);
 
   const showInitial =
     can('cashboxes:write') && operationsCount !== null && operationsCount === 0;
@@ -110,7 +152,7 @@ export function CashboxManualOps({
       });
       setExpectedKopecks(balanceKopecks);
       setPending(null);
-      setServerError(null);
+      setOpError(null);
     },
     [balanceKopecks],
   );
@@ -118,13 +160,12 @@ export function CashboxManualOps({
   const closeForm = useCallback(() => {
     if (pending || operation.isPending) return;
     setActiveKind(null);
-    setServerError(null);
+    setOpError(null);
   }, [pending, operation.isPending]);
 
   const cancelConfirm = useCallback(() => {
     if (operation.isPending) return;
     setPending(null);
-    setServerError(null);
   }, [operation.isPending]);
 
   // Escape closes the TOPMOST layer only — each listener is registered for
@@ -167,6 +208,14 @@ export function CashboxManualOps({
       ? 'Сумма должна быть больше нуля'
       : null;
 
+  // Strip affordances: STALE gets «Обновить данные» (the explicit refresh
+  // path), the message-only codes get none, everything else (404 NOT_FOUND,
+  // network, 5xx/DB_BUSY) gets «Повторить» through the normal confirmation.
+  const showRetry =
+    opError !== null &&
+    opError.code !== 'CASHBOX_STALE' &&
+    !MESSAGE_ONLY_CODES.has(opError.code ?? '');
+
   /** Form submit — build the payload (a fresh operation_id per submission)
    *  and raise the confirmation dialog. Disabled state already gates every
    *  invalid combination; the check is a belt-and-suspenders no-op. */
@@ -199,24 +248,54 @@ export function CashboxManualOps({
         reason,
       });
     }
-    setServerError(null);
+    setOpError(null);
   };
 
-  /** Confirmation submit — the only place a POST is fired. A failure keeps
-   *  the dialog open with the inline message (ArchiveStaffDialog contract);
-   *  success closes both layers (invalidation rides inside the mutation
-   *  hook — header, ledger and directory refresh together). */
+  /** Confirmation submit — the only place a POST is fired. A failure closes
+   *  the dialog and surfaces the mapped message INSIDE the form (Task 8
+   *  dispatch 3): the typed state stays untouched, the retry re-enters
+   *  through the confirmation with a fresh operation_id. Success closes both
+   *  layers (invalidation rides inside the mutation hook — header, ledger and
+   *  directory refresh together). */
   const handleConfirm = async () => {
     if (!pending) return;
-    setServerError(null);
     try {
       await operation.mutateAsync({ id: cashboxId, data: pending.payload });
       showToast('Операция проведена');
       setPending(null);
       setActiveKind(null);
     } catch (err) {
-      setServerError(parseApiError(err).message);
+      const parsed = parseApiError(err);
+      setPending(null);
+      setOpError({ message: parsed.message, code: parsed.code });
     }
+  };
+
+  /** «Обновить данные» — the explicit CASHBOX_STALE refresh path: refetch the
+   *  narrowed header query (qk.cashboxCurrent — the fresh balance), move the
+   *  form's expected snapshot onto it and clear ONLY the warning. The form
+   *  stays open with the typed values; a failed refetch keeps the warning
+   *  (no fresh data arrived — the situation it describes still stands). */
+  const handleStaleRefresh = async () => {
+    setRefreshingHeader(true);
+    try {
+      const res = await current.refetch();
+      const freshBalance = res.data?.items[0]?.balance_kopecks;
+      if (typeof freshBalance === 'number') {
+        setExpectedKopecks(freshBalance);
+        setOpError(null);
+      }
+    } finally {
+      setRefreshingHeader(false);
+    }
+  };
+
+  /** «Повторить» — the generic-error affordance: re-enter the normal flow
+   *  (handleProceed rebuilds the payload with a NEW operation_id and raises
+   *  the confirmation; the POST fires only after «Подтвердить»). */
+  const handleRetry = () => {
+    setOpError(null);
+    handleProceed();
   };
 
   // ─── Render ─────────────────────────────────────────────────────────────
@@ -288,6 +367,41 @@ export function CashboxManualOps({
             }
           >
             <div className="flex-1 overflow-y-auto px-6 pb-4 space-y-4">
+              {/* Server error strip — the CashboxModal idiom: a failed POST
+                  lands here WITHOUT touching the form state. STALE carries
+                  the «Обновить данные» refresh, other codes «Повторить». */}
+              {opError && (
+                <div
+                  role="alert"
+                  data-testid="cashbox-op-form-error"
+                  className="rounded-lg border px-3 py-2 text-xs space-y-2"
+                  style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                >
+                  <div>{opError.message}</div>
+                  {opError.code === 'CASHBOX_STALE' && (
+                    <button
+                      data-testid="cashbox-op-stale-refresh"
+                      onClick={() => void handleStaleRefresh()}
+                      disabled={refreshingHeader}
+                      className="px-3 py-1 rounded-lg border transition-colors disabled:opacity-50"
+                      style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                    >
+                      {refreshingHeader ? 'Обновление…' : 'Обновить данные'}
+                    </button>
+                  )}
+                  {showRetry && (
+                    <button
+                      data-testid="cashbox-op-retry"
+                      onClick={handleRetry}
+                      className="px-3 py-1 rounded-lg border transition-colors"
+                      style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                    >
+                      Повторить
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* «Сверить остаток»: the CURRENT balance the reconciliation
                   works against — the form-open snapshot, not a live number. */}
               {isAdjustment && (
@@ -430,12 +544,6 @@ export function CashboxManualOps({
                 </span>
               </div>
             </div>
-
-            {serverError && (
-              <p role="alert" style={{ color: 'var(--danger)' }} data-testid="cashbox-confirm-error">
-                {serverError}
-              </p>
-            )}
 
             <div className="flex justify-end gap-2 mt-4">
               <button

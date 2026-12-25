@@ -55,6 +55,14 @@ const CODE_DEFAULTS: Record<string, string> = {
   STAFF_ACCOUNT_CONFLICT: 'Учётная запись уже подключена к другой карточке',
   STAFF_ACCOUNT_STALE: 'Данные изменились. Проверьте телефон ещё раз',
   STAFF_ACCOUNT_BUSY: 'Не удалось сохранить связь. Повторите подключение',
+  // GH #850 Task 8 — manual cashbox operations (CashboxManualOps renders each
+  // code INSIDE the failed form; the STALE message pairs with the «Обновить
+  // данные» refresh affordance). Copy mirrors the backend errors.py map.
+  CASHBOX_STALE: 'Данные изменились, обновите страницу и повторите',
+  CASHBOX_OPERATION_CONFLICT: 'Операция с таким идентификатором уже проведена с другим содержимым',
+  CASHBOX_NOT_FOUND: 'Касса не найдена',
+  CASHBOX_BALANCE_NEGATIVE: 'Недостаточно средств в кассе',
+  CASHBOX_NO_CHANGE: 'Остаток совпадает с целевым — нет изменений',
 };
 
 /**

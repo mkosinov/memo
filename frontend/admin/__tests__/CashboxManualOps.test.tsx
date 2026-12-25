@@ -21,20 +21,45 @@ vi.mock('@/contexts/UIContext', () => ({
   useUI: () => ({ showToast: vi.fn() }),
 }));
 
-// Only the POST endpoint is mocked — the real mutation hook wiring (and its
-// onSuccess ['cashboxes'] prefix invalidation) runs against a real QueryClient,
-// asserted through the invalidateQueries spy.
+// The POST endpoint AND the narrowed header query (getCashboxes — the
+// component observes qk.cashboxCurrent as the CASHBOX_STALE refresh source)
+// are mocked; the real mutation/query hook wiring runs against a real
+// QueryClient, asserted through the invalidateQueries spy.
 vi.mock('@memo/api-client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@memo/api-client')>();
-  return { ...actual, createCashboxOperation: vi.fn() };
+  return { ...actual, createCashboxOperation: vi.fn(), getCashboxes: vi.fn() };
 });
 
 import { useAuth } from '@/contexts/AuthContext';
-import { createCashboxOperation } from '@memo/api-client';
+import { createCashboxOperation, getCashboxes } from '@memo/api-client';
 import { CashboxManualOps } from '../app/(main)/cashboxes/[id]/components/CashboxManualOps';
 
 const mockUseAuth = vi.mocked(useAuth);
 const mockCreateOperation = vi.mocked(createCashboxOperation);
+const mockGetCashboxes = vi.mocked(getCashboxes);
+
+/** A CashboxListResponse for the narrowed header query (?id=&status=all). */
+function cashboxPage(balanceKopecks: number) {
+  return {
+    items: [
+      {
+        id: CASHBOX_ID,
+        name: CASHBOX_NAME,
+        commission_kind: 'percent' as const,
+        commission_basis_points: 0,
+        commission_fixed_kopecks: null,
+        is_active: true,
+        balance_kopecks: balanceKopecks,
+        operations_count: 3,
+        created_at: '2026-12-25T09:00:00Z',
+        updated_at: '2026-12-25T09:00:00Z',
+      },
+    ],
+    total: 1,
+    page: 1,
+    per_page: 10,
+  };
+}
 
 /** Admin holds '*' (everything); an empty list = a read-only role. */
 function mockAuthFor(permissions: string[]) {
@@ -77,6 +102,9 @@ describe('CashboxManualOps', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockAuthFor(['*']);
+    // The narrowed header query (observed by the component for the STALE
+    // refresh) — a default resolved page; the stale test overrides it.
+    mockGetCashboxes.mockResolvedValue(cashboxPage(97597));
     mockCreateOperation.mockResolvedValue({
       id: 'op-1',
       posted_at: '2026-12-25T10:00:00Z',
@@ -323,10 +351,15 @@ describe('CashboxManualOps', () => {
 
   // ─── Confirmation dialog behavior ───────────────────────────────────────
 
-  it('a failed POST keeps the confirmation open with the inline message and no invalidation', async () => {
-    mockCreateOperation.mockRejectedValue(
-      new ApiError(409, 'Баланс изменился, обновите данные', 'CASHBOX_STALE'),
-    );
+  // ─── Server error contract (Task 8 dispatch 3) ───────────────────────────
+  // Every failed POST lands INSIDE the form (the CashboxModal strip idiom,
+  // cashbox-op-form-error) with the typed state untouched; the confirmation
+  // dialog closes. A retry always re-enters through the confirmation with a
+  // freshly built payload (a NEW operation_id — never a replay).
+
+  /** Shared drill: withdraw 90 ₽ «Выручка» → confirm → the POST rejects. */
+  async function drillFailedWithdraw(error: unknown) {
+    mockCreateOperation.mockRejectedValueOnce(error);
     renderOps({ balanceKopecks: 97597, operationsCount: 3 });
     fireEvent.click(screen.getByTestId('cashbox-op-withdraw-btn'));
 
@@ -335,11 +368,155 @@ describe('CashboxManualOps', () => {
     fireEvent.click(screen.getByTestId('cashbox-op-form-submit'));
     fireEvent.click(screen.getByTestId('cashbox-confirm-submit'));
 
-    expect(await screen.findByTestId('cashbox-confirm-error')).toHaveTextContent(
-      'Баланс изменился, обновите данные',
-    );
-    expect(screen.getByTestId('cashbox-confirm-dialog')).toBeInTheDocument();
+    const strip = await screen.findByTestId('cashbox-op-form-error');
+    return strip;
+  }
+
+  /** The failed attempt leaves the form layer alive with the typed values. */
+  function expectFormStateIntact() {
+    expect(screen.queryByTestId('cashbox-confirm-dialog')).not.toBeInTheDocument();
     expect(screen.getByTestId('cashbox-op-form-dialog')).toBeInTheDocument();
+    expect((screen.getByTestId('cashbox-op-amount-input') as HTMLInputElement).value).toBe('90');
+    expect((screen.getByTestId('cashbox-op-reason-input') as HTMLInputElement).value).toBe('Выручка');
+  }
+
+  it('CASHBOX_STALE: canonical message + Обновить данные; refresh refetches the header, updates the expected balance and clears ONLY the warning (the form stays open)', async () => {
+    const { invalidateSpy } = renderOps({ balanceKopecks: 97597, operationsCount: 3 });
+    fireEvent.click(screen.getByTestId('cashbox-op-reconcile-btn'));
+
+    fireEvent.change(screen.getByTestId('cashbox-op-amount-input'), { target: { value: '1000' } });
+    fireEvent.change(screen.getByTestId('cashbox-op-reason-input'), { target: { value: 'Пересчёт' } });
+    fireEvent.click(screen.getByTestId('cashbox-op-form-submit'));
+    // The strip message comes from the CODE map (canonical errors.py wording),
+    // not the transport message.
+    mockCreateOperation.mockRejectedValueOnce(
+      new ApiError(409, 'transport passthrough must not surface', 'CASHBOX_STALE'),
+    );
+    fireEvent.click(screen.getByTestId('cashbox-confirm-submit'));
+
+    expect(await screen.findByTestId('cashbox-op-form-error')).toHaveTextContent(
+      'Данные изменились, обновите страницу и повторите',
+    );
+    expect(screen.queryByTestId('cashbox-confirm-dialog')).not.toBeInTheDocument();
+    expect(screen.getByTestId('cashbox-op-form-dialog')).toBeInTheDocument();
+    expect((screen.getByTestId('cashbox-op-amount-input') as HTMLInputElement).value).toBe('1000');
+    // The STALE affordance is the refresh button; no generic retry here.
+    expect(screen.getByTestId('cashbox-op-stale-refresh')).toBeInTheDocument();
+    expect(screen.queryByTestId('cashbox-op-retry')).not.toBeInTheDocument();
+    // Failure invalidates nothing (the mutation hook's onSuccess never ran).
+    expect(invalidateSpy).not.toHaveBeenCalled();
+
+    // The explicit refresh path: the header query answers with the FRESH balance.
+    mockGetCashboxes.mockResolvedValue(cashboxPage(110000));
+    fireEvent.click(screen.getByTestId('cashbox-op-stale-refresh'));
+
+    // The form's expected snapshot moves onto the fresh value (the ONLY path
+    // that refreshes it — never automatic on error), the warning clears, the
+    // form stays open with the typed values.
+    await waitFor(() => {
+      expect(screen.getByTestId('cashbox-op-current-balance')).toHaveTextContent('1 100,00 ₽');
+    });
+    expect(screen.queryByTestId('cashbox-op-form-error')).not.toBeInTheDocument();
+    expect(screen.getByTestId('cashbox-op-form-dialog')).toBeInTheDocument();
+    expect((screen.getByTestId('cashbox-op-amount-input') as HTMLInputElement).value).toBe('1000');
+    expect((screen.getByTestId('cashbox-op-reason-input') as HTMLInputElement).value).toBe('Пересчёт');
+    // The narrowed header query was the refetch target (mount + refresh).
+    expect(mockGetCashboxes).toHaveBeenCalledWith({ id: [CASHBOX_ID], status: 'all' });
+
+    // The retried POST carries the REFRESHED expected balance.
+    fireEvent.click(screen.getByTestId('cashbox-op-form-submit'));
+    expect(screen.getByTestId('cashbox-confirm-before')).toHaveTextContent('1 100,00 ₽');
+    fireEvent.click(screen.getByTestId('cashbox-confirm-submit'));
+    await waitFor(() => {
+      expect(mockCreateOperation).toHaveBeenLastCalledWith(
+        CASHBOX_ID,
+        expect.objectContaining({
+          kind: 'adjustment',
+          expected_balance_kopecks: 110000,
+          target_balance_kopecks: 100000,
+        }),
+      );
+    });
+  });
+
+  it('CASHBOX_OPERATION_CONFLICT: message only (no affordances), form state preserved', async () => {
+    const strip = await drillFailedWithdraw(
+      new ApiError(409, 'Операция с таким идентификатором уже проведена с другим содержимым', 'CASHBOX_OPERATION_CONFLICT'),
+    );
+    expect(strip).toHaveTextContent(
+      'Операция с таким идентификатором уже проведена с другим содержимым',
+    );
+    expectFormStateIntact();
+    expect(screen.queryByTestId('cashbox-op-stale-refresh')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('cashbox-op-retry')).not.toBeInTheDocument();
+    expect(mockCreateOperation).toHaveBeenCalledTimes(1);
+  });
+
+  it('CASHBOX_BALANCE_NEGATIVE: canonical message in the form, state preserved', async () => {
+    const strip = await drillFailedWithdraw(
+      new ApiError(422, 'Недостаточно средств в кассе', 'CASHBOX_BALANCE_NEGATIVE'),
+    );
+    expect(strip).toHaveTextContent('Недостаточно средств в кассе');
+    expectFormStateIntact();
+    expect(screen.queryByTestId('cashbox-op-retry')).not.toBeInTheDocument();
+  });
+
+  it('CASHBOX_NO_CHANGE: canonical message in the form, state preserved', async () => {
+    const strip = await drillFailedWithdraw(
+      new ApiError(422, 'Остаток совпадает с целевым — нет изменений', 'CASHBOX_NO_CHANGE'),
+    );
+    expect(strip).toHaveTextContent('Остаток совпадает с целевым — нет изменений');
+    expectFormStateIntact();
+    expect(screen.queryByTestId('cashbox-op-retry')).not.toBeInTheDocument();
+  });
+
+  it('CASHBOX_NOT_FOUND: message + Повторить affordance', async () => {
+    const strip = await drillFailedWithdraw(
+      new ApiError(404, 'Касса не найдена', 'CASHBOX_NOT_FOUND'),
+    );
+    expect(strip).toHaveTextContent('Касса не найдена');
+    expectFormStateIntact();
+    expect(screen.getByTestId('cashbox-op-retry')).toBeInTheDocument();
+    expect(screen.queryByTestId('cashbox-op-stale-refresh')).not.toBeInTheDocument();
+  });
+
+  it('generic error (network): message + Повторить re-enters the confirmation and the resubmission posts a NEW operation_id', async () => {
+    const strip = await drillFailedWithdraw(new TypeError('fetch failed'));
+    expect(strip).toHaveTextContent('Ошибка сети');
+    expectFormStateIntact();
+    expect(screen.getByTestId('cashbox-op-retry')).toBeInTheDocument();
+
+    // Повторить rebuilds the payload from the intact form state (a fresh
+    // operation_id) and raises the normal confirmation — the POST fires only
+    // after «Подтвердить».
+    fireEvent.click(screen.getByTestId('cashbox-op-retry'));
+    expect(screen.getByTestId('cashbox-confirm-dialog')).toBeInTheDocument();
+    expect(screen.queryByTestId('cashbox-op-form-error')).not.toBeInTheDocument();
+
+    mockCreateOperation.mockResolvedValueOnce({
+      id: 'op-2',
+      posted_at: '2026-12-25T10:05:00Z',
+      operation_type: 'withdrawal',
+      amount_kopecks: -9000,
+      balance_after_kopecks: 88597,
+      service_id: null,
+      service_name: null,
+      cashbox_name: CASHBOX_NAME,
+      reason: 'Выручка',
+      actor_id: 'actor-1',
+      payment: null,
+    });
+    fireEvent.click(screen.getByTestId('cashbox-confirm-submit'));
+
+    await waitFor(() => {
+      expect(mockCreateOperation).toHaveBeenCalledTimes(2);
+    });
+    const [firstId, secondId] = mockCreateOperation.mock.calls.map(
+      ([, data]) => data.operation_id,
+    );
+    expect(firstId).toMatch(UUID_RE);
+    expect(secondId).toMatch(UUID_RE);
+    expect(secondId).not.toBe(firstId);
   });
 
   it('cancel from the confirmation returns to the form without posting', () => {

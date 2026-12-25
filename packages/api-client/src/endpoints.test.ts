@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { z } from 'zod';
 import * as endpointsModule from './endpoints';
-import { getAllMasters, getStaff, getStaffById, getAllStaff, createStaff, updateStaff, patchStaff, archiveStaff, restoreStaff, resolveDeleteStaff, getPositions, getAllPositions, getPosition, createPosition, updatePosition, patchPosition, deletePosition, getLocations, getPublicLocations, getPublicMasters, getIndividualBookingOptions, getPublicServices, getServices, getActivities, getPublicActivities, getActivity, createActivity, updateActivity, dryRunDeleteActivity, deleteActivityWithExpected, copyWeek, getPhotos, getPublicPhotos, getClientsPaged, getRecords, getRecordsView, getClientById, getPayments, getPaymentTotals, createRecord, updateRecord, dryRunDeleteRecord, patchRecord, createPayment, updatePayment, deletePayment, createVisitor, updateVisitor, patchVisitor, deleteVisitor, dryRunDeleteVisitor, resolveDeleteVisitor, getClientByPhone, updateVisitStatus, deleteVisit, getTags, createService, updateService, createLocation, updateLocation, getClientsWithStats, updateClient, patchClient, reorderLocations, patchLocation, patchMaterial, patchService, patchUserSettings, getUserSettings, updateUserSettings, getMaterials, getTag, getVisitors, archiveLocation, restoreLocation, resolveDeleteLocation, archiveService, restoreService, resolveDeleteService, archiveMaterial, restoreMaterial, resolveDeleteMaterial, archiveClient, restoreClient, resolveDeleteClient, resolveDeleteRecord, dryRunDeleteTag, resolveDeleteTag, dryRunDeletePhoto, resolveDeletePhoto, dryRunDeletePosition, resolveDeletePosition, getSpecialties, getAllSpecialties, createSpecialty, patchSpecialty, deleteSpecialty, dryRunDeleteSpecialty, resolveDeleteSpecialty, deletePhoto, dryRunDeleteStaff, dryRunDeleteClient, dryRunDeleteService, dryRunDeleteLocation, dryRunDeleteMaterial, getAllLocations, getAllServices, getAllMaterials, getAllTags, login, logout, getMyWhoami, getMyStaffProfile, updateMyStaffProfile, uploadAvatar, changePassword, requestOtpCode, verifyOtpCode, getMyClient, updateMyClient, createMyRecord, createMyIndividualBooking, listMyRecords, listMyPhotos, listMyPayments, getAuditLogs, getAuditLogAuthors, patchUser, issuePasswordLink, validatePasswordSetup, passwordSetup, getAuthMethods, initiateCallAuth, callAuthStatus } from './endpoints';
+import { getAllMasters, getStaff, getStaffById, getAllStaff, createStaff, updateStaff, patchStaff, archiveStaff, restoreStaff, resolveDeleteStaff, getPositions, getAllPositions, getPosition, createPosition, updatePosition, patchPosition, deletePosition, getLocations, getPublicLocations, getPublicMasters, getIndividualBookingOptions, getPublicServices, getServices, getActivities, getPublicActivities, getActivity, createActivity, updateActivity, dryRunDeleteActivity, deleteActivityWithExpected, copyWeek, getPhotos, getPublicPhotos, getClientsPaged, getRecords, getRecordsView, getClientById, getPayments, getPaymentTotals, createRecord, updateRecord, dryRunDeleteRecord, patchRecord, createPayment, updatePayment, deletePayment, createVisitor, updateVisitor, patchVisitor, deleteVisitor, dryRunDeleteVisitor, resolveDeleteVisitor, getClientByPhone, updateVisitStatus, deleteVisit, getTags, createService, updateService, createLocation, updateLocation, getClientsWithStats, updateClient, patchClient, reorderLocations, patchLocation, patchMaterial, patchService, patchUserSettings, getUserSettings, updateUserSettings, getMaterials, getTag, getVisitors, archiveLocation, restoreLocation, resolveDeleteLocation, archiveService, restoreService, resolveDeleteService, archiveMaterial, restoreMaterial, resolveDeleteMaterial, archiveClient, restoreClient, resolveDeleteClient, resolveDeleteRecord, dryRunDeleteTag, resolveDeleteTag, dryRunDeletePhoto, resolveDeletePhoto, dryRunDeletePosition, resolveDeletePosition, getSpecialties, getAllSpecialties, createSpecialty, patchSpecialty, deleteSpecialty, dryRunDeleteSpecialty, resolveDeleteSpecialty, deletePhoto, dryRunDeleteStaff, dryRunDeleteClient, dryRunDeleteService, dryRunDeleteLocation, dryRunDeleteMaterial, getAllLocations, getAllServices, getAllMaterials, getAllTags, login, logout, getMyWhoami, getMyStaffProfile, updateMyStaffProfile, uploadAvatar, changePassword, requestOtpCode, verifyOtpCode, getMyClient, updateMyClient, createMyRecord, createMyIndividualBooking, listMyRecords, listMyPhotos, listMyPayments, getAuditLogs, getAuditLogAuthors, patchUser, issuePasswordLink, validatePasswordSetup, passwordSetup, getAuthMethods, initiateCallAuth, callAuthStatus, getCashboxes, getActiveCashboxes, createCashbox, patchCashbox, archiveCashbox, restoreCashbox, getCashboxOperations, createCashboxOperation } from './endpoints';
 import { ServiceCreateSchema, LocationCreateSchema, ActivityResponseSchema, ActivityPublicListResponseSchema, PhotoListResponseSchema, PhotoPublicListResponseSchema, LocationPublicListResponseSchema, MasterPublicListResponseSchema, ServicePublicListResponseSchema, IndividualBookingOptionsResponseSchema, MyIndividualBookingResponseSchema, ClientListResponseSchema, ClientResponseSchema, RecordViewListResponseSchema, MyRecordListResponseSchema, MyPhotoListResponseSchema, MyPaymentListResponseSchema, VisitStatusSchema, ArchiveStatusSchema, type ServiceUpdate, type LocationUpdate, type ClientUpdate, type RecordCreate, type RecordUpdate, type VisitStatus, type ArchiveStatus } from './schemas';
 
 // Mock the api function from client
@@ -3155,5 +3155,302 @@ describe('getAuditLogAuthors', () => {
     vi.mocked(api).mockResolvedValue([]);
     await getAuditLogAuthors();
     expect(api).toHaveBeenCalledWith('/api/v1/audit-logs/authors', expect.anything());
+  });
+});
+
+// ─── Cashboxes directory & operation ledger (#850) ─────────────────────────
+
+const cashboxId = '11111111-1111-4111-8111-111111111111';
+const secondCashboxId = '11111111-1111-4111-8111-111111111112';
+const operationId = '22222222-2222-4222-8222-222222222222';
+const emptyPage = { items: [], total: 0, page: 1, per_page: 20 };
+const cashboxRow = {
+  id: cashboxId,
+  name: 'Студийная касса',
+  commission_kind: 'percent',
+  commission_basis_points: 250,
+  commission_fixed_kopecks: null,
+  is_active: true,
+  balance_kopecks: 1245000,
+  operations_count: 3,
+  created_at: '2024-01-15T10:00:00',
+  updated_at: '2024-06-01T12:00:00',
+};
+
+describe('getCashboxes (#850)', () => {
+  it('applies the backend defaults when called without params (active by default)', async () => {
+    vi.mocked(api).mockResolvedValue(emptyPage);
+    await getCashboxes();
+    expect(api).toHaveBeenCalledWith(
+      '/api/v1/cashboxes?page=1&per_page=20&status=active',
+      expect.anything(),
+    );
+  });
+
+  it('builds the query from validated params incl. the ?id= set filter', async () => {
+    vi.mocked(api).mockResolvedValue(emptyPage);
+    await getCashboxes({ page: 2, per_page: 50, status: 'all', id: [cashboxId, secondCashboxId] });
+    expect(api).toHaveBeenCalledWith(
+      `/api/v1/cashboxes?page=2&per_page=50&id=${cashboxId}&id=${secondCashboxId}&status=all`,
+      expect.anything(),
+    );
+  });
+
+  it('rejects per_page > 100 client-side (the 422 analog of the shared ceiling)', async () => {
+    await expect(getCashboxes({ per_page: 101 })).rejects.toBeInstanceOf(z.ZodError);
+    expect(vi.mocked(api)).not.toHaveBeenCalled();
+  });
+
+  it('rejects page 0, an unknown status, non-UUID ids and stray keys', async () => {
+    await expect(getCashboxes({ page: 0 })).rejects.toBeInstanceOf(z.ZodError);
+    await expect(getCashboxes({ status: 'deleted' } as unknown as Parameters<typeof getCashboxes>[0]))
+      .rejects.toBeInstanceOf(z.ZodError);
+    await expect(getCashboxes({ id: ['not-a-uuid'] })).rejects.toBeInstanceOf(z.ZodError);
+    // NO sort_by in the contract — the order is fixed server-side (name ASC).
+    await expect(getCashboxes({ sort_by: 'name' } as Parameters<typeof getCashboxes>[0]))
+      .rejects.toBeInstanceOf(z.ZodError);
+    expect(vi.mocked(api)).not.toHaveBeenCalled();
+  });
+});
+
+describe('getActiveCashboxes (#850)', () => {
+  it('calls the bare /active path — no query, no envelope', async () => {
+    vi.mocked(api).mockResolvedValue([]);
+    await getActiveCashboxes();
+    expect(api).toHaveBeenCalledWith('/api/v1/cashboxes/active', expect.anything());
+  });
+});
+
+describe('createCashbox (#850)', () => {
+  it('sends a percent body (the inactive rate field stays absent)', async () => {
+    vi.mocked(api).mockResolvedValue(cashboxRow);
+    await createCashbox({ name: 'Студийная касса', commission_kind: 'percent' });
+    expect(api).toHaveBeenCalledWith('/api/v1/cashboxes', expect.anything(), {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Студийная касса', commission_kind: 'percent' }),
+    });
+  });
+
+  it('sends a fixed body (the amount is required)', async () => {
+    vi.mocked(api).mockResolvedValue(cashboxRow);
+    await createCashbox({
+      name: 'Инкассаторская', commission_kind: 'fixed', commission_fixed_kopecks: 500000,
+    });
+    expect(api).toHaveBeenCalledWith('/api/v1/cashboxes', expect.anything(), {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Инкассаторская', commission_kind: 'fixed', commission_fixed_kopecks: 500000,
+      }),
+    });
+  });
+
+  it('rejects the schema-level contract violations client-side', async () => {
+    // A fixed cashbox without the amount — an incomplete rule, not a zero one.
+    await expect(createCashbox({ name: 'Касса', commission_kind: 'fixed' }))
+      .rejects.toBeInstanceOf(z.ZodError);
+    // Both rate fields in one request.
+    await expect(createCashbox({
+      name: 'Касса', commission_kind: 'fixed',
+      commission_fixed_kopecks: 500000, commission_basis_points: 250,
+    })).rejects.toBeInstanceOf(z.ZodError);
+    // The inactive rate field on a percent rule.
+    await expect(createCashbox({
+      name: 'Касса', commission_kind: 'percent', commission_fixed_kopecks: 500000,
+    })).rejects.toBeInstanceOf(z.ZodError);
+    // The commission ceiling and fractional money.
+    await expect(createCashbox({
+      name: 'Касса', commission_kind: 'percent', commission_basis_points: 10001,
+    })).rejects.toBeInstanceOf(z.ZodError);
+    await expect(createCashbox({
+      name: 'Касса', commission_kind: 'percent', commission_basis_points: 2.5,
+    })).rejects.toBeInstanceOf(z.ZodError);
+    // extra="forbid" parity.
+    await expect(createCashbox({
+      name: 'Касса', commission_kind: 'percent', is_active: true,
+    } as Parameters<typeof createCashbox>[0])).rejects.toBeInstanceOf(z.ZodError);
+    expect(vi.mocked(api)).not.toHaveBeenCalled();
+  });
+});
+
+describe('patchCashbox (#850)', () => {
+  it('sends single-field patches to the encoded path', async () => {
+    vi.mocked(api).mockResolvedValue(cashboxRow);
+    await patchCashbox(cashboxId, { name: 'Новое имя' });
+    expect(api).toHaveBeenCalledWith(`/api/v1/cashboxes/${cashboxId}`, expect.anything(), {
+      method: 'PATCH',
+      body: JSON.stringify({ name: 'Новое имя' }),
+    });
+    // A rate field may travel ALONE (the kind stays unchanged).
+    await patchCashbox(cashboxId, { commission_basis_points: 500 });
+    expect(api).toHaveBeenLastCalledWith(`/api/v1/cashboxes/${cashboxId}`, expect.anything(), {
+      method: 'PATCH',
+      body: JSON.stringify({ commission_basis_points: 500 }),
+    });
+  });
+
+  it('rejects both rate fields, a kind-mismatched field, a null rate and stray keys', async () => {
+    await expect(patchCashbox(cashboxId, {
+      commission_basis_points: 250, commission_fixed_kopecks: 500000,
+    })).rejects.toBeInstanceOf(z.ZodError);
+    await expect(patchCashbox(cashboxId, {
+      commission_kind: 'fixed', commission_basis_points: 250,
+    })).rejects.toBeInstanceOf(z.ZodError);
+    await expect(patchCashbox(cashboxId, {
+      commission_kind: 'percent', commission_fixed_kopecks: 500000,
+    })).rejects.toBeInstanceOf(z.ZodError);
+    // A rate is 0-or-greater, never absent — explicit null is a validation error.
+    await expect(patchCashbox(cashboxId, {
+      commission_basis_points: null,
+    } as unknown as Parameters<typeof patchCashbox>[1])).rejects.toBeInstanceOf(z.ZodError);
+    // Status and balance have NO fields here — they move through their own routes.
+    await expect(patchCashbox(cashboxId, { is_active: false } as Parameters<typeof patchCashbox>[1]))
+      .rejects.toBeInstanceOf(z.ZodError);
+    expect(vi.mocked(api)).not.toHaveBeenCalled();
+  });
+
+  it('rejects a non-UUID path id before any request', async () => {
+    await expect(patchCashbox('not-a-uuid', { name: 'Имя' })).rejects.toBeInstanceOf(z.ZodError);
+    expect(vi.mocked(api)).not.toHaveBeenCalled();
+  });
+});
+
+describe('archiveCashbox / restoreCashbox (#850)', () => {
+  it('POSTs to the /archive and /restore paths', async () => {
+    vi.mocked(api).mockResolvedValue({ ...cashboxRow, is_active: false });
+    await archiveCashbox(cashboxId);
+    expect(api).toHaveBeenCalledWith(`/api/v1/cashboxes/${cashboxId}/archive`, expect.anything(), {
+      method: 'POST',
+    });
+    vi.mocked(api).mockResolvedValue(cashboxRow);
+    await restoreCashbox(cashboxId);
+    expect(api).toHaveBeenCalledWith(`/api/v1/cashboxes/${cashboxId}/restore`, expect.anything(), {
+      method: 'POST',
+    });
+  });
+
+  it('rejects a non-UUID path id before any request', async () => {
+    await expect(archiveCashbox('not-a-uuid')).rejects.toBeInstanceOf(z.ZodError);
+    await expect(restoreCashbox('not-a-uuid')).rejects.toBeInstanceOf(z.ZodError);
+    expect(vi.mocked(api)).not.toHaveBeenCalled();
+  });
+});
+
+describe('getCashboxOperations (#850)', () => {
+  it('calls the ledger path without a query when no params are given', async () => {
+    vi.mocked(api).mockResolvedValue(emptyPage);
+    await getCashboxOperations(cashboxId);
+    expect(api).toHaveBeenCalledWith(
+      `/api/v1/cashboxes/${cashboxId}/operations`,
+      expect.anything(),
+    );
+  });
+
+  it('rides the PaginationParams brick (page/per_page only, no extra filters)', async () => {
+    vi.mocked(api).mockResolvedValue(emptyPage);
+    await getCashboxOperations(cashboxId, { page: 2, per_page: 50 });
+    expect(api).toHaveBeenCalledWith(
+      `/api/v1/cashboxes/${cashboxId}/operations?page=2&per_page=50`,
+      expect.anything(),
+    );
+  });
+
+  it('rejects per_page > 100 client-side and a non-UUID path id', async () => {
+    await expect(getCashboxOperations(cashboxId, { per_page: 101 }))
+      .rejects.toBeInstanceOf(z.ZodError);
+    await expect(getCashboxOperations(cashboxId, { page: 0 }))
+      .rejects.toBeInstanceOf(z.ZodError);
+    await expect(getCashboxOperations('not-a-uuid')).rejects.toBeInstanceOf(z.ZodError);
+    expect(vi.mocked(api)).not.toHaveBeenCalled();
+  });
+});
+
+describe('createCashboxOperation (#850)', () => {
+  const withdrawalBody = {
+    kind: 'withdrawal' as const,
+    operation_id: operationId,
+    reason: 'Инкассация',
+    amount_kopecks: 250000,
+  };
+
+  it('sends the withdrawal shape (the server writes the NEGATIVE row)', async () => {
+    vi.mocked(api).mockResolvedValue({
+      id: operationId, posted_at: '2024-06-01T18:00:00', operation_type: 'withdrawal',
+      amount_kopecks: -250000, balance_after_kopecks: 995000, service_id: null,
+      service_name: null, cashbox_name: 'Студийная касса', reason: 'Инкассация',
+      actor_id: null, payment: null,
+    });
+    await createCashboxOperation(cashboxId, withdrawalBody);
+    expect(api).toHaveBeenCalledWith(
+      `/api/v1/cashboxes/${cashboxId}/operations`,
+      expect.anything(),
+      {
+        method: 'POST',
+        // Key order = the schema's declaration order (the manual base first).
+        body: JSON.stringify({
+          operation_id: operationId, reason: 'Инкассация',
+          kind: 'withdrawal', amount_kopecks: 250000,
+        }),
+      },
+    );
+  });
+
+  it('sends the adjustment shape (reconcile to a target)', async () => {
+    vi.mocked(api).mockResolvedValue({ payment: null });
+    const adjustmentBody = {
+      kind: 'adjustment' as const,
+      operation_id: operationId,
+      reason: 'Сверка после инвентаризации',
+      expected_balance_kopecks: 1000000,
+      target_balance_kopecks: 900000,
+    };
+    await createCashboxOperation(cashboxId, adjustmentBody);
+    expect(api).toHaveBeenCalledWith(
+      `/api/v1/cashboxes/${cashboxId}/operations`,
+      expect.anything(),
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          operation_id: operationId, reason: 'Сверка после инвентаризации',
+          kind: 'adjustment', expected_balance_kopecks: 1000000,
+          target_balance_kopecks: 900000,
+        }),
+      },
+    );
+  });
+
+  it('rejects a zero withdrawal, a negative target, cross-kind fields, a blank reason and a non-UUID operation_id', async () => {
+    // A zero withdrawal is not a movement.
+    await expect(createCashboxOperation(cashboxId, { ...withdrawalBody, amount_kopecks: 0 }))
+      .rejects.toBeInstanceOf(z.ZodError);
+    // A manual operation never lands below zero.
+    await expect(createCashboxOperation(cashboxId, {
+      kind: 'adjustment', operation_id: operationId, reason: 'Сверка',
+      expected_balance_kopecks: 1000000, target_balance_kopecks: -1,
+    })).rejects.toBeInstanceOf(z.ZodError);
+    // A withdrawal carrying an adjustment field is a validation error.
+    await expect(createCashboxOperation(cashboxId, {
+      ...withdrawalBody, expected_balance_kopecks: 1000000,
+    } as unknown as typeof withdrawalBody)).rejects.toBeInstanceOf(z.ZodError);
+    // A missing/unknown kind fails discrimination.
+    await expect(createCashboxOperation(cashboxId, {
+      operation_id: operationId, reason: 'Причина',
+    } as unknown as typeof withdrawalBody)).rejects.toBeInstanceOf(z.ZodError);
+    await expect(createCashboxOperation(cashboxId, {
+      kind: 'transfer' as never, operation_id: operationId, reason: 'Причина',
+      amount_kopecks: 100000,
+    } as unknown as typeof withdrawalBody)).rejects.toBeInstanceOf(z.ZodError);
+    // A blank reason is a validation error before any DB round-trip.
+    await expect(createCashboxOperation(cashboxId, { ...withdrawalBody, reason: '   ' }))
+      .rejects.toBeInstanceOf(z.ZodError);
+    // operation_id IS the idempotency key — a non-UUID is a client-side 422.
+    await expect(createCashboxOperation(cashboxId, { ...withdrawalBody, operation_id: 'nope' }))
+      .rejects.toBeInstanceOf(z.ZodError);
+    expect(vi.mocked(api)).not.toHaveBeenCalled();
+  });
+
+  it('rejects a non-UUID path id before any request', async () => {
+    await expect(createCashboxOperation('not-a-uuid', withdrawalBody))
+      .rejects.toBeInstanceOf(z.ZodError);
+    expect(vi.mocked(api)).not.toHaveBeenCalled();
   });
 });

@@ -107,11 +107,10 @@
   },
   "service": {
     "active": {
+      "specialty_id": "c1a11ce5-0003-4000-8000-000000000003",
       "title": "Мастер-класс по керамике",
       "description": "Лепим кружку",
       "image_url": "",
-      "specialty": "керамика",
-      "specialty_id": "c1a11ce5-0003-4000-8000-000000000003",
       "min_age": 6,
       "max_age": null,
       "duration": 120,
@@ -120,6 +119,7 @@
       "id": "5f8a1c2d-0003-4000-8000-000000000003",
       "created_at": "2024-01-15T10:00:00",
       "updated_at": "2024-06-01T12:00:00",
+      "specialty": "керамика",
       "tariffs": [
         {
           "title": "Взрослый",
@@ -148,11 +148,10 @@
       "archived": false
     },
     "archived": {
+      "specialty_id": "c1a11ce5-0003-4000-8000-000000000003",
       "title": "Мастер-класс по керамике",
       "description": "Лепим кружку",
       "image_url": "",
-      "specialty": "керамика",
-      "specialty_id": "c1a11ce5-0003-4000-8000-000000000003",
       "min_age": 6,
       "max_age": null,
       "duration": 120,
@@ -161,6 +160,7 @@
       "id": "5f8a1c2d-0003-4000-8000-000000000003",
       "created_at": "2024-01-15T10:00:00",
       "updated_at": "2024-06-01T12:00:00",
+      "specialty": "керамика",
       "tariffs": [
         {
           "title": "Взрослый",
@@ -216,10 +216,10 @@
       "phone": "+79991234567",
       "email": null,
       "channel": "telegram",
+      "notification_enabled": true,
       "created_at": "2024-01-15T10:00:00",
       "updated_at": "2024-06-01T12:00:00",
-      "archived": false,
-      "notification_enabled": true
+      "archived": false
     },
     "archived": {
       "id": "5f8a1c2d-0005-4000-8000-000000000005",
@@ -227,10 +227,10 @@
       "phone": "+79991234567",
       "email": null,
       "channel": "telegram",
+      "notification_enabled": true,
       "created_at": "2024-01-15T10:00:00",
       "updated_at": "2024-06-01T12:00:00",
-      "archived": true,
-      "notification_enabled": true
+      "archived": true
     }
   },
   "client_with_stats": {
@@ -240,14 +240,14 @@
       "phone": "+79991234567",
       "email": null,
       "channel": "telegram",
+      "notification_enabled": true,
       "created_at": "2024-01-15T10:00:00",
       "updated_at": "2024-06-01T12:00:00",
       "records_count": 3,
       "last_record": "2026-08-01",
       "total_paid": 7500,
       "missed_records": 1,
-      "archived": false,
-      "notification_enabled": true
+      "archived": false
     },
     "archived": {
       "id": "5f8a1c2d-0006-4000-8000-000000000006",
@@ -255,14 +255,103 @@
       "phone": "+79991234567",
       "email": null,
       "channel": "telegram",
+      "notification_enabled": true,
       "created_at": "2024-01-15T10:00:00",
       "updated_at": "2024-06-01T12:00:00",
       "records_count": 0,
       "last_record": null,
       "total_paid": 0,
       "missed_records": 0,
-      "archived": true,
-      "notification_enabled": true
+      "archived": true
     }
+  },
+  "cashbox": {
+    "active": {
+      "id": "5f8a1c2d-0007-4000-8000-000000000007",
+      "name": "Студийная касса",
+      "commission_kind": "percent",
+      "commission_basis_points": 250,
+      "commission_fixed_kopecks": null,
+      "is_active": true,
+      "balance_kopecks": 1245000,
+      "operations_count": 3,
+      "created_at": "2024-01-15T10:00:00",
+      "updated_at": "2024-06-01T12:00:00"
+    },
+    "archived": {
+      "id": "5f8a1c2d-0007-4000-8000-000000000007",
+      "name": "Студийная касса",
+      "commission_kind": "percent",
+      "commission_basis_points": 250,
+      "commission_fixed_kopecks": null,
+      "is_active": false,
+      "balance_kopecks": 1245000,
+      "operations_count": 3,
+      "created_at": "2024-01-15T10:00:00",
+      "updated_at": "2024-06-01T12:00:00"
+    }
+  },
+  "cashbox_active": {
+    "id": "5f8a1c2d-0007-4000-8000-000000000007",
+    "name": "Студийная касса"
+  },
+  "cashbox_operation_payment": {
+    "id": "5f8a1c2d-0008-4000-8000-000000000008",
+    "posted_at": "2024-05-01T15:30:00",
+    "operation_type": "payment",
+    "amount_kopecks": 1500000,
+    "balance_after_kopecks": 1495000,
+    "service_id": "5f8a1c2d-0003-4000-8000-000000000003",
+    "service_name": "Мастер-класс по керамике",
+    "cashbox_name": "Студийная касса",
+    "reason": null,
+    "actor_id": "5f8a1c2d-0001-4000-8000-000000000001",
+    "payment": {
+      "id": "5f8a1c2d-0009-4000-8000-000000000009",
+      "record_id": "rec-1"
+    }
+  },
+  "cashbox_operation_manual": {
+    "id": "5f8a1c2d-000a-4000-8000-00000000000a",
+    "posted_at": "2024-06-01T18:00:00",
+    "operation_type": "withdrawal",
+    "amount_kopecks": -250000,
+    "balance_after_kopecks": 1245000,
+    "service_id": null,
+    "service_name": null,
+    "cashbox_name": "Студийная касса",
+    "reason": "Инкассация",
+    "actor_id": "5f8a1c2d-0001-4000-8000-000000000001",
+    "payment": null
+  },
+  "payment_builtin_method": {
+    "record_id": "rec-1",
+    "amount": 2500,
+    "cashbox_id": "5f8a1c2d-000d-4000-8000-00000000000d",
+    "method": "cash",
+    "id": "5f8a1c2d-0009-4000-8000-000000000009",
+    "cashbox_name": "Касса (наличные)",
+    "created_at": "2024-01-15T10:00:00",
+    "updated_at": "2024-06-01T12:00:00"
+  },
+  "payment_custom_cashbox": {
+    "record_id": "rec-2",
+    "amount": 7500,
+    "cashbox_id": "5f8a1c2d-0007-4000-8000-000000000007",
+    "method": null,
+    "id": "5f8a1c2d-000b-4000-8000-00000000000b",
+    "cashbox_name": "Студийная касса",
+    "created_at": "2024-01-15T10:00:00",
+    "updated_at": "2024-06-01T12:00:00"
+  },
+  "payment_no_cashbox": {
+    "record_id": "rec-3",
+    "amount": 1000,
+    "cashbox_id": null,
+    "method": null,
+    "id": "5f8a1c2d-000c-4000-8000-00000000000c",
+    "cashbox_name": null,
+    "created_at": "2024-01-15T10:00:00",
+    "updated_at": "2024-06-01T12:00:00"
   }
 }

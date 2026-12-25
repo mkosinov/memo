@@ -23,6 +23,9 @@ import {
   SpecialtyPatchSchema,
   MasterViewResponseSchema,
   type MasterViewResponse,
+  CashboxSchema,
+  CashboxActiveItemSchema,
+  CashboxOperationSchema,
   LocationResponseSchema,
   type LocationResponse,
   TagResponseSchema,
@@ -3001,6 +3004,63 @@ describe('archived-inversion parity with backend responses (spec #207 §16)', ()
     expect(ClientWithStatsSchema.parse(active).archived).toBe(false);
     expect(ClientWithStatsSchema.parse(archived).archived).toBe(true);
     expect(backendFixtures.client_with_stats.archived).not.toHaveProperty('is_active');
+  });
+
+  // ─── #850 cashboxes & operation ledger fixture parity ───────────────────
+  // The directory row KEEPS `is_active` (no archived-inversion adapter on
+  // this vertical — the balance/ledger aggregates ride alongside), so the
+  // pair pins the raw polarity instead of the inverted `archived` flag.
+
+  it('#850: cashbox pair parses with correct is_active polarity', () => {
+    const { active, archived } = backendFixtures.cashbox;
+    expect(CashboxSchema.parse(active).is_active).toBe(true);
+    expect(CashboxSchema.parse(archived).is_active).toBe(false);
+    // The ledger aggregates travel on the read shape (computed, not columns).
+    expect(CashboxSchema.parse(active).balance_kopecks).toBe(1245000);
+    expect(CashboxSchema.parse(active).operations_count).toBe(3);
+  });
+
+  it('#850: the /active row is id/name only (masters never see balances)', () => {
+    const parsed = CashboxActiveItemSchema.parse(backendFixtures.cashbox_active);
+    expect(Object.keys(parsed).sort()).toEqual(['id', 'name']);
+    expect(parsed.name).toBe('Студийная касса');
+  });
+
+  it('#850: ledger rows parse — posting with link, manual row without', () => {
+    const posting = CashboxOperationSchema.parse(backendFixtures.cashbox_operation_payment);
+    expect(posting.operation_type).toBe('payment');
+    expect(posting.amount_kopecks).toBe(1500000);
+    expect(posting.payment).toEqual({
+      id: '5f8a1c2d-0009-4000-8000-000000000009',
+      record_id: 'rec-1',
+    });
+    const manual = CashboxOperationSchema.parse(backendFixtures.cashbox_operation_manual);
+    expect(manual.operation_type).toBe('withdrawal');
+    // The signed NEGATIVE row; the payment link is gone with the hard-deleted
+    // payment, the reason stays (a manual row's own field).
+    expect(manual.amount_kopecks).toBe(-250000);
+    expect(manual.payment).toBeNull();
+    expect(manual.reason).toBe('Инкассация');
+  });
+
+  it('#850: payment rows carry the nullable cashbox pair and the method bridge', () => {
+    // The built-in row rides the method bridge: the built-in cashbox's
+    // legacy_code + its id/name.
+    const builtin = PaymentResponseSchema.parse(backendFixtures.payment_builtin_method);
+    expect(builtin.method).toBe('cash');
+    expect(builtin.cashbox_id).toBe('5f8a1c2d-000d-4000-8000-00000000000d');
+    expect(builtin.cashbox_name).toBe('Касса (наличные)');
+    // A custom-cashbox payment loses the method bridge (None for a custom
+    // cashbox) but keeps the pair.
+    const custom = PaymentResponseSchema.parse(backendFixtures.payment_custom_cashbox);
+    expect(custom.method).toBeNull();
+    expect(custom.cashbox_id).toBe('5f8a1c2d-0007-4000-8000-000000000007');
+    expect(custom.cashbox_name).toBe('Студийная касса');
+    // The seed's no-cashbox row: all three null.
+    const orphan = PaymentResponseSchema.parse(backendFixtures.payment_no_cashbox);
+    expect(orphan.cashbox_id).toBeNull();
+    expect(orphan.cashbox_name).toBeNull();
+    expect(orphan.method).toBeNull();
   });
 });
 

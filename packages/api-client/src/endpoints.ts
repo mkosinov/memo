@@ -55,6 +55,22 @@ import {
   type ClientUpdate,
   ClientWithStatsSchema,
   type ClientWithStats,
+  CashboxListParamsSchema,
+  CashboxListResponseSchema,
+  CashboxActiveListResponseSchema,
+  type CashboxActiveItem,
+  CashboxSchema,
+  CashboxCreateSchema,
+  CashboxPatchSchema,
+  CashboxOperationSchema,
+  CashboxOperationListResponseSchema,
+  CashboxOperationCreateSchema,
+  type Cashbox,
+  type CashboxListParams,
+  type CashboxCreate,
+  type CashboxPatch,
+  type CashboxOperation,
+  type CashboxOperationCreate,
   PaymentResponseSchema,
   PaymentTotalsResponseSchema,
   type PaymentResponse,
@@ -1950,4 +1966,94 @@ export async function passwordSetup(token: string, password: string): Promise<vo
     method: 'POST',
     body: JSON.stringify({ token, password }),
   });
+}
+
+// ─── Cashboxes directory & operation ledger (#850 spec «API и безопасность») ──
+
+// GET /api/v1/cashboxes — pagination + the archive-status filter (ACTIVE
+// default). Validation rides the shared CashboxListParamsSchema (backend
+// defaults page=1/per_page=20/status=active; per_page > 100 → ZodError
+// client-side — the 422-analog of the shared per_page ceiling), so the
+// validated query always carries the effective page/per_page/status.
+export async function getCashboxes(
+  params?: CashboxListParams,
+): Promise<PaginatedResponse<Cashbox>> {
+  const validated = CashboxListParamsSchema.strict().parse(params ?? {});
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(validated)) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) search.append(key, String(item));
+    } else {
+      search.set(key, String(value));
+    }
+  }
+  const query = search.toString();
+  return api(`/api/v1/cashboxes${query ? `?${query}` : ''}`, CashboxListResponseSchema);
+}
+
+// GET /active — the masters' dropdown source: bare id/name array, no params.
+export async function getActiveCashboxes(): Promise<CashboxActiveItem[]> {
+  return api('/api/v1/cashboxes/active', CashboxActiveListResponseSchema);
+}
+
+export async function createCashbox(data: CashboxCreate): Promise<Cashbox> {
+  return api('/api/v1/cashboxes', CashboxSchema, {
+    method: 'POST', body: JSON.stringify(CashboxCreateSchema.parse(data)),
+  });
+}
+
+export async function patchCashbox(id: string, data: CashboxPatch): Promise<Cashbox> {
+  return api(`/api/v1/cashboxes/${encodeURIComponent(z.string().uuid().parse(id))}`, CashboxSchema, {
+    method: 'PATCH', body: JSON.stringify(CashboxPatchSchema.parse(data)),
+  });
+}
+
+export async function archiveCashbox(id: string): Promise<Cashbox> {
+  return api(`/api/v1/cashboxes/${encodeURIComponent(z.string().uuid().parse(id))}/archive`, CashboxSchema, {
+    method: 'POST',
+  });
+}
+
+export async function restoreCashbox(id: string): Promise<Cashbox> {
+  return api(`/api/v1/cashboxes/${encodeURIComponent(z.string().uuid().parse(id))}/restore`, CashboxSchema, {
+    method: 'POST',
+  });
+}
+
+// GET /api/v1/cashboxes/{id}/operations — the ledger history in issued order
+// (posted_at DESC); the PaginationParams brick only (no extra filters).
+export async function getCashboxOperations(
+  id: string,
+  params: { page?: number; per_page?: number } = {},
+): Promise<PaginatedResponse<CashboxOperation>> {
+  const cashboxId = z.string().uuid().parse(id);
+  const validated = z.object({
+    page: z.number().int().min(1).optional(),
+    per_page: z.number().int().min(1).max(100).optional(),
+  }).strict().parse(params);
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(validated)) {
+    if (value !== undefined) search.set(key, String(value));
+  }
+  const query = search.toString();
+  return api(
+    `/api/v1/cashboxes/${encodeURIComponent(cashboxId)}/operations${query ? `?${query}` : ''}`,
+    CashboxOperationListResponseSchema,
+  );
+}
+
+// POST /api/v1/cashboxes/{id}/operations — the manual ledger entry. The
+// discriminated union on `kind` is validated client-side (a missing/unknown
+// kind, a cross-kind stray field or a zero withdrawal → ZodError, the 422
+// parity); `operation_id` is the idempotency key.
+export async function createCashboxOperation(
+  id: string,
+  data: CashboxOperationCreate,
+): Promise<CashboxOperation> {
+  return api(
+    `/api/v1/cashboxes/${encodeURIComponent(z.string().uuid().parse(id))}/operations`,
+    CashboxOperationSchema,
+    { method: 'POST', body: JSON.stringify(CashboxOperationCreateSchema.parse(data)) },
+  );
 }

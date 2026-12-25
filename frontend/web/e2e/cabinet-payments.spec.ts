@@ -130,11 +130,13 @@ test.describe('#513 С4 — client sees the payment history with lesson context'
 });
 
 test.describe('#850 US-6 — the legacy payment shows «Способ не указан»', () => {
-  // Starts from the project-default storageState (c1), then the OTP
-  // verify below swaps the context's memo_client_session to c4's —
-  // Playwright's context-bound request shares the cookie jar with the
-  // browser context (the my-two-cookies seeding precedent). ONE OTP
-  // request for c4's phone per run — inside the 20/15-min budget.
+  // ANONYMOUS start, deliberately: the OTP verify below must NOT present
+  // the project-default c1 session. Presenting a live session to a login
+  // for ANOTHER phone retires it (the #771/#584 device-handover contract —
+  // «старая сессия погашена»), which would kill the saved c1 storageState
+  // for every later test of the serial local run. ONE OTP request for
+  // c4's phone per run — inside the 20/15-min budget.
+  test.use({ storageState: { cookies: [], origins: [] } });
   test('c4 legacy p7 (no cashbox) falls back to «Способ не указан»; sibling p6 shows the cashbox name', async ({ page }) => {
     const webOrigin = `http://127.0.0.1:${resolveWebPort()}`;
     const otpHeaders = { 'Content-Type': 'application/json', Origin: webOrigin };

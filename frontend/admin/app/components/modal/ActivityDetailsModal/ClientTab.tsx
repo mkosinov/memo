@@ -59,6 +59,7 @@ export function ClientTab({
     patchVisit,
     deleteVisitDeferred,
     addPayment,
+    refreshPayments,
     patchPayment,
     deletePaymentDeferred,
     convertAnonymousVisit,
@@ -283,6 +284,7 @@ export function ClientTab({
           payments={payments}
           defaultAmount={toPay}
           onAddPayment={addPayment}
+          onRefreshPayments={refreshPayments}
           onPatchPayment={patchPayment}
           onDeletePayment={(paymentId: string) => deletePaymentDeferred(paymentId)}
         />

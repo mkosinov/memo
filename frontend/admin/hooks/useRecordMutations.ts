@@ -369,6 +369,19 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
     [recordId, queryClient, invalidateRecord],
   );
 
+  /**
+   * #850 «Сбои и восстановление»: unknown-outcome recovery refetch. When a
+   * payment POST dies at the transport level (timeout / connection loss) the
+   * server outcome is unknown — the record's payment list (upsertPayment's
+   * reader) is invalidated + refetched (active observers refresh at once) so
+   * the UI can offer verification instead of a blind POST repeat.
+   */
+  const refreshPayments = useCallback(async () => {
+    if (recordId) {
+      await queryClient.invalidateQueries({ queryKey: qk.recordPayments(recordId) });
+    }
+  }, [queryClient, recordId]);
+
   // ── Record-level visit / visitor mutations (non fine-grained) ─────────
 
   const addVisitorToRecord = useCallback(
@@ -714,6 +727,7 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
     updateRecord,
     addVisitor,
     addPayment,
+    refreshPayments,
     addVisitorToRecord,
     updateVisitStatus,
     addVisit,

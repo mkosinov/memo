@@ -15,6 +15,15 @@
  *     mapped message + active-list refetch + select keeps the previous
  *     value (cache untouched); 409 PAYMENT_SERVICE_UNAVAILABLE → mapped
  *     message, the failed row stays editable with its typed state.
+ *   - Unknown-outcome POST failure (spec «Сбои и восстановление»): a
+ *     transport-level error (TimeoutError / TypeError — no server response)
+ *     resets the form (no blind-repeat POST), refreshes the payment list
+ *     and shows the «Проверить ещё раз» verification banner; a definite
+ *     4xx/5xx keeps the toast + editable-row branch.
+ *   - Active-cashbox load error: creation is blocked (disabled button +
+ *     «Не удалось загрузить кассы» + «Повторить» refetch), already saved
+ *     payments stay visible; loading → error / loading → success
+ *     transitions; a stale list (error after success) does NOT block.
  *
  * The #127 Task 6 row-state architecture tests (saved = useMemo, drafts =
  * useState, no effect re-sync) are kept — the cashbox rewire must not
@@ -91,8 +100,11 @@ interface RenderOpts {
   isReadOnly?: boolean;
   isMaster?: boolean;
   activeCashboxes?: typeof ACTIVE_CASHBOXES | undefined;
+  /** #850: the useQuery isError flag of useActiveCashboxes (load failure). */
+  loadError?: boolean;
   onAddPayment?: (amount: number, cashboxId: string, date: string) => Promise<PaymentResponse>;
   onPatchPayment?: (id: string, data: { amount?: number; cashbox_id?: string }) => Promise<PaymentResponse>;
+  onRefreshPayments?: () => Promise<unknown> | void;
 }
 
 function renderPaymentsTable(opts: RenderOpts = {}) {
@@ -115,6 +127,7 @@ function renderPaymentsTable(opts: RenderOpts = {}) {
   mockUseActiveCashboxes.mockReturnValue({
     data: 'activeCashboxes' in opts ? opts.activeCashboxes : ACTIVE_CASHBOXES,
     refetch: mockRefetchCashboxes,
+    isError: opts.loadError ?? false,
   } as unknown as ReturnType<typeof useActiveCashboxes>);
 
   const savedResponse = paymentFixture({ id: 'p_new', amount: opts.defaultAmount ?? 6000 });
@@ -130,10 +143,64 @@ function renderPaymentsTable(opts: RenderOpts = {}) {
       onAddPayment={onAddPayment}
       onPatchPayment={onPatchPayment}
       onDeletePayment={onDeletePayment}
+      onRefreshPayments={opts.onRefreshPayments}
     />,
   );
 
   return { onAddPayment, onPatchPayment, onDeletePayment };
+}
+
+/**
+ * Transition helper (load-error branch): render with a given active-cashbox
+ * query state, then re-mock and rerender with the same props to simulate
+ * loading → error / loading → success.
+ */
+type CashboxQueryState = { data?: typeof ACTIVE_CASHBOXES | undefined; isError?: boolean };
+
+function setCashboxQueryState(state: CashboxQueryState) {
+  mockUseActiveCashboxes.mockReturnValue({
+    data: state.data,
+    refetch: mockRefetchCashboxes,
+    isError: state.isError ?? false,
+  } as unknown as ReturnType<typeof useActiveCashboxes>);
+}
+
+function renderCashboxTransitions(initial: CashboxQueryState) {
+  mockUseUI.mockReturnValue({
+    deleteMode: false,
+    toggleDeleteMode: vi.fn(),
+    toasts: [],
+    showToast: mockShowToast,
+    hideToast: vi.fn(),
+    sidebarCollapsed: false,
+    toggleSidebar: vi.fn(),
+    rightPanelCollapsed: true,
+    toggleRightPanel: vi.fn(),
+    theme: 'light' as const,
+    toggleTheme: vi.fn(),
+  });
+  mockUseAuth.mockReturnValue({ user: { role: 'admin' } } as unknown as ReturnType<typeof useAuth>);
+  setCashboxQueryState(initial);
+  const utils = render(
+    <RecordPaymentsTable
+      payments={[]}
+      onAddPayment={vi.fn().mockResolvedValue({} as PaymentResponse)}
+      onPatchPayment={vi.fn()}
+      onDeletePayment={vi.fn().mockResolvedValue(undefined)}
+    />,
+  );
+  const rerenderWith = (next: CashboxQueryState) => {
+    setCashboxQueryState(next);
+    utils.rerender(
+      <RecordPaymentsTable
+        payments={[]}
+        onAddPayment={vi.fn().mockResolvedValue({} as PaymentResponse)}
+        onPatchPayment={vi.fn()}
+        onDeletePayment={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+  };
+  return { utils, rerenderWith };
 }
 
 beforeEach(() => {
@@ -413,6 +480,158 @@ describe('RecordPaymentsTable — server error branches (#850, «Сбои и в�
       expect(mockShowToast).toHaveBeenCalledWith('Услуга записи недоступна — исправьте запись', 'error'),
     );
     expect(mockRefetchCashboxes).not.toHaveBeenCalled();
+  });
+});
+
+// ─── Unknown-outcome POST failure: timeout / connection loss ─────────────────
+
+describe('RecordPaymentsTable — unknown-outcome POST failure (spec «Сбои и восстановление»)', () => {
+  /** A transport-level timeout — classified by err.name (GH #330 §5.6). */
+  function timeoutError(): Error {
+    const err = new Error('The operation timed out');
+    err.name = 'TimeoutError';
+    return err;
+  }
+
+  it('timeout on POST: form resets (no blind repeat), banner explains, payment list refreshed, no toast', async () => {
+    const onAddPayment = vi.fn().mockRejectedValue(timeoutError());
+    const onRefreshPayments = vi.fn().mockResolvedValue(undefined);
+    renderPaymentsTable({ defaultAmount: 6000, onAddPayment, onRefreshPayments });
+
+    fireEvent.click(screen.getByTestId('btn-add-payment'));
+    fireEvent.keyDown(screen.getByTestId('add-payment-amount'), { key: 'Enter' });
+
+    await waitFor(() => expect(onAddPayment).toHaveBeenCalledTimes(1));
+    // The form is GONE — no clickable submit left behind to blind-repeat the POST.
+    await waitFor(() => expect(screen.queryByTestId('payment-new')).not.toBeInTheDocument());
+    // The explanatory state with the verification affordance.
+    expect(screen.getByTestId('payments-unknown-outcome').textContent).toContain(
+      'Не удалось подтвердить создание оплаты — проверьте список платежей: платёж мог пройти.',
+    );
+    expect(screen.getByTestId('payments-verify-again')).toBeInTheDocument();
+    // The record's payment list was refreshed — the payment may have gone through.
+    expect(onRefreshPayments).toHaveBeenCalledTimes(1);
+    // Single channel: the banner, not a toast.
+    expect(mockShowToast).not.toHaveBeenCalled();
+    // Still exactly one POST — the failure never re-fires it.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(onAddPayment).toHaveBeenCalledTimes(1);
+  });
+
+  it('TypeError (connection loss) is treated as unknown-outcome too', async () => {
+    const onAddPayment = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    const onRefreshPayments = vi.fn().mockResolvedValue(undefined);
+    renderPaymentsTable({ defaultAmount: 6000, onAddPayment, onRefreshPayments });
+
+    fireEvent.click(screen.getByTestId('btn-add-payment'));
+    fireEvent.keyDown(screen.getByTestId('add-payment-amount'), { key: 'Enter' });
+
+    await waitFor(() => expect(onAddPayment).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByTestId('payment-new')).not.toBeInTheDocument());
+    expect(screen.getByTestId('payments-unknown-outcome')).toBeInTheDocument();
+    expect(onRefreshPayments).toHaveBeenCalledTimes(1);
+    expect(onAddPayment).toHaveBeenCalledTimes(1);
+  });
+
+  it('«Проверить ещё раз» refetches the payment list and dismisses the banner', async () => {
+    const onAddPayment = vi.fn().mockRejectedValue(timeoutError());
+    const onRefreshPayments = vi.fn().mockResolvedValue(undefined);
+    renderPaymentsTable({ defaultAmount: 6000, onAddPayment, onRefreshPayments });
+
+    fireEvent.click(screen.getByTestId('btn-add-payment'));
+    fireEvent.keyDown(screen.getByTestId('add-payment-amount'), { key: 'Enter' });
+    await waitFor(() => expect(screen.getByTestId('payments-unknown-outcome')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('payments-verify-again'));
+    // 1 automatic + 1 manual verification.
+    await waitFor(() => expect(onRefreshPayments).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('payments-unknown-outcome')).not.toBeInTheDocument();
+  });
+
+  it('a later successful POST clears the stale banner', async () => {
+    const onAddPayment = vi
+      .fn()
+      .mockRejectedValueOnce(timeoutError())
+      .mockResolvedValue(paymentFixture({ id: 'p_new', amount: 6000 }));
+    const onRefreshPayments = vi.fn().mockResolvedValue(undefined);
+    renderPaymentsTable({ defaultAmount: 6000, onAddPayment, onRefreshPayments });
+
+    fireEvent.click(screen.getByTestId('btn-add-payment'));
+    fireEvent.keyDown(screen.getByTestId('add-payment-amount'), { key: 'Enter' });
+    await waitFor(() => expect(screen.getByTestId('payments-unknown-outcome')).toBeInTheDocument());
+
+    // The user re-adds the payment — this time the POST succeeds.
+    fireEvent.click(screen.getByTestId('btn-add-payment'));
+    fireEvent.keyDown(screen.getByTestId('add-payment-amount'), { key: 'Enter' });
+
+    await waitFor(() => expect(onAddPayment).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByTestId('payments-unknown-outcome')).not.toBeInTheDocument());
+    expect(screen.getByTestId('payment-p_new')).toBeInTheDocument();
+  });
+
+  it('definite 500 keeps the toast branch: row stays editable, no banner, no refresh', async () => {
+    const onAddPayment = vi.fn().mockRejectedValue(new ApiError(500, 'Internal error', 'INTERNAL_ERROR'));
+    const onRefreshPayments = vi.fn().mockResolvedValue(undefined);
+    renderPaymentsTable({ defaultAmount: 6000, onAddPayment, onRefreshPayments });
+
+    fireEvent.click(screen.getByTestId('btn-add-payment'));
+    fireEvent.keyDown(screen.getByTestId('add-payment-amount'), { key: 'Enter' });
+
+    await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith('Ошибка сервера', 'error'));
+    // A definite server response is NOT an unknown outcome — the form keeps
+    // its typed state and stays editable.
+    expect(screen.getByTestId('payment-new')).toBeInTheDocument();
+    expect((screen.getByTestId('add-payment-amount') as HTMLInputElement).value).toBe('6000');
+    expect(screen.queryByTestId('payments-unknown-outcome')).toBeNull();
+    expect(onRefreshPayments).not.toHaveBeenCalled();
+  });
+});
+
+// ─── Active-cashbox load error: creation blocked, saved rows visible ─────────
+
+describe('RecordPaymentsTable — active-cashbox load error (spec «Сбои и восстановление»)', () => {
+  it('load error blocks creation: disabled add button, explanatory banner + «Повторить», saved rows stay visible', () => {
+    renderPaymentsTable({ payments: [paymentFixture()], activeCashboxes: undefined, loadError: true });
+
+    const addBtn = screen.getByTestId('btn-add-payment') as HTMLButtonElement;
+    expect(addBtn).toBeDisabled();
+    expect(screen.getByTestId('payments-cashbox-load-error').textContent).toContain('Не удалось загрузить кассы');
+    expect(screen.getByTestId('payments-cashbox-retry')).toBeInTheDocument();
+    // Distinct from the empty-list branch.
+    expect(screen.queryByTestId('payments-no-active-cashboxes')).toBeNull();
+    // Already saved payments are NOT hidden by the load failure.
+    expect(screen.getByTestId('payment-p1')).toBeInTheDocument();
+  });
+
+  it('«Повторить» refetches the active-cashbox list', async () => {
+    renderPaymentsTable({ activeCashboxes: undefined, loadError: true });
+
+    fireEvent.click(screen.getByTestId('payments-cashbox-retry'));
+    await waitFor(() => expect(mockRefetchCashboxes).toHaveBeenCalledTimes(1));
+  });
+
+  it('loading → error transition blocks the form (available while loading)', () => {
+    const { rerenderWith } = renderCashboxTransitions({ data: undefined });
+    expect(screen.getByTestId('btn-add-payment')).not.toBeDisabled();
+
+    rerenderWith({ data: undefined, isError: true });
+    expect(screen.getByTestId('btn-add-payment')).toBeDisabled();
+    expect(screen.getByTestId('payments-cashbox-load-error')).toBeInTheDocument();
+  });
+
+  it('loading → success transition keeps the form available (no banner)', () => {
+    const { rerenderWith } = renderCashboxTransitions({ data: undefined });
+    rerenderWith({ data: ACTIVE_CASHBOXES });
+
+    expect(screen.getByTestId('btn-add-payment')).not.toBeDisabled();
+    expect(screen.queryByTestId('payments-cashbox-load-error')).toBeNull();
+  });
+
+  it('stale list (error after a successful load) does NOT block — the POST-time stale codes own staleness', () => {
+    renderPaymentsTable({ activeCashboxes: ACTIVE_CASHBOXES, loadError: true });
+
+    expect(screen.getByTestId('btn-add-payment')).not.toBeDisabled();
+    expect(screen.queryByTestId('payments-cashbox-load-error')).toBeNull();
   });
 });
 

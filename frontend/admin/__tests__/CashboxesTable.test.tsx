@@ -63,9 +63,12 @@ const TEST_CASHBOXES: Cashbox[] = [mockCashbox1, mockCashbox2, mockCashbox3, moc
 // ─── Mocks ──────────────────────────────────────────────────────────────────
 
 // Per-hook spies so tests can assert which mutation the table calls
-// (archive ≠ restore — dedicated hooks, the #207 family contract).
+// (archive ≠ restore — dedicated hooks, the #207 family contract; the
+// Task 7.3 modal routes create/patch through their own hooks).
 const mockArchiveMutateAsync = vi.fn().mockResolvedValue({});
 const mockRestoreMutateAsync = vi.fn().mockResolvedValue({});
+const mockCreateMutateAsync = vi.fn().mockResolvedValue({});
+const mockPatchMutateAsync = vi.fn().mockResolvedValue({});
 const mockShowToast = vi.fn();
 
 // Shared so tests can assert invalidation (['cashboxes'] prefix — the
@@ -94,6 +97,8 @@ vi.mock('@memo/api-client', async (importOriginal) => {
 vi.mock('@/hooks/useCashboxesMutations', () => ({
   useArchiveCashbox: () => ({ mutateAsync: mockArchiveMutateAsync, isPending: false }),
   useRestoreCashbox: () => ({ mutateAsync: mockRestoreMutateAsync, isPending: false }),
+  useCreateCashbox: () => ({ mutateAsync: mockCreateMutateAsync, isPending: false }),
+  usePatchCashbox: () => ({ mutateAsync: mockPatchMutateAsync, isPending: false }),
 }));
 
 vi.mock('@/contexts/UIContext', () => ({
@@ -398,12 +403,103 @@ describe('CashboxesTable', () => {
     expect(screen.getAllByLabelText(/Действия/).length).toBe(TEST_CASHBOXES.length);
   });
 
-  it('create button renders as the Task 7.3 placeholder (disabled, no modal)', async () => {
+  // ─── Create/Edit modal wiring (Task 7.3) ───────────────────────────────
+
+  it('create button opens the create modal (Task 7.3 wiring)', async () => {
     setupEnvelope();
     await renderLoaded();
 
     const createButton = screen.getByText('+ Создать кассу').closest('button')!;
-    expect(createButton).toBeDisabled();
-    // No modal opens on a disabled placeholder — nothing to click, nothing to assert.
+    expect(createButton).not.toBeDisabled();
+    fireEvent.click(createButton);
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText('Новая касса')).toBeInTheDocument();
+  });
+
+  it('create submit routes through useCreateCashbox with the typed payload, then toasts and closes', async () => {
+    mockCreateMutateAsync.mockResolvedValue({});
+    setupEnvelope();
+    await renderLoaded();
+
+    fireEvent.click(screen.getByText('+ Создать кассу'));
+    await screen.findByRole('dialog');
+
+    fireEvent.change(screen.getByLabelText(/^Название/), { target: { value: 'Касса у окна' } });
+    fireEvent.change(screen.getByLabelText('Ставка, %'), { target: { value: '2,50' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+
+    await waitFor(() =>
+      expect(mockCreateMutateAsync).toHaveBeenCalledWith({
+        name: 'Касса у окна',
+        commission_kind: 'percent',
+        commission_basis_points: 250,
+      }),
+    );
+    expect(mockShowToast).toHaveBeenCalledWith('Касса создана');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('a create 409 keeps the modal open with the inline error (no toast, input preserved)', async () => {
+    mockCreateMutateAsync.mockRejectedValue(
+      new ApiError(409, 'Касса с таким названием уже существует', 'CASHBOX_NAME_CONFLICT'),
+    );
+    setupEnvelope();
+    await renderLoaded();
+
+    fireEvent.click(screen.getByText('+ Создать кассу'));
+    await screen.findByRole('dialog');
+
+    fireEvent.change(screen.getByLabelText(/^Название/), { target: { value: 'Наличные' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+
+    expect(
+      await screen.findByTestId('cashbox-modal-error'),
+    ).toHaveTextContent('Касса с таким названием уже существует');
+    expect((screen.getByLabelText(/^Название/) as HTMLInputElement).value).toBe('Наличные');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(mockShowToast).not.toHaveBeenCalledWith('Касса создана');
+  });
+
+  it('row click opens the edit modal prefilled with the row (the services edit pattern)', async () => {
+    setupEnvelope();
+    await renderLoaded();
+
+    fireEvent.click(screen.getByText('Карта'));
+
+    expect(await screen.findByText('Редактировать кассу')).toBeInTheDocument();
+    expect((screen.getByLabelText(/^Название/) as HTMLInputElement).value).toBe('Карта');
+    expect(screen.getByTestId('cashbox-kind-percent')).toBeChecked();
+  });
+
+  it('row click opens nothing without cashboxes:write (read-only list)', async () => {
+    mockAuthFor(['cashboxes:read']);
+    setupEnvelope();
+    await renderLoaded();
+
+    fireEvent.click(screen.getByText('Карта'));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('edit submit routes through usePatchCashbox with the row id and the diff, then toasts', async () => {
+    mockPatchMutateAsync.mockResolvedValue({});
+    setupEnvelope();
+    await renderLoaded();
+
+    fireEvent.click(screen.getByText('Карта'));
+    await screen.findByText('Редактировать кассу');
+
+    fireEvent.change(screen.getByLabelText(/^Название/), { target: { value: 'Карта курьера' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+
+    await waitFor(() =>
+      expect(mockPatchMutateAsync).toHaveBeenCalledWith({
+        id: 'cb-card',
+        data: { name: 'Карта курьера' },
+      }),
+    );
+    expect(mockShowToast).toHaveBeenCalledWith('Касса обновлена');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 });

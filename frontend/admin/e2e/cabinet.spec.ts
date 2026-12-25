@@ -637,8 +637,9 @@ test.describe('S8 — archived card, live account', () => {
 });
 
 test.describe('S9 — «Мои данные» on a 390 px phone', () => {
-  test.use({ viewport: { width: 390, height: 844 } });
-
+  // The mobile shell keeps the user menu in the drawer and hides the desktop
+  // menubar, so the scenario opens the modal on desktop and then narrows the
+  // viewport: the modal's own media rules (fullScreenOnMobile) apply live.
   test('three tabs fit without horizontal scroll; values survive tab switches; empty name opens «Основное» with the error', async ({ page, request }) => {
     const phone = uniquePhone();
     const staff = await createTestStaff(request, {
@@ -649,6 +650,7 @@ test.describe('S9 — «Мои данные» on a 390 px phone', () => {
     try {
       await loginAsUser(page, phone, E2E_PASSWORD);
       await openMyData(page);
+      await page.setViewportSize({ width: 390, height: 844 });
 
       const tablist = page.getByRole('tablist', { name: 'Разделы «Мои данные»' });
       await expect(tablist).toBeVisible();

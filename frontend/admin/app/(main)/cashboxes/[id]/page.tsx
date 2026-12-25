@@ -4,35 +4,38 @@ import React from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { CashboxOperationsTable } from './components/CashboxOperationsTable';
-import { useCashboxLatestOperation } from '@/hooks/useCashboxOperations';
+import { CashboxManualOps } from './components/CashboxManualOps';
+import { useCashboxCurrent } from '@/hooks/useCashboxOperations';
 import { formatKopecks } from '@/app/lib/format/money';
 
 /**
  * «История кассы» — the per-cashbox operation ledger (GH #850 Task 8,
  * dispatch 1; entered from the directory's «История» row link).
  *
- * The header reads the NEWEST ledger row (useCashboxLatestOperation — page 1
- * with per_page 1 under the server-fixed posted_at DESC order): its
- * balance_after_kopecks IS the current balance (the ledger is append-only)
- * and its cashbox_name is the latest snapshot — there is no
- * GET /cashboxes/{id} route. An empty ledger (a fresh cashbox) renders the
- * name fallback and 0,00 ₽.
+ * The header reads the narrowed directory query (useCashboxCurrent —
+ * GET /cashboxes?id=<uuid>&status=all, dispatch 2): the CURRENT name, the
+ * LIVE balance_kopecks and operations_count in one row — a ledger-row header
+ * would show a posting-time name snapshot and miss a fresh cashbox entirely.
+ * An unknown id (empty items / failed query) renders the «Касса» fallback
+ * and 0,00 ₽.
  *
  * A NEGATIVE balance is additionally marked «Расхождение» (spec «Сбои и
  * восстановление»: «отрицательный — со знаком и пояснением "Расхождение"» —
  * a payment reversal can outdraw the cashbox).
  *
- * The actions slot in the header is RESERVED layout room for the manual
- * operations («Начальный остаток» / «Сверить остаток» / «Снять») arriving in
- * the next dispatch — this dispatch ships the history surface only.
+ * The header actions are the manual operations (CashboxManualOps —
+ * «Начальный остаток» / «Сверить остаток» / «Снять»; admin-only, the
+ * component renders nothing without cashboxes:write). A successful POST
+ * invalidates the ['cashboxes'] prefix, so this header, the ledger below
+ * AND the directory refresh together.
  */
 
 function CashboxHistoryPageInner({ cashboxId }: { cashboxId: string }) {
-  const latest = useCashboxLatestOperation(cashboxId);
+  const current = useCashboxCurrent(cashboxId);
 
-  const newest = latest.data?.items[0] ?? null;
-  const cashboxName = newest?.cashbox_name ?? 'Касса';
-  const balance = newest?.balance_after_kopecks ?? 0;
+  const cashbox = current.data?.items[0] ?? null;
+  const cashboxName = cashbox?.name ?? 'Касса';
+  const balance = cashbox?.balance_kopecks ?? 0;
   const isDiscrepancy = balance < 0;
 
   return (
@@ -72,12 +75,18 @@ function CashboxHistoryPageInner({ cashboxId }: { cashboxId: string }) {
           </div>
         </div>
 
-        {/* Reserved for the Task 8 manual-ops actions (dispatch 2):
-            «Начальный остаток» / «Сверить остаток» / «Снять». */}
+        {/* Task 8 dispatch 2: the manual-ops actions (admin-only) live here. */}
         <div
           className="flex items-center gap-2 shrink-0"
           data-testid="cashbox-manual-ops-slot"
-        />
+        >
+          <CashboxManualOps
+            cashboxId={cashboxId}
+            cashboxName={cashboxName}
+            balanceKopecks={balance}
+            operationsCount={cashbox?.operations_count ?? null}
+          />
+        </div>
       </div>
 
       {/* Table card */}

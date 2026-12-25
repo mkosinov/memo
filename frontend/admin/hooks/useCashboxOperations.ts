@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { getCashboxOperations } from '@memo/api-client';
+import { getCashboxOperations, getCashboxes } from '@memo/api-client';
 import type { CashboxOperation } from '@memo/api-client';
 import { qk } from '@/lib/queryKeys';
 import type { PagedListState } from '@/app/components/shared/tableTypes';
@@ -100,22 +100,29 @@ export function useCashboxOperations(id: string): PagedListState<CashboxOperatio
 }
 
 /**
- * The page header's name + balance source. The backend has no
- * GET /cashboxes/{id} route, and every ledger row carries the posting-time
- * cashbox_name snapshot plus the server-computed running balance — so the
- * NEWEST row (page 1 with per_page 1 under the fixed posted_at DESC order)
- * yields both: balance_after_kopecks of the newest row IS the current
- * balance (the ledger is append-only — DB triggers forbid UPDATE/DELETE),
- * and cashbox_name is its latest snapshot. An empty ledger (fresh cashbox)
- * returns no rows → the page renders «Касса» / 0,00 ₽.
+ * The history-page header's name + balance source (GH #850 Task 8 dispatch 2 —
+ * replaces the newest-ledger-row read: a header built from the ledger shows a
+ * POSTING-TIME name snapshot and misses a fresh cashbox entirely).
  *
- * Key slot 'latest' (string) never collides with the paged numeric slots
- * above; it nests under the same ['cashboxes'] prefix for invalidation.
+ * The backend has no GET /cashboxes/{id} route — the directory list narrowed
+ * by the `?id=` set filter returns exactly one row with the CURRENT name, the
+ * LIVE `balance_kopecks` and `operations_count` (the «Начальный остаток»
+ * visibility gate and the manual-ops forms' «before» all ride this query).
+ * `status: 'all'` because an ARCHIVED cashbox's history stays reachable
+ * (spec: по архивной кассе допустимы снятие и корректировка — its history
+ * page must not degrade to the fallback header).
+ *
+ * An empty `items` (a deleted id) or a failed query → the page renders the
+ * «Касса» / 0,00 ₽ fallbacks.
+ *
+ * Key nests under the ['cashboxes'] prefix (qk.cashboxCurrent) — the
+ * manual-ops mutation invalidates the prefix once and refreshes this header,
+ * the paged ledger AND the directory together.
  */
-export function useCashboxLatestOperation(id: string) {
+export function useCashboxCurrent(id: string) {
   return useQuery({
-    queryKey: [...qk.cashboxOperations(id), 'latest'],
-    queryFn: () => getCashboxOperations(id, { page: 1, per_page: 1 }),
+    queryKey: [...qk.cashboxCurrent(id)],
+    queryFn: () => getCashboxes({ id: [id], status: 'all' }),
     enabled: id !== '',
   });
 }

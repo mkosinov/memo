@@ -1,8 +1,14 @@
 'use client';
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { archiveCashbox, restoreCashbox, createCashbox, patchCashbox } from '@memo/api-client';
-import type { CashboxCreate, CashboxPatch } from '@memo/api-client';
+import {
+  archiveCashbox,
+  restoreCashbox,
+  createCashbox,
+  patchCashbox,
+  createCashboxOperation,
+} from '@memo/api-client';
+import type { CashboxCreate, CashboxPatch, CashboxOperationCreate } from '@memo/api-client';
 import { qk } from '@/lib/queryKeys';
 
 /**
@@ -59,6 +65,24 @@ export function useRestoreCashbox() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => restoreCashbox(id),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: qk.cashboxes }),
+  });
+}
+
+/**
+ * A manual ledger entry (POST /cashboxes/{id}/operations — admin only; GH #850
+ * Task 8 dispatch 2). `data` is the CashboxOperationCreate discriminated union
+ * (kind="withdrawal" | kind="adjustment") with the client-generated
+ * `operation_id` UUID as the idempotency key — the caller (CashboxManualOps)
+ * builds it per submission. Success invalidates the ['cashboxes'] prefix, so
+ * the header's ?id= query (live balance), the open ledger AND the directory's
+ * aggregate columns all refresh in one call.
+ */
+export function useCreateCashboxOperation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: CashboxOperationCreate }) =>
+      createCashboxOperation(id, data),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: qk.cashboxes }),
   });
 }

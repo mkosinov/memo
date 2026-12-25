@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { CashboxOperation, PaginatedResponse } from '@memo/api-client';
+import type { Cashbox, CashboxOperation, PaginatedResponse } from '@memo/api-client';
 
 // ─── Mocks ──────────────────────────────────────────────────────────────────
 
@@ -23,18 +23,38 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-// Only the endpoint is mocked — the real react-query wiring (keepPreviousData,
+// The manual-ops block (header actions) needs the permission + toast contexts —
+// module-level mocks, the CashboxesTable.test precedent (admin holds '*').
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: vi.fn(),
+}));
+
+vi.mock('@/contexts/UIContext', () => ({
+  useUI: () => ({ showToast: vi.fn() }),
+}));
+
+// Only the endpoints are mocked — the real react-query wiring (keepPreviousData,
 // error→retry, cache keys) is exercised through QueryClientProvider.
 vi.mock('@memo/api-client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@memo/api-client')>();
-  return { ...actual, getCashboxOperations: vi.fn() };
+  return { ...actual, getCashboxOperations: vi.fn(), getCashboxes: vi.fn() };
 });
 
-import { getCashboxOperations } from '@memo/api-client';
+import { useAuth } from '@/contexts/AuthContext';
+import { getCashboxOperations, getCashboxes } from '@memo/api-client';
 import CashboxHistoryPage from '../app/(main)/cashboxes/[id]/page';
 import { operationBadgeInfo } from '../app/(main)/cashboxes/[id]/components/CashboxOperationsTable';
 
+const mockUseAuth = vi.mocked(useAuth);
 const mockGetOps = vi.mocked(getCashboxOperations);
+const mockGetCashboxes = vi.mocked(getCashboxes);
+
+/** The history page mounts the admin-only manual-ops block (Task 8 dispatch 2). */
+function mockAuthFor(permissions: string[]) {
+  mockUseAuth.mockReturnValue({
+    can: vi.fn((p: string) => permissions.includes('*') || permissions.includes(p)),
+  } as unknown as ReturnType<typeof useAuth>);
+}
 
 // ─── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -59,19 +79,44 @@ function envelope(items: CashboxOperation[], total = items.length): PaginatedRes
   return { items, total, page: 1, per_page: 10 };
 }
 
-/** The header query (page 1, per_page 1) mirrors the newest row of the list. */
+/** The narrowed directory row the page header reads (Task 8 dispatch 2). */
+function cashboxRow(overrides: Partial<Cashbox> = {}): Cashbox {
+  return {
+    id: CASHBOX_ID,
+    name: 'Наличные',
+    commission_kind: 'percent',
+    commission_basis_points: 0,
+    commission_fixed_kopecks: null,
+    is_active: true,
+    balance_kopecks: 97597,
+    operations_count: 3,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    ...overrides,
+  };
+}
+
+/** The ledger pages the paged table reads (the header no longer mirrors them). */
 function setupLedger(listEnvelopes: Record<number, PaginatedResponse<CashboxOperation>>) {
   mockGetOps.mockImplementation((_id, params = {}) => {
-    if ((params.page ?? 1) === 1 && (params.per_page ?? 10) === 1) {
-      const first = listEnvelopes[1]?.items[0];
-      return Promise.resolve({
-        items: first ? [first] : [],
-        total: listEnvelopes[1]?.total ?? 0,
-        page: 1,
-        per_page: 1,
-      });
-    }
-    return Promise.resolve(listEnvelopes[params.page ?? 1] ?? { items: [], total: 0, page: params.page ?? 1, per_page: params.per_page ?? 10 });
+    return Promise.resolve(
+      listEnvelopes[params.page ?? 1] ?? {
+        items: [],
+        total: 0,
+        page: params.page ?? 1,
+        per_page: params.per_page ?? 10,
+      },
+    );
+  });
+}
+
+/** The header query: one row via the ?id= narrowing (status=all). */
+function setupCashbox(row: Cashbox | null) {
+  mockGetCashboxes.mockResolvedValue({
+    items: row ? [row] : [],
+    total: row ? 1 : 0,
+    page: 1,
+    per_page: 20,
   });
 }
 
@@ -124,6 +169,7 @@ describe('operationBadgeInfo (operation_type + sign/reason → badge word)', () 
 describe('CashboxOperationsTable (the history page)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAuthFor(['*']);
   });
 
   afterEach(() => {
@@ -134,6 +180,7 @@ describe('CashboxOperationsTable (the history page)', () => {
 
   it('renders headers Дата/Тип/Сумма/Остаток после операции/Услуга/Платёж/Причина/Автор', async () => {
     setupLedger({ 1: envelope([op({ id: 'op-1' })]) });
+    setupCashbox(cashboxRow());
     const { container } = renderPage();
     await screen.findByText('Стрижка');
 
@@ -164,6 +211,7 @@ describe('CashboxOperationsTable (the history page)', () => {
         op({ id: 'op-adjust', operation_type: 'adjustment', amount_kopecks: -100, reason: 'Инкассация' }),
       ]),
     });
+    setupCashbox(cashboxRow());
     renderPage();
 
     // Badge text is asserted INSIDE its row (scoped): «Начальный остаток» and
@@ -197,13 +245,14 @@ describe('CashboxOperationsTable (the history page)', () => {
         op({ id: 'op-out', amount_kopecks: -2503, operation_type: 'commission', balance_after_kopecks: 7500 }),
       ]),
     });
+    setupCashbox(cashboxRow({ balance_kopecks: 12345 }));
     renderPage();
 
     expect(await screen.findByText('975,97 ₽')).toBeInTheDocument();
     // The money-out keeps the minus; the receipt stays bare.
     expect(screen.getByText('-25,03 ₽')).toBeInTheDocument();
-    // «Остаток после операции» — the server-computed running balance. The
-    // header balance mirrors the newest row, so scope to the row.
+    // «Остаток после операции» — the server-computed running balance; the
+    // header shows its own live balance, so scope the running one to the row.
     const inRow = screen.getByTestId('cashbox-operation-row-op-in');
     expect(within(inRow).getByText('1 000,00 ₽')).toBeInTheDocument();
     expect(screen.getByText('75,00 ₽')).toBeInTheDocument();
@@ -216,6 +265,7 @@ describe('CashboxOperationsTable (the history page)', () => {
         op({ id: 'op-live', actor_id: 'actor-3' }),
       ]),
     });
+    setupCashbox(cashboxRow());
     renderPage();
 
     const migratedRow = (await screen.findByTestId('cashbox-operation-row-op-migrated')).textContent ?? '';
@@ -231,6 +281,7 @@ describe('CashboxOperationsTable (the history page)', () => {
         op({ id: 'op-orphan', payment: null }),
       ]),
     });
+    setupCashbox(cashboxRow());
     renderPage();
 
     const link = await screen.findByTestId('operation-payment-link');
@@ -249,6 +300,7 @@ describe('CashboxOperationsTable (the history page)', () => {
         op({ id: 'op-manual', service_id: null, service_name: null, reason: 'Выручка дня', operation_type: 'withdrawal', amount_kopecks: -9000, payment: null }),
       ]),
     });
+    setupCashbox(cashboxRow());
     renderPage();
 
     expect(await screen.findByText('Массаж')).toBeInTheDocument();
@@ -271,6 +323,7 @@ describe('CashboxOperationsTable (the history page)', () => {
         op({ id: 'id-aaa', posted_at: '2026-12-01T10:00:00Z' }),
       ]),
     });
+    setupCashbox(cashboxRow());
     const { container } = renderPage();
     await screen.findByTestId('cashbox-operation-row-id-mid');
 
@@ -284,12 +337,13 @@ describe('CashboxOperationsTable (the history page)', () => {
     ]);
   });
 
-  // ─── Page header ──────────────────────────────────────────────────────
+  // ─── Page header (Task 8 dispatch 2: the narrowed ?id= directory query) ─
 
-  it('renders the header name and balance from the newest row, plus «Назад к кассам»', async () => {
-    setupLedger({
-      1: envelope([op({ id: 'op-1', cashbox_name: 'Наличные', balance_after_kopecks: 97597 })]),
-    });
+  it('renders the header name and balance from the ?id= narrowed directory row, plus «Назад к кассам»', async () => {
+    setupLedger({ 1: envelope([op({ id: 'op-1', cashbox_name: 'СНИМАЯ-СНАПШОТ' })]) });
+    // The ledger row carries a stale name snapshot on purpose — the header
+    // must show the CURRENT name from the directory row, not the snapshot.
+    setupCashbox(cashboxRow({ name: 'Наличные', balance_kopecks: 97597 }));
     renderPage();
 
     expect(await screen.findByText('История кассы — Наличные')).toBeInTheDocument();
@@ -297,34 +351,70 @@ describe('CashboxOperationsTable (the history page)', () => {
     expect(screen.getByTestId('cashbox-history-back')).toHaveAttribute('href', '/cashboxes');
     // A positive balance carries NO discrepancy mark.
     expect(screen.queryByTestId('cashbox-discrepancy')).not.toBeInTheDocument();
+    // The narrowing: one id + status=all (archived cashboxes resolve too).
+    expect(mockGetCashboxes).toHaveBeenCalledWith({ id: [CASHBOX_ID], status: 'all' });
+    // The header no longer reads the ledger.
+    expect(mockGetOps).not.toHaveBeenCalledWith(CASHBOX_ID, { page: 1, per_page: 1 });
   });
 
   it('marks a negative header balance «Расхождение» (spec: со знаком и пояснением)', async () => {
-    // A payment reversal can outdraw the cashbox → newest row's balance −10 ₽.
-    setupLedger({
-      1: envelope([op({ id: 'op-1', balance_after_kopecks: -1000 })]),
-    });
+    // A payment reversal can outdraw the cashbox → live balance −10 ₽.
+    setupLedger({ 1: envelope([op({ id: 'op-1', balance_after_kopecks: -1000 })]) });
+    setupCashbox(cashboxRow({ balance_kopecks: -1000 }));
     renderPage();
 
     expect(await screen.findByTestId('cashbox-discrepancy')).toHaveTextContent('Расхождение');
     expect(screen.getByTestId('cashbox-history-balance')).toHaveTextContent('-10,00 ₽');
   });
 
+  it('shows the manual-ops «Начальный остаток» action for a fresh cashbox and hides it once operations exist', async () => {
+    // Empty ledger (operations_count 0) → the one-time initial-balance action.
+    setupLedger({ 1: envelope([], 0) });
+    setupCashbox(cashboxRow({ balance_kopecks: 0, operations_count: 0 }));
+    const first = renderPage();
+
+    await screen.findByText('Операций ещё не было');
+    expect(screen.getByTestId('cashbox-op-initial-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('cashbox-op-reconcile-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('cashbox-op-withdraw-btn')).toBeInTheDocument();
+    first.unmount();
+
+    // With history the one-time action is gone (reconciliation is the tool).
+    setupLedger({ 1: envelope([op({ id: 'op-1' })]) });
+    setupCashbox(cashboxRow({ operations_count: 3 }));
+    renderPage();
+    await screen.findByTestId('cashbox-operation-row-op-1');
+    expect(screen.queryByTestId('cashbox-op-initial-btn')).not.toBeInTheDocument();
+  });
+
   // ─── Empty / error states (spec «Сбои и восстановление») ──────────────
 
-  it('shows an explainable empty state for a fresh cashbox (0,00 ₽ header, no rows)', async () => {
+  it('shows an explainable empty state for a fresh cashbox (0,00 ₽ header, real name, no rows)', async () => {
     setupLedger({ 1: envelope([], 0) });
+    setupCashbox(cashboxRow({ balance_kopecks: 0, operations_count: 0 }));
     renderPage();
 
     expect(await screen.findByText('Операций ещё не было')).toBeInTheDocument();
-    // Fresh cashbox: no newest row → the name fallback and a zero balance.
-    expect(screen.getByText('История кассы — Касса')).toBeInTheDocument();
+    // The header reads the CURRENT name even with zero operations — a fresh
+    // cashbox is no longer a «Касса» fallback (the dispatch-2 header fix).
+    expect(screen.getByText('История кассы — Наличные')).toBeInTheDocument();
     expect(screen.getByTestId('cashbox-history-balance')).toHaveTextContent('0,00 ₽');
     expect(screen.queryByTestId('cashbox-discrepancy')).not.toBeInTheDocument();
   });
 
+  it('falls back to «Касса» / 0,00 ₽ when the narrowed query yields no row (unknown id)', async () => {
+    setupLedger({ 1: envelope([], 0) });
+    setupCashbox(null);
+    renderPage();
+
+    expect(await screen.findByText('Операций ещё не было')).toBeInTheDocument();
+    expect(screen.getByText('История кассы — Касса')).toBeInTheDocument();
+    expect(screen.getByTestId('cashbox-history-balance')).toHaveTextContent('0,00 ₽');
+  });
+
   it('initial-load error shows the unified error row with a working retry', async () => {
     mockGetOps.mockRejectedValue(new Error('network down'));
+    setupCashbox(cashboxRow());
     renderPage();
 
     expect(await screen.findByTestId('error-state')).toBeInTheDocument();
@@ -343,13 +433,11 @@ describe('CashboxOperationsTable (the history page)', () => {
     const page1 = envelope([op({ id: 'op-p1', posted_at: '2026-12-02T10:00:00Z' })], 15);
     const page2 = envelope([op({ id: 'op-p2', posted_at: '2026-12-01T10:00:00Z' })], 15);
     mockGetOps.mockImplementation((_id, params = {}) => {
-      if ((params.page ?? 1) === 1 && (params.per_page ?? 10) === 1) {
-        return Promise.resolve({ items: [page1.items[0]], total: 15, page: 1, per_page: 1 });
-      }
       const p = params.page ?? 1;
       if (p === 1) return Promise.resolve(page1);
       return Promise.reject(new Error('page 2 down'));
     });
+    setupCashbox(cashboxRow());
 
     const { container } = renderPage();
     await screen.findByTestId('cashbox-operation-row-op-p1');
@@ -365,9 +453,6 @@ describe('CashboxOperationsTable (the history page)', () => {
 
     // Retry: the same page-2 fetch succeeds → the new page's rows land.
     mockGetOps.mockImplementation((_id, params = {}) => {
-      if ((params.page ?? 1) === 1 && (params.per_page ?? 10) === 1) {
-        return Promise.resolve({ items: [page1.items[0]], total: 15, page: 1, per_page: 1 });
-      }
       const p = params.page ?? 1;
       if (p === 1) return Promise.resolve(page1);
       return Promise.resolve(page2);
@@ -386,12 +471,13 @@ describe('CashboxOperationsTable (the history page)', () => {
       1: envelope([op({ id: 'op-1' })], 15),
       2: envelope([op({ id: 'op-2' })], 15),
     });
+    setupCashbox(cashboxRow());
     renderPage();
     await screen.findByTestId('cashbox-operation-row-op-1');
 
     expect(mockGetOps).toHaveBeenCalledWith(CASHBOX_ID, { page: 1, per_page: 10 });
-    // The header query is a separate per_page-1 fetch.
-    expect(mockGetOps).toHaveBeenCalledWith(CASHBOX_ID, { page: 1, per_page: 1 });
+    // The header rides its own narrowed directory fetch, NOT the ledger.
+    expect(mockGetCashboxes).toHaveBeenCalledWith({ id: [CASHBOX_ID], status: 'all' });
 
     fireEvent.click(screen.getByRole('button', { name: '2' }));
     await waitFor(() => {
@@ -404,6 +490,7 @@ describe('CashboxOperationsTable (the history page)', () => {
     setupLedger({
       1: envelope([op({ id: 'op-1' })], 42),
     });
+    setupCashbox(cashboxRow());
     renderPage();
     await screen.findByTestId('cashbox-operation-row-op-1');
 

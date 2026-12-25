@@ -96,6 +96,14 @@ export const qk = {
   // the aggregate columns (balance, operations_count) and the open history
   // in sync without touching invalidate.ts.
   cashboxOperations: (id: string) => ['cashboxes', 'operations', id] as const,
+  // GH #850 Task 8 dispatch 2: the history-page header source (CURRENT name +
+  // live balance_kopecks + operations_count) — GET /cashboxes narrowed by the
+  // ?id= set filter (there is no GET /cashboxes/{id} route) with status=all,
+  // so archived cashboxes resolve too (their history stays reachable). NESTED
+  // under the ['cashboxes'] prefix like cashboxOperations — the manual-ops
+  // mutation invalidates the prefix once and refreshes the header, the
+  // ledger AND the directory together.
+  cashboxCurrent: (id: string) => ['cashboxes', 'current', id] as const,
   // GH #344 §7: the «Журнал» paged-list family prefix. The journal is
   // append-only and has no invalidation sources of its own (reads age out
   // via the standard staleTime) — own fetches key under this prefix only.

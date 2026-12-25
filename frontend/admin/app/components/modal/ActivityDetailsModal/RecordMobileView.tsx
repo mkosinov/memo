@@ -17,7 +17,7 @@ import { useActiveCashboxes } from '@/hooks/useActiveCashboxes';
 import { useDeleteRecord } from '@/hooks/useDeleteRecord';
 import { useActivity } from '@/hooks/useActivities';
 import { useUI } from '@/contexts/UIContext';
-import { parseApiError } from '@/app/lib/api/parseApiError';
+import { parseApiError, isNetworkError } from '@/app/lib/api/parseApiError';
 import { formatRecordLabel } from '@/lib/utils';
 import { formatDateRu } from '@/lib/datetime';
 
@@ -55,14 +55,16 @@ const LEGACY_CASHBOX_LABEL = 'Касса не указана';
  */
 export function RecordMobileView({ recordId, activityId, clientId, onBackToRecords, onOpenProfile, historyDepthRef, onDeleteRecord }: RecordMobileViewProps) {
   const { record, visitorsMap, tariffs, payments } = useRecordData(recordId, clientId);
-  const { updateRecord, addVisit, patchVisit, addPayment, deleteVisitDeferred, deletePaymentDeferred, convertAnonymousVisit } =
+  const { updateRecord, addVisit, patchVisit, addPayment, refreshPayments, deleteVisitDeferred, deletePaymentDeferred, convertAnonymousVisit } =
     useRecordMutations(activityId, recordId);
   const { removeRecord, removeRecordResolved } = useDeleteRecord();
   const queryClient = useQueryClient();
   const { showToast } = useUI();
   const { data: activity } = useActivity(record?.activity_id ?? '');
-  // #850: the payment form's cashbox options (active only).
-  const { data: activeCashboxes } = useActiveCashboxes();
+  // #850: the payment form's cashbox options (active only). «Сбои и
+  // восстановление»: the LOAD result itself is read — a failed load blocks
+  // creation (the banner + retry below), a stale list does not.
+  const { data: activeCashboxes, refetch: refetchCashboxes, isError: cashboxesLoadError } = useActiveCashboxes();
 
   // ── Local state ──────────────────────────────────────────────────────
   const [editingVisitId, setEditingVisitId] = useState<string | null>(null);
@@ -73,6 +75,18 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
   // send path AND from the saved-row labels (cashbox_name + the legacy
   // fallback, the same read-side idiom as the desktop surfaces).
   const [payCashboxId, setPayCashboxId] = useState('');
+  // Spec «Сбои и восстановление»: a LOAD failure of the active list blocks
+  // creation (explainable error + «Повторить»), without hiding already saved
+  // payments. Only a list with NO usable data blocks — a stale list (error
+  // after a successful load) keeps working (the desktop branch contract).
+  const cashboxesLoaded = activeCashboxes !== undefined;
+  const cashboxLoadBlocked = cashboxesLoadError && !cashboxesLoaded;
+  // Spec «Сбои и восстановление»: a payment POST that died at the transport
+  // level has an UNKNOWN outcome — the payment may exist server-side. The
+  // form resets (no blind-repeat POST), the payment list is refreshed, and
+  // an explanatory banner offers the «Проверить ещё раз» verification.
+  // Cleared by the verification click or any subsequent successful save.
+  const [unknownOutcome, setUnknownOutcome] = useState(false);
   const [addVisitorOpen, setAddVisitorOpen] = useState(false);
   const [newVisitorName, setNewVisitorName] = useState('');
   const [newVisitorAge, setNewVisitorAge] = useState('');
@@ -182,10 +196,36 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
       .then(() => {
         setPayOpen(false);
         setPayAmount('');
+        // Connectivity proven again — a stale unknown-outcome banner is obsolete.
+        setUnknownOutcome(false);
         showToast('Оплата внесена');
       })
-      .catch((err) => showToast(parseApiError(err).message, 'error'));
-  }, [payAmount, payCashboxId, addPayment, showToast]);
+      .catch((err) => {
+        // Transport-level failure (timeout / connection loss — the
+        // isNetworkError classification; an ApiError never matches): the
+        // server outcome is UNKNOWN — the payment may have gone through.
+        // Spec «Сбои и восстановление»: never blind-repeat the POST — the
+        // form resets, the payment list refreshes, the banner explains.
+        if (isNetworkError(err)) {
+          setUnknownOutcome(true);
+          setPayOpen(false);
+          setPayAmount('');
+          void refreshPayments();
+          return;
+        }
+        // Definite server response: the mapped message toasts and the form
+        // keeps its typed state (the desktop branch contract).
+        showToast(parseApiError(err).message, 'error');
+      });
+  }, [payAmount, payCashboxId, addPayment, showToast, refreshPayments]);
+
+  // «Проверить ещё раз» — the unknown-outcome verification: refetch the
+  // record's payment list (the refreshed list is then the truth) and
+  // dismiss the banner.
+  const handleVerifyPayments = useCallback(async () => {
+    await refreshPayments();
+    setUnknownOutcome(false);
+  }, [refreshPayments]);
 
   // Wrong-method fix: payments are deletable right from the list. The shared
   // deferred flow IS the accidental-delete guard — the row vanishes at once,
@@ -506,12 +546,57 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
                 setPayCashboxId(activeCashboxes?.[0]?.id ?? '');
                 setPayOpen(true);
               }}
-              className="w-full py-2.5 rounded-lg text-sm font-medium text-white max-md:min-h-11"
+              // Spec «Сбои и восстановление»: a failed active-list load
+              // blocks creation (the banner below explains + retries);
+              // already saved payments stay fully visible.
+              disabled={cashboxLoadBlocked}
+              className="w-full py-2.5 rounded-lg text-sm font-medium text-white max-md:min-h-11 disabled:opacity-50 disabled:cursor-not-allowed"
               style={{ backgroundColor: 'var(--brand)' }}
               data-testid="record-mark-paid-btn"
             >
               Отметить оплату
             </button>
+          )}
+
+          {/* Spec «Сбои и восстановление»: the active-cashbox LOAD failed —
+              the form is blocked with an explainable message + «Повторить»
+              refetch; already saved payments stay visible above. */}
+          {cashboxLoadBlocked && (
+            <div
+              className="mt-2 px-3 py-2 rounded-lg border text-xs flex items-center gap-2"
+              style={{ borderColor: 'var(--line)', color: 'var(--ink-mid)' }}
+              data-testid="payments-cashbox-load-error"
+            >
+              <span>Не удалось загрузить кассы — новая оплата недоступна.</span>
+              <button
+                onClick={() => void refetchCashboxes()}
+                className="text-brand hover:underline transition-colors"
+                data-testid="payments-cashbox-retry"
+              >
+                Повторить
+              </button>
+            </div>
+          )}
+
+          {/* Spec «Сбои и восстановление»: the payment POST died at the
+              transport level — the outcome is unknown, the payment may have
+              gone through. The form was reset (no blind-repeat POST); the
+              banner offers list verification instead. */}
+          {unknownOutcome && (
+            <div
+              className="mt-2 px-3 py-2 rounded-lg border text-xs flex items-center gap-2"
+              style={{ borderColor: 'var(--line)', color: 'var(--ink-mid)' }}
+              data-testid="payments-unknown-outcome"
+            >
+              <span>Не удалось подтвердить создание оплаты — проверьте список платежей: платёж мог пройти.</span>
+              <button
+                onClick={() => void handleVerifyPayments()}
+                className="text-brand hover:underline transition-colors"
+                data-testid="payments-verify-again"
+              >
+                Проверить ещё раз
+              </button>
+            </div>
           )}
         </div>
 

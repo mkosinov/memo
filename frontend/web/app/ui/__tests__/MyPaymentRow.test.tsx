@@ -37,4 +37,41 @@ describe("MyPaymentRow", () => {
       "Способ не указан",
     );
   });
+
+  // ─── #850, spec US-6: the cashbox name drives the label ────────────────────
+
+  it("renders a custom cashbox name under the stable method testid", () => {
+    render(
+      <MyPaymentRow
+        payment={myPaymentRowView({
+          methodLabel: "Касса на Ленинском",
+          cashboxId: "cb-1",
+          cashboxName: "Касса на Ленинском",
+        })}
+      />,
+    );
+
+    // The testid is pinned (#513 Visual Compliance Checks) — only the label changes.
+    expect(screen.getByTestId("my-payment-method")).toHaveTextContent(
+      "Касса на Ленинском",
+    );
+  });
+
+  it("never shows commission or balance (the cabinet reads the label only)", () => {
+    render(
+      <MyPaymentRow
+        payment={myPaymentRowView({
+          methodLabel: "Касса на Ленинском",
+          cashboxId: "cb-1",
+          cashboxName: "Касса на Ленинском",
+        })}
+      />,
+    );
+
+    const row = screen.getByTestId("my-payment-row");
+    expect(row.textContent).not.toContain("Комиссия");
+    expect(row.textContent).not.toContain("комиссия");
+    expect(row.textContent).not.toContain("Баланс");
+    expect(row.textContent).not.toContain("баланс");
+  });
 });

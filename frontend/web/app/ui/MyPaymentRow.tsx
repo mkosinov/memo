@@ -4,8 +4,9 @@ export interface MyPaymentRowProps {
   payment: MyPaymentRowView;
 }
 
-/** One payment row on «Мои платежи» (#513): amount, Russian method label
- * (incl. «Способ не указан» for a null method), the payment's own date,
+/** One payment row on «Мои платежи» (#513): amount, the payment label the
+ * mapper resolved (#850: cashbox name first, legacy method label second,
+ * «Способ не указан» when both are absent), the payment's own date,
  * and the lesson context from the record (service + lesson date).
  * my-payment-row is pinned by the Visual Compliance Checks. */
 export function MyPaymentRow({ payment }: MyPaymentRowProps) {

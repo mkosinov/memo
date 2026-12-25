@@ -97,6 +97,13 @@ class PaymentService(GenericService[PaymentCreate, PaymentUpdate, PaymentRespons
     postings and NO service-link check. An identical PATCH/PUT is a
     no-op (200, no rows).
 
+    #850 Task 5 deletion: EVERY payment-deleting path compensates the
+    ledger FIRST — the single delete (``delete``) and the two bulk
+    cascade helpers (``delete_by_record``/``delete_by_record_ids``)
+    stage reversal rows built from the SAVED ledger rows and snapshots
+    (no service-link check, no cashbox config re-derivation) before the
+    row(s) disappear, all inside the caller's transaction.
+
     ``list`` is overridden (GH #263 T4): a scoped master gets only the
     payments of HIS records — the stmt joins payment → record → activity
     and filters ``activities.master_id``; ``master_key=None`` (admin)
@@ -470,6 +477,53 @@ class PaymentService(GenericService[PaymentCreate, PaymentUpdate, PaymentRespons
             snapshot=snapshot,
         )
 
+    async def _stage_delete_compensation(
+        self,
+        db_session: AsyncSession,
+        *,
+        payment_id: str,
+        cashbox_id: str | None,
+    ) -> None:
+        """Reversal rows negating the payment's CURRENT posted revision,
+        ADDED to the session — the delete-time compensation (#850 Task 5).
+
+        Built FROM THE SAVED LEDGER ROWS AND SNAPSHOTS ONLY: no cashbox
+        config is consulted and NO record → activity → service link is
+        probed — the payment row itself is being deleted, the snapshots
+        already live in the ledger, so a broken/deleted record→service
+        link must NOT block compensation (spec «Данные и инварианты»,
+        deletion paragraph). A legacy payment (``cashbox_id=None``) —
+        and, defensively, a cashbox payment with no posted rows —
+        contributes NOTHING. The engine stamps exact negations
+        (``reversal_receipt``/``reversal_commission``) with the NEW
+        revision (max+1), a fresh ``posted_at`` and the current actor;
+        ``payment_source_id`` and the snapshots carry over verbatim.
+        Only INSERTs — the ledger's immutability triggers never fire.
+        """
+        if cashbox_id is None:
+            return
+        old_rows = await self._current_posting_rows(db_session, payment_id)
+        if not old_rows:
+            return
+        revision = next_posting_revision(
+            max(
+                (
+                    row.posting_revision
+                    for row in old_rows
+                    if row.posting_revision is not None
+                ),
+                default=None,
+            )
+        )
+        rows = build_reversal_rows(
+            [self._posting_dict(row) for row in old_rows],
+            posting_revision=revision,
+            actor_id=self._actor_id(),
+            posted_at=utc_now(),
+        )
+        for row in rows:
+            db_session.add(CashboxOperation(**row))
+
     @transactional
     async def create(
         self, db_session: AsyncSession, data: PaymentCreate
@@ -638,42 +692,90 @@ class PaymentService(GenericService[PaymentCreate, PaymentUpdate, PaymentRespons
             return None
         return self._response_schema.model_validate(orm)
 
+    @transactional
+    async def delete(self, db_session: AsyncSession, id: str) -> bool:
+        """Delete ONE payment — WITH ledger compensation (#850 Task 5).
+
+        Contract override of the generic writer: the payment row is
+        probed first (missing → ``False``, the route renders 404 — a
+        repeat DELETE after success posts NOTHING), then the reversal
+        rows are staged from the SAVED ledger (a payment WITH a cashbox
+        gets its current revision negated; a legacy payment changes no
+        journal), and only then the row is hard-deleted through the
+        owner repository (the generic delete's auto-audit snapshot is
+        preserved). Preview (``?dry_run=true``) and the rejected body
+        forms never reach this method — the route forks BEFORE it — so
+        those paths stage nothing.
+        """
+        row = await db_session.get(Payment, id)
+        if row is None:
+            return False
+        await self._stage_delete_compensation(
+            db_session, payment_id=str(row.id), cashbox_id=row.cashbox_id
+        )
+        return await self._repository.delete(db_session, self._model, id)
+
     # ── GH #171 Task 2 — scenario building block (no transaction) ───────
 
     async def delete_by_record(self, db_session: AsyncSession, record_id: str) -> None:
-        """Remove ALL payments of one record — WITHOUT committing.
+        """Remove ALL payments of one record — WITH compensation, no commit.
 
         Non-transactional service method for the usecases layer (canon
         docs/domain-rules/service-layer.md rules 3-4): the caller's
-        scenario owns the transaction boundary and the commit. Value-typed
-        input (``record_id``), the set-based DELETE itself lives in the
-        owner repository (``PaymentRepository.delete_by_record_id`` — one
-        statement, no per-row loop); no recalculation happens here. Marks
-        the helper's OWN entity ("payments") so the scenario publishes one
-        consistent event batch; outside an active transaction the mark is
-        a no-op.
+        scenario owns the transaction boundary and the commit. #850
+        Task 5 replaced the bare bulk DELETE: FIRST a pass over the
+        record's payments stages every cashbox payment's delete
+        compensation (per-payment reversal rows built from the SAVED
+        ledger — a broken record→service link cannot block it; legacy
+        payments contribute nothing), THEN the set-based DELETE runs
+        through the owner repository (``PaymentRepository.delete_by_record_id``
+        — one statement, no per-row loop). Both halves ride the caller's
+        ONE transaction — a mid-way failure rolls the reversals back
+        together with the deletes. Marks the helper's OWN entity
+        ("payments") so the scenario publishes one consistent event
+        batch; outside an active transaction the mark is a no-op.
         """
+        rows = (
+            await db_session.execute(
+                select(Payment).where(Payment.record_id == record_id)
+            )
+        ).scalars().all()
+        for row in rows:
+            await self._stage_delete_compensation(
+                db_session, payment_id=str(row.id), cashbox_id=row.cashbox_id
+            )
         await self._repository.delete_by_record_id(db_session, record_id)
         mark_changed("payments")
 
     async def delete_by_record_ids(
         self, db_session: AsyncSession, record_ids: ModelList[str],
     ) -> None:
-        """Remove ALL payments of the given records — WITHOUT committing.
+        """Remove ALL payments of the given records — WITH compensation.
 
         Non-transactional service method for the usecases layer (canon
         docs/domain-rules/service-layer.md rules 3-4, GH #325): the
         caller's scenario owns the transaction boundary and the commit.
-        Value-typed input (``record_ids``), the set-based DELETE itself
-        lives in the owner repository (``PaymentRepository.delete_by_record_ids``
-        — ONE ``IN``-statement, no per-row loop); no recalculation
-        happens here. An empty id set is a no-op (no query issued).
-        Marks the helper's OWN entity ("payments") so the scenario
-        publishes one consistent event batch; outside an active
-        transaction the mark is a no-op.
+        #850 Task 5 replaced the bare bulk DELETE: a pass over ALL the
+        affected payments stages the per-payment ledger compensation
+        BEFORE ``PaymentRepository.delete_by_record_ids`` (ONE
+        ``IN``-statement) removes the rows — same transaction as the
+        caller's scenario. Legacy payments in the batch contribute
+        nothing; an empty id set is a no-op (no query issued). Marks
+        the helper's OWN entity ("payments") so the scenario publishes
+        one consistent event batch; outside an active transaction the
+        mark is a no-op.
         """
         if not record_ids:
             return
+        rows = (
+            await db_session.execute(
+                select(Payment).where(Payment.record_id.in_(record_ids))
+            )
+        ).scalars().all()
+        for row in rows:
+            await self._stage_delete_compensation(
+                db_session, payment_id=str(row.id), cashbox_id=row.cashbox_id
+            )
         await self._repository.delete_by_record_ids(db_session, record_ids)
         mark_changed("payments")
 

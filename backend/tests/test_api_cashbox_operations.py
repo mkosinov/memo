@@ -944,6 +944,90 @@ class TestPostBalanceRules:
         assert rows[0]["n"] == 2  # only the seeded pair exists
 
 
+class TestPaymentDeletionNegativeBalance:
+    """The spec scenario «Проверка отрицательного остатка» (#850 Task 5).
+
+    A 0% cashbox takes 100 ₽ (a real posted payment), the admin
+    withdraws 90 ₽ (balance 10 ₽), then the payment is deleted through
+    the unified-delete contract — preview ``?dry_run=true`` stages
+    nothing, the commit drives the balance to −90 ₽ («Расхождение», a
+    legitimate ledger state that only a payment compensation can
+    produce). Against the negative balance a manual withdrawal gets 422
+    ``CASHBOX_BALANCE_NEGATIVE``; a downward adjustment cannot even be
+    expressed — ``target_balance_kopecks`` is ``ge=0`` (schema 422, the
+    same «manual rows never land below zero» invariant one layer
+    earlier); the positive adjustment to 0 ₽ passes. The manual rows
+    are payment-unattributed (``payment_source_id`` NULL)."""
+
+    def test_payment_deletion_drives_negative_manual_rules_follow(
+        self, api_client, create_record,
+    ) -> None:
+        cashbox = _make_cashbox(api_client, "Касса Н")  # percent 0 — без комиссии
+        record = create_record()
+        resp = api_client.post(
+            "/api/v1/payments",
+            json={"record_id": record["id"], "amount": 100, "cashbox_id": cashbox["id"]},
+        )
+        assert resp.status_code == 201, resp.text
+        payment_id = resp.json()["id"]
+        assert _balance(api_client, cashbox["id"]) == 10000
+
+        # The admin withdraws 90 ₽ — balance 10 ₽.
+        resp = _post_operation(
+            api_client, cashbox["id"], _withdrawal(9000, reason="Снятие в банк"),
+        )
+        assert resp.status_code == 201, resp.text
+        assert _balance(api_client, cashbox["id"]) == 1000
+
+        # The payment is deleted: preview first (nothing moves), then commit.
+        resp = api_client.request(
+            "DELETE", f"/api/v1/payments/{payment_id}", params={"dry_run": "true"},
+        )
+        assert resp.status_code == 204, resp.text
+        assert _balance(api_client, cashbox["id"]) == 1000  # preview stages NOTHING
+        resp = api_client.request(
+            "DELETE", f"/api/v1/payments/{payment_id}", json={"expected": {}},
+        )
+        assert resp.status_code == 204, resp.text
+        assert _balance(api_client, cashbox["id"]) == -9000  # «Расхождение»
+
+        # A manual withdrawal against the negative balance → 422.
+        resp = _post_operation(api_client, cashbox["id"], _withdrawal(1000))
+        assert resp.status_code == 422, resp.text
+        assert (
+            resp.json()["detail"]["code"] == ErrorCode.CASHBOX_BALANCE_NEGATIVE.value
+        )
+
+        # A downward adjustment is unexpressable at a negative balance:
+        # the negative target dies on the schema's ``ge=0``.
+        resp = _post_operation(
+            api_client, cashbox["id"],
+            _adjustment(-9000, -10000, reason="Сверка вниз"),
+        )
+        assert resp.status_code == 422, resp.text
+
+        # The positive adjustment back to 0 ₽ passes.
+        resp = _post_operation(
+            api_client, cashbox["id"],
+            _adjustment(-9000, 0, reason="Сверка: закрытие расхождения"),
+        )
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["amount_kopecks"] == 9000
+        assert body["balance_after_kopecks"] == 0
+        assert _balance(api_client, cashbox["id"]) == 0
+
+        # Every manual row of the scenario is payment-unattributed: only
+        # the SUCCESSFUL withdrawal and the closing adjustment wrote rows
+        # (the two 422 attempts staged nothing).
+        manual = query_db(
+            "SELECT payment_source_id FROM cashbox_operations "
+            f"WHERE cashbox_id='{cashbox['id']}' AND slot='manual'"
+        )
+        assert len(manual) == 2
+        assert all(row["payment_source_id"] is None for row in manual)
+
+
 class TestPostGuardsAndAudit:
     """Access, archived-cashbox closeout, the immutable-ledger 405 and
     the same-transaction journal row."""

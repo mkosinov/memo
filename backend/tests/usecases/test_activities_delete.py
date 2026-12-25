@@ -264,3 +264,199 @@ async def test_delete_clean_activity_grid_is_photos_tags_activities(
     published_entities, origin = events[0]
     assert published_entities == {"photos", "tags", "activities"}
     assert origin is None
+
+
+# ─── #850 Task 5 — the bulk cascade compensates the ledger ───────────────────
+
+
+async def _seed_cashbox(db_session, name: str) -> str:
+    """Insert one cashbox row directly; return its id."""
+    import uuid as _uuid
+
+    from src.models.cashbox import Cashbox
+
+    cashbox_id = str(_uuid.uuid4())
+    db_session.add(
+        Cashbox(
+            id=cashbox_id,
+            name=name,
+            commission_kind="percent",
+            commission_basis_points=0,
+            is_active=True,
+        )
+    )
+    await db_session.commit()
+    return cashbox_id
+
+
+async def _seed_cashbox_payment(
+    db_session,
+    record_id: str,
+    cashbox_id: str,
+    cashbox_name: str,
+    *,
+    amount_kopecks: int,
+    commission_kopecks: int = 0,
+) -> str:
+    """Insert a payment WITH its revision-1 posting rows directly (#850).
+
+    Same seeding idiom as the records-delete suite: receipt + (positive)
+    commission rows with frozen snapshots — what a real posting would
+    have written. Returns the payment id."""
+    import uuid as _uuid
+    from datetime import datetime
+
+    from src.models.cashbox_operation import CashboxOperation
+    from src.models.enums import CashboxOperationSlot, CashboxOperationType
+
+    payment_id = str(_uuid.uuid4())
+    db_session.add(
+        Payment(
+            id=payment_id,
+            record_id=record_id,
+            amount=amount_kopecks // 100,
+            cashbox_id=cashbox_id,
+        )
+    )
+    moment = datetime(2026, 6, 1, 12, 0, 0)
+    rows = [
+        CashboxOperation(
+            cashbox_id=cashbox_id,
+            amount_kopecks=amount_kopecks,
+            operation_type=CashboxOperationType.PAYMENT.value,
+            slot=CashboxOperationSlot.RECEIPT.value,
+            payment_source_id=payment_id,
+            posting_revision=1,
+            service_id="svc-snapshot-1",
+            service_name="Живопись",
+            cashbox_name=cashbox_name,
+            reason=None,
+            actor_id=None,
+            payment_at=moment,
+            posted_at=moment,
+        )
+    ]
+    if commission_kopecks > 0:
+        rows.append(
+            CashboxOperation(
+                cashbox_id=cashbox_id,
+                amount_kopecks=-commission_kopecks,
+                operation_type=CashboxOperationType.COMMISSION.value,
+                slot=CashboxOperationSlot.COMMISSION.value,
+                payment_source_id=payment_id,
+                posting_revision=1,
+                service_id="svc-snapshot-1",
+                service_name="Живопись",
+                cashbox_name=cashbox_name,
+                reason=None,
+                actor_id=None,
+                payment_at=moment,
+                posted_at=moment,
+            )
+        )
+    for row in rows:
+        db_session.add(row)
+    await db_session.commit()
+    return payment_id
+
+
+async def _ledger_rows(db_session, payment_id: str):
+    """All ledger rows of one payment, ordered (revision, slot canon) —
+    the engine's within-revision order: reversals first (receipt before
+    commission), then the fresh rows."""
+    from src.models.cashbox_operation import CashboxOperation
+
+    slot_order = {
+        "reversal_receipt": 0,
+        "reversal_commission": 1,
+        "receipt": 2,
+        "commission": 3,
+    }
+    rows = await _ids(
+        db_session,
+        select(CashboxOperation).where(
+            CashboxOperation.payment_source_id == payment_id,
+        ),
+    )
+    return sorted(
+        rows,
+        key=lambda r: (r.posting_revision or 0, slot_order.get(r.slot, 9)),
+    )
+
+
+async def _cashbox_balance(db_session, cashbox_id: str) -> int:
+    """SUM(amount_kopecks) over one cashbox's whole ledger."""
+    from sqlalchemy import func
+
+    from src.models.cashbox_operation import CashboxOperation
+
+    return (
+        await db_session.execute(
+            select(func.coalesce(func.sum(CashboxOperation.amount_kopecks), 0))
+            .select_from(CashboxOperation)
+            .where(CashboxOperation.cashbox_id == cashbox_id)
+        )
+    ).scalar_one()
+
+
+async def test_delete_activity_compensates_cashbox_payments(
+    db_session, create_activity,
+):
+    """Activity deletion cascades ALL its records' payments WITH ledger
+    compensation (#850): every cashbox payment of every record gets its
+    current revision negated BEFORE the bulk DELETE; both cashboxes'
+    balances return to zero; legacy payments contribute no rows."""
+    from src.models.cashbox_operation import CashboxOperation
+    from src.models.enums import CashboxOperationSlot
+    from src.usecases.activities import delete_activity
+
+    activity = await _orm_activity(db_session, create_activity)
+    box_a = await _seed_cashbox(db_session, "Комиссионная")
+    box_b = await _seed_cashbox(db_session, "Наличные")
+    r1 = await _seed_record(db_session, activity)
+    r2 = await _seed_record(db_session, activity)
+    p1 = await _seed_cashbox_payment(
+        db_session, r1.id, box_a, "Комиссионная",
+        amount_kopecks=100100, commission_kopecks=2503,
+    )
+    p2 = await _seed_cashbox_payment(
+        db_session, r2.id, box_b, "Наличные", amount_kopecks=50000,
+    )
+    # The legacy payment on r2 (no cashbox, no ledger rows).
+    await _seed_record(db_session, activity, payments=300)
+
+    result = await delete_activity(db_session=db_session, id=activity.id)
+    assert result is True
+    assert (
+        await _ids(db_session, select(Payment.id).where(Payment.record_id.in_([r1.id, r2.id])))
+        == []
+    )
+
+    # Per-payment compensation on BOTH cashboxes — p1's revision-1 pair
+    # negated at revision 2 with the SAVED snapshots.
+    rows_a = await _ledger_rows(db_session, p1)
+    assert len(rows_a) == 4
+    assert rows_a[2].slot == CashboxOperationSlot.REVERSAL_RECEIPT.value
+    assert rows_a[2].amount_kopecks == -100100
+    assert rows_a[2].posting_revision == 2
+    assert rows_a[2].payment_source_id == p1
+    assert rows_a[2].service_id == "svc-snapshot-1"
+    assert rows_a[2].cashbox_name == "Комиссионная"
+    assert rows_a[3].slot == CashboxOperationSlot.REVERSAL_COMMISSION.value
+    assert rows_a[3].amount_kopecks == 2503
+
+    rows_b = await _ledger_rows(db_session, p2)
+    assert len(rows_b) == 2  # receipt + its exact negation
+    assert rows_b[1].slot == CashboxOperationSlot.REVERSAL_RECEIPT.value
+    assert rows_b[1].amount_kopecks == -50000
+
+    # The legacy payment — no compensation rows exist for anything else.
+    all_sources = await _ids(
+        db_session,
+        select(CashboxOperation.payment_source_id).distinct(),
+    )
+    assert set(all_sources) == {p1, p2}
+
+    # Both cashboxes back to zero.
+    assert await _cashbox_balance(db_session, box_a) == 0
+    assert await _cashbox_balance(db_session, box_b) == 0

@@ -1779,7 +1779,8 @@ class TestDependencyItemsIn409Tree:
       * Visit   → «{service.title}, {price}» (service via ``tariff_id``);
         ``tariff_id IS NULL`` → «Без тарифа, {price}»; tariff whose
         service row is missing → fallback «Без тарифа, {price}».
-      * Payment → «{amount}, {method}»; ``method IS NULL`` → «{amount}, —».
+      * Payment → «{amount}, {cashbox name}» (#850 Task 5); a legacy
+        payment without a cashbox → bare «{amount}».
       * record_tags → «{tag name}» per link row (id = tag_id).
 
     Other entities (e.g. Client) keep the bare tree — ``items`` stays
@@ -1814,7 +1815,7 @@ class TestDependencyItemsIn409Tree:
         }).json()
         # #850: a POST carries a cashbox choice — the no-cashbox shape
         # exists only as legacy data, so unassign by SQL (the migration's
-        # backfill shape) and keep the «—» label expectation.
+        # backfill shape) and keep the bare-amount label expectation.
         payment_free = api_client.post("/api/v1/payments", json={
             "record_id": record_id, "amount": 500, "method": "card",
         }).json()
@@ -1836,8 +1837,8 @@ class TestDependencyItemsIn409Tree:
         }
         payments_items = {i["id"]: i["label"] for i in deps["payments"]["items"]}
         assert payments_items == {
-            payment_cash["id"]: "1000, cash",
-            payment_free["id"]: "500, —",
+            payment_cash["id"]: "1000, Наличные",
+            payment_free["id"]: "500",
         }
 
     def test_dry_run_409_visits_items_tariff_without_service_fallback(
@@ -1939,7 +1940,7 @@ class TestDependencyItemsIn409Tree:
         assert body["detail"] == "stale_dependencies"
         deps = {d["entity"]: d for d in body["dependencies"]}
         assert deps["payments"]["items"] == [
-            {"id": payment["id"], "label": "1000, card"},
+            {"id": payment["id"], "label": "1000, Карта"},
         ]
 
     def test_client_409_tree_non_auto_nodes_carry_items_and_auto_flagged(

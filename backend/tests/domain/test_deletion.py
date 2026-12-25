@@ -70,7 +70,7 @@ from src.models.visit import Visit
 from src.models.visitor import Visitor
 
 # #850: payments constructed here may carry a built-in cashbox (the
-# deletion-tree labels render its legacy_code) — the per-test truncate
+# deletion-tree labels render its NAME) — the per-test truncate
 # wipes the migration seed, so this module seeds the built-ins itself.
 BUILTIN_CASH_ID = "b86e9bfe-1e0b-580b-a7d4-286a2e47f625"  # «Наличные»
 
@@ -938,8 +938,8 @@ class TestCollectDependenciesActivity:
         assert payments_node.allowed_actions == ["cascade"]
         assert payments_node.relation == "Платёж"
         assert {i.id: i.label for i in payments_node.items} == {
-            payment_cash.id: "1000, cash",
-            payment_free.id: "500, —",
+            payment_cash.id: "1000, Наличные",
+            payment_free.id: "500",
         }
 
         assert by_entity["photos"].count == 1

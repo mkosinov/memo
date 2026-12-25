@@ -80,7 +80,7 @@ class EntitySignature:
 
     * ``title`` — the Russian entity header («Клиент», «Платёж», …); used
       alone when no field values are available, and as the prefix for
-      entities without a human name (payments: «Платёж 3500, card»).
+      entities without a human name (payments: «Платёж 3500, Карта»).
     * ``titled_label`` — prefix the title when composing the label from
       values (§12: unnamed entities get a типовая подпись «Платёж …»);
       named entities (clients/staff/things with a title) render bare.
@@ -90,12 +90,20 @@ class EntitySignature:
     * ``snapshot_fields`` — the key fields the repository snapshots for
       ``create``/``delete`` rows (Task 3 consumes this via
       :func:`entity_snapshot_fields`).
+    * ``label_from_row`` — the label reads an ADAPTER attribute the
+      changes dict cannot carry (#850: payments label the live
+      ``Payment.cashbox_name`` property while the snapshot keeps the
+      legacy ``method`` bridge). The auto path (:func:`stage_auto`)
+      falls back to a ``getattr`` walk of the label fields on the
+      repository's live row for fields the dict lacks; other entities
+      keep the dict-only derivation (unchanged labels).
     """
 
     title: str
     label_fields: tuple[str, ...]
     snapshot_fields: tuple[str, ...]
     titled_label: bool = False
+    label_from_row: bool = False
 
 
 # Canonical #239 entity name → signature. Label fields match real model
@@ -204,7 +212,15 @@ ENTITY_SIGNATURES: dict[str, EntitySignature] = {
     ),
     "payments": EntitySignature(
         title="Платёж",
-        label_fields=("amount", "method"),
+        # #850 Task 5: the human label reads the CASHBOX NAME (the
+        # ``Payment.cashbox_name`` adapter property — the built-in card
+        # cashbox is «Карта», not the legacy ``card`` code); a legacy
+        # payment without a cashbox drops the suffix («Платёж 3500»).
+        # The ``method`` field stays ONLY in the snapshot as the
+        # compatibility-bridge record; the auto path resolves the name
+        # off the live row (``label_from_row`` — the changes dict cannot
+        # carry a name the payloads never contain).
+        label_fields=("amount", "cashbox_name"),
         # #850: the create snapshot carries the cashbox link — the journal
         # shows WHICH cashbox took the payment (spec «API и безопасность»:
         # payment audit adds the old/new cashbox_id); update diffs stage
@@ -212,6 +228,7 @@ ENTITY_SIGNATURES: dict[str, EntitySignature] = {
         # 4 of the 4-field signature budget.
         snapshot_fields=("record_id", "amount", "method", "cashbox_id"),
         titled_label=True,
+        label_from_row=True,
     ),
     "photos": EntitySignature(
         title="Фото",
@@ -432,7 +449,7 @@ def derive_entity_label(entity: str, fields: dict[str, Any] | None) -> str | Non
     Rendering: name-parts (``name``/``*_name``/``first_name``) join with
     a space, everything else with ``, ``; entities without a human name
     (payments, records, …) get the entity title as the prefix (§12:
-    «Платёж 3500, card»). Phone/email fields are masked, other values go
+    «Платёж 3500, Карта»). Phone/email fields are masked, other values go
     through the canonical encoder (dates → ISO, decimals → str).
     """
     sig = ENTITY_SIGNATURES.get(entity)
@@ -595,6 +612,7 @@ def stage_auto(
     before: dict[str, Any] | None,
     after: dict[str, Any] | None,
     entity_label: str | None = None,
+    row: Any = None,
 ) -> None:
     """Stage one AUTO-collected row from the repository (spec §4.2).
 
@@ -614,6 +632,12 @@ def stage_auto(
       dictionary, and serialization/masking run through the same
       canonical pipeline as ``mark_audit`` (override ``entity_label``
       for reorder's «N объектов»).
+    * ROW-LABEL FALLBACK — signatures with ``label_from_row`` (#850:
+      payments label the live ``cashbox_name`` adapter property the
+      snapshot/diff dicts can never carry) resolve the label fields the
+      dict lacks (or carries as ``None``) off the mutated ORM row the
+      repository passes as ``row``; every other entity derives from the
+      dict alone, byte-identical with the pre-#850 labels.
     """
     rows = _pending.get()
     if rows is None:
@@ -628,7 +652,9 @@ def stage_auto(
     actor = _actor.get()
     changes = _compose_pairs(before, after)
     if entity_label is None:
-        entity_label = derive_entity_label(entity, changes) or entity
+        entity_label = (
+            _derive_auto_label(entity, changes, row) or entity
+        )
     rows.append(
         {
             "user_id": actor.user_id if actor else None,
@@ -665,6 +691,33 @@ def _compose_pairs(
         ]
         for field in fields
     }
+
+
+def _derive_auto_label(
+    entity: str,
+    changes: dict[str, Any] | None,
+    row: Any,
+) -> str | None:
+    """Derive the auto row's ``entity_label`` from pairs + the live row.
+
+    The changes pairs feed the canonical :func:`derive_entity_label`;
+    signatures flagged ``label_from_row`` top the dict up from the
+    mutated ORM row for label fields the dict lacks (or carries as
+    ``None``) — the adapter-attribute case (#850: ``Payment
+    .cashbox_name`` rides the eager ``cashbox`` relationship, never a
+    payload/snapshot key). Raw scalars merged over the pairs are safe:
+    :func:`_pair_value` passes non-pair values through unchanged.
+    """
+    sig = ENTITY_SIGNATURES.get(entity)
+    if sig is None:
+        return None
+    if row is not None and sig.label_from_row:
+        fields = dict(changes) if changes else {}
+        for field in sig.label_fields:
+            if fields.get(field) is None:
+                fields[field] = getattr(row, field, None)
+        return derive_entity_label(entity, fields)
+    return derive_entity_label(entity, changes)
 
 
 def _explicit_covers(

@@ -821,7 +821,7 @@ class TestDeleteDeferredContract:
         assert [i["id"] for i in visits_items] == [record["visits"][0]["id"]]
         assert visits_items[0]["label"].endswith(", 3500")
         assert deps["payments"]["items"] == [
-            {"id": payment["id"], "label": "1000, cash"}
+            {"id": payment["id"], "label": "1000, Наличные"}
         ]
         # Nothing deleted.
         assert api_client.get(

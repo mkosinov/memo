@@ -79,6 +79,7 @@ def _stage_auto(
     before: dict[str, Any] | None,
     after: dict[str, Any] | None,
     entity_label: str | None = None,
+    row: Any = None,
 ) -> None:
     """Stage one raw audit record for a repository mutation (spec §4.2).
 
@@ -87,7 +88,10 @@ def _stage_auto(
     hazard — ``MODEL_ENTITY``'s module walks every service). The
     accumulator-side rules — target-entity match, seniority vs explicit
     ``mark_audit``, pair composition, serialization/masking/label —
-    live in the audit module (``stage_auto``).
+    live in the audit module (``stage_auto``). The mutated ``row`` rides
+    along for the row-label fallback (signatures flagged
+    ``label_from_row`` — #850 payments label the ``cashbox_name``
+    adapter property the snapshot/diff dicts cannot carry).
     """
     from src.events import audit
 
@@ -106,6 +110,7 @@ def _stage_auto(
         before=before,
         after=after,
         entity_label=entity_label,
+        row=row,
     )
 
 
@@ -310,6 +315,7 @@ class BaseRepository:
                 entity_id=instance.id,  # type: ignore[attr-defined]  # AbstractModel UUID PK
                 before=None,
                 after=_raw_snapshot(instance, table),
+                row=instance,
             )
         return instance
 
@@ -328,7 +334,7 @@ class BaseRepository:
         await session.refresh(instance)
         if raw_diff is not None:  # no-op (empty diff) → no journal row
             _stage_auto(table, action="update", entity_id=id,
-                        before=raw_diff[0], after=raw_diff[1])
+                        before=raw_diff[0], after=raw_diff[1], row=instance)
         return instance
 
     async def patch(
@@ -346,7 +352,7 @@ class BaseRepository:
         await session.refresh(instance)
         if raw_diff is not None:  # no-op (empty diff) → no journal row
             _stage_auto(table, action="update", entity_id=id,
-                        before=raw_diff[0], after=raw_diff[1])
+                        before=raw_diff[0], after=raw_diff[1], row=instance)
         return instance
 
     async def delete(
@@ -363,6 +369,7 @@ class BaseRepository:
                 entity_id=id,
                 before=_raw_snapshot(instance, table),
                 after=None,
+                row=instance,
             )
         await session.delete(instance)
         await session.flush()

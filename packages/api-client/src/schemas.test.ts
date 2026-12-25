@@ -127,6 +127,7 @@ import {
   VisitCreateSchema,
   VisitPatchSchema,
   PaymentCreateSchema,
+  PaymentUpdateSchema,
 } from './schemas';
 import backendFixtures from './__fixtures__/backend-responses.json';
 
@@ -234,11 +235,14 @@ describe('Request enum fields rewired to named schemas (#480 §3.2)', () => {
     expect(() => VisitPatchSchema.parse({ status: 'no_show' })).toThrow();
   });
 
-  it('PaymentCreateSchema.method accepts every PaymentMethod, stays optional, rejects unknown', () => {
+  it('PaymentCreateSchema.method accepts every PaymentMethod, rejects unknown (#850: the legacy bridge, never a default)', () => {
     for (const method of PaymentMethodSchema.options) {
       expect(PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, method }).method).toBe(method);
     }
-    expect(PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100 }).method).toBeUndefined();
+    // #850 exactly-one semantics: a legacy-shaped body (no cashbox at all)
+    // is not valid for POST — the server answers 422 CASHBOX_REQUIRED, the
+    // mirror refuses the send.
+    expect(() => PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100 })).toThrow();
     expect(() =>
       PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, method: 'crypto' }),
     ).toThrow();
@@ -335,6 +339,8 @@ describe('Strict response fields (#480 §3.3)', () => {
     record_id: 'record-1',
     amount: 5000,
     method: 'card',
+    cashbox_id: null,
+    cashbox_name: null,
     created_at: '2026-01-01T10:00:00Z',
     updated_at: '2026-01-01T10:00:00Z',
   };
@@ -2315,6 +2321,8 @@ const validPayment: PaymentResponse = {
   record_id: 'record-1',
   amount: 5000,
   method: 'card',
+  cashbox_id: null,
+  cashbox_name: null,
   created_at: '2024-06-01T12:00:00Z',
   updated_at: '2024-06-01T12:00:00Z',
 };
@@ -2337,6 +2345,82 @@ describe('PaymentResponseSchema', () => {
   it('rejects missing required field', () => {
     const { id, ...without } = validPayment;
     expect(() => PaymentResponseSchema.parse(without)).toThrow();
+  });
+
+  // #850: the cashbox pair rides from the assigned cashbox — both null on a
+  // legacy payment (the fixture above), both filled for a custom cashbox
+  // (method reads null there — the bridge only carries built-in legacy
+  // codes). The backend serializes the None defaults ALWAYS, so an absent
+  // key is a contract violation, not an optional legacy marker (#817).
+  it('#850: parses the nullable cashbox pair — legacy nulls and a custom cashbox', () => {
+    const legacy = PaymentResponseSchema.parse(validPayment);
+    expect(legacy.cashbox_id).toBeNull();
+    expect(legacy.cashbox_name).toBeNull();
+
+    const cashboxId = '5f8a1c2d-0000-4000-8000-0000000000c1';
+    const custom = PaymentResponseSchema.parse({
+      ...validPayment,
+      cashbox_id: cashboxId,
+      cashbox_name: 'Студийная касса',
+      method: null,
+    });
+    expect(custom.cashbox_id).toBe(cashboxId);
+    expect(custom.cashbox_name).toBe('Студийная касса');
+    expect(custom.method).toBeNull();
+
+    const { cashbox_id: _c, ...withoutCashboxId } = validPayment;
+    expect(() => PaymentResponseSchema.parse(withoutCashboxId)).toThrow();
+    const { cashbox_name: _n, ...withoutCashboxName } = validPayment;
+    expect(() => PaymentResponseSchema.parse(withoutCashboxName)).toThrow();
+  });
+});
+
+// ─── Payment cashbox write contract (#850 — mirrors backend PaymentBase) ───
+// Exactly one of cashbox_id / method on create (neither → 422
+// CASHBOX_REQUIRED server-side); on update both may be absent (the pair
+// absent → the cashbox stays unchanged) but never both together. Explicit
+// nulls count as absent — the backend counts only non-null values.
+
+describe('Payment cashbox write contract (#850)', () => {
+  const cashboxId = '5f8a1c2d-0000-4000-8000-0000000000c1';
+
+  it('create accepts exactly one source: cashbox_id alone or method alone', () => {
+    expect(PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, cashbox_id: cashboxId }).cashbox_id).toBe(cashboxId);
+    expect(PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, method: 'cash' }).method).toBe('cash');
+    // Explicit null on the unchosen side counts as absent.
+    expect(
+      PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, cashbox_id: cashboxId, method: null }).cashbox_id,
+    ).toBe(cashboxId);
+    expect(
+      PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, method: 'cash', cashbox_id: null }).method,
+    ).toBe('cash');
+  });
+
+  it('create rejects both sources together and neither (CASHBOX_REQUIRED parity)', () => {
+    expect(() =>
+      PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, cashbox_id: cashboxId, method: 'cash' }),
+    ).toThrow();
+    expect(() => PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100 })).toThrow();
+    // Two explicit nulls = neither chosen.
+    expect(() =>
+      PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, cashbox_id: null, method: null }),
+    ).toThrow();
+    // A malformed cashbox_id is a field-level rejection (UUID).
+    expect(() =>
+      PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, cashbox_id: 'cashbox-1' }),
+    ).toThrow();
+  });
+
+  it('update leaves both sources optional, but forbids the pair together', () => {
+    // Absent pair = the cashbox stays unchanged; explicit nulls likewise.
+    expect(PaymentUpdateSchema.parse({}).cashbox_id).toBeUndefined();
+    expect(PaymentUpdateSchema.parse({ cashbox_id: null, method: null }).cashbox_id).toBeNull();
+    expect(PaymentUpdateSchema.parse({ amount: 3000 }).amount).toBe(3000);
+    expect(PaymentUpdateSchema.parse({ cashbox_id: cashboxId }).cashbox_id).toBe(cashboxId);
+    expect(PaymentUpdateSchema.parse({ method: 'transfer' }).method).toBe('transfer');
+    expect(() =>
+      PaymentUpdateSchema.parse({ cashbox_id: cashboxId, method: 'cash' }),
+    ).toThrow();
   });
 });
 
@@ -3506,6 +3590,8 @@ describe('MyPaymentItemSchema (GH #513 — GET /my/client/payments items)', () =
   const validItem = {
     id: 'pay-1',
     amount: 4500,
+    cashbox_id: null,
+    cashbox_name: null,
     method: 'card',
     created_at: '2026-10-21T10:00:00Z',
     record: { id: 'r-1', activity_date: '2026-10-25', service_title: 'Рисунок песком' },
@@ -3525,6 +3611,26 @@ describe('MyPaymentItemSchema (GH #513 — GET /my/client/payments items)', () =
 
   it('unknown method → ZodError (PaymentMethod union reused)', () => {
     expect(() => MyPaymentItemSchema.parse({ ...validItem, method: 'crypto' })).toThrow();
+  });
+
+  // #850: the cashbox label pair rides alongside `method` — both null for a
+  // legacy payment (same «Способ не указан» screen label), filled for a
+  // custom cashbox (method reads null — built-in legacy codes only).
+  it('#850: carries the nullable cashbox label pair; keys are required-nullable', () => {
+    const cashboxId = '5f8a1c2d-0000-4000-8000-0000000000c1';
+    const custom = MyPaymentItemSchema.parse({
+      ...validItem,
+      cashbox_id: cashboxId,
+      cashbox_name: 'Студийная касса',
+      method: null,
+    });
+    expect(custom.cashbox_id).toBe(cashboxId);
+    expect(custom.cashbox_name).toBe('Студийная касса');
+    expect(custom.method).toBeNull();
+    const { cashbox_id: _c, ...withoutCashboxId } = validItem;
+    expect(() => MyPaymentItemSchema.parse(withoutCashboxId)).toThrow();
+    const { cashbox_name: _n, ...withoutCashboxName } = validItem;
+    expect(() => MyPaymentItemSchema.parse(withoutCashboxName)).toThrow();
   });
 
   it('record is REQUIRED — the null branch does not exist (FK + cascade)', () => {
@@ -3578,6 +3684,8 @@ describe('My lists ride the paginated envelope (GH #513)', () => {
         {
           id: 'pay-1',
           amount: 4500,
+          cashbox_id: null,
+          cashbox_name: null,
           method: null,
           created_at: '2026-10-21T10:00:00Z',
           record: { id: 'r-1', activity_date: '2026-10-25', service_title: 'Рисунок песком' },

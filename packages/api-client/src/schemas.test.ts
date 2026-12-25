@@ -4063,11 +4063,33 @@ describe('MyMasterRecordDetailSchema (GH #809)', () => {
     const parsed = MyMasterRecordDetailSchema.parse({
       ...summary,
       payments: [
-        { id: 'p-1', amount: 1000, method: 'cash', created_at: '2026-12-18T12:00:00Z' },
+        {
+          id: 'p-1',
+          amount: 1000,
+          cashbox_id: 'b86e9bfe-1e0b-580b-a7d4-286a2e47f625',
+          cashbox_name: 'Наличные',
+          method: 'cash',
+          created_at: '2026-12-18T12:00:00Z',
+        },
       ],
     });
     expect(parsed.payments).toHaveLength(1);
     expect(parsed.payments[0].amount).toBe(1000);
+    // #850: the master row carries the cashbox label pair (the real
+    // directory name — a legacy payment would keep both null).
+    expect(parsed.payments[0].cashbox_id).toBe('b86e9bfe-1e0b-580b-a7d4-286a2e47f625');
+    expect(parsed.payments[0].cashbox_name).toBe('Наличные');
+  });
+
+  it('parses a legacy detail payment (both cashbox label fields null)', () => {
+    const parsed = MyMasterRecordDetailSchema.parse({
+      ...summary,
+      payments: [
+        { id: 'p-2', amount: 500, cashbox_id: null, cashbox_name: null, method: null, created_at: null },
+      ],
+    });
+    expect(parsed.payments[0].cashbox_id).toBeNull();
+    expect(parsed.payments[0].cashbox_name).toBeNull();
   });
 
   it('parses the detail without payments (online-only block may be empty)', () => {

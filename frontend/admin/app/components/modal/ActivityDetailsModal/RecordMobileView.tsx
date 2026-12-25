@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
-import type { DependencyNode, RecordResponse, RecordView, PaymentMethod } from '@memo/api-client';
+import type { DependencyNode, RecordResponse, RecordView } from '@memo/api-client';
 import { patchVisitor, ApiError } from '@memo/api-client';
 import type { VisitStatus } from '@memo/domain';
 import { ExternalLink, Trash2, User } from 'lucide-react';
@@ -35,11 +35,10 @@ interface RecordMobileViewProps {
   onDeleteRecord: (id: string) => void;
 }
 
-const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
-  cash: 'Наличные',
-  card: 'Карта',
-  transfer: 'Перевод',
-};
+// #850: a payment IS a cashbox income — saved rows read cashbox_name; the
+// legacy method enum is gone from the display (the same contract constant
+// as RecordPaymentsTable / RecordDetailsBody).
+const LEGACY_CASHBOX_LABEL = 'Касса не указана';
 
 /**
  * #808 (owner-approved sketch «Вариант 3 — рабочий экран», 18.12): the
@@ -71,8 +70,8 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
   const [payAmount, setPayAmount] = useState('');
   // #850: the mobile form picks an ACTIVE cashbox (the same useActiveCashboxes
   // source as the desktop table) — the legacy method enum is gone from the
-  // send path. Labels of saved rows stay on the read-side `method` bridge
-  // until the dedicated labels pass.
+  // send path AND from the saved-row labels (cashbox_name + the legacy
+  // fallback, the same read-side idiom as the desktop surfaces).
   const [payCashboxId, setPayCashboxId] = useState('');
   const [addVisitorOpen, setAddVisitorOpen] = useState(false);
   const [newVisitorName, setNewVisitorName] = useState('');
@@ -435,7 +434,7 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
               {payments.map((p) => (
                 <div key={p.id} className="flex items-center justify-between text-sm">
                   <span className="truncate">
-                    {p.method ? PAYMENT_METHOD_LABELS[p.method] : 'Без метода'}
+                    {p.cashbox_name ?? LEGACY_CASHBOX_LABEL}
                     {p.created_at ? ` · ${formatDateRu(p.created_at.slice(0, 10))}` : ''}
                   </span>
                   <span className="flex items-center gap-1 shrink-0 ml-2">

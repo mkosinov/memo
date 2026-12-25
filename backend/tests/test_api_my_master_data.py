@@ -289,6 +289,44 @@ class TestSelectSemantics:
         assert [p["amount"] for p in body["payments"]] == [1000]
         assert body["payments"][0]["method"] == "cash"
 
+    def test_detail_payment_carries_cashbox_label_pair(self, master_world) -> None:
+        """#850: the master's payment rows show the REAL cashbox name —
+        the ``method`` bridge resolved the built-in «Наличные» cashbox on
+        POST, so the detail row reads its id + CURRENT name. The row is
+        the label-only pair: no commission and no balance field ever
+        leaves the directory through the master contract (the master
+        keeps the payment RIGHTS, not the directory's money fields)."""
+        mc = master_world["master"]["client"]
+        resp = mc.get(f"{RECORDS_URL}/{master_world['record']['id']}")
+        assert resp.status_code == 200, resp.text
+        payment = resp.json()["payments"][0]
+        assert payment["cashbox_id"] == master_world["payment"]["cashbox_id"]
+        assert payment["cashbox_name"] == "Наличные"
+        assert set(payment) == {
+            "id", "amount", "cashbox_id", "cashbox_name", "method",
+            "created_at",
+        }
+
+    def test_detail_legacy_payment_reads_null_cashbox_pair(
+        self, master_world,
+    ) -> None:
+        """A legacy payment (cashbox unassigned by direct SQL — the
+        migration's backfill shape) carries BOTH label fields as null:
+        the UI renders «Касса не указана», nothing more."""
+        from tests.conftest import query_db_params
+
+        mc = master_world["master"]["client"]
+        query_db_params(
+            "UPDATE payments SET cashbox_id = NULL WHERE id = :id",
+            {"id": master_world["payment"]["id"]},
+        )
+        resp = mc.get(f"{RECORDS_URL}/{master_world['record']['id']}")
+        assert resp.status_code == 200, resp.text
+        payment = resp.json()["payments"][0]
+        assert payment["cashbox_id"] is None
+        assert payment["cashbox_name"] is None
+        assert payment["method"] is None
+
     def test_records_date_range_is_required(self, master_world) -> None:
         mc = master_world["master"]["client"]
         resp = mc.get(RECORDS_URL)

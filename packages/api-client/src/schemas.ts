@@ -773,6 +773,12 @@ export type MyMasterRecordSummary = z.infer<typeof MyMasterRecordSummarySchema>;
 export const MyMasterPaymentRowSchema = z.object({
   id: z.string(),
   amount: z.number(),
+  // #850: the cashbox label pair rides alongside the legacy `method`
+  // bridge (both nullable — a legacy payment without a cashbox renders
+  // «Касса не указана»). The master sees ONLY the label: no commission
+  // and no balance ever reach this contract (the MyPaymentItem idiom).
+  cashbox_id: z.string().nullable(),
+  cashbox_name: z.string().nullable(),
   method: z.string().nullable(),
   created_at: z.string().nullable(),
 });

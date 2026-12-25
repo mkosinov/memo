@@ -168,7 +168,12 @@ function MasterRecordCompositionBody({ detail }: { detail: MyMasterRecordDetail 
     amount: p.amount,
     method: p.method as PaymentResponse['method'],
     created_at: p.created_at ?? '',
-    updated_at: '', cashbox_id: null, cashbox_name: null,
+    updated_at: '',
+    // #850: the REAL cashbox label from the master contract (both null on
+    // a legacy payment — RecordPaymentsTable's read-only cell renders
+    // «Касса не указана», the same fallback as the admin surfaces).
+    cashbox_id: p.cashbox_id,
+    cashbox_name: p.cashbox_name,
   }));
 
   return (

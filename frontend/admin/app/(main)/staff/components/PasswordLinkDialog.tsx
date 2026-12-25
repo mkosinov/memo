@@ -16,8 +16,10 @@ import React, { useEffect, useState } from 'react';
  *    button until a link is successfully issued.
  *
  * The URL is ASSEMBLED BY THE CALLER from the page origin
- * (`{origin}/password-setup#token=…`) — the backend knows no public
- * address (spec §5).
+ * (`{origin}{basePath}/password-setup#token=…`) — the backend knows no
+ * public address (spec §5). basePath (prod bake: `/admin`) is inlined at
+ * build time like in Menubar/manifest — `window.location.origin` alone
+ * drops the `/admin` prefix and the link 404s outside the SPA.
  */
 /** The one-time link issued for an account (#348 spec §5). */
 export interface IssuedPasswordLink {
@@ -42,10 +44,12 @@ export function formatLinkExpiry(iso: string): string {
   return new Date(iso).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
 }
 
-/** Assemble the handover URL from the page origin (spec §5) — fragment,
- *  so the token never hits server logs or Referer. */
+/** Assemble the handover URL from the page origin plus basePath (spec §5) —
+ *  fragment, so the token never hits server logs or Referer. basePath is
+ *  empty in dev/e2e and `/admin` in the prod bake. */
 export function assemblePasswordLinkUrl(token: string): string {
-  return `${window.location.origin}/password-setup#token=${token}`;
+  const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
+  return `${window.location.origin}${basePath}/password-setup#token=${token}`;
 }
 
 export function PasswordLinkDialog({

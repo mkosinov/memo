@@ -26,7 +26,8 @@
 #   MEMO_REGISTRY_PREFIX   compose image namespace, default
 #                          ghcr.io/mkosinov/memo — must stay byte-equal to
 #                          the compose/workflow defaults.
-#   HEALTH_TIMEOUT_SECONDS health-wait budget, default 120.
+#   HEALTH_TIMEOUT_SECONDS health-wait budget (backend AND notification
+#                          subsystem), default 120.
 #
 # Env file note: /opt/memo/env/production.env is rendered by render-env.sh
 # (scp'ed into the same dir by the workflow) BEFORE this script runs —
@@ -49,16 +50,22 @@
 #   ROOT — root-owned mount points die as EACCES).
 #
 # Exit codes (single canon — a health failure is NOT a migration failure):
-#   0  success — stack up + /api/v1/health answered 2xx
+#   0  success — stack up + /api/v1/health answered 2xx + notification
+#      subsystem (redis, relay, dispatcher, worker) healthy
 #   1  usage / preflight — bad tag, compose CLI missing, python3 missing,
 #      operator pre-req paths absent (env file, volume dirs, edge bind
-#      sources / TLS pair), cannot write .env in the deploy dir
+#      sources / TLS pair, redis.conf / redis.env), cannot write .env in
+#      the deploy dir
 #   2  migration failure (alembic upgrade head) — stack NOT started; the
 #      previous release keeps running untouched
 #   3  health timeout — stack is UP but never answered 2xx in time;
 #      inspect with `docker compose logs backend` (see §4.3 for rollback)
 #   4  registry failure — docker login or docker pull failed (DB untouched)
 #   5  compose up -d failed
+#   6  subsystem health timeout — stack is UP, backend answered 2xx, but
+#      the notification subsystem (GH #818: redis + relay/dispatcher/worker
+#      compose healthchecks) never turned healthy in time; inspect with
+#      `docker compose ps` and `docker compose logs <service>`
 #
 # Compose CLI: `docker compose` (v2 plugin) when available, else standalone
 # `docker-compose` — the VPS docker vintage is unknown, both must work.
@@ -155,6 +162,18 @@ done
 for cert in /opt/memo/certs/fullchain.pem /opt/memo/certs/privkey.pem; do
   [ -f "$cert" ] || die 1 "missing $cert — TLS cert pair (compose/nginx mount contract; issued by #617)"
 done
+# Redis config/env pair (GH #818, spec §3.2): single-FILE bind mount +
+# env_file of the redis service, rendered by the workflow next to
+# production.env (redis.conf owner 999:999 — the in-container redis user).
+# `-f`, not `-e`: for a missing bind source compose silently creates a
+# root-owned DIRECTORY at the host path — the exact failure this preflight
+# exists for (edge binds above), so a stale directory must fail too.
+# Without this check the only symptom would be the subsystem health
+# timeout (exit 6), long after the stack has been touched.
+for file in /opt/memo/env/redis.conf /opt/memo/env/redis.env; do
+  [ -f "$file" ] \
+    || die 1 "missing $file — Redis config/env pair (the workflow renders both BEFORE this script)"
+done
 # uid-1001 ownership is a WARNING, not an error: a remapped-uid setup
 # (Dockerfile.backend header) is legitimate; a forgotten chown on a stock
 # setup would otherwise surface as a cryptic health timeout (exit 3).
@@ -180,11 +199,20 @@ if [ -n "${REGISTRY_TOKEN:-}" ]; then
   fi
 fi
 
-# ── pull the 3 tagged images BEFORE touching the DB (fail fast, exit 4) ────
-for image in backend admin edge; do
-  log "docker pull ${REGISTRY_PREFIX}/${image}:${tag}"
-  docker pull "${REGISTRY_PREFIX}/${image}:${tag}" \
-    || die 4 "docker pull ${REGISTRY_PREFIX}/${image}:${tag} failed"
+# ── pull the 3 tagged images + redis BEFORE touching the DB (exit 4) ────────
+# redis (GH #818, spec §3.2) is the ONLY image NOT from GHCR: Docker Hub,
+# anonymous pulls are rate-limited (~10/h/IP) — pulling it here catches a
+# limit/registry failure with the SAME registry error code BEFORE the stack
+# is touched (at compose-up time it would be exit 5 with the stack already
+# recreated). Digest ref must stay byte-equal to the redis `image:` line in
+# docker-compose.prod.yml.
+for image in \
+  "${REGISTRY_PREFIX}/backend:${tag}" \
+  "${REGISTRY_PREFIX}/admin:${tag}" \
+  "${REGISTRY_PREFIX}/edge:${tag}" \
+  'redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe'; do
+  log "docker pull $image"
+  docker pull "$image" || die 4 "docker pull $image failed"
 done
 
 # Drop the read PAT from the host's docker config as soon as pulls are done.
@@ -201,6 +229,11 @@ if ! compose run --rm -T backend alembic upgrade head; then
 fi
 
 # ── up ─────────────────────────────────────────────────────────────────────
+# Full stack, UNCONDITIONALLY (GH #818, spec §3.2): redis + relay/dispatcher/
+# worker start on every deploy — no env flag removes the notification
+# infrastructure. Whether anything is SENT is gated by the admin-console
+# pause flag (notification_settings.sending_paused), not by container
+# presence — the processes must be up even while sending is paused.
 log "compose up -d"
 if ! compose up -d; then
   die 5 "docker compose up -d failed"
@@ -214,9 +247,41 @@ probe="import urllib.request; urllib.request.urlopen('$HEALTH_URL', timeout=3)"
 deadline=$((SECONDS + HEALTH_TIMEOUT_SECONDS))
 while (( SECONDS < deadline )); do
   if python3 -c "$probe" >/dev/null 2>&1; then
-    log "healthy — deploy of tag '$tag' complete"
-    exit 0
+    break
   fi
   sleep 2
 done
-die 3 "health timeout: $HEALTH_URL did not answer 2xx within ${HEALTH_TIMEOUT_SECONDS}s — stack is UP; inspect: compose logs backend; rollback = previous tag (spec §4.3)"
+(( SECONDS < deadline )) \
+  || die 3 "health timeout: $HEALTH_URL did not answer 2xx within ${HEALTH_TIMEOUT_SECONDS}s — stack is UP; inspect: compose logs backend; rollback = previous tag (spec §4.3)"
+log "backend healthy"
+
+# ── subsystem health wait (GH #818, spec §3.6): redis + relay/dispatcher/worker
+# Same polling mechanics as the backend wait above; the source of truth is
+# the compose health status (`docker compose ps`): the redis healthcheck
+# proves liveness + enforced AUTH (by output), the trio's checks run
+# `python -m src.util.healthcheck <name>` (heartbeat freshness) in-container.
+# The timeout is its OWN exit code (6): a dead subsystem must not be
+# confused with a dead backend (exit 3).
+#
+# svc_healthy uses `compose ps -q` + `docker inspect` (health status) rather
+# than parsing `compose ps` tables/JSON — both calls are stable across the
+# v2 plugin AND standalone docker-compose v1, which the compose shim above
+# must both support.
+svc_healthy() { # svc_healthy <service> — container exists and is healthy
+  local id
+  id=$(compose ps -q "$1" 2>/dev/null) || return 1
+  [ -n "$id" ] || return 1
+  [ "$(docker inspect --format '{{.State.Health.Status}}' "$id" 2>/dev/null)" = healthy ]
+}
+log "waiting for notification subsystem health (redis, relay, dispatcher, worker; up to ${HEALTH_TIMEOUT_SECONDS}s)"
+deadline=$((SECONDS + HEALTH_TIMEOUT_SECONDS))
+while (( SECONDS < deadline )); do
+  if svc_healthy redis && svc_healthy relay && svc_healthy dispatcher && svc_healthy worker; then
+    break
+  fi
+  sleep 2
+done
+(( SECONDS < deadline )) \
+  || die 6 "subsystem health timeout: notification subsystem not healthy within ${HEALTH_TIMEOUT_SECONDS}s — stack is UP; inspect: compose ps + compose logs redis|relay|dispatcher|worker (runbook: docs/ops/notifications-runbook.md)"
+log "healthy — deploy of tag '$tag' complete"
+exit 0

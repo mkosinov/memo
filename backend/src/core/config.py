@@ -76,6 +76,26 @@ class Settings(BaseSettings):
     #: Max send attempts per channel in the delivery worker — transport
     #: failures only (family #476 §4.5; part 3, GH #484).
     NOTIFICATION_SEND_RETRIES: int = 3
+    # #818 spec §3.4 — the ONE internal-Redis opt-in (no second flag: the
+    # exception cannot drift away from the build mode it belongs to).
+    # Semantics: «Redis — собственный контейнер этого стека в закрытой
+    # сети compose» — no TLS inside the closed network (segmentation
+    # instead), but the AUTH password stays mandatory. Default False: a
+    # production env that simply does not render the flag keeps the #483
+    # contract (``rediss://`` with credentials only).
+    NOTIFICATION_REDIS_INTERNAL: bool = False
+    # #818 spec §3.4 — the explicit mock-registration opt-in for stage-env
+    # and the prod-smoke env: mock registers when ENV != production OR
+    # this flag is true. Default False — the «no mock in production» gate
+    # holds for any env file that does not render the flag; the fail-fast
+    # validator below additionally rejects a production priority naming
+    # mock without the opt-in.
+    NOTIFICATION_MOCK_ALLOWED: bool = False
+    # #818 spec §3.3 — the worker's self-watchdog bound: an iteration
+    # longer than this (default 900 s — 4x headroom over the worst legal
+    # iteration) makes the process exit itself; the watchdog module
+    # (src/util) consumes it via settings.
+    NOTIFICATION_WATCHDOG_ITERATION_SECONDS: int = 900
     # Transport endpoint for the notification queue — Redis Streams (part 2,
     # spec §3.3). Empty = transport not configured. SecretStr: the URL
     # carries credentials and must never surface in repr/logs/errors.
@@ -179,9 +199,16 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _require_redis_url_in_production(self) -> "Settings":
         """An enabled production notification subsystem demands an authenticated
-        TLS transport: ``rediss://`` with credentials (GH #483 spec §3.3 —
-        unencrypted and unauthenticated are rejected alike). Error
-        messages state the requirement only — never the URL value."""
+        transport (GH #483 spec §3.3 — unencrypted and unauthenticated are
+        rejected alike). #818 spec §3.4 adds ONE opt-in:
+        ``NOTIFICATION_REDIS_INTERNAL`` declares «Redis — собственный
+        контейнер этого стека в закрытой сети compose» (no TLS inside the
+        closed compose network — network segmentation instead, §3.1).
+        Flag off (default) keeps the #483 contract: ``rediss://`` with
+        credentials only; flag on additionally admits ``redis://``. The
+        invariant «схема расслабляется, учётные данные — нет»: credentials
+        are mandatory in EVERY branch. Error messages state the
+        requirement only — never the URL value."""
         if self.ENV != "production" or not self.NOTIFICATION_ENABLED:
             return self
         url = self.REDIS_URL.get_secret_value()
@@ -191,7 +218,18 @@ class Settings(BaseSettings):
                 "NOTIFICATION_ENABLED=true (notification transport not configured)"
             )
         parsed = urlparse(url)
-        if parsed.scheme != "rediss":
+        # The schema relaxes with the flag; the credentials check below
+        # never does («the schema relaxes, credentials never do»).
+        allowed_schemes = (
+            ("redis", "rediss") if self.NOTIFICATION_REDIS_INTERNAL else ("rediss",)
+        )
+        if parsed.scheme not in allowed_schemes:
+            if self.NOTIFICATION_REDIS_INTERNAL:
+                raise ValueError(
+                    "REDIS_URL must use redis:// (internal Redis) or "
+                    "rediss:// (TLS) when ENV=production and "
+                    "NOTIFICATION_ENABLED=true"
+                )
             raise ValueError(
                 "REDIS_URL must use rediss:// (TLS) when ENV=production "
                 "and NOTIFICATION_ENABLED=true"
@@ -200,6 +238,30 @@ class Settings(BaseSettings):
             raise ValueError(
                 "REDIS_URL must include credentials when ENV=production "
                 "and NOTIFICATION_ENABLED=true"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _reject_mock_priority_in_production_without_optin(self) -> "Settings":
+        """#818 spec §3.4 — fail-fast at settings load: a production priority
+        naming ``mock`` without ``NOTIFICATION_MOCK_ALLOWED=true`` would
+        otherwise surface only as the worker's «not registered» exit on
+        its first start. The registry gate (``is_mock_allowed``) stays;
+        this validator only moves the misconfiguration failure to
+        startup. The priority vocabulary (case-insensitive CSV) is parsed
+        INLINE: importing ``parse_channel_priority`` here would close an
+        import cycle — every channel module imports this config module."""
+        if self.ENV != "production" or self.NOTIFICATION_MOCK_ALLOWED:
+            return self
+        priority_names = [
+            part.strip().lower()
+            for part in self.NOTIFICATION_CHANNEL_PRIORITY.split(",")
+        ]
+        if "mock" in priority_names:
+            raise ValueError(
+                "NOTIFICATION_MOCK_ALLOWED=true is required when ENV=production "
+                "and NOTIFICATION_CHANNEL_PRIORITY names the mock channel "
+                "(mock does not register in production without the opt-in)"
             )
         return self
 

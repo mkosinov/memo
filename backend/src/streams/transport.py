@@ -53,6 +53,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from redis import Redis
@@ -94,6 +95,11 @@ SOCKET_TIMEOUT_SECONDS = 30.0
 #: threshold (notification: ``NOTIFICATION_REENQUEUE_AFTER``, 120 s) passes its
 #: setting explicitly at construction.
 DEFAULT_RECLAIM_MIN_IDLE_MS = 120_000
+
+#: The shape of a stream entry id (``<ms>-<seq>``) — the guard of
+#: :meth:`claim_single`: a control key may hold garbage, and a malformed
+#: id reads as "nothing claimed", never as a Redis error.
+ENTRY_ID_SHAPE = re.compile(r"\d+-\d+")
 
 #: Stable fail-fast message of the GENERIC gate; a caller with a stable
 #: public message (notification: ``TRANSPORT_NOT_CONFIGURED_MESSAGE``) passes
@@ -197,17 +203,21 @@ class StreamTransport:
 
     # ── producer side ────────────────────────────────────────────────────
 
-    def publish(self, stream: str, payload: dict[str, Any]) -> None:
+    def publish(self, stream: str, payload: dict[str, Any]) -> str:
         """``XADD`` a JSON payload as the single ``payload`` field with
         the approximate MAXLEN trim — a stream is transport only, never
-        the archive; a write is never rejected at the ceiling."""
+        the archive; a write is never rejected at the ceiling. Returns
+        the new entry id (the XADD reply) — the pointer a caller may
+        store in a control key to address EXACTLY this entry later
+        (the canary pass, #818 spec §3.8)."""
         with self._transport(f"publish {stream}"):
-            self._client.xadd(
+            entry_id = self._client.xadd(
                 self._stream(stream),
                 {PAYLOAD_FIELD: json.dumps(payload, ensure_ascii=False)},
                 maxlen=MAXLEN_APPROX,
                 approximate=True,
             )
+        return _as_str(entry_id)
 
     def republish(self, stream: str, fields: dict[str, str]) -> None:
         """``XADD`` the entry's ``payload`` field VERBATIM (same MAXLEN
@@ -257,6 +267,68 @@ class StreamTransport:
     @staticmethod
     def _envelope(entry_id: str, fields: dict[str, str]) -> dict[str, Any]:
         return {**json.loads(fields[PAYLOAD_FIELD]), ENVELOPE_KEY: entry_id}
+
+    def claim_single(
+        self, stream: str, group: str, entry_id: str, *, min_idle_ms: int = 0
+    ) -> dict[str, Any] | None:
+        """``XCLAIM`` ONE specific entry id into the given consumer —
+        the PENDING half of the canary-pass targeted claim (#818 spec
+        §3.8). XCLAIM works on the group's PEL ONLY: an entry some
+        consumer claimed but did not ack transfers here (the idle clock
+        resets, the periodic reclaim cannot steal it back mid-work);
+        a NEVER-DELIVERED entry is invisible to XCLAIM — the caller
+        reads it with :meth:`read_entry` instead.
+
+        Returns the claimed item with the ``_qid`` envelope (the same
+        shape :meth:`claim` returns), or ``None`` when nothing was
+        claimed: the entry is absent from the group's PEL (never
+        delivered, or already delivered and acked — a STALE pointer),
+        or malformed (garbage in a control key must never crash the
+        consumer — it reads as "no pass"). A transport failure raises
+        as everywhere."""
+        if not ENTRY_ID_SHAPE.fullmatch(entry_id):
+            return None
+        with self._transport(f"claim single {stream}/{group}"):
+            claimed = cast(
+                "list[tuple[str, dict[str, str]]]",
+                self._client.xclaim(
+                    name=self._stream(stream),
+                    groupname=group,
+                    consumername=self._consumer(group),
+                    min_idle_time=min_idle_ms,
+                    message_ids=[entry_id],
+                ),
+            )
+        if not claimed:
+            return None
+        only_id, fields = claimed[0]
+        return self._envelope(_as_str(only_id), fields)
+
+    def read_entry(self, stream: str, entry_id: str) -> dict[str, Any] | None:
+        """``XRANGE`` read of ONE entry by id — the UNDISPATCHED half of
+        the canary-pass targeted claim (#818 spec §3.8): a new entry no
+        consumer has claimed yet is not in any PEL, so XCLAIM cannot see
+        it, but a plain read by id reaches it without touching the
+        stream's other records.
+
+        Returns the item with the ``_qid`` envelope, or ``None`` when
+        the entry is absent (already delivered and removed, or trimmed
+        under the MAXLEN ceiling — a stale pass pointer) or malformed
+        (garbage reads as "no pass", never a Redis error). A transport
+        failure raises as everywhere."""
+        if not ENTRY_ID_SHAPE.fullmatch(entry_id):
+            return None
+        with self._transport(f"read entry {stream}"):
+            page = cast(
+                "list[tuple[str, dict[str, str]]]",
+                self._client.xrange(
+                    self._stream(stream), min=entry_id, max=entry_id, count=1
+                ),
+            )
+        if not page:
+            return None
+        only_id, fields = page[0]
+        return self._envelope(_as_str(only_id), fields)
 
     def ack(self, stream: str, group: str, entry_id: str) -> None:
         """``XACK`` by entry id — a duplicate/late ack is a harmless
@@ -388,6 +460,80 @@ class StreamTransport:
                     return []
                 raise
         return collected
+
+    # ── operator-side stream maintenance (#818 spec §3.5) ────────────────
+
+    def range_entries(self, stream: str) -> list[tuple[str, dict[str, str]]]:
+        """Paged ``XRANGE`` over the WHOLE stream ("-" → "+") — every
+        stored entry as ``(entry_id, fields)``. The operator queue-clear's
+        snapshot (#818 spec §3.5); deliberately NOT a claim: nothing
+        enters or leaves any PEL, the stream is only read."""
+        full_name = self._stream(stream)
+        collected: list[tuple[str, dict[str, str]]] = []
+        with self._transport(f"range {stream}"):
+            cursor = "-"
+            while True:
+                page = cast(
+                    "list[tuple[str, dict[str, str]]]",
+                    self._client.xrange(full_name, min=cursor, max="+", count=AUTOCLAIM_COUNT),
+                )
+                if not page:
+                    break
+                collected.extend((_as_str(entry_id), fields) for entry_id, fields in page)
+                if len(page) < AUTOCLAIM_COUNT:
+                    break
+                # Exclusive continuation (the "(" prefix) — the last
+                # returned id must not repeat on the next page.
+                cursor = f"({collected[-1][0]}"
+        return collected
+
+    def delete_entries(self, stream: str, entry_ids: list[str]) -> int:
+        """``XDEL`` the given entries in one round trip — returns the
+        number actually deleted (an already-absent id is a harmless
+        no-op, the at-least-once tolerance of a repeat delete)."""
+        if not entry_ids:
+            return 0
+        with self._transport(f"delete {stream}"):
+            return int(self._client.xdel(self._stream(stream), *entry_ids))
+
+    def stream_length(self, stream: str) -> int:
+        """``XLEN`` of the whole stream — every stored record counted,
+        pending (PEL) entries included. The operator queue counter (#818
+        spec §3.5: the settings endpoint's N — the clear button's unit,
+        the same record count a delete-by-snapshot removes)."""
+        with self._transport(f"length {stream}"):
+            return int(self._client.xlen(self._stream(stream)))
+
+    # ── plain string keys (control-plane) ────────────────────────────────
+
+    def get_string(self, key: str) -> str | None:
+        """``GET`` a plain string key (``key_prefix``-namespaced) —
+        ``None`` when the key is absent. A dead Redis is the typed
+        transport failure; WHAT absence means is the caller's policy
+        (notification: the stop-crane mirror reads absent as PAUSED —
+        fail-safe toward silence, #818 spec §3.5)."""
+        with self._transport(f"get {key}"):
+            value = self._client.get(self._stream(key))
+        # The stub types ``GET`` as ``bytes | str | None``; the client is
+        # built decoded, so this only narrows (the core's normalizer).
+        return None if value is None else _as_str(value)
+
+    def set_string(self, key: str, value: str) -> None:
+        """``SET`` a plain string key (``key_prefix``-namespaced) — NO
+        TTL: a durable mirror is the caller's contract (notification:
+        the dispatcher's stop-crane mirror — persisted by AOF, and
+        re-written unconditionally every cycle besides)."""
+        with self._transport(f"set {key}"):
+            self._client.set(self._stream(key), value)
+
+    def delete_string(self, key: str) -> int:
+        """``DEL`` a plain string key (``key_prefix``-namespaced) —
+        returns the number of keys actually removed; a missing key is
+        the harmless ``0`` of an idempotent clear (notification: the
+        canary-pass teardown, #818 spec §3.8 — canary and worker both
+        clear, a repeated clear is a no-op)."""
+        with self._transport(f"delete {key}"):
+            return int(self._client.delete(self._stream(key)))
 
     # ── graceful stop ────────────────────────────────────────────────────
 

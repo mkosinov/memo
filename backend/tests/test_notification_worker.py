@@ -49,6 +49,7 @@ from src.notification.queue import FakeQueue, StatusEvent, TaskPayload
 from src.notification.redis_queue import (
     TRANSPORT_NOT_CONFIGURED_MESSAGE,
     NotificationTransportError,
+    sending_paused_from_mirror,
 )
 from tests.conftest import BACKEND_DIR
 from tests.notification_redis_support import capture_notification_logs
@@ -213,7 +214,11 @@ class TestMainDisabled:
         def forbidden_connect(url: str, **kwargs: object) -> FakeQueue:
             raise AssertionError("gates must not run while the subsystem is disabled")
 
+        def forbidden_heartbeat_client(url: str) -> None:
+            raise AssertionError("the disabled worker must not start a heartbeat")
+
         monkeypatch.setattr(worker, "connect_or_exit", forbidden_connect)
+        monkeypatch.setattr(worker, "heartbeat_client", forbidden_heartbeat_client)
 
         with capture_notification_logs(_WORKER_LOGGER) as messages:
             await worker.main(queue)
@@ -421,6 +426,259 @@ class TestStartupWiring:
         await worker.main(queue=RecordingQueue(), channels=channels)
 
 
+# ── health wiring (#818 spec §3.3): ticker + watchdog ────────────────────────
+
+
+class _RecordingBeatClient:
+    """Stand-in for the heartbeat client ``main`` builds (the ticker's
+    ``HeartbeatClient`` protocol — the ``tests/util/test_heartbeat.py``
+    recording-fake pattern): records every beat ``set`` and flags the
+    close, so the wiring test asserts the key, the TTL and the clean
+    shutdown order without Redis."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+        self.beats: list[tuple[str, int, int]] = []
+        self.closed = False
+
+    def set(self, name: str, value: int, *, ex: int) -> None:
+        self.beats.append((name, value, ex))
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class TestHealthWiring:
+    """#818 (spec §3.3) — the health wiring of the worker process: the
+    independent heartbeat ticker task (``notification:heartbeat:worker``)
+    and the self-watchdog bound over one delivery iteration."""
+
+    async def test_enabled_main_starts_ticker_and_beats_the_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _enable(monkeypatch)
+        monkeypatch.setattr(settings, "REDIS_URL", SecretStr("redis://localhost:6379/0"))
+        clients: list[_RecordingBeatClient] = []
+
+        def fake_heartbeat_client(url: str) -> _RecordingBeatClient:
+            client = _RecordingBeatClient(url)
+            clients.append(client)
+            return client
+
+        async def fake_run_loop(
+            name: str,
+            stop: asyncio.Event,
+            interval: float,
+            iteration: Callable[[], object],
+            log: object = None,
+            log_prefix: object = None,
+        ) -> None:
+            # the ticker beats FIRST, waits second — the first beat lands
+            # while the (faked) delivery loop is "running"
+            await _until(lambda: clients and clients[0].beats, what="the first heartbeat beat")
+
+        monkeypatch.setattr(worker, "heartbeat_client", fake_heartbeat_client)
+        monkeypatch.setattr(worker, "run_loop", fake_run_loop)
+        _capture_stop(monkeypatch)
+
+        await worker.main(queue=RecordingQueue(), channels=_mock_channels()[0])
+
+        assert clients[0].url == "redis://localhost:6379/0"
+        key, value, ttl = clients[0].beats[0]
+        assert key == "notification:heartbeat:worker"
+        assert isinstance(value, int)
+        assert ttl == 30
+        # the ticker stops cleanly with the process: the client is closed
+        # only AFTER the ticker has stopped (the heartbeat_ticker contract)
+        assert clients[0].closed is True
+
+    async def test_watchdog_bound_rides_the_setting(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The delivery iteration ``run_loop`` receives is the
+        ``watchdog_iteration`` product built with the
+        ``NOTIFICATION_WATCHDOG_ITERATION_SECONDS`` setting."""
+        _enable(monkeypatch)
+        monkeypatch.setattr(settings, "NOTIFICATION_WATCHDOG_ITERATION_SECONDS", 1234)
+        seen: dict[str, object] = {}
+        produced: list[Callable[[], object]] = []
+        recorded: list[Callable[[], object]] = []
+
+        def spy_watchdog(
+            iteration: Callable[[], object],
+            *,
+            watchdog_iteration_seconds: float = 0.0,
+            **kwargs: object,
+        ) -> Callable[[], object]:
+            seen["bound"] = watchdog_iteration_seconds
+
+            async def guarded() -> None:
+                await iteration()  # type: ignore[misc]
+
+            produced.append(guarded)
+            return guarded
+
+        async def fake_run_loop(
+            name: str,
+            stop: asyncio.Event,
+            interval: float,
+            iteration: Callable[[], object],
+            log: object = None,
+            log_prefix: object = None,
+        ) -> None:
+            recorded.append(iteration)
+
+        monkeypatch.setattr(worker, "watchdog_iteration", spy_watchdog)
+        monkeypatch.setattr(worker, "run_loop", fake_run_loop)
+        _capture_stop(monkeypatch)
+
+        await worker.main(queue=RecordingQueue(), channels=_mock_channels()[0])
+
+        assert seen["bound"] == 1234
+        assert recorded == produced  # the wrapped iteration is what run_loop got
+
+
+# ── stop-crane gate (#818 spec §3.5): the mirror read before every claim ─────
+
+
+class TestStopCraneMirrorRule:
+    """The adapter parse rule of the dispatcher's mirror (ADR 009 seam:
+    the worker gates on the Redis mirror, never on the DB): only the
+    exact allowed value opens the crane — a MISSING key or garbage reads
+    as PAUSED, fail-safe toward silence. Pure rule — no Redis."""
+
+    def test_missing_mirror_reads_paused(self) -> None:
+        assert sending_paused_from_mirror(None) is True
+
+    def test_garbage_mirror_reads_paused(self) -> None:
+        for garbage in ("", " ", "0 ", "00", "true", "false", "paused", "1"):
+            assert sending_paused_from_mirror(garbage) is True, garbage
+
+    def test_exact_allowed_value_opens_the_crane(self) -> None:
+        assert sending_paused_from_mirror("0") is False
+
+
+class TestStopCraneGate:
+    """#818 (spec §3.5) — the delivery loop gates the batch claim on the
+    dispatcher's mirror of ``sending_paused``: paused → the iteration
+    claims nothing (the backlog accumulates in the stream, the journal
+    stays quiet), the heartbeat keeps beating (the independent ticker);
+    release → the accumulated tail is claimed and drained (spec §4
+    scenario 4)."""
+
+    async def test_paused_mirror_no_claim_heartbeat_still_beats(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Paused mirror: the REAL loop runs (the periodic reclaim fires
+        — proof the iteration executed), the task stays unclaimed with
+        no statuses, and the ticker keeps beating
+        ``notification:heartbeat:worker`` (the wiring test's recording
+        client)."""
+        _enable(monkeypatch)
+        monkeypatch.setattr(settings, "REDIS_URL", SecretStr("redis://localhost:6379/0"))
+        queue = RecordingQueue()
+        queue.write_sending_paused(True)  # the dispatcher's mirror: PAUSED
+        task = _task(task_id="7f9c24e1-6f4a-4c0e-9a2b-3d1e5f7a9707")
+        queue.enqueue_task(task)
+        channels, recorder = _mock_channels()
+        clients: list[_RecordingBeatClient] = []
+
+        def fake_heartbeat_client(url: str) -> _RecordingBeatClient:
+            client = _RecordingBeatClient(url)
+            clients.append(client)
+            return client
+
+        monkeypatch.setattr(worker, "heartbeat_client", fake_heartbeat_client)
+        captured = _capture_stop(monkeypatch)
+
+        process = asyncio.create_task(worker.main(queue=queue, channels=channels))
+        try:
+            await _until(
+                lambda: "reclaim_hanging_tasks" in queue.duty_calls,
+                what="one gated delivery iteration",
+            )
+            await _until(
+                lambda: bool(clients and clients[0].beats), what="a heartbeat beat"
+            )
+        finally:
+            await _join_worker(process, captured.get("stop"))
+
+        # the iteration RAN (its periodic reclaim fired) but claimed nothing
+        assert queue.tasks == [task]  # the backlog untouched
+        assert recorder.deliveries == []
+        assert queue.claim_statuses() == []  # no statuses published either
+        queue.reclaim_hanging_tasks()
+        assert queue.tasks == [task]  # and nothing was hidden in a PEL
+        # the heartbeat never stopped — the gate is the delivery loop's
+        # business only
+        key, _value, ttl = clients[0].beats[0]
+        assert key == "notification:heartbeat:worker"
+        assert ttl == 30
+        assert clients[0].closed is True  # clean shutdown with the loop
+
+    async def test_open_mirror_claims_normally(self) -> None:
+        """Mirror released (the dispatcher wrote the «0» state): the
+        batch claim works exactly as before the gate existed."""
+        queue = FakeQueue()
+        queue.write_sending_paused(False)
+        channels, recorder = _mock_channels()
+        queue.enqueue_task(_task())
+
+        await worker.delivery_once(queue, channels, asyncio.Event())
+
+        assert [(d["address"], d["text"]) for d in recorder.deliveries] == [
+            ("+79990001122", TEXT)
+        ]
+        statuses = queue.claim_statuses()
+        assert [(e["stage"], e["outcome"]) for e in statuses] == [
+            ("sending", "attempt"),
+            ("sent", "sent"),
+        ]
+        queue.reclaim_hanging_tasks()
+        assert queue.tasks == []  # delivered → acked
+
+    async def test_release_after_pause_drains_accumulated_backlog(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Spec §4 scenario 4 through the real loop: on pause the tasks
+        accumulate untouched; the mirror flips to released (within one
+        dispatcher cycle in production) → the whole tail is claimed and
+        delivered — the accumulated-salvo norm (§3.5)."""
+        _enable(monkeypatch)
+        queue = RecordingQueue()
+        queue.write_sending_paused(True)
+        ids = [f"7f9c24e1-6f4a-4c0e-9a2b-3d1e5f7a98{i:02d}" for i in range(3)]
+        addresses = ["+70000000001", "+70000000002", "+70000000003"]
+        for task_id, address in zip(ids, addresses, strict=True):
+            queue.enqueue_task(_task(task_id=task_id, address=address))
+        channels, recorder = _mock_channels()
+        captured = _capture_stop(monkeypatch)
+
+        process = asyncio.create_task(worker.main(queue=queue, channels=channels))
+        try:
+            await _until(
+                lambda: "reclaim_hanging_tasks" in queue.duty_calls,
+                what="one gated delivery iteration",
+            )
+            assert recorder.deliveries == []  # pause held the whole tail
+            queue.write_sending_paused(False)  # the release
+            await _until(
+                lambda: len(recorder.deliveries) == 3, what="the backlog drain"
+            )
+        finally:
+            await _join_worker(process, captured.get("stop"))
+
+        assert [d["address"] for d in recorder.deliveries] == addresses
+        by_task: dict[str, list[tuple[str, str]]] = {}
+        for event in queue.claim_statuses():
+            by_task.setdefault(event["task_id"], []).append(
+                (event["stage"], event["outcome"])
+            )
+        assert by_task == {
+            task_id: [("sending", "attempt"), ("sent", "sent")] for task_id in ids
+        }
+        queue.reclaim_hanging_tasks()
+        assert queue.tasks == []  # every drained task acked
+
+
 # ── one iteration: claim → validate → deliver → ack after statuses ──────────
 
 
@@ -472,6 +730,76 @@ class TestDeliveryOnce:
         assert queue.claim_statuses() == []  # nothing was published
         queue.reclaim_hanging_tasks()
         assert queue.tasks == [task]  # NOT acked — back in delivery
+
+
+class TestCanaryPass:
+    """#818 (spec §3.8) — the canary pass through the PAUSED stop-crane:
+    the control key ``notification:control:canary_pass`` names ONE entry;
+    the paused gate performs a TARGETED claim of exactly that entry and
+    delivers it like any task — the accumulated backlog is never
+    released. A stale id (already delivered before the pause) or garbage
+    claims nil harmlessly and the key is cleared."""
+
+    async def test_paused_targeted_claim_delivers_only_pass_entry(self) -> None:
+        queue = FakeQueue()
+        queue.write_sending_paused(True)
+        backlog = _task(task_id="7f9c24e1-6f4a-4c0e-9a2b-3d1e5f7a9a01")
+        queue.enqueue_task(backlog)
+        canary = _task(
+            task_id="7f9c24e1-6f4a-4c0e-9a2b-3d1e5f7a9a02", address="+70000000009"
+        )
+        pass_id = queue.enqueue_task(canary)
+        queue.write_canary_pass(pass_id)
+        channels, recorder = _mock_channels()
+
+        await worker.delivery_once(queue, channels, asyncio.Event())
+
+        # ONLY the canary entry went through — the backlog stayed queued
+        assert [(d["address"], d["text"]) for d in recorder.deliveries] == [
+            ("+70000000009", TEXT)
+        ]
+        assert queue.tasks == [backlog]
+        queue.reclaim_hanging_tasks()
+        assert queue.tasks == [backlog]  # nothing hidden in a PEL either
+        assert queue.read_canary_pass() is None  # single-shot: closed
+        statuses = queue.claim_statuses()
+        assert {e["task_id"] for e in statuses} == {canary["task_id"]}
+        assert [(e["stage"], e["outcome"]) for e in statuses] == [
+            ("sending", "attempt"),
+            ("sent", "sent"),
+        ]
+
+    async def test_paused_stale_pass_id_cleared_nothing_delivered(self) -> None:
+        """A stale id — the entry already delivered (the crane was open
+        then) — claims nil: nothing delivers, the key is cleared."""
+        queue = FakeQueue()
+        queue.write_sending_paused(True)
+        backlog = _task(task_id="7f9c24e1-6f4a-4c0e-9a2b-3d1e5f7a9a03")
+        queue.enqueue_task(backlog)
+        queue.write_canary_pass("999-0")  # never an id of a pending entry
+        channels, recorder = _mock_channels()
+
+        await worker.delivery_once(queue, channels, asyncio.Event())
+
+        assert recorder.deliveries == []
+        assert queue.tasks == [backlog]  # the backlog untouched
+        assert queue.read_canary_pass() is None  # the stale pass closed
+
+    async def test_paused_garbage_pass_id_cleared_nothing_delivered(self) -> None:
+        """Garbage in the control key reads as "no pass" — the paused
+        iteration stays silent (fail-safe, like the crane mirror)."""
+        queue = FakeQueue()
+        queue.write_sending_paused(True)
+        backlog = _task(task_id="7f9c24e1-6f4a-4c0e-9a2b-3d1e5f7a9a04")
+        queue.enqueue_task(backlog)
+        queue.write_canary_pass("не-идентификатор")
+        channels, recorder = _mock_channels()
+
+        await worker.delivery_once(queue, channels, asyncio.Event())
+
+        assert recorder.deliveries == []
+        assert queue.tasks == [backlog]
+        assert queue.read_canary_pass() is None
 
 
 # ── the real loop: isolation and recovery through run_loop ──────────────────

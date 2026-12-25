@@ -50,6 +50,12 @@ BLACKLIST_TABLES = {
     "domain_events",
     "notification_tasks",
     "notification_task_attempts",
+    # #818 — the stop-crane is OPERATOR state, not seed data: the canon
+    # must never bake a sending_paused value in (mirrors CANON_EXCEPTIONS
+    # in frontend/admin/e2e/globalSetup.ts — the reset side needs the
+    # same exception, or its DELETE plus the settings service's
+    # defensive re-seed would silently re-pause the crane mid-run).
+    "notification_settings",
 }
 
 

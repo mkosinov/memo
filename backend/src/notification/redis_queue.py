@@ -85,6 +85,53 @@ STATUSES_STREAM = "notification:statuses"
 INBOUND_STREAM = "notification:inbound"
 RECEIPT_CHECKS_STREAM = "notification:receipt-checks"
 
+# ── stop-crane control mirror (#818 spec §3.5; the ADR 009 seam) ─────────────
+#
+# The operator's stop-crane lives in the DB (``notification_settings
+# .sending_paused``, seeded true) — the SOLE store of the operator's intent.
+# The worker NEVER reads the DB (ADR 009), so the intent reaches it through
+# this Redis control mirror, maintained by the dispatcher (the only
+# notification-side DB reader in the loop): EVERY dispatcher cycle rewrites
+# the key from the DB truth, unconditionally — self-healing after a Redis
+# restart, an API race or a manual DB edit takes one cycle. «DB = намерение
+# оператора; зеркало в Redis = кэш намерения; диспетчер = единственный
+# писатель зеркала; отсутствие зеркала = пауза (fail-safe)». The key has NO
+# TTL (a durable mirror; AOF persists it). The API PATCH writes the DB only,
+# so the new state reaches the worker within ONE dispatcher cycle (seconds —
+# the spec §3.5 «up to one iteration» window).
+
+#: The mirror key of the stop-crane: string ``"1"`` = paused, ``"0"`` =
+#: not paused; anything else — or a MISSING key (a fresh Redis before the
+#: dispatcher's first cycle) — reads as PAUSED: fail-safe toward silence.
+SENDING_PAUSED_KEY = "notification:control:sending_paused"
+
+#: The mirror value spelling «paused».
+SENDING_PAUSED_VALUE = "1"
+#: The ONLY mirror value meaning «sending allowed».
+SENDING_ALLOWED_VALUE = "0"
+
+#: The canary-pass control key (#818 spec §3.8). The canary writes the
+#: stream entry id of its ONE task right after the enqueue; on a PAUSED
+#: stop-crane the worker reads this key and performs a TARGETED claim of
+#: exactly that entry (``claim_canary_task`` — XCLAIM of a pending id,
+#: a direct read of an undispatched id, nil for a stale id), delivers
+#: it like any task, disposes the delivered record (``XDEL`` — one
+#: command = one task, the release never re-delivers it), and the gate
+#: keeps applying to everything else: the accumulated backlog is NEVER
+#: released, no other record changes hands. Lifecycle: the canary
+#: clears the key in its own teardown (an aborted canary must not leave
+#: the pass open) and the worker clears it after every targeted-claim
+#: attempt — a stale id claims nil and is a harmless no-op. When the
+#: crane is OPEN the key is redundant — normal claiming picks the
+#: canary task like any task.
+CANARY_PASS_KEY = "notification:control:canary_pass"
+
+
+def sending_paused_from_mirror(value: str | None) -> bool:
+    """The mirror read rule (spec §3.5): only the exact allowed value
+    opens the crane — a missing key or garbage reads as PAUSED."""
+    return value != SENDING_ALLOWED_VALUE
+
 #: Consumer group of the dispatcher process on the up-streams (part 2).
 DISPATCHER_GROUP = "dispatcher"
 #: Consumer group of the worker process on ``notification:tasks`` — the
@@ -142,8 +189,10 @@ class RedisQueue:
 
     # ── producer side (protocol) ─────────────────────────────────────────
 
-    def enqueue_task(self, payload: TaskPayload) -> None:
-        self._core.publish(TASKS_STREAM, payload)
+    def enqueue_task(self, payload: TaskPayload) -> str:
+        """``XADD`` a §4.2 task to ``notification:tasks``; returns the
+        new entry id (the canary-pass pointer, #818 spec §3.8)."""
+        return self._core.publish(TASKS_STREAM, payload)
 
     def enqueue_receipt_check(self, payload: dict[str, Any]) -> None:
         self._core.publish(RECEIPT_CHECKS_STREAM, payload)
@@ -231,6 +280,123 @@ class RedisQueue:
                 # rule acks it away; the probe must not die on it.
                 continue
         return ids
+
+    # ── operator queue-clear (#818 spec §3.5) ────────────────────────────
+
+    def snapshot_task_records(self) -> list[tuple[str, TaskPayload]]:
+        """``XRANGE`` the whole ``notification:tasks`` stream — every
+        stored record as ``(entry_id, payload)``; the operator
+        queue-clear's snapshot (§3.5). Deliberately NOT a claim: nothing
+        enters any PEL (the worker is paused by contract, so every
+        record is unclaimed backlog). A brak payload (unparseable JSON)
+        is logged (the entry id, never the body) and SKIPPED — nothing
+        to close there, and it is not in the returned snapshot either,
+        so it also survives the delete (visible via XLEN)."""
+        records: list[tuple[str, TaskPayload]] = []
+        for entry_id, fields in self._core.range_entries(TASKS_STREAM):
+            try:
+                payload = json.loads(fields[PAYLOAD_FIELD])
+            except (json.JSONDecodeError, KeyError, TypeError):
+                logger.error(
+                    "notification queue: clear snapshot skipped a brak payload"
+                    " (entry %s of %s)",
+                    entry_id,
+                    TASKS_STREAM,
+                )
+                continue
+            records.append((entry_id, payload))
+        return records
+
+    def delete_task_records(self, entry_ids: list[str]) -> int:
+        """``XDEL`` the snapshot records — returns the number actually
+        deleted (an already-absent id is a harmless no-op). Only ids
+        from an OWN snapshot are ever passed by the caller: the race
+        window's fresh record (inserted after the snapshot) carries a
+        different entry id and survives by construction (§3.5)."""
+        return self._core.delete_entries(TASKS_STREAM, entry_ids)
+
+    # ── stop-crane control mirror (#818 spec §3.5) ────────────────────────
+
+    def write_sending_paused(self, paused: bool) -> None:
+        """Overwrite the control mirror from the DB truth — the
+        dispatcher's maintenance write, the ONLY writer of the key (see
+        ``SENDING_PAUSED_KEY`` for the seam contract). A plain SET, no
+        TTL: the mirror survives Redis restarts (AOF), and the next
+        dispatcher cycle heals any divergence anyway. A transport
+        failure raises :class:`NotificationTransportError`."""
+        self._core.set_string(
+            SENDING_PAUSED_KEY,
+            SENDING_PAUSED_VALUE if paused else SENDING_ALLOWED_VALUE,
+        )
+
+    def read_sending_paused(self) -> bool:
+        """The worker's pre-claim gate read (spec §3.5): only the exact
+        allowed value opens the crane — missing/garbage reads as PAUSED
+        (``sending_paused_from_mirror``). A transport failure raises —
+        the worker's loop guard owns it the same way as a failed claim
+        (a down transport can neither confirm the crane nor claim)."""
+        return sending_paused_from_mirror(self._core.get_string(SENDING_PAUSED_KEY))
+
+    # ── canary pass (#818 spec §3.8) ──────────────────────────────────────
+
+    def write_canary_pass(self, entry_id: str) -> None:
+        """Point the pass key at ONE ``notification:tasks`` entry id —
+        the canary's write right after its enqueue (see
+        ``CANARY_PASS_KEY`` for the whole seam). A plain SET over the
+        core's control-key primitive; a transport failure raises
+        :class:`NotificationTransportError`."""
+        self._core.set_string(CANARY_PASS_KEY, entry_id)
+
+    def read_canary_pass(self) -> str | None:
+        """The paused worker's pass read — the pointed entry id or
+        ``None`` when no pass is open. A transport failure raises."""
+        return self._core.get_string(CANARY_PASS_KEY)
+
+    def clear_canary_pass(self) -> None:
+        """Close the pass — ``DEL`` (idempotent: a missing key is the
+        harmless 0). A transport failure raises."""
+        self._core.delete_string(CANARY_PASS_KEY)
+
+    def claim_canary_task(self, entry_id: str) -> TaskPayload | None:
+        """The TARGETED claim of the paused gate (see ``CANARY_PASS_KEY``
+        for the whole seam) — exactly the named entry, the rest of the
+        stream untouched:
+
+        - a PENDING entry (some consumer claimed it, no ack yet)
+          transfers to this worker consumer via ``XCLAIM``
+          (``min_idle_time=0`` — the idle clock resets, the periodic
+          reclaim cannot steal it back mid-work);
+        - an UNDISPATCHED entry (never claimed — the normal canary
+          case) is read by id directly (``read_entry``): it is not in
+          any PEL, so XCLAIM cannot see it, but the plain read reaches
+          it;
+        - a STALE id (already delivered and acked — left the PEL — or
+          removed/trimmed) reads ``None`` harmlessly, as does garbage
+          (a malformed id reads as nil, never as a Redis error).
+
+        The item carries the ``_qid`` envelope; the caller delivers it
+        like any task (``ack_task`` closes the PEL membership of the
+        claimed shape; the never-claimed shape acks as a no-op) and
+        then calls :meth:`dispose_canary_task`. A transport failure
+        raises."""
+        claimed = self._core.claim_single(TASKS_STREAM, WORKER_GROUP, entry_id)
+        if claimed is not None:
+            return claimed
+        return self._core.read_entry(TASKS_STREAM, entry_id)
+
+    def dispose_canary_task(self, entry_id: str) -> None:
+        """``XDEL`` the delivered canary entry (see
+        ``dispose_canary_task`` on the protocol): one command = one
+        task, the release-time claim never re-delivers it. An absent id
+        is the harmless no-op of an idempotent delete. A transport
+        failure raises."""
+        self._core.delete_entries(TASKS_STREAM, [entry_id])
+
+    def queue_length(self) -> int:
+        """``XLEN`` of ``notification:tasks`` — the operator queue
+        counter (§3.5: the settings endpoint's N of the
+        «Очистить очередь (N)» button)."""
+        return self._core.stream_length(TASKS_STREAM)
 
     # ── consumer start / graceful stop ───────────────────────────────────
 

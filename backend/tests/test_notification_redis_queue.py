@@ -12,6 +12,7 @@ a machine where a dev contour lives on the same instance.
 from typing import Any
 
 from src.notification.queue import NotificationQueue
+from src.notification.redis_queue import SENDING_PAUSED_KEY
 from tests.notification_redis_support import (
     RedisContour,
     capture_notification_logs,
@@ -283,3 +284,61 @@ class TestGracefulStop:
         q.ensure_consumer_groups()
         q.close()
         q.close()  # idempotent teardown
+
+
+class TestStopCraneMirror:
+    """#818 (spec §3.5; the ADR 009 seam) — the adapter half of the
+    stop-crane control mirror: the dispatcher's write/read roundtrip and
+    the worker's fail-safe read rule on the LIVE key (the pure parse
+    rule is pinned in the unit contour; here the real key semantics:
+    namespacing, absence, garbage)."""
+
+    def test_write_read_roundtrip_carries_contract_values(
+        self, contour: RedisContour
+    ) -> None:
+        q = contour.queue()
+        key = f"{contour.prefix}{SENDING_PAUSED_KEY}"
+
+        q.write_sending_paused(True)
+        assert contour.client.get(key) == "1"
+        assert q.read_sending_paused() is True
+
+        q.write_sending_paused(False)
+        assert contour.client.get(key) == "0"
+        assert q.read_sending_paused() is False
+
+    def test_no_ttl_durable_mirror(self, contour: RedisContour) -> None:
+        """The mirror is a DURABLE key: no expiry — a fresh Redis keeps
+        the last operator intent (and the dispatcher rewrites it every
+        cycle besides)."""
+        q = contour.queue()
+        q.write_sending_paused(False)
+
+        assert contour.client.ttl(f"{contour.prefix}{SENDING_PAUSED_KEY}") == -1
+
+    def test_missing_key_reads_paused_fail_safe(self, contour: RedisContour) -> None:
+        """A fresh Redis (the dispatcher has not written yet) or a wiped
+        key reads as PAUSED — fail-safe toward silence (spec §3.5)."""
+        q = contour.queue()
+        key = f"{contour.prefix}{SENDING_PAUSED_KEY}"
+        assert contour.client.get(key) is None  # the mirror is absent
+
+        assert q.read_sending_paused() is True
+
+    def test_deleted_mirror_reads_paused_fail_safe(self, contour: RedisContour) -> None:
+        """A mirror deleted UNDER a released crane (a Redis restart
+        without AOF) falls back to PAUSED, never to sending."""
+        q = contour.queue()
+        key = f"{contour.prefix}{SENDING_PAUSED_KEY}"
+        q.write_sending_paused(False)
+        contour.client.delete(key)
+
+        assert q.read_sending_paused() is True
+
+    def test_garbage_value_reads_paused_fail_safe(self, contour: RedisContour) -> None:
+        """Anything but the exact allowed value — including garbage from
+        a foreign writer — reads as PAUSED."""
+        q = contour.queue()
+        contour.client.set(f"{contour.prefix}{SENDING_PAUSED_KEY}", "true")
+
+        assert q.read_sending_paused() is True

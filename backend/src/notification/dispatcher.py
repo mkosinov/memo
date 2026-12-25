@@ -25,7 +25,11 @@ Standalone entry ``python -m src.notification.dispatcher``. Five loops of ONE
 ``asyncio.TaskGroup``, each iteration isolated in its own ``try/except``
 (one crash is logged and never kills the process or the sibling loops —
 spec §3.8 panel finding); SIGTERM/KeyboardInterrupt set the stop-event
-and the TaskGroup winds down cleanly.
+and the TaskGroup winds down cleanly. Health wiring (#818 spec §3.3):
+the process beats the ``notification:heartbeat:dispatcher`` key through
+an independent ticker task sharing the stop-event, and every cycle's
+iteration rides under the ``NOTIFICATION_WATCHDOG_ITERATION_SECONDS``
+self-watchdog — both live in ``src/util/heartbeat``.
 
 - **Cycle 1 — re-enqueue sweep** (interval ``NOTIFICATION_POLL_INTERVAL``):
   ``queued`` tasks with ``updated_at`` older than
@@ -38,7 +42,11 @@ and the TaskGroup winds down cleanly.
   not a setting) the task is ``failed``. (The journal-polling half of
   the old cycle 1 is gone with the #580 switchover: the journal lost
   its consumer-state columns — the dispatcher's event INPUT is the
-  ``notification`` consumer group from #580 Task 6.)
+  ``notification`` consumer group from #580 Task 6.) Each cycle also
+  overwrites the stop-crane mirror ``notification:control
+  :sending_paused`` from the DB truth (#818 spec §3.5 — the dispatcher
+  is the only mirror writer; the worker gates its claims on the mirror,
+  never on the DB, ADR 009).
 - **Cycle 2 — ``notification:statuses``**: ``reclaim_hanging()`` at process
   start, then claim → per event one append-only attempt row + the §4.3
   derived task state + the rev.5 CHAIN rules in ONE commit → the
@@ -83,6 +91,7 @@ standalone entries do (``seed``).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 from collections.abc import Awaitable, Callable
@@ -119,11 +128,14 @@ from src.notification.receipts import (
 from src.notification.redis_queue import NotificationTransportError, connect_or_exit
 from src.notification.render import find_template
 from src.notification.scenarios import SCENARIO_NEW_RECORD, SCENARIOS
+from src.notification.settings import get_sending_paused
 from src.streams.transport import CLAIM_BATCH, DEFAULT_RECLAIM_MIN_IDLE_MS
+from src.util.heartbeat import heartbeat_client, heartbeat_ticker, watchdog_iteration
 from src.util.process import install_signal_handlers, run_loop
 from src.util.utc import utc_now
 
 if TYPE_CHECKING:
+    from redis import Redis
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from src.notification.queue import NotificationQueue, StatusEvent
@@ -277,6 +289,12 @@ async def reenqueue_stale_tasks(
     re-enqueues again, an at-least-once duplicate absorbed by the
     terminal-``sent`` rule (§4.4), whereas the reverse order could
     silently lose a notification for a full re-enqueue window.
+
+    The cycle also MAINTAINS the stop-crane mirror (#818 spec §3.5): after
+    the sweep, ``sending_paused`` is read from the DB and written to the
+    Redis control key UNCONDITIONALLY — the dispatcher is the mirror's only
+    writer (the worker gates on the mirror, never on the DB — ADR 009; see
+    ``redis_queue.SENDING_PAUSED_KEY``).
     """
     try:
         held_ids = await asyncio.to_thread(queue.pending_worker_task_ids)
@@ -369,6 +387,26 @@ async def reenqueue_stale_tasks(
                 root.send_outcome = "unknown"
         if expired_submissions:
             await session.commit()
+        # Stop-crane mirror maintenance (#818 spec §3.5): after the cycle's
+        # normal work, the mirror the worker gates on is overwritten from the
+        # DB truth — UNCONDITIONALLY every cycle (the dispatcher is the ONLY
+        # mirror writer; the worker never reads the DB, ADR 009). A deleted
+        # or stale mirror (a Redis restart, an API race, a manual DB edit)
+        # self-heals within one cycle; the API PATCH writes the DB only, so a
+        # freshly flipped flag reaches the worker within one cycle (seconds —
+        # the spec §3.5 «up to one iteration» window). The seam contract
+        # lives at ``redis_queue.SENDING_PAUSED_KEY``. A transport failure is
+        # owned here (logged, next cycle retries): the write owns nothing and
+        # burns nothing, and the sweep's own work is already committed.
+        try:
+            paused = await get_sending_paused(session)
+            await asyncio.to_thread(queue.write_sending_paused, paused)
+        except NotificationTransportError as exc:
+            logger.error(
+                "notification dispatcher: sending-paused mirror write failed (%s)"
+                " — the next cycle retries",
+                exc,
+            )
 
 
 # ── cycle 2: notification:statuses (§3.8; family §4.3/§4.4) ───────────────────────
@@ -973,6 +1011,22 @@ async def run_dispatcher(
     async def events_reclaim_iteration() -> None:
         await events_reclaim_once(session_factory, queue, subscriber)
 
+    # Health wiring (#818 spec §3.3): EVERY cycle's iteration rides under
+    # the self-watchdog bound — one iteration still running after
+    # ``NOTIFICATION_WATCHDOG_ITERATION_SECONDS`` is cancelled and the
+    # process terminates itself (the restart policy takes over); the
+    # breach raises ``SystemExit`` through ``run_loop``'s per-iteration
+    # ``except Exception`` guard, the TaskGroup winds the sibling cycles
+    # down, and the shutdown paths below still run.
+    def guarded(
+        iteration: Callable[[], Awaitable[None]],
+    ) -> Callable[[], Awaitable[None]]:
+        return watchdog_iteration(
+            iteration,
+            watchdog_iteration_seconds=settings.NOTIFICATION_WATCHDOG_ITERATION_SECONDS,
+            log=logger,
+        )
+
     try:
         async with asyncio.TaskGroup() as tg:
             tg.create_task(
@@ -980,7 +1034,7 @@ async def run_dispatcher(
                     "reenqueue",
                     stop,
                     interval,
-                    reenqueue_iteration,
+                    guarded(reenqueue_iteration),
                     log=logger,
                     log_prefix="notification dispatcher",
                 )
@@ -990,17 +1044,17 @@ async def run_dispatcher(
                     "statuses",
                     stop,
                     interval,
-                    statuses_iteration,
+                    guarded(statuses_iteration),
                     log=logger,
                     log_prefix="notification dispatcher",
                 )
             )
             tg.create_task(run_loop(
-                "receipt-checks", stop, 30.0, receipts_iteration,
+                "receipt-checks", stop, 30.0, guarded(receipts_iteration),
                 log=logger, log_prefix="notification dispatcher",
             ))
             tg.create_task(run_loop(
-                "limit-accounting", stop, 86400.0, accounting_iteration,
+                "limit-accounting", stop, 86400.0, guarded(accounting_iteration),
                 log=logger, log_prefix="notification dispatcher",
             ))
             tg.create_task(
@@ -1008,7 +1062,7 @@ async def run_dispatcher(
                     "inbound",
                     stop,
                     interval,
-                    inbound_iteration,
+                    guarded(inbound_iteration),
                     log=logger,
                     log_prefix="notification dispatcher",
                 )
@@ -1018,7 +1072,7 @@ async def run_dispatcher(
                     "events",
                     stop,
                     interval,
-                    events_iteration,
+                    guarded(events_iteration),
                     log=logger,
                     log_prefix="notification dispatcher",
                 )
@@ -1028,7 +1082,7 @@ async def run_dispatcher(
                     "events-reclaim",
                     stop,
                     EVENTS_RECLAIM_INTERVAL,
-                    events_reclaim_iteration,
+                    guarded(events_reclaim_iteration),
                     log=logger,
                     log_prefix="notification dispatcher",
                 )
@@ -1092,9 +1146,35 @@ async def main(
     manager = DBManager(database_url)
     stop = asyncio.Event()
     install_signal_handlers(stop)
+    # Health wiring (#818 spec §3.3): the heartbeat ticker is an
+    # INDEPENDENT background task (no cycle stalls the
+    # ``notification:heartbeat:dispatcher`` key) sharing the stop-event —
+    # a graceful SIGTERM ends it with the cycles, a watchdog breach ends
+    # it by the cancel below. The dedicated ``heartbeat_client`` rides the
+    # streams-construction conventions; an empty ``REDIS_URL`` (only the
+    # injected-adapter test seam can produce one — the enabled gates
+    # refuse an unconfigured URL) leaves the process heartbeat-less the
+    # way the healthcheck treats "not configured".
+    beat_client: Redis | None = None
+    beat_task: asyncio.Task[None] | None = None
+    redis_url = settings.REDIS_URL.get_secret_value()
+    if redis_url:
+        beat_client = heartbeat_client(redis_url)
+        beat_task = asyncio.create_task(
+            heartbeat_ticker("dispatcher", beat_client, stop=stop, log=logger),
+            name="dispatcher",
+        )
     try:
         await run_dispatcher(manager.async_session, queue, stop, subscriber)
     finally:
+        if beat_task is not None:
+            beat_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await beat_task
+        if beat_client is not None:
+            # the caller owns the client's lifecycle (heartbeat_ticker
+            # contract): close only AFTER the ticker has stopped.
+            await asyncio.to_thread(beat_client.close)
         await manager.engine.dispose()
 
 

@@ -166,6 +166,7 @@ class TestCapWindowContour:
         channels: dict[str, Any] = {"mock": limiter.wrap(channel)}
 
         queue = contour.queue()
+        queue.write_sending_paused(False)  # the crane is open in this contour
         queue.ensure_worker_group()
         queue.ensure_consumer_groups()
         factory = _session_factory(db_engine)

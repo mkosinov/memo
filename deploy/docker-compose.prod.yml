@@ -37,8 +37,12 @@
 #
 # No `version:` key — deprecated and ignored by Compose v2.
 #
-# The notification stack (dispatcher/worker/relay) is intentionally absent
-# (spec §3.2): the subsystem is off at launch and ships with its own card.
+# Notification stack (GH #818, spec §3.2): redis + relay/dispatcher/worker
+# are a PERMANENT part of this stack — they start unconditionally on every
+# deploy. Whether anything is SENT is gated by the admin-console pause flag
+# (notification_settings.sending_paused, default true), not by container
+# presence.
+# Runbook: docs/ops/notifications-runbook.md.
 #
 # Stage stand (GH #769): edge additionally serves stage.colourmountains.ru
 # (its own 443 server block in nginx.conf) — stage statics and the stage
@@ -142,6 +146,14 @@ services:
       retries: 3
       start_period: 30s
     restart: unless-stopped
+    # notify-net membership (GH #818, spec §3.1): backend is the BRIDGE
+    # service — default for edge's /api proxying, notify-net for Redis
+    # (REDIS_URL comes from the shared env file). notify-net members are
+    # ONLY redis, relay, dispatcher, worker, backend; edge and admin are
+    # NOT members (mechanically checked by prod-smoke, spec §3.1).
+    networks:
+      default:
+      notify-net:
 
   admin:
     image: ${MEMO_REGISTRY_PREFIX:-ghcr.io/mkosinov/memo}/admin:${MEMO_IMAGE_TAG:?MEMO_IMAGE_TAG must be set to the release tag}
@@ -152,6 +164,132 @@ services:
       HOSTNAME: "0.0.0.0"
     # NO ports: edge proxies /admin here by compose DNS name (admin:3000).
     restart: unless-stopped
+
+  redis:
+    # The ONLY image in this stack that is not built in CI / not from GHCR
+    # (spec §3.2): Docker Hub, full minor tag pinned by the multi-arch
+    # manifest digest (digest pin, 2026-12-22) — a deploy never floats.
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    # Redis config (requirepass, appendonly) is rendered on the server into
+    # /opt/memo/env/redis.conf (0600, owner 999:999 — the in-container redis
+    # user; the image entrypoint does not chown mounts) and mounted
+    # READ-ONLY. The command carries the PATH only — the password never
+    # appears in argv (spec §3.2).
+    command: ["redis-server", "/etc/redis/redis.conf"]
+    # One line: REDIS_PASSWORD=… (rendered next to redis.conf, 0600). The
+    # password is needed ONLY by the healthcheck below (REDISCLI_AUTH).
+    env_file: /opt/memo/env/redis.env
+    volumes:
+      - /opt/memo/env/redis.conf:/etc/redis/redis.conf:ro
+      # AOF persistence (appendonly lives in the rendered config file, NOT
+      # in command-line overrides — spec §3.2): a named volume survives
+      # container replacement across deploys.
+      - redis-data:/data
+    # Validates liveness AND that AUTH is actually enforced — BY OUTPUT,
+    # not exit codes (redis-cli exit codes for NOAUTH/WRONGPASS are
+    # unreliable across versions, spec §3.2): an UNauthenticated PONG fails
+    # the check (that would mean requirepass did not apply); only an
+    # authenticated PONG passes. REDISCLI_AUTH is read from the environment
+    # (redis.env) — the password is never in argv or shell history. `$$`
+    # survives compose interpolation as a literal `$`.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'if redis-cli ping 2>/dev/null | grep -qx PONG; then exit 1; fi; REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping 2>/dev/null | grep -qx PONG'
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    # Closed segment (spec §3.1): notify-net ONLY — no default network and
+    # NO published ports (nothing outside this stack can reach Redis).
+    networks:
+      - notify-net
+    restart: unless-stopped
+    stop_grace_period: 10s
+
+  relay:
+    # Same backend image (spec §3.2): it has NO ENTRYPOINT, so `command:`
+    # overrides cleanly — the "one image, several processes" pattern already
+    # exists for migrations (`docker compose run --rm backend alembic
+    # upgrade head`, see header). Starts unconditionally on every deploy;
+    # whether anything is PUBLISHED is gated by the DB pause flag (header
+    # note), not by container presence.
+    image: ${MEMO_REGISTRY_PREFIX:-ghcr.io/mkosinov/memo}/backend:${MEMO_IMAGE_TAG:?MEMO_IMAGE_TAG must be set to the release tag}
+    command: ["python", "-m", "src.domain_events.relay"]
+    env_file: /opt/memo/env/production.env
+    volumes:
+      # Same DB bind mount as backend (the shared env file carries
+      # DATABASE_URL=sqlite+aiosqlite:////opt/memo/data/memo.db): relay
+      # reads journal rows and marks published_at — without the mount the
+      # SQLite path would not open.
+      - /opt/memo/data:/opt/memo/data
+    # notify-net ONLY (spec §3.1): no default network — the trio is
+    # unreachable from the edge-facing segment.
+    networks:
+      - notify-net
+    depends_on:
+      redis:
+        condition: service_healthy
+    # No HTTP endpoints and none planned (spec §3.3): health = freshness of
+    # the process heartbeat key in Redis (an independent asyncio ticker,
+    # spec §3.3), probed in-container by the util healthcheck module — an
+    # expired/missing key exits non-zero.
+    healthcheck:
+      test: ["CMD", "python", "-m", "src.util.healthcheck", "relay"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+    # Loop iterations handle SIGTERM through run_loop (spec §3.3): 30s
+    # window covers a clean drain.
+    stop_grace_period: 30s
+
+  dispatcher:
+    # Same backend image, one-process pattern (see relay above); the ONLY
+    # DB writer of the notification subsystem (domain-rules).
+    image: ${MEMO_REGISTRY_PREFIX:-ghcr.io/mkosinov/memo}/backend:${MEMO_IMAGE_TAG:?MEMO_IMAGE_TAG must be set to the release tag}
+    command: ["python", "-m", "src.notification.dispatcher"]
+    env_file: /opt/memo/env/production.env
+    volumes:
+      # Same DB bind mount as backend (see relay above): the dispatcher
+      # writes tasks, attempts and delivery states.
+      - /opt/memo/data:/opt/memo/data
+    networks:
+      - notify-net
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "src.util.healthcheck", "dispatcher"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  worker:
+    # Same backend image, one-process pattern (see relay above).
+    image: ${MEMO_REGISTRY_PREFIX:-ghcr.io/mkosinov/memo}/backend:${MEMO_IMAGE_TAG:?MEMO_IMAGE_TAG must be set to the release tag}
+    command: ["python", "-m", "src.notification.worker"]
+    env_file: /opt/memo/env/production.env
+    # NO DB bind mount — ON PURPOSE: the worker is DB-less (ADR 009), it
+    # only consumes the Redis stream and talks to the Telegram transport;
+    # results reach the DB through the dispatcher.
+    networks:
+      - notify-net
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "src.util.healthcheck", "worker"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+    stop_grace_period: 30s
 
 # Network (spec §3.2): the subnet is pinned so addresses never drift, and
 # edge holds the STATIC IP 172.16.0.10 — the backend's FORWARDED_ALLOW_IPS
@@ -165,6 +303,13 @@ services:
 # (deploy/docker-compose.stage.yml); this file only REFERENCES it (external)
 # and pins edge's address on it (edge service above). See the stage-stand
 # note in the file header for the creation-order contract.
+#
+# notify-net (GH #818, spec §3.1): the closed notification segment — members
+# are ONLY redis, relay, dispatcher, worker, backend; edge and admin are NOT
+# members and Redis publishes no ports, so a compromised edge has no network
+# path to Redis. No static IPs needed (nothing trusts by address here); the
+# subnet is pinned like default's so the segment never drifts into the
+# sibling 172.16.0.0/24 or memo-stage-net ranges.
 networks:
   default:
     ipam:
@@ -173,3 +318,14 @@ networks:
           gateway: 172.16.0.1
   memo-stage-net:
     external: true
+  notify-net:
+    ipam:
+      config:
+        - subnet: 172.16.1.0/24
+          gateway: 172.16.1.1
+
+# AOF persistence for the notification Redis (redis service above; spec
+# §3.2): the rendered config points Redis at /data — this named volume
+# keeps the queue/journal stream across deploys.
+volumes:
+  redis-data:

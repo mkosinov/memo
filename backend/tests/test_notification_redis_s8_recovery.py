@@ -139,6 +139,7 @@ class TestWorkerCrashRecovery:
         survivor = contour.queue(
             consumer_name="worker-relived", reclaim_min_idle_ms=_RECLAIM_MIN_IDLE_MS
         )
+        survivor.write_sending_paused(False)  # the crane is open in this contour
         survivor.ensure_worker_group()
         survivor.ensure_consumer_groups()  # the statuses side of the same contour
         time.sleep(_AGING_WAIT_SECONDS)

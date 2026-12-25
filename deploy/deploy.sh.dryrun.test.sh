@@ -4,9 +4,10 @@
 # deploy.sh targets the production VPS (registry login, docker pull, compose,
 # loopback health port); here every external command is stubbed on PATH and
 # the control flow is asserted against an append-only journal:
-#   - call ORDER: login → pull ×3 → logout → alembic run → up -d → health
+#   - call ORDER: login → pull ×4 (backend/admin/edge + redis, GH #818) →
+#     logout → alembic run → up -d → backend health → subsystem health
 #   - the exit-code canon: 0 ok / 1 usage+preflight / 2 migrations /
-#     3 health timeout / 4 login+pull / 5 up -d
+#     3 health timeout / 4 login+pull / 5 up -d / 6 subsystem timeout
 #   - REGISTRY_TOKEN handling: login only when set, value never echoed
 #   - compose CLI shim: v2 plugin → standalone docker-compose fallback
 #   - compose file pin (-f docker-compose.prod.yml) and MEMO_IMAGE_TAG
@@ -15,7 +16,8 @@
 # Staging note: deploy.sh preflight-checks the absolute VPS paths
 # /opt/memo/env/production.env (fixture created by earlier #616 tasks),
 # /opt/memo/{data,media} and the edge bind sources
-# /opt/memo/{media/public,acme,certs} (+ the TLS pair inside certs/).
+# /opt/memo/{media/public,acme,certs} (+ the TLS pair inside certs/), and
+# since GH #818 also /opt/memo/env/{redis.conf,redis.env}.
 # This test creates whatever is missing and removes ONLY what it created.
 #
 # Run: bash deploy/deploy.sh.dryrun.test.sh
@@ -39,6 +41,7 @@ if [ ! -f /opt/memo/env/production.env ]; then
   exit 0
 fi
 created_data=0 created_media=0 created_media_public=0 created_acme=0 created_certs=0
+created_redis_conf=0 created_redis_env=0
 if [ ! -d /opt/memo/data ]; then mkdir -p /opt/memo/data; created_data=1; fi
 if [ ! -d /opt/memo/media ]; then mkdir -p /opt/memo/media; created_media=1; fi
 if [ ! -d /opt/memo/media/public ]; then mkdir -p /opt/memo/media/public; created_media_public=1; fi
@@ -50,6 +53,9 @@ if [ ! -d /opt/memo/certs ]; then
   : > /opt/memo/certs/privkey.pem
   created_certs=1
 fi
+# redis pair (GH #818): dummy files — deploy.sh only checks existence (-f).
+if [ ! -f /opt/memo/env/redis.conf ]; then : > /opt/memo/env/redis.conf; created_redis_conf=1; fi
+if [ ! -f /opt/memo/env/redis.env ]; then : > /opt/memo/env/redis.env; created_redis_env=1; fi
 
 cleanup() {
   rm -rf "$WORK"
@@ -57,6 +63,8 @@ cleanup() {
   if [ -d /opt/memo/media.dryrun-held ]; then mv /opt/memo/media.dryrun-held /opt/memo/media; fi
   if [ -d /opt/memo/certs.dryrun-held ]; then mv /opt/memo/certs.dryrun-held /opt/memo/certs; fi
   if [ "$created_certs" = 1 ] && [ -d /opt/memo/certs ]; then rm -rf /opt/memo/certs; fi
+  if [ "$created_redis_env" = 1 ] && [ -f /opt/memo/env/redis.env ]; then rm -f /opt/memo/env/redis.env; fi
+  if [ "$created_redis_conf" = 1 ] && [ -f /opt/memo/env/redis.conf ]; then rm -f /opt/memo/env/redis.conf; fi
   if [ "$created_acme" = 1 ] && [ -d /opt/memo/acme ]; then rm -rf /opt/memo/acme; fi
   if [ "$created_media_public" = 1 ] && [ -d /opt/memo/media/public ]; then rm -rf /opt/memo/media/public; fi
   if [ "$created_media" = 1 ] && [ -d /opt/memo/media ]; then rm -rf /opt/memo/media; fi
@@ -85,7 +93,17 @@ if [ "${1:-}" = compose ]; then
   case "$*" in
     'run --rm -T backend alembic upgrade head') exit "${STUB_RUN_RC:-0}" ;;
     'up -d') exit "${STUB_UP_RC:-0}" ;;
+    # svc_healthy (GH #818): container id per service, then health status.
+    # (${*##* } would NOT strip on the positional star — bash quirk; go
+    # through a plain variable.)
+    'ps -q '*) svc=$*; printf 'stub-ctr-%s\n' "${svc##* }"; exit 0 ;;
   esac
+  exit 0
+fi
+if [ "${1:-}" = inspect ]; then
+  shift
+  printf 'INSPECT %s\n' "$*" >> "$J"
+  printf '%s\n' "${STUB_HEALTH_STATUS:-healthy}"
   exit 0
 fi
 case "${1:-}" in
@@ -116,6 +134,7 @@ printf 'COMPOSE f=%s tag=%s %s\n' "$f" "${MEMO_IMAGE_TAG:-<unset>}" "$*" >> "$J"
 case "$*" in
   'run --rm -T backend alembic upgrade head') exit "${STUB_RUN_RC:-0}" ;;
   'up -d') exit "${STUB_UP_RC:-0}" ;;
+  'ps -q '*) svc=$*; printf 'stub-ctr-%s\n' "${svc##* }"; exit 0 ;;
 esac
 exit 0
 STUB
@@ -129,6 +148,20 @@ case "$*" in
   *urlopen*) exit "${STUB_HEALTH_RC:-0}" ;;
 esac
 exit 0
+STUB
+# macOS BSD chmod has no GNU-style `--`; the script under test uses
+# `chmod 0644 -- <file>` for the .env refresh (correct GNU coreutils on the
+# VPS). Shim: drop the separator wherever it sits, exec the real chmod.
+# Not an assertion target.
+cat > "$WORK/bin/chmod" <<'STUB'
+#!/usr/bin/env bash
+set -u
+args=()
+for a in "$@"; do
+  [ "$a" = -- ] && continue
+  args+=("$a")
+done
+exec /bin/chmod "${args[@]}"
 STUB
 chmod +x "$WORK/bin/"*
 
@@ -184,14 +217,19 @@ j_has '^LOGIN host=ghcr.io user=mkosinov token=dryrun-token-xyz$'
 j_has '^PULL ghcr.io/mkosinov/memo/backend:v9.9.9$'
 j_has '^PULL ghcr.io/mkosinov/memo/admin:v9.9.9$'
 j_has '^PULL ghcr.io/mkosinov/memo/edge:v9.9.9$'
+j_has '^PULL redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe$'
 j_has '^COMPOSE f=docker-compose.prod.yml tag=v9.9.9 run --rm -T backend alembic upgrade head$'
 j_has '^COMPOSE f=docker-compose.prod.yml tag=v9.9.9 up -d$'
 j_has '^PY -c .*urlopen.*127.0.0.1/api/v1/health'
+j_has '^COMPOSE f=docker-compose.prod.yml tag=v9.9.9 ps -q redis$'
+j_has '^INSPECT --format {{.State.Health.Status}} stub-ctr-redis$'
 j_has '^LOGOUT ghcr.io$'
 assert_before '^LOGIN ' '^PULL '
 assert_before '^PULL ' 'run --rm -T'
 assert_before 'run --rm -T' 'up -d$'
 assert_before 'up -d$' '^PY '
+assert_before 'up -d$' 'ps -q redis'
+assert_before 'ps -q redis' '^INSPECT '
 if grep -q 'dryrun-token-xyz' "$OUT"; then bad 'REGISTRY_TOKEN leaked into script output'
 else ok 'token never echoed'; fi
 # Ownership warnings must cover BOTH volume dirs (root-owned staging): data
@@ -237,6 +275,7 @@ run_deploy "$WORK/tree/deploy" v9.9.9
 assert_rc 3
 j_has 'up -d$'
 j_count_min 1 '^PY '
+j_lacks 'ps -q'
 out_has 'health timeout'
 unset STUB_HEALTH_RC HEALTH_TIMEOUT_SECONDS
 
@@ -332,6 +371,43 @@ assert_rc 1
 out_has 'deploy.sh: ERROR: cannot write .*\.env'
 assert_file "$WORK/tree/deploy/.env" \
   'MEMO_IMAGE_TAG=v9.9.9' 'MEMO_REGISTRY_PREFIX=ghcr.io/acme/memo'
+
+# ── case 15: preflight — missing redis.conf → exit 1 (GH #818) ──────────────
+# Single-FILE bind mount: compose would silently create a root-owned
+# directory for a missing source — must fail HERE (exit 1), before any
+# registry/docker activity, not as a subsystem health timeout (exit 6).
+echo '== case 15: missing /opt/memo/env/redis.conf → exit 1 (preflight) =='
+mv /opt/memo/env/redis.conf /opt/memo/env/redis.conf.dryrun-held
+run_deploy "$WORK/tree/deploy" v9.9.9
+assert_rc 1
+out_has '/opt/memo/env/redis.conf'
+j_lacks '^PULL '
+j_lacks '^COMPOSE '
+mv /opt/memo/env/redis.conf.dryrun-held /opt/memo/env/redis.conf
+
+# ── case 16: preflight — missing redis.env → exit 1 (GH #818) ───────────────
+echo '== case 16: missing /opt/memo/env/redis.env → exit 1 (preflight) =='
+mv /opt/memo/env/redis.env /opt/memo/env/redis.env.dryrun-held
+run_deploy "$WORK/tree/deploy" v9.9.9
+assert_rc 1
+out_has '/opt/memo/env/redis.env'
+j_lacks '^PULL '
+mv /opt/memo/env/redis.env.dryrun-held /opt/memo/env/redis.env
+
+# ── case 17: subsystem health timeout → exit 6 (GH #818) ────────────────────
+# Backend answers (STUB_HEALTH_RC=0) but the compose healthchecks of the
+# notification subsystem never report healthy → the NEW exit code 6, kept
+# distinct from the backend health timeout (3).
+echo '== case 17: subsystem never healthy → exit 6 =='
+export STUB_HEALTH_RC=0 STUB_HEALTH_STATUS=starting HEALTH_TIMEOUT_SECONDS=2
+run_deploy "$WORK/tree/deploy" v9.9.9
+assert_rc 6
+j_has 'up -d$'
+# The && chain short-circuits: redis (first in the chain) is polled every
+# iteration, the trio is never reached while redis stays unhealthy.
+j_count_min 1 'ps -q redis'
+out_has 'subsystem health timeout'
+unset STUB_HEALTH_RC STUB_HEALTH_STATUS HEALTH_TIMEOUT_SECONDS
 
 # ── summary ────────────────────────────────────────────────────────────────
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

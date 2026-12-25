@@ -129,6 +129,9 @@ import {
   NotificationDeliveryListSchema,
   NotificationDeliveryDetailSchema,
   NotificationResendResponseSchema,
+  NotificationSettingsSchema,
+  NotificationSettingsWriteBodySchema,
+  NotificationQueueClearResultSchema,
   NotificationDeliveryStateSchema,
   NotificationTemplateSchema,
   NotificationTemplateListSchema,
@@ -144,6 +147,9 @@ import {
   type NotificationDelivery,
   type NotificationDeliveryDetail,
   type NotificationDeliveryState,
+  type NotificationSettings,
+  type NotificationSettingsWriteBody,
+  type NotificationQueueClearResult,
   type AuthMe,
   type MyProfileUpdate,
   MyWhoamiSchema,
@@ -1554,6 +1560,22 @@ export async function previewNotificationTemplate(data: NotificationTemplatePrev
   return api('/api/v1/notifications/templates/preview', NotificationTemplatePreviewSchema, {
     method: 'POST', body: JSON.stringify(NotificationTemplatePreviewInputSchema.parse(data)),
   });
+}
+
+// #818 — stop-crane: the GET loads the pause state + the queue counter;
+// the PATCH answer IS the new state (the UI never re-GETs after a write).
+export async function getNotificationSettings(): Promise<NotificationSettings> {
+  return api('/api/v1/notifications/settings', NotificationSettingsSchema);
+}
+
+export async function updateNotificationSettings(data: NotificationSettingsWriteBody): Promise<NotificationSettings> {
+  return api('/api/v1/notifications/settings', NotificationSettingsSchema, {
+    method: 'PATCH', body: JSON.stringify(NotificationSettingsWriteBodySchema.parse(data)),
+  });
+}
+
+export async function clearNotificationQueue(): Promise<NotificationQueueClearResult> {
+  return api('/api/v1/notifications/queue/clear', NotificationQueueClearResultSchema, { method: 'POST' });
 }
 
 

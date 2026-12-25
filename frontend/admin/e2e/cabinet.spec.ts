@@ -390,7 +390,8 @@ test.describe('S4 — private fields persist; /my 401; /masters leaks nothing pr
       await popup.getByRole('menuitem', { name: 'Мои данные' }).click();
       await expect(page.locator('[data-testid="mydata-form"]')).toBeVisible({ timeout: 10_000 });
 
-      // ── Fill the private half ────────────────────────────────────────────
+      // ── Fill the private half (#845: three tabs — switch before filling) ─
+      await page.getByRole('tab', { name: 'Личное' }).click();
       await page.locator('[data-testid="mydata-patronymic"]').fill(patronymic);
       // birth_date — read-only input driven by the CalendarPopover.
       await page.locator('[data-testid="mydata-birth_date-toggle"]').click();
@@ -400,6 +401,7 @@ test.describe('S4 — private fields persist; /my 401; /masters leaks nothing pr
       await expect(page.locator('[data-testid="mydata-birth_date"]')).not.toHaveValue('');
 
       await page.locator('[data-testid="mydata-residence_address"]').fill(residence);
+      await page.getByRole('tab', { name: 'Паспорт' }).click();
       await page.locator('[data-testid="mydata-birth_place"]').fill(birthPlace);
       await page.locator('[data-testid="mydata-passport_series_number"]').fill(seriesNumber);
       await page.locator('[data-testid="mydata-passport_issued_date"]').fill(issuedDate);
@@ -416,8 +418,10 @@ test.describe('S4 — private fields persist; /my 401; /masters leaks nothing pr
       const popup2 = await openUserMenu(page);
       await popup2.getByRole('menuitem', { name: 'Мои данные' }).click();
       await expect(page.locator('[data-testid="mydata-form"]')).toBeVisible({ timeout: 10_000 });
+      await page.getByRole('tab', { name: 'Личное' }).click();
       await expect(page.locator('[data-testid="mydata-patronymic"]')).toHaveValue(patronymic);
       await expect(page.locator('[data-testid="mydata-residence_address"]')).toHaveValue(residence);
+      await page.getByRole('tab', { name: 'Паспорт' }).click();
       await expect(page.locator('[data-testid="mydata-birth_place"]')).toHaveValue(birthPlace);
       await expect(page.locator('[data-testid="mydata-passport_series_number"]')).toHaveValue(seriesNumber);
       await expect(page.locator('[data-testid="mydata-passport_issued_date"]')).toHaveValue(issuedDate);

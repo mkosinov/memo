@@ -252,6 +252,9 @@ function MyDataForm({ profile, onClose }: { profile: MyStaffProfile; onClose: ()
   }, [updateProfile, refresh, showToast]);
 
   const busy = updateProfile.isPending;
+  // The card identity (name, portrait) exists only for a user with a card
+  // (archived included). No card → the form is role + private fields only (S6).
+  const hasCard = profile.first_name !== null;
   // Fix-round issue 4: BOTH portrait buttons disable while ANY portrait
   // mutation is in flight — the upload (uploadAvatar) and the delete
   // (updateProfile with avatar_url:null) share one busy flag.
@@ -419,6 +422,7 @@ function MyDataForm({ profile, onClose }: { profile: MyStaffProfile; onClose: ()
         <div className="flex-1 overflow-y-auto px-6 py-4" data-testid="mydata-form">
           {/* ── «Основное»: identity, account data, portrait ── */}
           <section {...panelProps('main')}>
+            {hasCard && (
             <div className="flex items-center gap-4" data-testid="mydata-portrait-block">
               {avatarUrl ? (
                 /* GH #301: optimized Image (spec §4.3). toAvatarSrc
@@ -476,10 +480,11 @@ function MyDataForm({ profile, onClose }: { profile: MyStaffProfile; onClose: ()
                 </div>
               )}
             </div>
+            )}
 
             {readOnlyField('role', 'Роль', profile.role)}
-            {nameField('first_name', 'Имя')}
-            {nameField('last_name', 'Фамилия')}
+            {hasCard && nameField('first_name', 'Имя')}
+            {hasCard && nameField('last_name', 'Фамилия')}
 
             {/* Positions: null = no card (no element); [] = «—». */}
             {profile.positions !== null &&

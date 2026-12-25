@@ -155,6 +155,17 @@ describe('MyDataModal — card identity without an active card', () => {
     expect(screen.queryByTestId('mydata-portrait-delete')).toBeNull();
   });
 
+  it('hides the name fields and the portrait block when the user has no card (S6)', async () => {
+    renderModal(mockMyStaffProfileNoCard);
+    await waitForForm();
+    expect(screen.queryByTestId('mydata-first_name')).toBeNull();
+    expect(screen.queryByTestId('mydata-last_name')).toBeNull();
+    expect(screen.queryByTestId('mydata-portrait-block')).toBeNull();
+    // Role and the private half stay.
+    expect(screen.getByTestId('mydata-role')).toBeInTheDocument();
+    expect(screen.getByTestId('mydata-patronymic')).toBeInTheDocument();
+  });
+
   it('sends only the private keys on save when the card is not active', async () => {
     renderModal(createMockMyStaffProfile({ has_staff: false, first_name: 'Ольга', last_name: 'Середа' }));
     await waitForForm();

@@ -350,6 +350,10 @@ def downgrade() -> None:
     op.execute(sa.text("DROP TRIGGER IF EXISTS cashbox_operations_no_update"))
     op.execute(sa.text("DROP INDEX IF EXISTS uq_cashbox_operations_posting"))
     op.execute(sa.text("DROP INDEX IF EXISTS ux_cashboxes_active_lower_name"))
-    op.execute(sa.text("DROP TABLE cashbox_operations_unlock"))
+    # IF EXISTS on the unlock table: DBs migrated by the pre-#850-review
+    # body of this revision (same revision id, before the unlock marker
+    # block landed — the dev memo.db precedent) are stamped at head but
+    # carry no unlock table, and an alembic upgrade head no-ops on them.
+    op.execute(sa.text("DROP TABLE IF EXISTS cashbox_operations_unlock"))
     op.execute(sa.text("DROP TABLE cashbox_operations"))
     op.execute(sa.text("DROP TABLE cashboxes"))

@@ -201,6 +201,7 @@ interface UIContextMock {
   // countdown window as 3rd arg; kind form takes it as the 4th param.
   showToast: (message: string, kindOrUndo?: ToastKind | (() => void), undoOrCountdownMs?: (() => void) | number, countdownMs?: number) => string;
   hideToast: (id: string) => void;
+  restartCountdown: (id: string) => void;
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
   rightPanelCollapsed: boolean;
@@ -221,6 +222,7 @@ export function createMockUIContext(overrides?: UIOverrides): UIContextMock {
     toasts: rawToasts?.map(t => ({ ...t, kind: t.kind ?? ('info' as const) })) ?? [],
     showToast: vi.fn(),
     hideToast: vi.fn(),
+    restartCountdown: vi.fn(),
     sidebarCollapsed: false,
     toggleSidebar: vi.fn(),
     rightPanelCollapsed: true,

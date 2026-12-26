@@ -93,6 +93,7 @@ function renderCard(detail: MyMasterRecordDetail) {
     toasts: [],
     showToast: vi.fn(),
     hideToast: vi.fn(),
+    restartCountdown: vi.fn(),
     sidebarCollapsed: false,
     toggleSidebar: vi.fn(),
     rightPanelCollapsed: true,

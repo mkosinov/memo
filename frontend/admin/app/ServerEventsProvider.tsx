@@ -14,15 +14,17 @@
  * OPEN again after an error) blanket-invalidates every active query with
  * NO toast — it is convergence, not a change notification. Malformed
  * frames are skipped silently (spec §5). EventSource reconnects on its own
- * (`retry: 5000` from the server); the first `event: ready` frame only
- * carries that retry hint and needs no handler.
+ * (`retry: 5000` from the server); once the loss toast is up, this provider
+ * re-creates the channel itself every 5 s, including after a fatal closure
+ * (e.g. a proxy 502). The `event: ready` frame needs no handler.
  *
  * No new UI: rendering, stacking and auto-dismiss belong to the existing
  * toast system (ToastContainer mounted in providers.tsx).
  */
-import { useCallback, useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { eventsUrl, getTabId } from '@memo/api-client';
+import { eventsUrl, getMyStaffProfile, getTabId } from '@memo/api-client';
+import { useAuth } from '@/contexts/AuthContext';
 import { invalidateEntities } from '@/lib/invalidate';
 import { useUI } from '@/contexts/UIContext';
 import { setChannelDown } from '@/app/lib/connectionHealth';
@@ -36,133 +38,192 @@ const TOAST_BURST_WINDOW_MS = 1000;
  *  (onerror → onopen) show nothing. */
 const LOST_DEBOUNCE_MS = 5000;
 
+/** While the loss toast is up, a fresh connection is tried this often; the
+ *  toast's countdown ring shows the same window. */
+const RETRY_MS = 5000;
+
+/** A reopened channel must survive this long to count as restored. */
+const STABLE_MS = 2000;
+
+/** Lifetime (and ring) of the «Связь восстановлена» toast. */
+const RESTORED_MS = 5000;
+
 export function ServerEventsProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
-  const { showToast, hideToast } = useUI();
-  const hadError = useRef(false);
+  const { showToast, hideToast, restartCountdown } = useUI();
+  // Staff branch of the session; null for a guest (login page).
+  const { branch } = useAuth();
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // #330 §5.2: debounce timer for the connection-loss toast + the id of the
-  // persistent toast already on screen (strictly one at a time).
-  const lostTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lostToastId = useRef<string | null>(null);
-
-  // #301 (react-hooks/exhaustive-deps): both helpers are stable callbacks
-  // (refs + the stable hideToast) so the effect can list them without ever
-  // re-creating the EventSource.
-  const clearLostTimer = useCallback(() => {
-    if (lostTimer.current) {
-      clearTimeout(lostTimer.current);
-      lostTimer.current = null;
-    }
-  }, []);
-
-  const hideLostToast = useCallback(() => {
-    if (lostToastId.current) {
-      hideToast(lostToastId.current);
-      lostToastId.current = null;
-    }
-  }, [hideToast]);
 
   useEffect(() => {
     // #330 §5.1: start from «channel is up». A StrictMode remount must not
     // inherit a stale down-flag; a real outage re-asserts it on first onerror.
     setChannelDown(false);
 
-    // GH #247 §4.7: the events endpoint is behind the default-deny guard —
-    // the session cookie must ride along (EventSource sends cookies only
-    // with withCredentials; same-site holds: frontend 127.0.0.1:{port} vs
-    // API 127.0.0.1:{BACKEND_PORT}).
-    const es = new EventSource(eventsUrl, { withCredentials: true });
+    let es: EventSource;
+    let hadError = false;
+    let lostTimer: ReturnType<typeof setTimeout> | null = null;
+    let stableTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryTimer: ReturnType<typeof setInterval> | null = null;
+    let lostId: string | null = null;
+    let restoredId: string | null = null;
+    let restoredTimer: ReturnType<typeof setTimeout> | null = null;
 
-    es.onopen = () => {
-      // #330 §5.1: connection is back — cancel the pending debounce and
-      // drop the loss toast if it had fired.
+    const clearLostTimer = () => {
+      if (lostTimer) clearTimeout(lostTimer);
+      lostTimer = null;
+    };
+    const clearStableTimer = () => {
+      if (stableTimer) clearTimeout(stableTimer);
+      stableTimer = null;
+    };
+    const stopRetrying = () => {
+      if (retryTimer) clearInterval(retryTimer);
+      retryTimer = null;
+    };
+    const hideLost = () => {
+      stopRetrying();
+      if (lostId) hideToast(lostId);
+      lostId = null;
+    };
+    const hideRestored = () => {
+      if (restoredTimer) clearTimeout(restoredTimer);
+      restoredTimer = null;
+      if (restoredId) hideToast(restoredId);
+      restoredId = null;
+    };
+
+    // EventSource hides the HTTP status, so after a fatal closure an
+    // authorized request tells a dead session apart: its 401 triggers the
+    // shared redirect to login. Other failures mean «still unreachable».
+    const checkSession = () => {
+      if (es.readyState === EventSource.CLOSED && branch) {
+        void getMyStaffProfile(branch).catch(() => undefined);
+      }
+    };
+
+    const retry = () => {
+      checkSession();
+      es.close();
+      connect();
+      if (lostId) restartCountdown(lostId);
+    };
+    const startRetrying = () => {
+      if (!retryTimer) retryTimer = setInterval(retry, RETRY_MS);
+    };
+
+    const showLost = () => {
       clearLostTimer();
+      hideRestored();
+      // showToast(message, kind, undo, countdownMs, action, persistent)
+      lostId = showToast(
+        'Нет соединения с сервером. Обновления приостановлены.',
+        'error',
+        undefined,
+        RETRY_MS,
+        undefined,
+        true,
+      );
+      startRetrying();
+    };
+
+    const onOpen = () => {
+      clearLostTimer();
+      stopRetrying();
       setChannelDown(false);
-      hideLostToast();
-      if (hadError.current) {
-        hadError.current = false;
+      if (hadError) {
+        hadError = false;
         // Reconnect convergence — blanket invalidate, NO toast (spec §4.2).
         void qc.invalidateQueries();
       }
-    };
-    es.onerror = () => {
-      // #330 §5.1: fatal closure (HTTP 401, proxy refusal — readyState
-      // CLOSED) means the server is REACHABLE and refused us: this is not
-      // a network loss, so no toast and the flag must not stay down. A real
-      // outage re-asserts the flag with the next recoverable onerror.
-      if (es.readyState === EventSource.CLOSED) {
-        clearLostTimer();
-        setChannelDown(false);
-        hideLostToast();
-        return;
-      }
-      // #330 §5.1: recoverable loss (readyState CONNECTING — the browser
-      // retries natively, GH #239). Arm the debounce once; repeated errors
-      // while already down (timer armed or toast already up) change nothing
-      // and never restart the timer.
-      setChannelDown(true);
-      if (!lostTimer.current && !lostToastId.current) {
-        lostTimer.current = setTimeout(() => {
-          lostTimer.current = null;
-          if (lostToastId.current) return; // strictly one toast
-          // showToast(message, kind, undo, countdownMs, action, persistent):
-          // the 6th positional arg (Task 3 signature) keeps the toast on
-          // screen — no auto-dismiss timer and no × button (spec §5.3);
-          // hidden only via hideToast(id) on reconnect.
-          lostToastId.current = showToast(
-            'Нет соединения с сервером. Обновления приостановлены.',
-            'error',
-            undefined,
-            undefined,
-            undefined,
-            true,
-          );
-        }, LOST_DEBOUNCE_MS);
-      }
-      hadError.current = true; // EventSource retries natively (retry: 5000)
+      if (!lostId) return;
+      clearStableTimer();
+      stableTimer = setTimeout(() => {
+        stableTimer = null;
+        hideLost();
+        restoredId = showToast('Связь восстановлена', 'success', undefined, RESTORED_MS);
+        restoredTimer = setTimeout(() => {
+          restoredTimer = null;
+          restoredId = null;
+        }, RESTORED_MS);
+      }, STABLE_MS);
     };
 
-    es.addEventListener('invalidate', (e: MessageEvent) => {
-      try {
-        const { entities, origin } = JSON.parse(e.data) as {
-          entities: string[];
-          origin: { type: string; id: string } | null;
-        };
-        // Always invalidate — double invalidation with own mutations is
-        // harmless (spec §4.2).
-        invalidateEntities(qc, entities);
-        const ownOrigin = origin?.type === 'tab' && origin?.id === getTabId();
-        if (!ownOrigin) {
-          // Burst collapses into ONE toast: only fire when opening a new
-          // window; frames inside an open window are already covered.
-          if (!toastTimer.current) {
-            toastTimer.current = setTimeout(() => {
-              toastTimer.current = null;
-            }, TOAST_BURST_WINDOW_MS);
-            showToast('Данные обновлены', 'info');
-          }
-        }
-      } catch {
-        /* malformed frame — skip silently (spec §5) */
+    const onError = () => {
+      clearStableTimer();
+      // A guest's closed channel is the expected 401, not a network loss.
+      if (es.readyState === EventSource.CLOSED && !branch) {
+        clearLostTimer();
+        hideLost();
+        setChannelDown(false);
+        return;
       }
-    });
+      hadError = true;
+      setChannelDown(true);
+      if (lostId) {
+        // Dropped again before it proved stable: the toast stays up.
+        if (!retryTimer) {
+          restartCountdown(lostId);
+          startRetrying();
+        }
+      } else if (restoredId) {
+        showLost(); // lost again right after recovery — no debounce
+      } else if (!lostTimer) {
+        lostTimer = setTimeout(showLost, LOST_DEBOUNCE_MS);
+      }
+    };
+
+    function connect() {
+      // GH #247 §4.7: the session cookie must ride along.
+      es = new EventSource(eventsUrl, { withCredentials: true });
+      es.onopen = onOpen;
+      es.onerror = onError;
+      subscribe(es);
+    }
+
+    function subscribe(source: EventSource) {
+      source.addEventListener('invalidate', (e: MessageEvent) => {
+        try {
+          const { entities, origin } = JSON.parse(e.data) as {
+            entities: string[];
+            origin: { type: string; id: string } | null;
+          };
+          // Always invalidate — double invalidation with own mutations is
+          // harmless (spec §4.2).
+          invalidateEntities(qc, entities);
+          const ownOrigin = origin?.type === 'tab' && origin?.id === getTabId();
+          if (!ownOrigin) {
+            // Burst collapses into ONE toast: only fire when opening a new
+            // window; frames inside an open window are already covered.
+            if (!toastTimer.current) {
+              toastTimer.current = setTimeout(() => {
+                toastTimer.current = null;
+              }, TOAST_BURST_WINDOW_MS);
+              showToast('Данные обновлены', 'info');
+            }
+          }
+        } catch {
+          /* malformed frame — skip silently (spec §5) */
+        }
+      });
+    }
+
+    connect();
 
     return () => {
       if (toastTimer.current) {
         clearTimeout(toastTimer.current);
         toastTimer.current = null;
       }
-      // #330 §5.2: same hygiene as the burst timer — clear the pending
-      // debounce and drop the persistent toast if it is on screen.
       clearLostTimer();
-      hideLostToast();
+      clearStableTimer();
+      hideLost();
+      hideRestored();
       es.close();
     };
-    // showToast/hideLostToast/clearLostTimer are stable (useCallback chains
-    // anchored in the stable UIContext callbacks), so the effect — and the
-    // EventSource — never re-create on re-renders.
-  }, [qc, showToast, clearLostTimer, hideLostToast]);
+    // The UIContext callbacks are stable; the channel is re-created only when
+    // the session's branch changes (login / logout).
+  }, [qc, branch, showToast, hideToast, restartCountdown]);
 
   return <>{children}</>;
 }

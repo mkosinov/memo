@@ -12,8 +12,11 @@
  *   - a bare backticked ARIA/data attribute mention: `aria-sort`
  *   - a quoted UI string: "Нет записей"
  * A quoted string in a negative context ("no …", "without …") becomes an
- * absence check. Lines without any hint produce zero targets → the runner
- * classifies them as MANUAL_REVIEW instead of failing the gate.
+ * absence check. A quoted string inside a CODE SPAN (backticks) is NOT a
+ * target — the span is code, never UI text (the `a[href="/cashboxes"]`
+ * hint precedent, #850); the SAFETY RULE keeps such prose out of selector
+ * territory as before. Lines without any hint produce zero targets → the
+ * runner classifies them as MANUAL_REVIEW instead of failing the gate.
  *
  * URL HINT (GH #311 rev4, user decision 2026-10-09): a check line may carry
  * a navigation hint token url="/absolute/path" in any position. It lands in
@@ -48,6 +51,7 @@ const FENCE_RE = /^\s*```/;
 const NA_MARKER_RE = /^(?:- )?n\/a$/i;
 const ATTR_RE = /([a-z][a-z0-9_-]*)\s*=\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/gi;
 const BACKTICK_ATTR_RE = /`(aria|data)-[a-z0-9-]+`/gi;
+const CODE_SPAN_RE = /`[^`\n]*`/g;
 const QUOTE_RE = /"([^"\n]{1,120})"|'([^'\n]{1,120})'/g;
 const URL_RE = /(?<![a-z0-9_-])url\s*=\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/gi;
 const ALLOWED_ATTRS = /^(data-|aria-|role|class|id|name)$/i;
@@ -122,13 +126,23 @@ function extractTargets(desc) {
         }
     }
 
-    // 3) quoted UI strings not already consumed as attribute values
+    // 3) quoted UI strings not already consumed as attribute values or
+    //    code spans: a backticked span is CODE, never UI text — its inner
+    //    straight-quoted strings (e.g. the `a[href="/cashboxes"]` selector
+    //    hint, #850) must not leak as text targets.
+    const codeSpans = [];
+    CODE_SPAN_RE.lastIndex = 0;
+    while ((m = CODE_SPAN_RE.exec(desc)) !== null) {
+        codeSpans.push([m.index, m.index + m[0].length]);
+    }
     QUOTE_RE.lastIndex = 0;
     while ((m = QUOTE_RE.exec(desc)) !== null) {
         const value = (m[1] !== undefined ? m[1] : m[2]).trim();
         if (value.length === 0) continue;
         const isAttrValue = consumed.some(([s, e]) => m.index >= s && m.index < e);
         if (isAttrValue) continue;
+        const inCodeSpan = codeSpans.some(([s, e]) => m.index >= s && m.index < e);
+        if (inCodeSpan) continue;
         targets.push({ kind: 'text', attr: null, value, negated: withinNegation(desc, m.index) });
     }
 

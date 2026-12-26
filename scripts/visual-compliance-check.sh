@@ -328,11 +328,20 @@ const fs = require('fs');
         return path;
     }
 
+    // Dev pages with the authenticated ServerEvents stream (EventSource in
+    // ServerEventsProvider.tsx) NEVER reach networkidle — the stream is a
+    // live connection by design. gotoSettled waits for load, gives
+    // networkidle a bounded best-effort window, then lets animations settle.
+    async function gotoSettled(targetPage, url) {
+        await targetPage.goto(url, { waitUntil: 'load', timeout: 60000 });
+        try { await targetPage.waitForLoadState('networkidle', { timeout: 5000 }); } catch (e) { /* live stream — expected */ }
+        await targetPage.waitForTimeout(1000); // let animations settle
+    }
+
     try {
         // 1. Capture initial page load
         console.log('Navigating to ' + devUrl);
-        await page.goto(devUrl, { waitUntil: 'networkidle', timeout: 30000 });
-        await page.waitForTimeout(1000); // let animations settle
+        await gotoSettled(page, devUrl);
         await captureScreenshot('01-initial-load', true);
         // Navigation cache (rev4): the effective URL the page is on now.
         // Checks without a `url` hint evaluate on the root, as before.
@@ -374,31 +383,56 @@ const fs = require('fs');
                 const effectiveUrl = check.url ? new URL(check.url, devUrl).href : devUrl;
                 if (effectiveUrl !== lastUrl) {
                     console.log('  Navigating to ' + effectiveUrl + ' (url hint)');
-                    await page.goto(effectiveUrl, { waitUntil: 'networkidle', timeout: 30000 });
-                    await page.waitForTimeout(1000); // let animations settle
+                    await gotoSettled(page, effectiveUrl);
                     lastUrl = effectiveUrl;
                 }
 
-                const perTarget = [];
-                for (const t of targets) {
-                    const loc = locatorFor(page, t);
-                    const count = await loc.count();
-                    const label = targetLabel(t);
-                    let ok;
-                    let detail;
-                    if (t.negated) {
-                        // Absence check ("no … item"): found = failure.
-                        if (count === 0) { ok = true; detail = 'absent (0 matches) — OK'; }
-                        else { ok = false; detail = 'FOUND ' + count + ' match(es) — expected absent'; }
-                    } else if (count > 0) {
-                        const visible = await loc.first().isVisible();
-                        ok = visible;
-                        detail = 'found ' + count + ' element(s)' + (visible ? ' (visible)' : ' (NOT visible)');
-                    } else {
-                        ok = false;
-                        detail = 'not found (0 matches)';
+                const evaluateTargets = async () => {
+                    const out = [];
+                    for (const t of targets) {
+                        const loc = locatorFor(page, t);
+                        const count = await loc.count();
+                        const label = targetLabel(t);
+                        let ok;
+                        let detail;
+                        if (t.negated) {
+                            // Absence check ("no … item"): found = failure.
+                            if (count === 0) { ok = true; detail = 'absent (0 matches) — OK'; }
+                            else { ok = false; detail = 'FOUND ' + count + ' match(es) — expected absent'; }
+                        } else if (count > 0) {
+                            const visible = await loc.first().isVisible();
+                            ok = visible;
+                            detail = 'found ' + count + ' element(s)' + (visible ? ' (visible)' : ' (NOT visible)');
+                        } else {
+                            ok = false;
+                            detail = 'not found (0 matches)';
+                        }
+                        out.push({ label, detail, ok });
                     }
-                    perTarget.push({ label, detail, ok });
+                    return out;
+                };
+
+                let perTarget = await evaluateTargets();
+
+                // Collapsible-surface retry: when every target missed, the
+                // elements may live behind a collapsed control (the desktop
+                // «Справочники» group, the mobile drawer burger — both the
+                // standard button[aria-expanded] contract). Expand the FIRST
+                // still-collapsed control, re-evaluate, advance: a clicked
+                // button flips to aria-expanded="true" and leaves the live
+                // match set, so first() always moves to the next one (an
+                // .all() snapshot would shift indices after every expansion
+                // and click the wrong buttons). Bounded by the initial count.
+                if (perTarget.length && perTarget.every((r) => !r.ok)) {
+                    const maxClicks = await page.locator('button[aria-expanded="false"]:visible').count();
+                    for (let i = 0; i < maxClicks; i++) {
+                        const btn = page.locator('button[aria-expanded="false"]:visible').first();
+                        if ((await btn.count()) === 0) break;
+                        try { await btn.click({ timeout: 2000 }); } catch (e) { /* the set moved — next iteration re-resolves */ }
+                        await page.waitForTimeout(500);
+                        perTarget = await evaluateTargets();
+                        if (perTarget.some((r) => r.ok)) break;
+                    }
                 }
 
                 status = perTarget.every((r) => r.ok) ? 'passed' : 'failed';
@@ -434,6 +468,16 @@ const fs = require('fs');
     } catch (err) {
         console.error('Fatal error during checks:', err);
         results.fatalError = err.message;
+        // A fatal runner error is an infrastructure failure, never a green
+        // gate: count it as a failed check so the report stage exits 1
+        // (previously an empty check list reported "ALL PASSED", exit 0).
+        results.summary.total++;
+        results.summary.failed++;
+        results.checks.push({
+            description: 'RUNNER FATAL: ' + err.message,
+            targets: [],
+            status: 'failed',
+        });
     } finally {
         await browser.close();
     }

@@ -78,4 +78,25 @@ describe("LocationPickerList — the «all» row (GH #761)", () => {
     expect(screen.queryByRole('link', { name: 'Все локации на карте' })).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /Студия на/ })).toHaveLength(2);
   });
+
+  it("keeps rows the same height with and without a hint", () => {
+    render(
+      <LocationPickerList
+        locations={[
+          { id: "with", title: "С подсказкой", hint: "Вход со двора" },
+          { id: "without", title: "Без подсказки" },
+        ]}
+        allSelected
+        selectedLocation={null}
+        onPick={vi.fn()}
+      />,
+    );
+    const withHint = screen.getByRole("button", { name: "С подсказкой" }).parentElement!;
+    const withoutHint = screen.getByRole("button", { name: "Без подсказки" }).parentElement!;
+    expect(withHint).toHaveClass("h-16");
+    expect(withoutHint).toHaveClass("h-16");
+    expect(screen.getByTestId("all-locations-row")).toHaveClass("h-16");
+    expect(withHint.querySelector('[aria-hidden="true"].h-4')).toHaveTextContent("Вход со двора");
+    expect(withoutHint.querySelector('[aria-hidden="true"].h-4')).toBeEmptyDOMElement();
+  });
 });

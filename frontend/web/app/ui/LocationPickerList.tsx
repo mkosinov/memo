@@ -60,7 +60,7 @@ export function LocationPickerList({
       {/* All locations option */}
       {!hideAllRow && (
       <div data-testid="all-locations-row" className={[
-        "flex items-center rounded-xl transition",
+        "flex h-16 items-center rounded-xl transition",
         allSelected ? "bg-[#004D56]/10 text-[#004D56] font-medium" : "text-[#555555] hover:bg-gray-50",
       ].join(" ")}>
       <button
@@ -155,7 +155,7 @@ export function LocationPickerList({
           <div
             key={loc.id}
             className={[
-              "flex items-center rounded-xl transition",
+              "flex h-16 items-center rounded-xl transition",
               selected ? "bg-[#004D56]/10 text-[#004D56] font-medium" : "text-[#555555] hover:bg-gray-50",
             ].join(" ")}
           >
@@ -200,9 +200,7 @@ export function LocationPickerList({
                   точное название студии (на нём стоят точные поиски e2e). */}
               <span className="flex-1 min-w-0">
                 <span className="block truncate">{loc.title}</span>
-                {loc.hint && (
-                  <span aria-hidden="true" className="block text-[11px] text-[#888888] truncate">{loc.hint}</span>
-                )}
+                <span aria-hidden="true" className="block h-4 text-[11px] text-[#888888] truncate">{loc.hint ?? ""}</span>
               </span>
             </button>
             {pageHref && (

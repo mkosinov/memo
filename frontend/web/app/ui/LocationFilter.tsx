@@ -7,24 +7,30 @@ import { LocationPickerList } from "./LocationPickerList";
 export interface LocationFilterProps {
   /** GH #708: the selector item carries the link key — the layer from spec §5;
    * hint — подпись под названием в overlay (07.12.2026). */
-  locations: { id: string; title: string; shortTitle?: string; hint?: string }[];
+  locations: { id: string; title: string; kind?: 'studio' | 'art_point'; shortTitle?: string; hint?: string }[];
   /** Pill caption — computed by the parent via locationFilterLabel (#708). */
   label: string;
   /** The address carries keys — the pill is filled with the brand colour;
    * the «Все локации» row stays unhighlighted (no single selected id while
    * two+ keys or the dictionary is not loaded yet). */
   active: boolean;
+  allSelected?: boolean;
   /** Exactly one known studio — its id, otherwise null. */
   selectedLocation: string | null;
+  selectedLocationIds?: string[];
   onSelectLocation: (locationId: string | null) => void;
+  onSelectGroup?: (locationIds: string[]) => void;
 }
 
 export function LocationFilter({
   locations,
   label,
   active,
+  allSelected,
   selectedLocation,
+  selectedLocationIds,
   onSelectLocation,
+  onSelectGroup,
 }: LocationFilterProps) {
   const [isOpen, setIsOpen] = useState(false);
 
@@ -79,8 +85,10 @@ export function LocationFilter({
       <Overlay isOpen={isOpen} onClose={() => setIsOpen(false)} size="half" title="Выберите локацию" swipeToClose>
         <LocationPickerList
           locations={locations}
-          allSelected={!active}
+          allSelected={allSelected ?? !active}
           selectedLocation={selectedLocation}
+          selectedLocationIds={selectedLocationIds}
+          onPickGroup={onSelectGroup ? (ids) => { onSelectGroup(ids); setIsOpen(false); } : undefined}
           onPick={(locationId) => {
             onSelectLocation(locationId);
             setIsOpen(false);

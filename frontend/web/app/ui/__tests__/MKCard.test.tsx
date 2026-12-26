@@ -20,10 +20,10 @@ describe("MKCard", () => {
     expect(screen.getByText("Акварельный пейзаж")).toBeInTheDocument();
   });
 
-  it("renders the time and duration", () => {
+  it("renders the time without a separate duration", () => {
     render(<MKCard {...defaultProps} />);
     expect(screen.getByText(/14:00/)).toBeInTheDocument();
-    expect(screen.getByText(/2 часа/)).toBeInTheDocument();
+    expect(screen.queryByText(/2 часа/)).not.toBeInTheDocument();
   });
 
   it("renders the degraded 'Уже N гостя' line when free is undefined (no capacity)", () => {

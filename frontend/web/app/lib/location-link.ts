@@ -1,6 +1,10 @@
 import type { LocationView } from '@/app/lib/model/view/location';
 
 export const LOCATION_FILTER_LABEL_ALL = 'Все локации';
+export const LOCATION_FILTER_LABEL_STUDIOS = 'Все студии';
+export const LOCATION_FILTER_LABEL_ART_POINTS = 'Все арт-поинты';
+export const LOCATION_KEY_ALL = '__all__';
+export const LOCATION_KEY_ART_POINTS = '__art_points__';
 export const LOCATION_FILTER_LABEL_LOADING = 'Локация';
 
 /** Ключ студии — короткое название без крайних пробелов, в одном регистре;

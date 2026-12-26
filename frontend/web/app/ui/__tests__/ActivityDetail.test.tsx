@@ -89,6 +89,27 @@ describe("ActivityDetail", () => {
     expect(screen.queryByRole('button', { name: 'Участвовать' })).not.toBeInTheDocument();
   });
 
+  it('pairs child and adult prices for the same canvas size', () => {
+    const artPoint: ActivityView = {
+      ...mockActivity,
+      locationKind: 'art_point',
+      tariffs: [
+        { id: 'kid', title: 'Холст 30×40 детский', price: 1800 },
+        { id: 'adult', title: 'Холст 30×40 взрослый', price: 2400 },
+      ],
+    };
+    render(<ActivityDetail isOpen onClose={vi.fn()} activityId={artPoint.id} activities={[artPoint]} />);
+    const table = screen.getByTestId('art-point-tariffs');
+    expect(table).toHaveTextContent('Размер холста');
+    expect(table).toHaveTextContent('Детский тариф');
+    expect(table).toHaveTextContent('Взрослый тариф');
+    expect(table).toHaveTextContent('Холст 30×40');
+    expect(table).toHaveTextContent(/1\s800 ₽/);
+    expect(table).toHaveTextContent(/2\s400 ₽/);
+    expect(table.querySelectorAll('.grid')).toHaveLength(2);
+    expect(screen.getByTestId('overlay-panel').querySelector('.overflow-y-auto')).toBeInTheDocument();
+  });
+
   it("does not render when isOpen is false", () => {
     const { container } = render(
       <ActivityDetail

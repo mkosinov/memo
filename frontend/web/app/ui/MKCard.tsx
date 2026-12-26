@@ -73,7 +73,6 @@ export function MKCard({
   category,
   title,
   time,
-  duration,
   guestsCount,
   free,
   capacity,
@@ -234,13 +233,11 @@ export function MKCard({
           {title}
         </h3>
 
-        {/* Time + Duration */}
+        {/* The interval already conveys the end time. */}
         {time && (
           <p className="text-sm text-[#555555] mt-1 flex items-center">
             <ClockIcon />
             {time}
-            {duration && <span className="mx-1.5">•</span>}
-            {duration}
           </p>
         )}
 

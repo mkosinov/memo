@@ -3,7 +3,7 @@
  * on the guest home carousel cards (US-1…US-3), on the
  * locations-web-visibility (#601) donor pattern. The implementation
  * already exists (Tasks 1-2: MKCard renders the pill, page.tsx passes
- * `locationTitle` while the location filter is «Все локации»), so a
+ * `locationTitle` while the location filter is «Все студии»), so a
  * formal RED stage is not required — every new-behaviour assert below
  * still fails by construction on a pre-#691 build: it checks the pill
  * testid AND its exact studio text, never just "some element exists".
@@ -16,7 +16,7 @@
  * empty for individual-tariff-group S5 — so this spec looks at the
  * stand's FIRST day, today+6, and selects its numbered calendar chip.
  *
- *   US-1: home page at «Все локации», stand-day chip selected — every
+ *   US-1: home page at «Все студии», stand-day chip selected — every
  *         mounted carousel activity card carries
  *         [data-testid="card-location"] whose text equals the record's
  *         studio (location) title; precondition — the stand day spans
@@ -147,9 +147,9 @@ async function overlayFullyClosed(page: Page): Promise<void> {
   );
 }
 
-/** Pick a studio in the location filter while «Все локации» is selected. */
+/** Pick a studio in the location filter while «Все студии» is selected. */
 async function selectStudio(page: Page, studioTitle: string): Promise<void> {
-  await filterTrigger(page, 'Все локации').click({ timeout: 30_000 });
+  await filterTrigger(page, 'Все студии').click({ timeout: 30_000 });
   await overlayOption(page, studioTitle).click();
   await overlayFullyClosed(page);
 }
@@ -184,7 +184,7 @@ test.describe('#691 US-1 — пилюля студии на карточках �
     expect(standRecords.length, 'the stand day has public activities').toBeGreaterThan(0);
     expect(studioTitles.size, 'the stand day spans ≥2 distinct studios').toBeGreaterThanOrEqual(2);
 
-    // 2. ACT: the home page, location filter untouched («Все локации»),
+    // 2. ACT: the home page, location filter untouched («Все студии»),
     // the stand day's chip selected.
     await page.goto('/');
     await selectStandDay(page, standDayIso);
@@ -219,7 +219,7 @@ test.describe('#691 US-2 — выбранная студия: пилюль не�
     await page.goto('/');
     await selectStandDay(page, standDayIso);
     // ACT: open the location filter (the workspace trigger reads
-    // «Все локации» while nothing is selected) and pick the studio; the
+    // «Все студии» by default) and pick the studio; the
     // chip re-click re-anchors the stand day + stack top after the
     // cards-array change (see selectStandDay).
     await selectStudio(page, STUDIO_TITLE);
@@ -300,7 +300,7 @@ test.describe('#713 US-4 — пилюли по разным углам фото:
       'the stand day spans ≥2 distinct studios',
     ).toBeGreaterThanOrEqual(2);
 
-    // 2. ACT: the home page, location filter untouched («Все локации»),
+    // 2. ACT: the home page, location filter untouched («Все студии»),
     // the stand day's chip selected.
     await page.goto('/');
     await selectStandDay(page, standDayIso);

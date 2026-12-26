@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTableUrlState, type TableUrlConfig } from "@memo/url-state";
@@ -39,6 +39,30 @@ const errorLabels: Record<string, string> = {
   NOTIFICATION_TEMPLATE_NOT_FOUND: "Шаблон больше не найден",
 };
 
+// GH #854 — static hint under the template body editor. SOURCE OF TRUTH for
+// the allowed variables and filters is the backend validator
+// (backend/src/notification/assembly.py: _PATHS/_SCALARS, the For rule,
+// the filter set). When that whitelist is extended, extend these lists
+// in the same change — the UI list is display-only and drifts otherwise.
+const TEMPLATE_VARS = [
+  "client.name", "client.phone", "client.id",
+  "activity.start", "activity.duration", "activity.date_line",
+  "service.title", "service.tariffs (цикл)", "tariffs (цикл, по гостям)",
+  "total_price", "seats",
+  "location.title", "location.address", "location.payment", "location.map_url",
+  "master.name",
+  "event.type", "event.occurred_at", "event.record_id",
+] as const;
+const TEMPLATE_FILTERS = [
+  "fmt_dt («21.12.2026 15:00»)",
+  "fmt_time («17:00»)",
+  "money («1 500 ₽»)",
+] as const;
+const TEMPLATE_MARKUP_NOTE =
+  "Шаблон канала «telegram» использует HTML-разметку (<b>жирный</b>); " +
+  "в примере money («1 500 ₽») разделитель тысяч и пробел перед знаком " +
+  "в реальном рендере неразрывные.";
+
 function message(error: unknown): string {
   if (error instanceof ApiError) return errorLabels[error.code ?? ""] ?? error.message;
   return "Не удалось выполнить действие";
@@ -55,6 +79,17 @@ function TemplatesContent() {
   const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<NotificationTemplate | null>(null);
+  // GH #854 — after a successful «Пробный рендер» the result block sits below
+  // the fold; scroll it into view once committed (useErrorReveal #839 pattern,
+  // minimal local form: ref + bump counter + effect; optional call — jsdom
+  // has no scrollIntoView).
+  const previewRef = useRef<HTMLDivElement | null>(null);
+  const [previewReveal, setPreviewReveal] = useState(0);
+  useEffect(() => {
+    if (previewReveal > 0) {
+      previewRef.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+    }
+  }, [previewReveal]);
   const params = {
     event: isEventCode(state.event) ? state.event : undefined,
     channel: state.channel === "telegram" ? "telegram" as const : state.channel === "universal" ? "universal" as const : undefined,
@@ -80,6 +115,7 @@ function TemplatesContent() {
     setFormError("");
     try {
       setPreview(await previewNotificationTemplate({ event_type: form.event_type, channel: form.channel, body: form.body }));
+      setPreviewReveal((reveal) => reveal + 1);
     } catch (error) {
       setPreview(null);
       setFormError(message(error));
@@ -179,10 +215,19 @@ function TemplatesContent() {
         </select>
       </label>
       <label className="block text-sm">Название<input className="mt-1 w-full rounded border p-2" value={form.title} maxLength={255} onChange={event => setForm({ ...form, title: event.target.value })} /></label>
-      <label className="block text-sm">Текст<textarea className="mt-1 min-h-40 w-full rounded border p-2 font-mono" value={form.body} maxLength={4096} onChange={event => { setForm({ ...form, body: event.target.value }); setPreview(null); }} /></label>
+      <label className="block text-sm">Текст<textarea className="mt-1 min-h-40 w-full rounded border p-2 font-mono" value={form.body} maxLength={16384} onChange={event => { setForm({ ...form, body: event.target.value }); setPreview(null); }} /></label>
+      <div data-testid="notification-template-vars" className="space-y-1 rounded border bg-gray-50 p-3 text-xs" aria-label="Доступные переменные шаблона">
+        <p><span className="font-semibold">Переменные: </span>
+          {TEMPLATE_VARS.map(v => <code key={v} className="mr-1 rounded bg-white px-1 py-0.5">{v}</code>)}
+        </p>
+        <p><span className="font-semibold">Фильтры: </span>
+          {TEMPLATE_FILTERS.map(f => <code key={f} className="mr-1 rounded bg-white px-1 py-0.5">{f}</code>)}
+        </p>
+        <p>{TEMPLATE_MARKUP_NOTE}</p>
+      </div>
       {formError && <p role="alert" className="text-red-600">{formError}</p>}
       <div className="flex gap-3"><button type="button" disabled={busy} className="rounded border p-2" onClick={runPreview}>Пробный рендер</button><button type="button" disabled={busy} className="rounded bg-brand p-2 text-white" onClick={save}>Сохранить</button></div>
-      {preview && <div data-testid="notification-template-preview" className="space-y-2 rounded bg-gray-50 p-3">
+      {preview && <div ref={previewRef} data-testid="notification-template-preview" className="space-y-2 rounded bg-gray-50 p-3">
         <p>Пробный рендер, сообщение не отправлено</p>
         {preview.samples.map(sample => <div key={sample.render_mode}><strong>{sample.render_mode === "none" ? "Простой текст" : "HTML"}</strong><pre className="whitespace-pre-wrap break-words">{sample.rendered_text}</pre></div>)}
       </div>}

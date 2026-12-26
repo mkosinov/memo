@@ -29,7 +29,13 @@ function MainShell({ children }: { children: React.ReactNode }) {
             pixel-identical; below md it replaces the hidden sidebar, and the
             `max-md:!ml-0` class zeroes the inline sidebar offset. */}
         <MobileHeader />
-        {children}
+        {/* GH #854: page-content scroll wrapper. The column itself must not
+            scroll — that would carry the mobile header away with the page;
+            the wrapper is the single scroll container, header and sidebar
+            stay fixed. */}
+        <div data-testid="center-scroll" className="flex-1 min-h-0 overflow-y-auto">
+          {children}
+        </div>
       </div>
     </div>
   );

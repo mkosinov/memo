@@ -9,7 +9,7 @@ const LOCATIONS = [
 test.describe('location picker visual states (linux)', () => {
   test.skip(process.platform !== 'linux', 'Visual baselines are recorded on the Linux CI runner');
 
-  test('collapsed studios and expanded art points with map', async ({ page }) => {
+  test('collapsed studios and art points scrolled to the map', async ({ page }) => {
     await page.route('**/api/v1/public/locations', (route) => route.fulfill({ json: LOCATIONS }));
     await page.goto('/');
     await page.getByTestId('location-filter-trigger').click();
@@ -24,17 +24,18 @@ test.describe('location picker visual states (linux)', () => {
     await expect(panel.getByRole('button', { name: 'О поинте Арт-поинт в холле' })).toBeDisabled();
     await panel.getByRole('button', { name: 'Что такое арт-поинты' }).click();
     await expect(panel.getByRole('tooltip')).toHaveText('Импровизированная студия рисования в холле отеля');
-    const grabber = await panel.getByTestId('overlay-grabber').boundingBox();
-    expect(grabber).not.toBeNull();
-    const x = grabber!.x + grabber!.width / 2;
-    const y = grabber!.y + grabber!.height / 2;
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(x, y - 150, { steps: 12 });
-    await page.mouse.up();
-    await expect(panel).toHaveAttribute('data-expanded', 'true');
-    await expect(panel.getByRole('link', { name: 'Посмотреть все локации (На карте)' })).toBeVisible();
     await page.mouse.move(0, 0);
-    await expect(panel).toHaveScreenshot('location-picker-expanded.png', { maxDiffPixels: 2000 });
+    await expect(panel).toHaveScreenshot('location-picker-art-points.png', { maxDiffPixels: 2000 });
+    const content = panel.getByTestId('overlay-content');
+    await content.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    await expect.poll(async () => {
+      const [mapBox, contentBox] = await Promise.all([
+        panel.getByRole('link', { name: 'Посмотреть все локации (На карте)' }).boundingBox(),
+        content.boundingBox(),
+      ]);
+      return Boolean(mapBox && contentBox && mapBox.y + mapBox.height <= contentBox.y + contentBox.height);
+    }).toBe(true);
+    await page.mouse.move(0, 0);
+    await expect(panel).toHaveScreenshot('location-picker-scrolled.png', { maxDiffPixels: 2000 });
   });
 });

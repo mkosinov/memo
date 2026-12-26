@@ -110,12 +110,15 @@ export function ActivityForm({
   const serviceOptions: ComboboxOption[] = services.map((s) => ({ value: s.id, label: s.name }));
   const locationOptions: ComboboxOption[] = locations.map((l) => ({
     value: l.id,
-    label: l.title,
+    label: l.kind === 'art_point' ? `Арт-поинт · ${l.title}` : l.title,
     searchText: l.shortTitle ? `${l.title} ${l.shortTitle}` : l.title,
   }));
 
   // Selected service for display (domain Service carries tariffs, GH #142)
   const selectedService = services.find((s) => s.id === values.serviceId);
+  const selectedLocationIds = locationField.mode === 'single' ? [values.locationId] : locationField.ids;
+  const includesArtPoint = locations.some((location) =>
+    selectedLocationIds.includes(location.id) && location.kind === 'art_point');
 
   // Age display: if maxAge > 0 → "{minAge}–{maxAge}", else → "{minAge}+"
   const ageDisplay = selectedService
@@ -209,6 +212,11 @@ export function ActivityForm({
             disabled={disabled}
             data-testid={testIds?.duration ?? 'input-duration'}
           />
+          {includesArtPoint && (
+            <span className="text-xs text-ink-light" data-testid="art-point-duration-hint">
+              Для арт-поинта укажите длительность смены больше 120 минут.
+            </span>
+          )}
         </div>
       </div>
 
@@ -248,6 +256,11 @@ export function ActivityForm({
               disabled={disabled}
               data-testid={testIds?.capacity ?? 'input-capacity'}
             />
+            {includesArtPoint && (
+              <span className="mt-1 block text-xs text-ink-light" data-testid="art-point-capacity-hint">
+                Вместимость стола не ограничивает учёт визитов.
+              </span>
+            )}
           </div>
         )}
       </div>
@@ -311,7 +324,7 @@ export function ActivityForm({
                         onChange={() => locationField.onToggle(loc.id)}
                         disabled={disabled}
                       />
-                      <span className="truncate">{loc.title}</span>
+                      <span className="truncate">{loc.kind === 'art_point' ? `Арт-поинт · ${loc.title}` : loc.title}</span>
                     </label>
                   </li>
                 ))}

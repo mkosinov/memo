@@ -541,5 +541,34 @@ describe('buildWebSchedule', () => {
       expect(dto.tariffs).toEqual([]);
       expect(dto.priceHint).toBe('Индивидуальный: 5000₽');
     });
+
+    it('indexes an overnight art-point once per overlapping business day and exposes cutoff', () => {
+      const result = buildWebSchedule(
+        [makeActivity({ start: '2026-06-01T22:00:00', duration: 300 })],
+        new Map([['service-1', makeService()]]),
+        new Map([['master-1', makeMaster()]]),
+        new Map([['loc-1', makeLocation({ kind: 'art_point' })]]),
+      );
+      const dto = result.byId.get('act-1') as WebScheduleDTO;
+      expect(dto.overlapDateKeys).toEqual(['2026-06-01', '2026-06-02']);
+      expect(dto.endTime).toBe('03:00');
+      expect(dto.cutoffKey).toBe('2026-06-02T01:00:00');
+      expect(result.byDate.get('2026-06-01')).toEqual(['act-1']);
+      expect(result.byDate.get('2026-06-02')).toEqual(['act-1']);
+      expect(result.byId.size).toBe(1);
+    });
+
+    it('limits art-point overlap dates to the fetched range', () => {
+      const result = buildWebSchedule(
+        [makeActivity({ start: '2026-06-01T22:00:00', duration: 300 })],
+        new Map([['service-1', makeService()]]),
+        new Map([['master-1', makeMaster()]]),
+        new Map([['loc-1', makeLocation({ kind: 'art_point' })]]),
+        { dateFrom: '2026-06-02', dateTo: '2026-06-02' },
+      );
+      const dto = result.byId.get('act-1') as WebScheduleDTO;
+      expect(dto.overlapDateKeys).toEqual(['2026-06-02']);
+      expect(result.byDate.has('2026-06-01')).toBe(false);
+    });
   });
 });

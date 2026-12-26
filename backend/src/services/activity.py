@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002 — runtime SQLAlchemy dep
 
 from src.core.config import settings
@@ -119,6 +119,22 @@ class ActivityService(GenericService[ActivityCreate, ActivityUpdate, ActivityRes
     # plan is unchanged (spec §5.3 point 7).
     search_fields = [SearchField(Service.title), SearchField(Activity.id, kind="uuid")]
 
+    @staticmethod
+    async def _validate_art_point_duration(
+        db_session: AsyncSession, location_id: str, duration: int
+    ) -> None:
+        kind = (await db_session.execute(
+            select(Location.kind).where(Location.id == location_id)
+        )).scalar_one_or_none()
+        if kind == "art_point" and duration <= 120:
+            raise HTTPException(
+                status_code=422,
+                detail=ErrorDetail(
+                    code=ErrorCode.ART_POINT_SCHEDULE_INVALID,
+                    message=ERROR_MESSAGES[ErrorCode.ART_POINT_SCHEDULE_INVALID],
+                ).model_dump(),
+            )
+
     def __init__(
         self, repository: BaseRepository, model: type[Activity]
     ) -> None:
@@ -226,6 +242,7 @@ class ActivityService(GenericService[ActivityCreate, ActivityUpdate, ActivityRes
         (``masters.is_active = true``) — ``MASTER_NOT_ACTIVE`` otherwise.
         """
         await check_master_active(db_session, data.master_id)
+        await self._validate_art_point_duration(db_session, data.location_id, data.duration)
         return await super().create(db_session, data)
 
     @transactional
@@ -235,6 +252,7 @@ class ActivityService(GenericService[ActivityCreate, ActivityUpdate, ActivityRes
         """Full-update an activity — перенесённое занятие тоже проходит
         мастер-проверку (MASTER_NOT_ACTIVE на перенос)."""
         await check_master_active(db_session, data.master_id)
+        await self._validate_art_point_duration(db_session, data.location_id, data.duration)
         return await super().update(db_session, id, data)
 
     async def patch(
@@ -249,6 +267,14 @@ class ActivityService(GenericService[ActivityCreate, ActivityUpdate, ActivityRes
         new_master = getattr(data, "master_id", None)
         if new_master is not None:
             await check_master_active(db_session, new_master)
+        current = await self.get(db_session, id)
+        if current is not None:
+            location_id = getattr(data, "location_id", None) or current.location_id
+            duration = getattr(data, "duration", None)
+            if duration is None:
+                row = await db_session.get(Activity, id)
+                duration = row.duration if row else 0
+            await self._validate_art_point_duration(db_session, location_id, duration)
         return await super().patch(db_session, id, data)
 
     async def sum_active_seats(
@@ -639,9 +665,8 @@ async def list_public_activities_view(
     """
     # Default window: from today when date_from is absent (the stored
     # ``start`` canon is naive business wall time, ``src/util/business_time.py``).
-    date_from = params.date_from
-    if date_from is None:
-        date_from = datetime.now(UTC).date()
+    now = business_now()
+    date_from = params.date_from or now.date()
     from_dt, to_dt = day_range(date_from, params.date_to)
 
     stmt = (
@@ -659,14 +684,6 @@ async def list_public_activities_view(
     id_pred = ids_in_predicate(Activity.id, params.id)
     if id_pred is not None:
         stmt = stmt.where(id_pred)
-    if from_dt is not None:
-        stmt = stmt.where(Activity.start >= from_dt)
-    if to_dt is not None:
-        stmt = stmt.where(Activity.start <= to_dt)
-
-    # GH #765: one clock read per request; hide started/past forever and
-    # empty sessions inside the booking lead window (see docstring).
-    now = business_now()
     lead_cutoff = now + timedelta(minutes=settings.SITE_BOOKING_LEAD_MINUTES)
     active_record_exists = (
         select(Record.id)
@@ -676,10 +693,25 @@ async def list_public_activities_view(
         )
         .exists()
     )
-    stmt = stmt.where(
+    activity_end = func.datetime(
+        Activity.start, func.printf("+%d minutes", Activity.duration)
+    )
+    studio_window = [
+        Location.kind == "studio",
+        Activity.start >= from_dt,
         Activity.start >= now,
         or_(active_record_exists, Activity.start >= lead_cutoff),
-    )
+    ]
+    if to_dt is not None:
+        studio_window.append(Activity.start <= to_dt)
+    art_window = [
+        Location.kind == "art_point",
+        activity_end > from_dt,
+        activity_end > now + timedelta(minutes=120),
+    ]
+    if params.date_to is not None:
+        art_window.append(Activity.start < datetime.combine(params.date_to + timedelta(days=1), datetime.min.time()))
+    stmt = stmt.where(or_(and_(*studio_window), and_(*art_window)))
 
     items_orm, total = await get_base_repository().list_entity(
         db_session,

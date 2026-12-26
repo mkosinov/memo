@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { businessTimeKey } from "../business-time";
+import { businessTimeKey, businessTimeSecondKey } from "../business-time";
 
 // GH #761: the studio wall clock of an instant. The module's zone is the
 // default Europe/Moscow (no NEXT_PUBLIC_BUSINESS_TIMEZONE in the vitest run).
@@ -18,5 +18,9 @@ describe("businessTimeKey — studio wall clock (GH #761)", () => {
 
   it("the default argument is the current instant", () => {
     expect(businessTimeKey()).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+  });
+
+  it("keeps second precision in the studio zone without shifting wall time", () => {
+    expect(businessTimeSecondKey(new Date("2026-12-07T20:30:45Z"))).toBe("2026-12-07T23:30:45");
   });
 });

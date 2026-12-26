@@ -15,15 +15,15 @@ export function toCardProps(
     imageUrl: vm.imageUrl,
     category: vm.tags[0] as MKCardProps["category"],
     title: vm.title,
+    locationKind: vm.locationKind,
     time: vm.time,
     duration: vm.duration,
     guestsCount: vm.guestsCount,
     free: vm.free,
     capacity: vm.capacity,
-    priceMin: vm.priceMin,
-    priceMax: vm.priceMax,
+    ...(vm.locationKind !== 'art_point' || vm.hasPrice ? { priceMin: vm.priceMin, priceMax: vm.priceMax } : {}),
     // GH #691: the location pill is shown only while the location filter is
     // «Все локации» — with a specific studio selected the pill is omitted.
-    ...(includeLocation ? { locationTitle: vm.location.title } : {}),
+    ...(includeLocation || vm.locationKind === 'art_point' ? { locationTitle: vm.location.title } : {}),
   };
 }

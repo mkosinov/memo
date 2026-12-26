@@ -120,6 +120,7 @@ function kinds(desc) {
 assert.deepStrictEqual(kinds('Row has aria-label="Действия"'), [{ kind: 'attr', attr: 'aria-label', value: 'Действия', negated: false }]);
 assert.deepStrictEqual(kinds('shows "Нет записей"'), [{ kind: 'text', attr: null, value: 'Нет записей', negated: false }]);
 assert.deepStrictEqual(kinds('no "open detail" menu item'), [{ kind: 'text', attr: null, value: 'open detail', negated: true }]);
+assert.deepStrictEqual(kinds('действия "Участвовать" нет'), [{ kind: 'text', attr: null, value: 'Участвовать', negated: true }]);
 assert.deepStrictEqual(kinds('header keeps `aria-sort`'), [{ kind: 'attrPresence', attr: 'aria-sort', value: null, negated: false }]);
 assert.deepStrictEqual(kinds('menu has data-testid="dropdown-*"'), [{ kind: 'attrPrefix', attr: 'data-testid', value: 'dropdown-', negated: false }]);
 assert.deepStrictEqual(kinds('plain prose about table rows and cells and tabs'), []);

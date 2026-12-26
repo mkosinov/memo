@@ -24,6 +24,7 @@ from sqlalchemy import select
 
 from src.models.activity import Activity
 from src.models.client import Client
+from src.models.location import Location
 from src.models.record import Record
 from src.models.visit import Visit
 from src.models.visitor import Visitor
@@ -208,3 +209,26 @@ async def test_scenario_capacity_overflow_rolls_back(db_session, create_activity
         .all()
     )
     assert records == []
+
+
+async def test_art_point_staff_record_ignores_cumulative_capacity(db_session, create_activity):
+    from src.usecases.records import create_record
+
+    activity = await _orm_activity(db_session, create_activity)
+    activity.duration = 121
+    activity.capacity = 0
+    location = await db_session.get(Location, activity.location_id)
+    assert location is not None
+    location.kind = "art_point"
+    await db_session.commit()
+
+    record = await create_record(
+        db_session=db_session,
+        data=RecordCreate(
+            activity_id=activity.id,
+            phone="+79995005051",
+            visits=[VisitItem(price=1200)],
+        ),
+    )
+    assert record.seats == 1
+    assert record.visits[0].visitor_id is None

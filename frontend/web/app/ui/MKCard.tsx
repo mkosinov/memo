@@ -29,6 +29,7 @@ export interface MKCardProps {
   priceLabel?: string;
   /** Studio location title shown as a pill on the photo (#691); omitted when a specific location is selected */
   locationTitle?: string;
+  locationKind?: 'studio' | 'art_point';
 }
 
 const categoryColors: Record<NonNullable<MKCardProps["category"]>, string> = {
@@ -86,6 +87,7 @@ export function MKCard({
   price,
   priceLabel,
   locationTitle,
+  locationKind,
 }: MKCardProps) {
   if (variant === "custom") {
     return (
@@ -217,7 +219,7 @@ export function MKCard({
               <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
               <circle cx="12" cy="10" r="3" />
             </svg>
-            {locationTitle}
+            {locationKind === 'art_point' ? `Арт-поинт · ${locationTitle}` : locationTitle}
           </span>
         )}
       </div>
@@ -243,19 +245,19 @@ export function MKCard({
         )}
 
         {/* Status line — free slots when capacity is known, social proof otherwise */}
-        {free !== undefined && (
+        {locationKind !== 'art_point' && free !== undefined && (
           <p className="text-[13px] text-[#888888] mt-2">
             {freeSlotsLabel(free, capacity)}
           </p>
         )}
-        {free === undefined && guestsCount !== undefined && (
+        {locationKind !== 'art_point' && free === undefined && guestsCount !== undefined && (
           <p className="text-[13px] text-[#888888] mt-2">
             Уже {guestsCount} {guestsLabel(guestsCount)}
           </p>
         )}
 
         {/* Price — a range only when the prices really differ */}
-        {priceMin !== undefined && priceMax !== undefined && (
+        {(locationKind !== 'art_point' || priceMin !== undefined) && priceMin !== undefined && priceMax !== undefined && (
           <p
             className="text-base font-bold text-[#1a1a1a] mt-2"
             data-testid="price-range"

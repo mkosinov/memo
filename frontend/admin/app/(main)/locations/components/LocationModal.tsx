@@ -128,6 +128,27 @@ function FieldRenderer({ field, value, onChange, error }: FieldRendererProps) {
         </div>
       );
 
+    case 'select':
+      return (
+        <div className="flex flex-col gap-1">
+          {labelEl}
+          <select
+            id={inputId}
+            value={(value as string) ?? field.defaultValue}
+            onChange={(e) => onChange(field.key, e.target.value)}
+            className={baseInputClasses}
+            style={baseStyle}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={ariaDescribedBy}
+          >
+            {field.options.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+          {errorEl}
+        </div>
+      );
+
     // GH #601 §2.6: switch button verbatim from ActivityForm `toggle-private`
     // — role="switch" + aria-checked, direct binding (checked = value).
     case 'boolean': {
@@ -180,13 +201,14 @@ export function LocationModal({
         // GH #601 §2.6); text/number stay unset so the create UX (empty
         // inputs, required-field errors) is unchanged.
         if (f.type === 'boolean') initial[f.key] = true;
+        else if (f.type === 'select') initial[f.key] = f.defaultValue;
         return;
       }
       // Edit mode: nullish fallback — a boolean field defaults to `true`,
       // NOT the non-number empty string ('' would leave the switch as a
       // string and 422 the strict payload).
       initial[f.key] =
-        location[f.key] ?? (f.type === 'boolean' ? true : f.type === 'number' ? 0 : '');
+        location[f.key] ?? (f.type === 'boolean' ? true : f.type === 'number' ? 0 : f.type === 'select' ? f.defaultValue : '');
     });
     return initial;
   });

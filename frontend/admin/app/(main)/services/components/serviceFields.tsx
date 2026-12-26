@@ -150,6 +150,8 @@ export const SERVICE_FIELDS: ServiceFieldConfig[] = [
     rows: 3,
     placeholder: 'Описание услуги...',
   },
+  { type: 'boolean', key: 'use_online_title', label: 'Использовать онлайн-название' },
+  { type: 'text', key: 'online_title', label: 'Название для онлайн записи', placeholder: 'Если пусто, используется название услуги' },
   {
     // GH #599: dictionary select from /specialties/all — replaces the free
     // -text «Специализация» input. Required: a service always references

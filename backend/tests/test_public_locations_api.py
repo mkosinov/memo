@@ -32,7 +32,7 @@ URL = "/api/v1/public/locations"
 
 #: GH #601 spec §2.2 + GH #708: exactly the 5 fields the web dictionary
 #: consumes (``short_title`` — the site link key).
-PUBLIC_FIELDS = {"id", "title", "short_title", "address", "location_hint"}
+PUBLIC_FIELDS = {"id", "title", "short_title", "address", "location_hint", "kind"}
 
 
 @pytest.fixture

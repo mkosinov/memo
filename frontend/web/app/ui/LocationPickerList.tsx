@@ -8,7 +8,7 @@ import { studioPageHrefByKey } from "../content/studios";
 export interface LocationPickerListProps {
   /** GH #708: the selector item carries the link key — the layer from spec §5;
    * hint — подпись под названием, одна строка с обрезом (07.12.2026). */
-  locations: { id: string; title: string; shortTitle?: string; hint?: string }[];
+  locations: { id: string; title: string; kind?: 'studio' | 'art_point'; shortTitle?: string; hint?: string }[];
   /** «Все локации» highlighted — no single studio is chosen (2+ keys in the
    * address or the dictionary is not loaded yet). */
   allSelected: boolean;
@@ -36,6 +36,10 @@ export function LocationPickerList({
   onNavigate,
   hideAllRow = false,
 }: LocationPickerListProps) {
+  const groups = [
+    { kind: 'studio' as const, label: 'Студии', items: locations.filter((loc) => (loc.kind ?? 'studio') === 'studio') },
+    { kind: 'art_point' as const, label: 'Арт-поинты', items: locations.filter((loc) => loc.kind === 'art_point') },
+  ].filter((group) => group.items.length > 0);
   return (
     <div className="px-2">
       {/* All locations option */}
@@ -85,8 +89,10 @@ export function LocationPickerList({
 
       <div className="h-px bg-[#E0E0E1] my-1" />
 
-      {/* Location options */}
-      {locations.map((loc) => {
+      {groups.map((group) => (
+      <section key={group.kind} aria-label={group.label}>
+      <h3 className="px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-[#888888]">{group.label}</h3>
+      {group.items.map((loc) => {
         // #731: ссылка на страницу студии — только у той студии из базы,
         // для ключа которой есть статичная страница; сама строка выбора
         // остаётся отдельной кнопкой со своим именем.
@@ -164,6 +170,8 @@ export function LocationPickerList({
           </div>
         );
       })}
+      </section>
+      ))}
     </div>
   );
 }

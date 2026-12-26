@@ -16,6 +16,12 @@ export interface WebScheduleDTO extends ScheduleDTO {
   /** Link key of the location (short_title) — resolves the «О студии» page
    * link in the activity detail hint (owner decision 07.12.2026). */
   locationShortTitle?: string;
+  locationKind: 'studio' | 'art_point';
+  overlapDateKeys: string[];
+  endDate: string;
+  endTime: string;
+  cutoffKey?: string;
+  serviceDescription: string;
 }
 
 // ─── Helper functions ──────────────────────────────────────────────────────
@@ -26,6 +32,23 @@ function extractTime(iso: string): string {
 
 function extractDate(iso: string): string {
   return iso.slice(0, 10); // "2026-06-01T10:00:00" → "2026-06-01"
+}
+
+function businessEnd(start: string, durationMinutes: number): { endDate: string; endTime: string; cutoffKey: string; dateKeys: string[] } {
+  const startMs = Date.parse(`${start.slice(0, 19)}Z`);
+  const endMs = startMs + durationMinutes * 60_000;
+  const dateKeys: string[] = [];
+  for (let day = Date.UTC(new Date(startMs).getUTCFullYear(), new Date(startMs).getUTCMonth(), new Date(startMs).getUTCDate()); day < endMs; day += 86_400_000) {
+    const keyDate = new Date(day);
+    if (startMs < day + 86_400_000 && endMs > day) {
+      dateKeys.push(`${keyDate.getUTCFullYear()}-${String(keyDate.getUTCMonth() + 1).padStart(2, '0')}-${String(keyDate.getUTCDate()).padStart(2, '0')}`);
+    }
+  }
+  const end = new Date(endMs);
+  const endDate = `${end.getUTCFullYear()}-${String(end.getUTCMonth() + 1).padStart(2, '0')}-${String(end.getUTCDate()).padStart(2, '0')}`;
+  const cutoff = new Date(endMs - 120 * 60_000);
+  const cutoffKey = `${cutoff.getUTCFullYear()}-${String(cutoff.getUTCMonth() + 1).padStart(2, '0')}-${String(cutoff.getUTCDate()).padStart(2, '0')}T${String(cutoff.getUTCHours()).padStart(2, '0')}:${String(cutoff.getUTCMinutes()).padStart(2, '0')}:${String(cutoff.getUTCSeconds()).padStart(2, '0')}`;
+  return { endDate, endTime: `${String(end.getUTCHours()).padStart(2, '0')}:${String(end.getUTCMinutes()).padStart(2, '0')}`, cutoffKey, dateKeys };
 }
 
 function computePriceHint(tariffs: { title: string; price: number }[]): string {
@@ -57,6 +80,7 @@ export function buildWebSchedule(
   services: Map<string, ServicePublicResponse>,
   masters: Map<string, MasterPublicResponse>,
   locations: Map<string, LocationPublicResponse>,
+  dateRange?: { dateFrom: string; dateTo: string },
 ) {
   // Phase 1: Build all WebScheduleDTOs
   const dtos: WebScheduleDTO[] = [];
@@ -74,6 +98,7 @@ export function buildWebSchedule(
     // priceHint below intentionally renders ALL tariffs (individual rows stay
     // advertised in the price list).
     const groupTariffs = tariffs.filter(t => t.tariff_type === "group");
+    const end = businessEnd(act.start, act.duration);
     const prices = groupTariffs.map(t => t.price);
     const priceMin = prices.length > 0 ? Math.min(...prices) : 0;
     const priceMax = prices.length > 0 ? Math.max(...prices) : 0;
@@ -102,10 +127,18 @@ export function buildWebSchedule(
       locationAddress: location.address ?? undefined,
       locationHint: location.location_hint ?? undefined,
       locationShortTitle: location.short_title ?? undefined,
+      locationKind: location.kind ?? 'studio',
+      overlapDateKeys: location.kind === 'art_point'
+        ? end.dateKeys.filter((date) => !dateRange || (date >= dateRange.dateFrom && date <= dateRange.dateTo))
+        : [extractDate(act.start)],
+      endDate: end.endDate,
+      endTime: end.endTime,
+      cutoffKey: location.kind === 'art_point' ? end.cutoffKey : undefined,
+      serviceDescription: service.description,
       materialDetails,
       priceMin,
       priceMax,
-      priceHint: computePriceHint(tariffs),
+      priceHint: computePriceHint(location.kind === 'art_point' ? groupTariffs : tariffs),
       tariffs: groupTariffs.map(t => ({ id: t.id, title: t.title, price: t.price, description: t.description ?? undefined })),
       image_url: service.image_url || '',
       tags: buildTagSet(service.tags ?? []),
@@ -121,6 +154,7 @@ export function buildWebSchedule(
   // Phase 2: Build generic schedule index
   const index = buildSchedule(dtos, {
     getDateKey: item => item.date,
+    getDateKeys: item => item.overlapDateKeys,
     getServiceKey: item => item.serviceTitle,
   });
 

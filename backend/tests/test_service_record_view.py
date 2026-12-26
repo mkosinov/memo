@@ -176,7 +176,7 @@ async def _seed_world(
 
     db_session.add(Visit(record_id=record.id, price=3500, status="waiting"))
     payments = [
-        Payment(record_id=record.id, amount=amount, method="cash")
+        Payment(record_id=record.id, amount=amount, cashbox_id=None)
         for amount in (payment_amounts or [])
     ]
     db_session.add_all(payments)

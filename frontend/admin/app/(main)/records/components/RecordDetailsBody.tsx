@@ -8,6 +8,11 @@ import { StatusBadge } from '@/app/components/shared/StatusBadge';
 import { safeStatus } from '@/app/lib/status-utils';
 import { formatPrice, formatDateRu } from './recordColumns';
 
+// #850: a payment IS a cashbox income — the row reads cashbox_name; the
+// legacy method enum is gone from the display (the same contract constant
+// as RecordPaymentsTable).
+const LEGACY_CASHBOX_LABEL = 'Касса не указана';
+
 export interface RecordDetailsBodyProps {
   /** The selected denormalized row — every display field reads it (GH #213 §6.3). */
   record: RecordView;
@@ -94,18 +99,15 @@ export function RecordDetailsBody({ record, payments, onClientClick }: RecordDet
         <div className="text-xs mb-2" style={{ color: 'var(--ink-light)' }}>Оплата</div>
         {payments.length > 0 ? (
           <div className="space-y-2">
-            {payments.map((payment) => {
-              const methodLabels: Record<string, string> = { cash: 'Наличные', card: 'Карта', transfer: 'Перевод' };
-              return (
-                <div key={payment.id} className="flex justify-between items-center text-sm">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                    <span style={{ color: 'var(--ink-mid)' }}>{payment.method ? methodLabels[payment.method] ?? payment.method : 'Без метода'}</span>
-                  </div>
-                  <span className="font-medium text-emerald-600">{formatPrice(payment.amount)}</span>
+            {payments.map((payment) => (
+              <div key={payment.id} className="flex justify-between items-center text-sm">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                  <span style={{ color: 'var(--ink-mid)' }}>{payment.cashbox_name ?? LEGACY_CASHBOX_LABEL}</span>
                 </div>
-              );
-            })}
+                <span className="font-medium text-emerald-600">{formatPrice(payment.amount)}</span>
+              </div>
+            ))}
           </div>
         ) : (
           <div className="text-sm" style={{ color: 'var(--ink-light)' }}>Нет платежей</div>

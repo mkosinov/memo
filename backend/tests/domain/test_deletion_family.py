@@ -195,7 +195,7 @@ async def _add_payment(
     record: Record,
     amount: int = 1000,
 ) -> Payment:
-    payment = Payment(record_id=record.id, amount=amount, method="cash")
+    payment = Payment(record_id=record.id, amount=amount, cashbox_id=None)
     db_session.add(payment)
     await db_session.flush()
     return payment

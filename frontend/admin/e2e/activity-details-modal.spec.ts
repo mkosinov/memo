@@ -123,7 +123,8 @@ test.describe('ActivityDetailsModal — Real User Scenarios', () => {
   /** Cascade seed for the S3/S4 dialog tests (shared by scenarios 2 and 2b):
    *  a client, the first on-screen activity's service with its first seed
    *  tariff, a record carrying one visit on that tariff (label source
-   *  «{service.title}, {price}», D9б) and a factory payment (3500, card). */
+   *  «{service.title}, {price}», D9б) and a factory payment (3500, Карта —
+   *  #850: the dialog names the payment's cashbox, not the legacy method). */
   async function createCascadeSeedRecord(
     api: APIRequestContext,
     activity: unknown,
@@ -189,7 +190,7 @@ test.describe('ActivityDetailsModal — Real User Scenarios', () => {
         `${service.title}, ${tariff.price}`,
       );
       await expect(page.locator('[data-testid="dep-payments"]')).toContainText('Платежи — будут удалены:');
-      await expect(page.locator('[data-testid="dep-payments"]')).toContainText('3500, card');
+      await expect(page.locator('[data-testid="dep-payments"]')).toContainText('3500, Карта');
 
       // Confirm is gated on the single "Подтверждаю удаление зависимостей" checkbox.
       await expect(page.locator('[data-testid="delete-dialog-confirm-btn"]')).toBeDisabled();

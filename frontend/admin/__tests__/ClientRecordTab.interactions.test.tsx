@@ -4,6 +4,13 @@ import React from 'react';
 import { createMockGridSettings } from './helpers/mockContexts';
 
 // ─── Mock UIContext ────────────────────────────────────────────────────────
+
+// #850: RecordPaymentsTable reads the session role for the US-7 empty-list
+// branch — tests run as admin (the clients surfaces are admin-only).
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { role: 'admin' } }),
+}));
+
 vi.mock('@/contexts/UIContext', () => ({
   useUI: () => ({
     deleteMode: false,
@@ -113,7 +120,7 @@ describe('ClientRecordTab — interactions', () => {
     vi.mocked(dryRunDeleteRecord).mockResolvedValue(undefined);
     vi.mocked(createPayment).mockResolvedValue({
       id: 'p1', record_id: 'r1', amount: 1000, method: 'card',
-      created_at: '', updated_at: '',
+      created_at: '', updated_at: '', cashbox_id: null, cashbox_name: null,
     });
     vi.mocked(createVisit).mockResolvedValue({
       id: 'v_new', record_id: 'r1', visitor_id: 'vis_new', tariff_id: 't1',

@@ -24,8 +24,11 @@
  *
  * The canon file is data-only (DELETE + INSERT in one transaction with
  * `BEGIN IMMEDIATE`, so the write lock is taken up front — no WAL upgrade
- * deadlock against the LIVE backend pool) and is applied through the shared
- * busy-wait retry wrapper, same as every other sqlite3 CLI call in the suite.
+ * deadlock against the LIVE backend pool; GH #850 adds the ledger unlock
+ * marker row around the transaction — see gen_seed_canon.py) and is applied
+ * through the shared busy-wait retry wrapper. The APPLIER is the backend's
+ * python (scripts/apply_seed_canon.py — GH #850: the CLI's builtin `lower`
+ * poisons the backend's FUNCTIONAL-index maintenance; see resetToSeed).
  */
 import fs from 'fs';
 import path from 'path';
@@ -104,9 +107,19 @@ export function wipeAvatarsDir(): void {
 /**
  * Reset the test DB to canonical seed state by applying the canon file
  * through the shared busy-wait retry wrapper (same lock-retry semantics as
- * every other sqlite3 CLI call in the suite). A missing canon file is a
+ * every other sqlite3 call in the suite). A missing canon file is a
  * LOUD error naming the fix: the stack must be started via
  * scripts/e2e-shard-start.sh, which generates the canon after seeding.
+ *
+ * The applier is the BACKEND's python (scripts/apply_seed_canon.py via
+ * `uv run`), not the sqlite3 CLI (GH #850 Task 11): the backend registers
+ * a python `lower()` UDF and the cashboxes/specialties tables carry
+ * FUNCTIONAL unique indexes — index entries the CLI (builtin `lower`)
+ * rewrites poison the backend's subsequent index-maintenance writes with
+ * "database disk image is malformed" (reproduced deterministically).
+ * Applying through the backend's own python sqlite3 with the same UDF
+ * registered writes entries the backend can maintain. See the applier's
+ * docstring for the full mechanism.
  */
 export function resetToSeed(): string {
   const canonPath = resolveSeedCanonPath();
@@ -118,7 +131,12 @@ export function resetToSeed(): string {
         `\`SHARD_ID=N ... bash scripts/e2e-shard-start.sh\` (standalone), then retry.`,
     );
   }
-  return sqliteExecWithRetry(`sqlite3 "${resolveSeedDbPath()}" ".read '${canonPath}'"`);
+  const repoRoot = path.resolve(__dirname, '../../../..');
+  const backendDir = path.join(repoRoot, 'backend');
+  const applier = path.join(repoRoot, 'scripts', 'apply_seed_canon.py');
+  return sqliteExecWithRetry(
+    `uv run --directory "${backendDir}" python "${applier}" "${resolveSeedDbPath()}" "${canonPath}"`,
+  );
 }
 
 /**

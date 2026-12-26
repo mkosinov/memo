@@ -51,6 +51,15 @@ def _insert_user_settings(user_id: str) -> None:
 
 pytestmark = pytest.mark.api
 
+
+@pytest.fixture(autouse=True)
+def _builtin_cashboxes(create_builtin_cashboxes):
+    """#850: this suite POSTs payments with the legacy ``method`` bridge —
+    the built-in cashboxes must exist for the adapter to resolve (the
+    per-test truncate wipes the migration seed)."""
+    return create_builtin_cashboxes()
+
+
 CLIENT_PAYLOAD = {
     "name": "John Smith",
     "phone": "+79991234567",

@@ -185,7 +185,10 @@ describe('RecordsTable below md — fullscreen record details (#808 part 1b)', (
     expect(within(overlay).getByText('Детали записи')).toBeInTheDocument();
     expect(within(overlay).getByText('Посетители и цены')).toBeInTheDocument();
     expect(within(overlay).getByText('Оплата')).toBeInTheDocument();
-    expect(within(overlay).getByText('Карта')).toBeInTheDocument();
+    // #850: the shared mockPayment fixture is a legacy payment (no
+    // cashbox) — the SAME details body reads cashbox_name with the
+    // «Касса не указана» fallback (the old method label is gone).
+    expect(within(overlay).getByText('Касса не указана')).toBeInTheDocument();
   });
 
   it('modal close clears the selection — tapping the same card reopens', () => {

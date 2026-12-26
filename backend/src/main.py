@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -16,6 +16,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from src.admin.setup import setup_admin
 from src.api.v1.activities import router as activities_router
 from src.api.v1.audit_logs import router as audit_logs_router
+from src.api.v1.cashboxes import router as cashboxes_router
 from src.api.v1.clients import router as clients_router
 from src.api.v1.locations import router as locations_router
 from src.api.v1.masters import router as masters_router
@@ -47,9 +48,9 @@ from src.api.v1.visits import router as visits_router
 from src.auth.router import router as auth_router
 from src.core.config import settings
 from src.db.migrate import run_alembic_upgrade
-from src.domain.errors import UnknownSortKeyError
+from src.domain.errors import CashboxDomainError, UnknownSortKeyError
 from src.error_tracking import init_from_env
-from src.errors import ErrorCode, ErrorDetail
+from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
 from src.events import emitter
 from src.events.hub import hub
 from src.events.router import router as events_router
@@ -227,6 +228,32 @@ def create_app() -> FastAPI:
             ).model_dump()},
         )
 
+    @app.exception_handler(OperationalError)
+    async def operational_error_handler(
+        request: Request, exc: OperationalError
+    ) -> JSONResponse:
+        """SQLite busy/locked database (SQLITE_BUSY) → 503 ``DB_BUSY`` (#850).
+
+        Spec «Данные и инварианты»: a mutation carries NO automatic
+        retry — when SQLite reports a locked database, the whole
+        ``@transactional`` Unit of Work is rolled back by
+        ``get_db_session`` (dependency teardown unwinds BEFORE the
+        exception middleware reaches this handler), so the 503 is
+        issued only after a confirmed rollback and a client retry
+        after it is safe. Any OTHER ``OperationalError`` (not
+        lock-related) is re-raised — it keeps its current behavior
+        (the catch-all 500), never a 503.
+        """
+        if "database is locked" not in str(exc):
+            raise exc
+        return JSONResponse(
+            status_code=503,
+            content={"detail": ErrorDetail(
+                code=ErrorCode.DB_BUSY.value,
+                message=ERROR_MESSAGES[ErrorCode.DB_BUSY],
+            ).model_dump()},
+        )
+
     @app.exception_handler(UnknownSortKeyError)
     async def unknown_sort_key_handler(
         request: Request, exc: UnknownSortKeyError
@@ -243,6 +270,26 @@ def create_app() -> FastAPI:
             content={"detail": ErrorDetail(
                 code=ErrorCode.VALIDATION_ERROR.value,
                 message=str(exc),
+            ).model_dump()},
+        )
+
+    @app.exception_handler(CashboxDomainError)
+    async def cashbox_domain_error_handler(
+        request: Request, exc: CashboxDomainError
+    ) -> JSONResponse:
+        """Cashbox / operation-ledger domain situation → its contract
+        status + ErrorDetail (#850).
+
+        Each subclass carries its own ``status_code`` and ``code``; the
+        message is the canonical Russian text from ``ERROR_MESSAGES``
+        (the same string the admin's parseApiError falls back to), so a
+        domain failure keeps the common envelope and never a 500.
+        """
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": ErrorDetail(
+                code=exc.code,
+                message=ERROR_MESSAGES[exc.code],
             ).model_dump()},
         )
 
@@ -293,6 +340,9 @@ def create_app() -> FastAPI:
     app.include_router(public_router, prefix="/api/v1/public")
     app.include_router(visits_router, prefix="/api/v1/visits")
     app.include_router(payments_router, prefix="/api/v1/payments")
+    # GH #850 — cashboxes directory: admin list + create/patch/archive/
+    # restore, /active for the payment-form audience (admin + master).
+    app.include_router(cashboxes_router, prefix="/api/v1/cashboxes")
     app.include_router(materials_router, prefix="/api/v1/materials")
     # GH #584 (spec §4.4) — settings under the branches: the former
     # /api/v1/user-settings island re-homes as ONE settings router on

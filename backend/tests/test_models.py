@@ -136,6 +136,8 @@ class TestModelImports:
             "OtpCode",  # #499 §4.1 — re-exported from src.auth.otp
             "AuthCall", "AuthCallAttempt",  # #593 §Хранение — re-exported from src.auth.callcheck
             "ArchiveStatus", "Channel", "RecordStatus", "UserRole",
+            "Cashbox", "CashboxOperation",  # #850 — directory + ledger
+            "CashboxCommissionKind", "CashboxOperationSlot", "CashboxOperationType",
             "service_tags", "activity_tags", "photo_tags",
             "master_tags", "location_tags", "client_tags", "visitor_tags", "record_tags",
             "staff_positions",
@@ -550,6 +552,7 @@ class TestModelCrud:
     def test_payment_crud(self, session: Session):
         from src.models import (
             Activity,
+            Cashbox,
             Client,
             Location,
             Payment,
@@ -572,15 +575,28 @@ class TestModelCrud:
         rec = Record(activity_id=act.id, status="confirmed", seats=1)
         session.add(rec)
         session.flush()
+        # #850: the ONE cashbox link replaces the retired ``method`` column.
+        cb = Cashbox(
+            id="fee1289b-d6b8-5e88-8761-68a098e0d315",  # built-in «Карта» (migration canon)
+            name="Карта",
+            legacy_code="card",
+            commission_kind="percent",
+            commission_basis_points=0,
+        )
+        session.add(cb)
+        session.flush()
         p = Payment(
             record_id=rec.id,
             amount=3000,
-            method="card",
+            cashbox_id=cb.id,
         )
         session.add(p)
         session.flush()
         fetched = session.get(Payment, p.id)
         assert fetched.amount == 3000
+        assert fetched.cashbox_id == cb.id
+        # The API v1 adapter reads the cashbox row: name + legacy code.
+        assert fetched.cashbox_name == "Карта"
         assert fetched.method == "card"
 
     def test_service_has_no_material_hint_column(self, session: Session):

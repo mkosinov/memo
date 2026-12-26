@@ -23,6 +23,9 @@ import {
   SpecialtyPatchSchema,
   MasterViewResponseSchema,
   type MasterViewResponse,
+  CashboxSchema,
+  CashboxActiveItemSchema,
+  CashboxOperationSchema,
   LocationResponseSchema,
   type LocationResponse,
   ServiceResponseSchema,
@@ -124,6 +127,7 @@ import {
   VisitCreateSchema,
   VisitPatchSchema,
   PaymentCreateSchema,
+  PaymentUpdateSchema,
 } from './schemas';
 import backendFixtures from './__fixtures__/backend-responses.json';
 
@@ -231,11 +235,14 @@ describe('Request enum fields rewired to named schemas (#480 §3.2)', () => {
     expect(() => VisitPatchSchema.parse({ status: 'no_show' })).toThrow();
   });
 
-  it('PaymentCreateSchema.method accepts every PaymentMethod, stays optional, rejects unknown', () => {
+  it('PaymentCreateSchema.method accepts every PaymentMethod, rejects unknown (#850: the legacy bridge, never a default)', () => {
     for (const method of PaymentMethodSchema.options) {
       expect(PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, method }).method).toBe(method);
     }
-    expect(PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100 }).method).toBeUndefined();
+    // #850 exactly-one semantics: a legacy-shaped body (no cashbox at all)
+    // is not valid for POST — the server answers 422 CASHBOX_REQUIRED, the
+    // mirror refuses the send.
+    expect(() => PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100 })).toThrow();
     expect(() =>
       PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, method: 'crypto' }),
     ).toThrow();
@@ -332,6 +339,8 @@ describe('Strict response fields (#480 §3.3)', () => {
     record_id: 'record-1',
     amount: 5000,
     method: 'card',
+    cashbox_id: null,
+    cashbox_name: null,
     created_at: '2026-01-01T10:00:00Z',
     updated_at: '2026-01-01T10:00:00Z',
   };
@@ -2312,6 +2321,8 @@ const validPayment: PaymentResponse = {
   record_id: 'record-1',
   amount: 5000,
   method: 'card',
+  cashbox_id: null,
+  cashbox_name: null,
   created_at: '2024-06-01T12:00:00Z',
   updated_at: '2024-06-01T12:00:00Z',
 };
@@ -2334,6 +2345,82 @@ describe('PaymentResponseSchema', () => {
   it('rejects missing required field', () => {
     const { id: _id, ...without } = validPayment;
     expect(() => PaymentResponseSchema.parse(without)).toThrow();
+  });
+
+  // #850: the cashbox pair rides from the assigned cashbox — both null on a
+  // legacy payment (the fixture above), both filled for a custom cashbox
+  // (method reads null there — the bridge only carries built-in legacy
+  // codes). The backend serializes the None defaults ALWAYS, so an absent
+  // key is a contract violation, not an optional legacy marker (#817).
+  it('#850: parses the nullable cashbox pair — legacy nulls and a custom cashbox', () => {
+    const legacy = PaymentResponseSchema.parse(validPayment);
+    expect(legacy.cashbox_id).toBeNull();
+    expect(legacy.cashbox_name).toBeNull();
+
+    const cashboxId = '5f8a1c2d-0000-4000-8000-0000000000c1';
+    const custom = PaymentResponseSchema.parse({
+      ...validPayment,
+      cashbox_id: cashboxId,
+      cashbox_name: 'Студийная касса',
+      method: null,
+    });
+    expect(custom.cashbox_id).toBe(cashboxId);
+    expect(custom.cashbox_name).toBe('Студийная касса');
+    expect(custom.method).toBeNull();
+
+    const { cashbox_id: _c, ...withoutCashboxId } = validPayment;
+    expect(() => PaymentResponseSchema.parse(withoutCashboxId)).toThrow();
+    const { cashbox_name: _n, ...withoutCashboxName } = validPayment;
+    expect(() => PaymentResponseSchema.parse(withoutCashboxName)).toThrow();
+  });
+});
+
+// ─── Payment cashbox write contract (#850 — mirrors backend PaymentBase) ───
+// Exactly one of cashbox_id / method on create (neither → 422
+// CASHBOX_REQUIRED server-side); on update both may be absent (the pair
+// absent → the cashbox stays unchanged) but never both together. Explicit
+// nulls count as absent — the backend counts only non-null values.
+
+describe('Payment cashbox write contract (#850)', () => {
+  const cashboxId = '5f8a1c2d-0000-4000-8000-0000000000c1';
+
+  it('create accepts exactly one source: cashbox_id alone or method alone', () => {
+    expect(PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, cashbox_id: cashboxId }).cashbox_id).toBe(cashboxId);
+    expect(PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, method: 'cash' }).method).toBe('cash');
+    // Explicit null on the unchosen side counts as absent.
+    expect(
+      PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, cashbox_id: cashboxId, method: null }).cashbox_id,
+    ).toBe(cashboxId);
+    expect(
+      PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, method: 'cash', cashbox_id: null }).method,
+    ).toBe('cash');
+  });
+
+  it('create rejects both sources together and neither (CASHBOX_REQUIRED parity)', () => {
+    expect(() =>
+      PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, cashbox_id: cashboxId, method: 'cash' }),
+    ).toThrow();
+    expect(() => PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100 })).toThrow();
+    // Two explicit nulls = neither chosen.
+    expect(() =>
+      PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, cashbox_id: null, method: null }),
+    ).toThrow();
+    // A malformed cashbox_id is a field-level rejection (UUID).
+    expect(() =>
+      PaymentCreateSchema.parse({ record_id: 'r-1', amount: 100, cashbox_id: 'cashbox-1' }),
+    ).toThrow();
+  });
+
+  it('update leaves both sources optional, but forbids the pair together', () => {
+    // Absent pair = the cashbox stays unchanged; explicit nulls likewise.
+    expect(PaymentUpdateSchema.parse({}).cashbox_id).toBeUndefined();
+    expect(PaymentUpdateSchema.parse({ cashbox_id: null, method: null }).cashbox_id).toBeNull();
+    expect(PaymentUpdateSchema.parse({ amount: 3000 }).amount).toBe(3000);
+    expect(PaymentUpdateSchema.parse({ cashbox_id: cashboxId }).cashbox_id).toBe(cashboxId);
+    expect(PaymentUpdateSchema.parse({ method: 'transfer' }).method).toBe('transfer');
+    expect(() =>
+      PaymentUpdateSchema.parse({ cashbox_id: cashboxId, method: 'cash' }),
+    ).toThrow();
   });
 });
 
@@ -2914,6 +3001,63 @@ describe('archived-inversion parity with backend responses (spec #207 §16)', ()
     expect(ClientWithStatsSchema.parse(active).archived).toBe(false);
     expect(ClientWithStatsSchema.parse(archived).archived).toBe(true);
     expect(backendFixtures.client_with_stats.archived).not.toHaveProperty('is_active');
+  });
+
+  // ─── #850 cashboxes & operation ledger fixture parity ───────────────────
+  // The directory row KEEPS `is_active` (no archived-inversion adapter on
+  // this vertical — the balance/ledger aggregates ride alongside), so the
+  // pair pins the raw polarity instead of the inverted `archived` flag.
+
+  it('#850: cashbox pair parses with correct is_active polarity', () => {
+    const { active, archived } = backendFixtures.cashbox;
+    expect(CashboxSchema.parse(active).is_active).toBe(true);
+    expect(CashboxSchema.parse(archived).is_active).toBe(false);
+    // The ledger aggregates travel on the read shape (computed, not columns).
+    expect(CashboxSchema.parse(active).balance_kopecks).toBe(1245000);
+    expect(CashboxSchema.parse(active).operations_count).toBe(3);
+  });
+
+  it('#850: the /active row is id/name only (masters never see balances)', () => {
+    const parsed = CashboxActiveItemSchema.parse(backendFixtures.cashbox_active);
+    expect(Object.keys(parsed).sort()).toEqual(['id', 'name']);
+    expect(parsed.name).toBe('Студийная касса');
+  });
+
+  it('#850: ledger rows parse — posting with link, manual row without', () => {
+    const posting = CashboxOperationSchema.parse(backendFixtures.cashbox_operation_payment);
+    expect(posting.operation_type).toBe('payment');
+    expect(posting.amount_kopecks).toBe(1500000);
+    expect(posting.payment).toEqual({
+      id: '5f8a1c2d-0009-4000-8000-000000000009',
+      record_id: 'rec-1',
+    });
+    const manual = CashboxOperationSchema.parse(backendFixtures.cashbox_operation_manual);
+    expect(manual.operation_type).toBe('withdrawal');
+    // The signed NEGATIVE row; the payment link is gone with the hard-deleted
+    // payment, the reason stays (a manual row's own field).
+    expect(manual.amount_kopecks).toBe(-250000);
+    expect(manual.payment).toBeNull();
+    expect(manual.reason).toBe('Инкассация');
+  });
+
+  it('#850: payment rows carry the nullable cashbox pair and the method bridge', () => {
+    // The built-in row rides the method bridge: the built-in cashbox's
+    // legacy_code + its id/name.
+    const builtin = PaymentResponseSchema.parse(backendFixtures.payment_builtin_method);
+    expect(builtin.method).toBe('cash');
+    expect(builtin.cashbox_id).toBe('5f8a1c2d-000d-4000-8000-00000000000d');
+    expect(builtin.cashbox_name).toBe('Касса (наличные)');
+    // A custom-cashbox payment loses the method bridge (None for a custom
+    // cashbox) but keeps the pair.
+    const custom = PaymentResponseSchema.parse(backendFixtures.payment_custom_cashbox);
+    expect(custom.method).toBeNull();
+    expect(custom.cashbox_id).toBe('5f8a1c2d-0007-4000-8000-000000000007');
+    expect(custom.cashbox_name).toBe('Студийная касса');
+    // The seed's no-cashbox row: all three null.
+    const orphan = PaymentResponseSchema.parse(backendFixtures.payment_no_cashbox);
+    expect(orphan.cashbox_id).toBeNull();
+    expect(orphan.cashbox_name).toBeNull();
+    expect(orphan.method).toBeNull();
   });
 });
 
@@ -3524,6 +3668,8 @@ describe('MyPaymentItemSchema (GH #513 — GET /my/client/payments items)', () =
   const validItem = {
     id: 'pay-1',
     amount: 4500,
+    cashbox_id: null,
+    cashbox_name: null,
     method: 'card',
     created_at: '2026-10-21T10:00:00Z',
     record: { id: 'r-1', activity_date: '2026-10-25', service_title: 'Рисунок песком' },
@@ -3543,6 +3689,26 @@ describe('MyPaymentItemSchema (GH #513 — GET /my/client/payments items)', () =
 
   it('unknown method → ZodError (PaymentMethod union reused)', () => {
     expect(() => MyPaymentItemSchema.parse({ ...validItem, method: 'crypto' })).toThrow();
+  });
+
+  // #850: the cashbox label pair rides alongside `method` — both null for a
+  // legacy payment (same «Способ не указан» screen label), filled for a
+  // custom cashbox (method reads null — built-in legacy codes only).
+  it('#850: carries the nullable cashbox label pair; keys are required-nullable', () => {
+    const cashboxId = '5f8a1c2d-0000-4000-8000-0000000000c1';
+    const custom = MyPaymentItemSchema.parse({
+      ...validItem,
+      cashbox_id: cashboxId,
+      cashbox_name: 'Студийная касса',
+      method: null,
+    });
+    expect(custom.cashbox_id).toBe(cashboxId);
+    expect(custom.cashbox_name).toBe('Студийная касса');
+    expect(custom.method).toBeNull();
+    const { cashbox_id: _c, ...withoutCashboxId } = validItem;
+    expect(() => MyPaymentItemSchema.parse(withoutCashboxId)).toThrow();
+    const { cashbox_name: _n, ...withoutCashboxName } = validItem;
+    expect(() => MyPaymentItemSchema.parse(withoutCashboxName)).toThrow();
   });
 
   it('record is REQUIRED — the null branch does not exist (FK + cascade)', () => {
@@ -3596,6 +3762,8 @@ describe('My lists ride the paginated envelope (GH #513)', () => {
         {
           id: 'pay-1',
           amount: 4500,
+          cashbox_id: null,
+          cashbox_name: null,
           method: null,
           created_at: '2026-10-21T10:00:00Z',
           record: { id: 'r-1', activity_date: '2026-10-25', service_title: 'Рисунок песком' },
@@ -3891,11 +4059,33 @@ describe('MyMasterRecordDetailSchema (GH #809)', () => {
     const parsed = MyMasterRecordDetailSchema.parse({
       ...summary,
       payments: [
-        { id: 'p-1', amount: 1000, method: 'cash', created_at: '2026-12-18T12:00:00Z' },
+        {
+          id: 'p-1',
+          amount: 1000,
+          cashbox_id: 'b86e9bfe-1e0b-580b-a7d4-286a2e47f625',
+          cashbox_name: 'Наличные',
+          method: 'cash',
+          created_at: '2026-12-18T12:00:00Z',
+        },
       ],
     });
     expect(parsed.payments).toHaveLength(1);
     expect(parsed.payments[0].amount).toBe(1000);
+    // #850: the master row carries the cashbox label pair (the real
+    // directory name — a legacy payment would keep both null).
+    expect(parsed.payments[0].cashbox_id).toBe('b86e9bfe-1e0b-580b-a7d4-286a2e47f625');
+    expect(parsed.payments[0].cashbox_name).toBe('Наличные');
+  });
+
+  it('parses a legacy detail payment (both cashbox label fields null)', () => {
+    const parsed = MyMasterRecordDetailSchema.parse({
+      ...summary,
+      payments: [
+        { id: 'p-2', amount: 500, cashbox_id: null, cashbox_name: null, method: null, created_at: null },
+      ],
+    });
+    expect(parsed.payments[0].cashbox_id).toBeNull();
+    expect(parsed.payments[0].cashbox_name).toBeNull();
   });
 
   it('parses the detail without payments (online-only block may be empty)', () => {

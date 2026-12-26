@@ -20,7 +20,6 @@ import {
   deleteVisit as apiDeleteVisit,
 } from '@memo/api-client';
 import type {
-  PaymentMethod,
   RecordResponse,
   PaymentResponse,
   TariffAudience,
@@ -346,13 +345,15 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
   // ── Payment mutations (fine-grained — use cacheSync helpers) ─────────
 
   const addPayment = useCallback(
-    async (amount: number, method: PaymentMethod, date?: string) => {
+    async (amount: number, cashboxId: string, date?: string) => {
       const payment = await createPayment({
         record_id: recordId,
         amount,
-        // #480 §3.4: PaymentMethod-typed end-to-end (the select derives from
-        // the schema) — the old cast only hid the stringly-typed form state.
-        method,
+        // #850: a payment points at an ACTIVE cashbox — the form's select is
+        // the single income source (the legacy `method` is never sent; the
+        // contract's «ровно одно из cashbox_id/method» is satisfied by
+        // cashbox_id alone).
+        cashbox_id: cashboxId,
         ...(date ? { created_at: date } : {}),
       });
       // Optimistic cache update — writes BOTH per-record and global ['payments'].
@@ -367,6 +368,19 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
     },
     [recordId, queryClient, invalidateRecord],
   );
+
+  /**
+   * #850 «Сбои и восстановление»: unknown-outcome recovery refetch. When a
+   * payment POST dies at the transport level (timeout / connection loss) the
+   * server outcome is unknown — the record's payment list (upsertPayment's
+   * reader) is invalidated + refetched (active observers refresh at once) so
+   * the UI can offer verification instead of a blind POST repeat.
+   */
+  const refreshPayments = useCallback(async () => {
+    if (recordId) {
+      await queryClient.invalidateQueries({ queryKey: qk.recordPayments(recordId) });
+    }
+  }, [queryClient, recordId]);
 
   // ── Record-level visit / visitor mutations (non fine-grained) ─────────
 
@@ -586,7 +600,7 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
   );
 
   const patchPayment = useCallback(
-    async (paymentId: string, data: { amount?: number; method?: PaymentMethod }) => {
+    async (paymentId: string, data: { amount?: number; cashbox_id?: string }) => {
       const payment = await apiPatchPayment(paymentId, data);
       // Optimistic cache update via helper — writes BOTH per-record and global ['payments'].
       // Reader: RecordModal (['payments', recordId]) + future global payments reader
@@ -713,6 +727,7 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
     updateRecord,
     addVisitor,
     addPayment,
+    refreshPayments,
     addVisitorToRecord,
     updateVisitStatus,
     addVisit,

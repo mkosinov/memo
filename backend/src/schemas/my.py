@@ -381,10 +381,17 @@ class MyPaymentItem(BaseModel):
     Ownership is THROUGH the record (a payment is "mine" iff its record
     belongs to the session's client). ``method`` is nullable by model
     (``null`` → «Способ не указан» on the screen). No ``updated_at``.
+
+    #850: ``cashbox_id``/``cashbox_name`` ride alongside ``method``
+    (both nullable — a legacy payment without a cashbox shows the same
+    «Способ не указан» label). The cabinet sees ONLY the label — no
+    commission and no balance ever reach the client.
     """
 
     id: str
     amount: int
+    cashbox_id: str | None = None
+    cashbox_name: str | None = None
     method: PaymentMethod | None = None
     created_at: datetime
     record: MyPaymentRecordContext

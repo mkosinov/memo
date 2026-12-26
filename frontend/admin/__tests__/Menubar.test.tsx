@@ -205,6 +205,10 @@ describe('Menubar', () => {
       // GH #266 T9: the positions dictionary joins the directories.
       expect(screen.getByRole('link', { name: 'Должности' })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: 'Должности' })).toHaveAttribute('href', '/positions');
+      // GH #850: the cashboxes directory — the desktop surface of the
+      // machine Visual-Compliance hint `a[href="/cashboxes"]` («Кассы»).
+      expect(screen.getByRole('link', { name: 'Кассы' })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Кассы' })).toHaveAttribute('href', '/cashboxes');
     });
   });
 

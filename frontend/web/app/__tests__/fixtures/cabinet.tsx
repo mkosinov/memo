@@ -48,11 +48,15 @@ export function myPhotoItem(overrides: Partial<MyPhotoItem> = {}): MyPhotoItem {
 }
 
 /** GET /my/client/payments items[] row (#513; route branch #584): the record context is ALWAYS
- *  present (payments ride records); method is nullable by model. */
+ *  present (payments ride records); method is nullable by model. #850: the
+ *  cashbox pair defaults to null/null — a LEGACY payment (the label comes
+ *  from `method`); cashbox tests override it. */
 export function myPaymentItem(overrides: Partial<MyPaymentItem> = {}): MyPaymentItem {
   return {
     id: "pay-1",
     amount: 6000,
+    cashbox_id: null,
+    cashbox_name: null,
     method: "card",
     created_at: "2026-06-16T12:00:00",
     record: {
@@ -110,6 +114,8 @@ export function myPaymentRowView(
     id: "pay-1",
     amountFormatted: "6 000 ₽",
     methodLabel: "Карта",
+    cashboxId: null,
+    cashboxName: null,
     dateFormatted: "16 июня",
     serviceTitle: "Мини-картина акрилом",
     lessonDateFormatted: "16 июня",

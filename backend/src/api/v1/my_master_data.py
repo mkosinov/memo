@@ -192,6 +192,12 @@ async def get_my_master_record_route(
         MyMasterPaymentRow(
             id=p.id,
             amount=p.amount,
+            # #850: the cashbox label pair — the master's payment rows show
+            # the REAL cashbox name (a legacy payment keeps both null and
+            # renders the no-cashbox fallback label); no commission and no balance
+            # ride along (the label-only pair, the MyPaymentItem idiom).
+            cashbox_id=str(p.cashbox_id) if p.cashbox_id is not None else None,
+            cashbox_name=p.cashbox_name,
             method=p.method.value if p.method is not None else None,
             created_at=p.created_at.isoformat() if p.created_at is not None else None,
         )

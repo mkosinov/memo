@@ -139,10 +139,12 @@ def _visit(record_id: str, **overrides) -> Visit:
 
 
 def _payment(record_id: str, **overrides) -> Payment:
+    # #850: the ``method`` column is gone — a direct ORM row stays
+    # legacy (``cashbox_id=None``), the only shape with no FK dependency.
     defaults: dict = dict(
         record_id=record_id,
         amount=500,
-        method="cash",
+        cashbox_id=None,
     )
     defaults.update(overrides)
     return Payment(**defaults)

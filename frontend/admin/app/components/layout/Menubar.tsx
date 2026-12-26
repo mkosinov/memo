@@ -96,6 +96,10 @@ export const DIRECTORY_ITEMS = [
   { label: 'Теги', href: '/tags' },
   // GH #266 T9: the positions dictionary (salary-side; D4).
   { label: 'Должности', href: '/positions' },
+  // GH #850: the cashboxes directory + operation ledger (/cashboxes).
+  // Single-source: the desktop sidebar AND the mobile drawer render this list,
+  // so `a[href="/cashboxes"]` exists on both surfaces.
+  { label: 'Кассы', href: '/cashboxes' },
 ] as const;
 
 /**

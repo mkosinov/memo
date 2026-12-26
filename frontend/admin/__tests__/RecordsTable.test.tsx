@@ -272,10 +272,12 @@ describe('RecordsTable', () => {
     expect(screen.getAllByLabelText('Индивидуальное занятие')).toHaveLength(2);
   });
 
-  it('detail panel lists payments with amount and method', () => {
+  it('detail panel lists payments with amount and cashbox', () => {
     renderTable();
     fireEvent.click(screen.getByText('Анна Смирнова').closest('tr')!);
-    expect(screen.getByText('Карта')).toBeInTheDocument();
+    // #850: the row reads cashbox_name — the shared mockPayment fixture is
+    // a legacy payment (no cashbox), so the panel shows the legacy label.
+    expect(screen.getByText('Касса не указана')).toBeInTheDocument();
     expect(screen.getByText('3 500₽')).toBeInTheDocument();
   });
 

@@ -97,6 +97,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.session import SessionAudience
 from src.models.activity import Activity
+from src.models.cashbox import Cashbox
 from src.models.client import Client
 from src.models.location import Location
 from src.models.master import Master
@@ -1124,7 +1125,6 @@ _COUNTERS: dict[tuple[type[Base], str], _CounterFn] = {
 type _ItemsFn = Callable[[AsyncSession, str], Awaitable[list[DependencyItem]]]
 
 _NO_TARIFF_LABEL = "Без тарифа"  # tariff_id IS NULL (или service title недоступен)
-_NO_METHOD_LABEL = "—"  # method IS NULL (D9б)
 _ANONYMOUS_LABEL = "Аноним"  # client_id IS NULL / имя клиента пусто (#286 D1)
 
 
@@ -1158,14 +1158,31 @@ async def _items_r_visits(s: AsyncSession, entity_id: str) -> list[DependencyIte
 
 
 async def _items_r_payments(s: AsyncSession, entity_id: str) -> list[DependencyItem]:
-    """Payment label «{amount}, {method}»; ``method IS NULL`` → «{amount}, —»."""
+    """Payment label «{amount}, {cashbox name}» (#850 Task 5).
+
+    The human label reads the assigned cashbox's CURRENT ``name`` —
+    built-in («Наличные»/«Карта»/«Перевод») or custom alike. A legacy
+    payment without a cashbox shows the bare amount (the old text
+    without the method part).
+    """
+    cashbox_name = (
+        select(Cashbox.name)
+        .where(Cashbox.id == Payment.cashbox_id)
+        .correlate(Payment)
+        .scalar_subquery()
+        .label("cashbox_name")
+    )
     r = await s.execute(
-        select(Payment.id, Payment.amount, Payment.method).where(Payment.record_id == entity_id)
+        select(Payment.id, Payment.amount, cashbox_name).where(Payment.record_id == entity_id)
     )
     return [
         DependencyItem(
             id=row.id,
-            label=f"{row.amount}, {row.method if row.method is not None else _NO_METHOD_LABEL}",
+            label=(
+                f"{row.amount}, {row.cashbox_name}"
+                if row.cashbox_name is not None
+                else f"{row.amount}"
+            ),
         )
         for row in r.all()
     ]

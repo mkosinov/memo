@@ -45,6 +45,7 @@ export function ClientRecordTab({ recordId, clientId, client }: ClientRecordTabP
   // patchVisit, deleteVisitDeferred).
   const {
     addPayment,
+    refreshPayments,
     patchPayment,
     deletePaymentDeferred,
     updateRecord,
@@ -348,6 +349,7 @@ export function ClientRecordTab({ recordId, clientId, client }: ClientRecordTabP
       <RecordPaymentsTable
         payments={Array.isArray(payments) ? payments : []}
         onAddPayment={addPayment}
+        onRefreshPayments={refreshPayments}
         onPatchPayment={patchPayment}
         onDeletePayment={(paymentId: string) => deletePaymentDeferred(paymentId)}
       />

@@ -43,6 +43,15 @@ from tests.test_events_sse import SSEStream
 
 pytestmark = pytest.mark.api
 
+
+@pytest.fixture(autouse=True)
+def _builtin_cashboxes(create_builtin_cashboxes):
+    """#850: payments here ride the legacy ``method`` bridge (or a
+    built-in ``cashbox_id``) — the per-test truncate wipes the migration
+    seed, so this module seeds the three built-ins itself."""
+    return create_builtin_cashboxes()
+
+
 MASTER_PASSWORD = "master-pass-1"
 
 # (label, method, path-template, minimal valid JSON body or None).

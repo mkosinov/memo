@@ -6,13 +6,14 @@ schema and the REAL seed (not the vitest hand-made mini-schema):
   - scripts/gen_seed_canon.py snapshots a pristine seeded DB into a canon
     SQL file (DELETE + re-INSERT for every non-blacklisted table);
   - frontend/admin/e2e/fixtures/seed-reset.ts (resetToSeed) applies that
-    file through the sqlite3 CLI before every e2e test.
+    file through PYTHON sqlite3 with the backend's ``lower()`` UDF
+    registered (scripts/apply_seed_canon.py) before every e2e test.
 
 The fixture builds a throwaway DB under pytest's tmp_path, generates the
-canon with the real generator subprocess, and the helper applies it with
-the exact same command the TS wrapper uses. Pollution techniques are
-ported from frontend/admin/__tests__/seed-reset.test.ts (resetToSeed
-group) — techniques, not verbatim TS.
+canon with the real generator subprocess, and the helper applies it the
+same way the TS wrapper does (python sqlite3 + the UDF). Pollution
+techniques are ported from frontend/admin/__tests__/seed-reset.test.ts
+(resetToSeed group) — techniques, not verbatim TS.
 """
 
 import hashlib
@@ -65,21 +66,6 @@ FIXED_IDS = {
 }
 
 
-def _require_sqlite3_cli() -> None:
-    """Fail with ONE named reason when the sqlite3 CLI is missing.
-
-    Without the utility both the apply helper and these tests collapse
-    into a pile of confusing errors; a single named failure is the spec
-    (design doc §Риски).
-    """
-    try:
-        subprocess.run(
-            ["sqlite3", "--version"], check=True, capture_output=True, shell=False
-        )
-    except (FileNotFoundError, subprocess.CalledProcessError) as exc:
-        pytest.fail(f"sqlite3 CLI is not available (`sqlite3 --version`): {exc!r}")
-
-
 @dataclass(frozen=True)
 class CanonStack:
     """Paths of a canon test + canon application exactly like resetToSeed."""
@@ -89,7 +75,12 @@ class CanonStack:
     sandbox: Path  # the test's tmp_path — a destructive canon must not escape it
 
     def apply(self) -> None:
-        """Apply the canon with the very command resetToSeed uses."""
+        """Apply the canon the way resetToSeed does — through PYTHON
+        sqlite3 with the backend's ``lower()`` UDF registered
+        (scripts/apply_seed_canon.py; GH #850 Task 11: the sqlite3 CLI's
+        builtin ``lower`` writes functional-index entries
+        (ux_cashboxes_active_lower_name / ux_specialties_lower_title) that
+        the backend's UDF-registered connections cannot maintain)."""
         # The retry wrapper (sqliteExecWithRetry) is a TS-side concern and is deliberately not reproduced here.
         sandbox = self.sandbox.resolve()
         assert self.db.resolve().is_relative_to(sandbox), (
@@ -98,11 +89,18 @@ class CanonStack:
         assert self.canon.resolve().is_relative_to(sandbox), (
             f"canon file is outside tmp_path: {self.canon}"
         )
-        subprocess.run(
-            ["sqlite3", str(self.db), f".read '{self.canon}'"],
-            check=True,
-            shell=False,
-        )
+        conn = sqlite3.connect(str(self.db))
+        try:
+            conn.create_function(
+                "lower",
+                1,
+                lambda s: s.lower() if s is not None else None,
+                deterministic=True,
+            )
+            conn.executescript(self.canon.read_text(encoding="utf-8"))
+            conn.commit()
+        finally:
+            conn.close()
 
 
 def scalar(db: Path, sql: str) -> Any:
@@ -202,8 +200,8 @@ def pollute(stack: CanonStack) -> dict[str, Any]:
             (r1_id, ts, ts),  # r1 is deleted — an orphan on purpose
         )
         cur.execute(
-            "INSERT INTO payments (id, record_id, amount, method, created_at, updated_at) "
-            "VALUES ('polluted-payment', ?, 123, 'cash', ?, ?)",
+            "INSERT INTO payments (id, record_id, amount, cashbox_id, created_at, updated_at) "
+            "VALUES ('polluted-payment', ?, 123, 'b86e9bfe-1e0b-580b-a7d4-286a2e47f625', ?, ?)",
             (r1_id, ts, ts),
         )
         cur.execute(
@@ -238,8 +236,8 @@ def pollute(stack: CanonStack) -> dict[str, Any]:
             (uuid_ids["visits"], r1_id, ts, ts),
         )
         cur.execute(
-            "INSERT INTO payments (id, record_id, amount, method, created_at, updated_at) "
-            "VALUES (?, ?, 456, 'cash', ?, ?)",
+            "INSERT INTO payments (id, record_id, amount, cashbox_id, created_at, updated_at) "
+            "VALUES (?, ?, 456, 'b86e9bfe-1e0b-580b-a7d4-286a2e47f625', ?, ?)",
             (uuid_ids["payments"], r1_id, ts, ts),
         )
         conn.commit()
@@ -271,6 +269,16 @@ _DEFAULT_TEMPLATE = {
 }
 
 
+# The three built-in cashboxes from migration c8a4e2f6b0d9: create_all does
+# not run migrations, but the seed now references them by FK — the fixture
+# reproduces the migration's data inserts, same as _DEFAULT_TEMPLATE above.
+_BUILTIN_CASHBOXES = (
+    ("b86e9bfe-1e0b-580b-a7d4-286a2e47f625", "Наличные", "cash"),
+    ("fee1289b-d6b8-5e88-8761-68a098e0d315", "Карта", "card"),
+    ("e061c273-a91e-50ad-8145-d6a7724ad3b1", "Перевод", "transfer"),
+)
+
+
 @pytest.fixture
 async def canon_stack(tmp_path: Path) -> CanonStack:
     """Build a REAL schema + REAL seed under tmp_path, then generate the canon.
@@ -292,8 +300,6 @@ async def canon_stack(tmp_path: Path) -> CanonStack:
          shell=False, sys.executable, check=True, timeout as a
          hang-guard).
     """
-    _require_sqlite3_cli()
-
     db = tmp_path / "canon-test.db"
     canon = tmp_path / "canon-test.db.canon.sql"
 
@@ -311,6 +317,22 @@ async def canon_stack(tmp_path: Path) -> CanonStack:
         built = {row[0] for row in result}
     missing = EXPECTED_TABLES - built
     assert not missing, f"real schema is missing canon-relevant tables: {missing}"
+
+    # Built-in cashboxes (migration c8a4e2f6b0d9 mirror) BEFORE the seed:
+    # seed payments carry cashbox_id FKs pointing at them.
+    _exec(
+        db,
+        *[
+            (
+                "INSERT INTO cashboxes (id, name, legacy_code, commission_kind,"
+                " commission_basis_points, commission_fixed_kopecks, is_active,"
+                " created_at, updated_at)"
+                " VALUES (?, ?, ?, 'percent', 0, NULL, 1, ?, ?)",
+                (cb_id, cb_name, cb_code, TS, TS),
+            )
+            for cb_id, cb_name, cb_code in _BUILTIN_CASHBOXES
+        ],
+    )
 
     await seed_data(manager)
     async with manager.async_session() as session:

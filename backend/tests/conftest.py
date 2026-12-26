@@ -267,10 +267,42 @@ async def _truncate_all_tables(engine):
         Visitor,
     )
 
+    # GH #850: the migration's ``cashbox_operations_no_delete`` BEFORE
+    # DELETE trigger aborts any ledger DELETE — the per-table truncate
+    # below would fail on the FIRST test after one that seeds ledger
+    # rows. Drop both immutability triggers for the truncate and
+    # recreate them (migration-identical DDL) right after: every test
+    # starts from a clean ledger AND keeps live triggers (Task 3's
+    # raw-UPDATE/DELETE immutability contract stays testable).
+    drop_cashbox_triggers = (
+        "DROP TRIGGER IF EXISTS cashbox_operations_no_update",
+        "DROP TRIGGER IF EXISTS cashbox_operations_no_delete",
+    )
+    recreate_cashbox_triggers = (
+        """
+        CREATE TRIGGER cashbox_operations_no_update
+        BEFORE UPDATE ON cashbox_operations
+        BEGIN
+            SELECT RAISE(ABORT, 'cashbox_operations immutable');
+        END
+        """,
+        """
+        CREATE TRIGGER cashbox_operations_no_delete
+        BEFORE DELETE ON cashbox_operations
+        BEGIN
+            SELECT RAISE(ABORT, 'cashbox_operations immutable');
+        END
+        """,
+    )
+
     async with engine.begin() as conn:
         await conn.execute(text("PRAGMA foreign_keys=OFF"))
+        for stmt in drop_cashbox_triggers:
+            await conn.execute(text(stmt))
         for table in reversed(Base.metadata.sorted_tables):
             await conn.execute(text(f"DELETE FROM {table.name}"))
+        for stmt in recreate_cashbox_triggers:
+            await conn.execute(text(stmt))
         await conn.execute(text("PRAGMA foreign_keys=ON"))
 
 
@@ -563,10 +595,58 @@ def create_visitor(api_client, create_client):
 
 
 @pytest.fixture
-def create_payment(api_client, create_record):
+def create_builtin_cashboxes():
+    """Seed the THREE built-in cashboxes (#850) — returns a factory whose
+    dict carries the CARD cashbox id.
+
+    The built-ins are migration data (``c8a4e2f6b0d9`` inserts them under
+    FIXED uuids — the deterministic seed canon), so the per-test truncate
+    wipes them. Suites that POST payments through the #850 contract (the
+    ``method`` adapter resolves ``cash/card/transfer`` by ``legacy_code``)
+    opt in via this factory — the same «fixture reproduces the migration's
+    data inserts» idiom as ``test_seed_canon._BUILTIN_CASHBOXES``. Used as
+    an fk_map fixture by the generic-contract harnesses, so the protocol
+    matches the ``create_*`` factories (callable → dict with ``"id"``).
+
+    Fixed ids (mirrors of the migration / ``src/seed/seed.py``)::
+
+        cash     b86e9bfe-1e0b-580b-a7d4-286a2e47f625  «Наличные»
+        card     fee1289b-d6b8-5e88-8761-68a098e0d315  «Карта»
+        transfer e061c273-a91e-50ad-8145-d6a7724ad3b1  «Перевод»
+    """
+    def factory() -> dict:
+        for cashbox_id, name, legacy_code in (
+            ("b86e9bfe-1e0b-580b-a7d4-286a2e47f625", "Наличные", "cash"),
+            ("fee1289b-d6b8-5e88-8761-68a098e0d315", "Карта", "card"),
+            ("e061c273-a91e-50ad-8145-d6a7724ad3b1", "Перевод", "transfer"),
+        ):
+            query_db_params(
+                "INSERT OR IGNORE INTO cashboxes (id, name, legacy_code,"
+                " commission_kind, commission_basis_points, commission_fixed_kopecks,"
+                " is_active, created_at, updated_at)"
+                " VALUES (:id, :name, :code, 'percent', 0, NULL, 1,"
+                " datetime('now'), datetime('now'))",
+                {"id": cashbox_id, "name": name, "code": legacy_code},
+            )
+        return {"id": "fee1289b-d6b8-5e88-8761-68a098e0d315"}  # card — the default
+
+    # Seed EAGERLY at fixture setup: declaring the dependency is enough —
+    # suites that never call the factory themselves (``create_payment``
+    # composes payloads with ``method=``, scope worlds POST inline) still
+    # get the rows. The harness fk_map calls it again — a no-op re-seed
+    # (INSERT OR IGNORE).
+    factory()
+    return factory
+
+
+@pytest.fixture
+def create_payment(api_client, create_record, create_builtin_cashboxes):
     """Factory: creates a payment via API (GH #371 list matrix).
 
-    Composes the full record chain (payment requires ``record_id``).
+    Composes the full record chain (payment requires ``record_id``); the
+    #850 contract needs a cashbox choice — the legacy ``method`` bridge
+    resolves to the built-in cashbox (seeded by
+    ``create_builtin_cashboxes``).
     Usage::
         payment = create_payment()
         payment = create_payment(amount=1500, method="cash")

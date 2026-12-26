@@ -368,7 +368,17 @@ export function DataTable<T>({
                     onRowClick?.(row);
                   }}
                   className={`border-b ${onRowClick ? 'cursor-pointer ' : ''}transition-colors ${rowClassName?.(row) ?? ''}`}
-                  style={{ borderColor: 'var(--line)' }}
+                  // GH #850 e2e: an OPEN row menu must paint above the rows
+                  // BELOW it. The hover effect (`hover:opacity-80`, from
+                  // rowClassName) makes the hovered row a stacking context
+                  // (opacity < 1) — its `--z-base` dropdown is flattened
+                  // INTO the row and the NEXT row's `position:relative`
+                  // action cell then paints over the menu, making it
+                  // unclickable for every non-last row. Lifting the owning
+                  // row while its menu is open restores the natural
+                  // overlay; rows are geometrically disjoint, so nothing
+                  // else shifts.
+                  style={{ borderColor: 'var(--line)', ...(menuOpen ? { position: 'relative', zIndex: 'var(--z-base)' } : {}) }}
                   data-testid={rowTestId ? rowTestId(row) : undefined}
                 >
                   {visibleColumns.map((col) => (

@@ -81,6 +81,35 @@ export const qk = {
   materials: ['materials'] as const,
   tags: ['tags'] as const,
   photos: ['photos'] as const,
+  // GH #850: the cashboxes directory family prefix. The paged table
+  // (contexts/CashboxesContext.tsx) keys directly under it; the Task 8
+  // per-cashbox history (getCashboxOperations) nests under the SAME prefix
+  // via `cashboxOperations` below — one prefix invalidation from the own
+  // mutations (hooks/useCashboxesMutations.ts) refreshes the directory AND
+  // every open history. NOT in lib/invalidate.ts's INVALIDATION_MAP (the
+  // positions/specialties SSE-omission rule — own mutations invalidate the
+  // prefix directly).
+  cashboxes: ['cashboxes'] as const,
+  // GH #850 Task 8: the cashbox operation ledger (GET /cashboxes/{id}/operations)
+  // — NESTED under the ['cashboxes'] family prefix (the scheduleMasters
+  // precedent), so the archive/restore mutations' prefix invalidation keeps
+  // the aggregate columns (balance, operations_count) and the open history
+  // in sync without touching invalidate.ts.
+  cashboxOperations: (id: string) => ['cashboxes', 'operations', id] as const,
+  // GH #850 Task 8 dispatch 2: the history-page header source (CURRENT name +
+  // live balance_kopecks + operations_count) — GET /cashboxes narrowed by the
+  // ?id= set filter (there is no GET /cashboxes/{id} route) with status=all,
+  // so archived cashboxes resolve too (their history stays reachable). NESTED
+  // under the ['cashboxes'] prefix like cashboxOperations — the manual-ops
+  // mutation invalidates the prefix once and refreshes the header, the
+  // ledger AND the directory together.
+  cashboxCurrent: (id: string) => ['cashboxes', 'current', id] as const,
+  // GH #850 Task 9: the payment form's cashbox select source (GET
+  // /cashboxes/active — id+name of ACTIVE cashboxes only, admin AND master).
+  // NESTED under the ['cashboxes'] prefix like cashboxOperations — the
+  // archive/restore mutations' prefix invalidation drops an archived cashbox
+  // from the payment select without touching invalidate.ts.
+  cashboxesActive: ['cashboxes', 'active'] as const,
   // GH #344 §7: the «Журнал» paged-list family prefix. The journal is
   // append-only and has no invalidation sources of its own (reads age out
   // via the standard staleTime) — own fetches key under this prefix only.

@@ -42,6 +42,10 @@ def _resolve_fk_ids(request: pytest.FixtureRequest, cfg: EntityConfig) -> dict[s
     it POSTs the parent via the API and returns the response dict with "id".
     Mirrors make_entity in tests/services/test_generic_service_contract.py.
     """
+    # Seed fixtures first (cfg.seed_fixtures) — rows the writers depend
+    # on, never payload fields (see EntityConfig.seed_fixtures).
+    for fixture_name in cfg.seed_fixtures:
+        request.getfixturevalue(fixture_name)()
     fk_ids: dict[str, Any] = {}
     for field, fixture_name in cfg.fk_map.items():
         factory = request.getfixturevalue(fixture_name)

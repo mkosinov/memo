@@ -60,6 +60,13 @@ SCOPE_WIRED_ROUTERS: frozenset[str] = frozenset({
     "visitors",    # T2: visibility predicate + get_scoped gates
     "visits",      # T2: visit → record → activity predicates + gates
     "payments",    # T4: stmt-builder + get_scoped + totals filter
+    # #850: the cashbox directory — every route sits behind
+    # ``require_permission`` (admin for the directory/operations, the
+    # payments:read shared guard shape), so there is no per-master
+    # narrowing to wire: the router is scope-CLASSIFIED, its reads are
+    # permission-guarded (factual classification, not a new permission
+    # decision).
+    "cashboxes",
     "photos",      # T5: EXISTS-scope + get_scoped
     # GH #809: the master DATA contract (/my/master/activities, /records)
     # — narrowed by the router's own master-data scope dependency (ONE
@@ -361,6 +368,20 @@ UNSCOPED_ALLOWED_WITHIN_WIRED_ROUTERS: dict[str, dict[tuple[str, str], str]] = {
         ("PATCH", "/api/v1/payments/{id}"): "payments:write + scope gates (T4)",
         ("DELETE", "/api/v1/payments/{id}"): "payments:write + scope gates (T4)",
     },
+    # #850: the cashbox directory — reference data with NO master-owned
+    # rows, every route sits behind ``require_permission`` (the master
+    # sees only the /active selector list). Permission-guarded, not
+    # scope-narrowed — the factual classification.
+    "cashboxes": {
+        ("GET", "/api/v1/cashboxes"): "cashboxes:read admin list — master has no token → 403",
+        ("GET", "/api/v1/cashboxes/active"): "cashboxes:read selector list (admin + master)",
+        ("GET", "/api/v1/cashboxes/{id}/operations"): "cashboxes:read admin journal — master has no token → 403",
+        ("POST", "/api/v1/cashboxes"): "cashboxes:write admin-only create",
+        ("PATCH", "/api/v1/cashboxes/{id}"): "cashboxes:write admin-only patch",
+        ("POST", "/api/v1/cashboxes/{id}/archive"): "cashboxes:write admin-only archive",
+        ("POST", "/api/v1/cashboxes/{id}/restore"): "cashboxes:write admin-only restore",
+        ("POST", "/api/v1/cashboxes/{id}/operations"): "cashboxes:write admin-only manual operation",
+    },
     "photos": {
         ("POST", "/api/v1/photos"): "photos:write + scope gates (T5)",
         ("PUT", "/api/v1/photos/{id}"): "photos:write + scope gates (T5)",
@@ -621,6 +642,12 @@ class TestMasterScopeCoverageContract:
 class Test404FastPath:
     """«Чужое ≈ не существует»: foreign id and missing id return the SAME
     404 — no 403, no 200 leak — on every master-readable point-get."""
+
+    @pytest.fixture(autouse=True)
+    def _builtin_cashboxes(self, create_builtin_cashboxes):
+        """#850: the payments fast-path probe POSTs with ``method=`` —
+        the legacy bridge needs the built-in cashboxes seeded."""
+        return create_builtin_cashboxes()
 
     @pytest.mark.parametrize(
         ("url_foreign", "url_missing"),

@@ -1,4 +1,6 @@
-export type ArchivePart = 'мастер' | 'локация' | 'услуга';
+// GH #850: 'касса' — the cashboxes directory status cell archives its row
+// with this badge (the pill's own entity, not a related one → parts ['касса']).
+export type ArchivePart = 'мастер' | 'локация' | 'услуга' | 'касса';
 
 export interface ArchiveBadgeProps {
   /** Which related entities are archived, in display order. */

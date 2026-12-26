@@ -60,6 +60,12 @@ import {
 // ClientRecordTab (inside the real ClientCardModal) reads gridFrequency from
 // the grid-settings context only.
 
+// #850: RecordPaymentsTable reads the session role for the US-7 empty-list
+// branch — tests run as admin (the clients surfaces are admin-only).
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { role: 'admin' } }),
+}));
+
 vi.mock('@/contexts/schedule/GridSettingsContext', () => ({
   useGridSettings: vi.fn(() => createMockGridSettings()),
 }));
@@ -225,6 +231,10 @@ describe('ClientCardModal ↔ ClientInfoTab integration (real components)', () =
       if (Array.isArray(queryKey) && queryKey[0] === 'visitors') {
         return { data: mockVisitors, isLoading: false, error: null } as any;
       }
+      // #850: the payment form's active-cashbox list (useActiveCashboxes)
+      if (Array.isArray(queryKey) && queryKey[0] === 'cashboxes') {
+        return { data: [{ id: 'cb-1', name: 'Основная касса' }], isLoading: false, error: null } as any;
+      }
       // Default: single record query for ClientRecordTab
       return { data: mockRecord, isLoading: false, error: null } as any;
     });
@@ -380,7 +390,7 @@ describe('ClientCardModal ↔ ClientRecordTab integration (real components)', ()
       amount: 1000,
       method: 'card',
       created_at: '',
-      updated_at: '',
+      updated_at: '', cashbox_id: null, cashbox_name: null,
     });
     vi.mocked(getClientVisitors).mockResolvedValue(mockVisitors);
     vi.mocked(patchVisit).mockResolvedValue({ ...mockRecord.visits[0], status: 'visited' });
@@ -418,6 +428,10 @@ describe('ClientCardModal ↔ ClientRecordTab integration (real components)', ()
       }
       if (Array.isArray(queryKey) && queryKey[0] === 'payments') {
         return { data: [], isLoading: false, error: null } as any;
+      }
+      // #850: the payment form's active-cashbox list (useActiveCashboxes)
+      if (Array.isArray(queryKey) && queryKey[0] === 'cashboxes') {
+        return { data: [{ id: 'cb-1', name: 'Основная касса' }], isLoading: false, error: null } as any;
       }
       // Default: single record query for ClientRecordTab
       return { data: mockRecord, isLoading: false, error: null } as any;
@@ -481,7 +495,7 @@ describe('ClientCardModal ↔ ClientRecordTab integration (real components)', ()
       expect(createPayment).toHaveBeenCalledWith({
         record_id: 'rec1',
         amount: 2500,
-        method: 'card',
+        cashbox_id: 'cb-1',
         created_at: expect.any(String),
       });
     });
@@ -599,7 +613,7 @@ describe('Cross-page integration: create client → view → edit → save', () 
       amount: 1000,
       method: 'card',
       created_at: '',
-      updated_at: '',
+      updated_at: '', cashbox_id: null, cashbox_name: null,
     });
     vi.mocked(getClientVisitors).mockResolvedValue(mockVisitors);
     vi.mocked(apiUpdateClient).mockResolvedValue(mockClient);
@@ -709,7 +723,7 @@ describe('Error scenarios: create client fails', () => {
       amount: 1000,
       method: 'card',
       created_at: '',
-      updated_at: '',
+      updated_at: '', cashbox_id: null, cashbox_name: null,
     });
     vi.mocked(getClientVisitors).mockResolvedValue(mockVisitors);
     vi.mocked(apiUpdateClient).mockResolvedValue(mockClient);

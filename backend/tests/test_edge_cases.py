@@ -13,6 +13,15 @@ from tests.generic_contract import _serialized_keys
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(autouse=True)
+def _builtin_cashboxes(create_builtin_cashboxes):
+    """#850: payments here ride the legacy ``method`` bridge — the
+    per-test truncate wipes the migration seed, so this module seeds
+    the three built-ins itself."""
+    return create_builtin_cashboxes()
+
+
+
 # ─── Existing enum validation tests (kept as-is) ──────────────────────────────
 
 
@@ -272,7 +281,9 @@ class TestPaymentEdgeCases:
         assert response.status_code == 422
 
     def test_payment_no_method(self, api_client, create_record):
-        """Omitting method → 201 (method is optional in schema)."""
+        """#850: POST without a cashbox choice → 422 CASHBOX_REQUIRED
+        («ровно одно из cashbox_id/method» — a legacy-shaped body cannot
+        be created through the API at all)."""
         record = create_record()
         payload = {
             "record_id": record["id"],
@@ -280,11 +291,13 @@ class TestPaymentEdgeCases:
         }
         response = api_client.post("/api/v1/payments", json=payload)
 
-        assert response.status_code == 201
-        assert response.json()["method"] is None
+        assert response.status_code == 422
+        assert response.json()["detail"]["code"] == "CASHBOX_REQUIRED"
 
     def test_payment_invalid_record_id(self, api_client):
-        """Non-existent record_id → should be rejected (FK enforced)."""
+        """#850: a nonexistent record has no record → service chain — the
+        posting precheck rejects the write with 409
+        PAYMENT_SERVICE_UNAVAILABLE before the FK would."""
         payload = {
             "record_id": "nonexistent-record-id",
             "amount": 1000,
@@ -292,8 +305,8 @@ class TestPaymentEdgeCases:
         }
         response = api_client.post("/api/v1/payments", json=payload)
 
-        # FK enforcement rejects this with 422
-        assert response.status_code == 422
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "PAYMENT_SERVICE_UNAVAILABLE"
 
 
 # ─── Activity edge cases ──────────────────────────────────────────────────────

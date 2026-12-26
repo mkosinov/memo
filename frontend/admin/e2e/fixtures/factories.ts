@@ -23,6 +23,17 @@ import { SEED_WEEK_MONDAY } from "./seed-week";
 // carry the canonical standalone recipe.
 const BACKEND = resolveBackendUrl();
 
+/**
+ * #850: built-in cashbox ids (FIXED uuids — the #850 migration
+ * c8a4e2f6b0d9 and backend seed insert them deterministically, so the
+ * payment factories can target «Карта» by id without a seed lookup).
+ * `payments.method` is gone from the DB; the API keeps it only as a
+ * legacy adapter.
+ */
+export const CASHBOX_CARD_ID = "fee1289b-d6b8-5e88-8761-68a098e0d315"; // «Карта»
+export const CASHBOX_CASH_ID = "b86e9bfe-1e0b-580b-a7d4-286a2e47f625"; // «Наличные»
+export const CASHBOX_TRANSFER_ID = "e061c273-a91e-50ad-8145-d6a7724ad3b1"; // «Перевод»
+
 let testCounter = 0;
 function uid(): string {
   testCounter++;
@@ -160,7 +171,7 @@ export async function createTestRecordWithPayment(
       data: {
         record_id: record.id,
         amount,
-        method: "card",
+        cashbox_id: CASHBOX_CARD_ID,
       },
     });
     if (paymentResp.ok()) {
@@ -481,7 +492,7 @@ export async function createTestPayment(
     data: {
       record_id: recordId,
       amount: overrides?.amount ?? 3500,
-      method: "card",
+      cashbox_id: CASHBOX_CARD_ID,
     },
   });
   expect(resp.ok()).toBeTruthy();

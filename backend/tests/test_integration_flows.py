@@ -11,6 +11,15 @@ from tests.conftest import query_db
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(autouse=True)
+def _builtin_cashboxes(create_builtin_cashboxes):
+    """#850: payments here ride the legacy ``method`` bridge — the
+    per-test truncate wipes the migration seed, so this module seeds
+    the three built-ins itself."""
+    return create_builtin_cashboxes()
+
+
+
 # ─── Flow 1: Phone → Client → Record → Visit (complete booking) ─────────────
 
 
@@ -171,14 +180,16 @@ class TestPaymentFlow:
         assert result[0]["total"] == 3500
 
     def test_payment_for_nonexistent_record_rejected(self, api_client) -> None:
-        """Payment for non-existent record should fail (FK constraint)."""
+        """#850: a nonexistent record has no record → service chain — the
+        posting precheck rejects the write with 409
+        PAYMENT_SERVICE_UNAVAILABLE before the FK would."""
         resp = api_client.post("/api/v1/payments", json={
             "record_id": "nonexistent-id",
             "amount": 1000,
             "method": "cash",
         })
-        # FK constraint should reject this (500 or 404/422 depending on error handling)
-        assert resp.status_code in (404, 422, 500)
+        assert resp.status_code == 409
+        assert resp.json()["detail"]["code"] == "PAYMENT_SERVICE_UNAVAILABLE"
 
 
 # ─── Flow 3: Delete cascade (soft-delete record → visits excluded) ───────────

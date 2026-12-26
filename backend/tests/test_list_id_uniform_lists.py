@@ -332,7 +332,7 @@ class TestScopeSmokeIdNarrowing:
 
     @pytest.fixture
     def scoped_world(self, api_client, make_master, create_master,
-                      create_activity, create_client):
+                      create_activity, create_client, create_builtin_cashboxes):
         """Two own + one foreign entity for visitors/activities/payments.
 
         ``own`` rows sit on the scoped master's activities (visitors via

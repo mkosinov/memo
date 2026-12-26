@@ -518,7 +518,7 @@ describe('ActivityDetailsModal — API integration', () => {
     vi.mocked(createClient).mockResolvedValue({ id: 'c_new', name: 'New', phone: '+7', email: null, channel: 'telegram', created_at: '', updated_at: '', archived: false, notification_enabled: true });
     vi.mocked(createVisitor).mockResolvedValue({ id: 'vis_new', client_id: 'c1', name: 'V', age: null, created_at: '', updated_at: '' });
     vi.mocked(dryRunDeleteRecord).mockResolvedValue(undefined);
-    vi.mocked(createPayment).mockResolvedValue({ id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '', updated_at: '' });
+    vi.mocked(createPayment).mockResolvedValue({ id: 'p1', record_id: 'r1', amount: 1000, method: 'card', created_at: '', updated_at: '', cashbox_id: null, cashbox_name: null });
     vi.mocked(getClientByPhone).mockRejectedValue(new Error('Not found'));
     // #191/#140: booking tabs come from useActivityRecords; client c1 resolves
     // per-tab via useClient (no clients list anywhere).
@@ -1110,7 +1110,7 @@ describe('ClientTab — layout & features', () => {
   // PaymentResponse[] (typed — method is the PaymentMethod union since
   // #480 §3.3; a loose `string | null` annotation no longer type-checks).
   const mockPayments: PaymentResponse[] = [
-    { id: 'p1', record_id: 'r1', amount: 3500, method: 'card', created_at: '', updated_at: '' },
+    { id: 'p1', record_id: 'r1', amount: 3500, method: 'card', created_at: '', updated_at: '', cashbox_id: null, cashbox_name: null },
   ];
 
   // Hook-driven prop signature (#127 Task 7; GH #140 — no `client` prop).

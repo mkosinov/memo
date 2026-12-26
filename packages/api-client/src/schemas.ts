@@ -773,6 +773,12 @@ export type MyMasterRecordSummary = z.infer<typeof MyMasterRecordSummarySchema>;
 export const MyMasterPaymentRowSchema = z.object({
   id: z.string(),
   amount: z.number(),
+  // #850: the cashbox label pair rides alongside the legacy `method`
+  // bridge (both nullable — a legacy payment without a cashbox renders
+  // «Касса не указана»). The master sees ONLY the label: no commission
+  // and no balance ever reach this contract (the MyPaymentItem idiom).
+  cashbox_id: z.string().nullable(),
+  cashbox_name: z.string().nullable(),
   method: z.string().nullable(),
   created_at: z.string().nullable(),
 });
@@ -847,8 +853,14 @@ export const PaymentResponseSchema = z.object({
   amount: z.number(),
   // strict (#480 §3.3, mirror fix): backend PaymentResponse inherits
   // PaymentBase.method: PaymentMethod | None — the client was looser than
-  // the contract.
+  // the contract. #850: `method` is the READ-side bridge only — the built-in
+  // cashbox's legacy_code (null for a custom cashbox or no cashbox).
   method: PaymentMethodSchema.nullable(),
+  // #850: the assigned cashbox — both null on a legacy payment. The backend
+  // serializes the None defaults ALWAYS (no exclude_none), so an absent key
+  // is a contract violation, not an optional legacy marker (#817 lesson).
+  cashbox_id: z.string().uuid().nullable(),
+  cashbox_name: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -916,20 +928,289 @@ export const RecordUpdateSchema = z.object({
 }).strict();
 export type RecordUpdate = z.infer<typeof RecordUpdateSchema>;
 
-// ─── PaymentCreate (request body) ────────────────────────────────────────
+// ─── PaymentCreate / PaymentUpdate (request bodies) ──────────────────────
 
-export const PaymentCreateSchema = z.object({
+// Shared body (mirrors backend PaymentBase, #850): exactly ONE income source
+// rides the wire — `cashbox_id` (a directory UUID) or the legacy `method`
+// (resolved server-side into the built-in cashbox by legacy_code; NEVER
+// persisted). Explicit nulls count as absent — the backend's exclusivity
+// check counts only non-null values. created_at is the optional client
+// timestamp (ISO 8601) — omitted → backend defaults to now.
+const PaymentBaseSchema = z.object({
   record_id: z.string(),
   amount: z.number(),
-  method: PaymentMethodSchema.optional(),
-  /** Optional client-supplied timestamp (ISO 8601). If omitted, backend defaults to now. */
+  cashbox_id: z.string().uuid().nullable().optional(),
+  method: PaymentMethodSchema.nullable().optional(),
   created_at: z.string().optional(),
 });
 
+export const PaymentCreateSchema = PaymentBaseSchema.superRefine((data, ctx) => {
+  // «Ровно одно из cashbox_id/method» (#850 spec «API и безопасность»):
+  // neither → 422 CASHBOX_REQUIRED server-side; both → a validation 422.
+  // A legacy-shaped body (no cashbox at all) is not valid for POST.
+  const chosen = [data.cashbox_id, data.method].filter((v) => v !== null && v !== undefined);
+  if (chosen.length === 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['cashbox_id'],
+      message: 'choose exactly one of cashbox_id / method',
+    });
+  } else if (chosen.length > 1) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['cashbox_id'],
+      message: 'cashbox_id and method are mutually exclusive — pass exactly one',
+    });
+  }
+});
 export type PaymentCreate = z.infer<typeof PaymentCreateSchema>;
 
-export const PaymentUpdateSchema = PaymentCreateSchema.partial();
+// PUT full-replacement body (#850): both sources MAY be absent — an absent
+// pair leaves the cashbox unchanged — but never BOTH together (422).
+export const PaymentUpdateSchema = PaymentBaseSchema.partial().superRefine((data, ctx) => {
+  const chosen = [data.cashbox_id, data.method].filter((v) => v !== null && v !== undefined);
+  if (chosen.length > 1) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['cashbox_id'],
+      message: 'cashbox_id and method are mutually exclusive — pass at most one',
+    });
+  }
+});
 export type PaymentUpdate = z.infer<typeof PaymentUpdateSchema>;
+
+// ─── Cashboxes directory & operation ledger (#850 — mirrors backend
+// src/schemas/cashbox.py) ──────────────────────────────────────────────────
+// The commission-rate ceiling (#850 spec «Данные и инварианты»): basis
+// points are hundredths of a percent — 10000 = 100% of the payment,
+// nothing above is a valid share. Exported so UI form validators share the
+// one number (backend MAX_BASIS_POINTS single-source idiom).
+export const CASHBOX_MAX_BASIS_POINTS = 10000;
+
+export const CashboxCommissionKindSchema = z.enum(['percent', 'fixed']);
+export type CashboxCommissionKind = z.infer<typeof CashboxCommissionKindSchema>;
+
+// Ledger row kind: a payment's receipt/commission posting, a reversal row of
+// any payment mutation, or a manual cashbox movement (backend
+// CashboxOperationType order).
+export const CashboxOperationTypeSchema = z.enum([
+  'payment',
+  'commission',
+  'reversal',
+  'withdrawal',
+  'adjustment',
+]);
+export type CashboxOperationType = z.infer<typeof CashboxOperationTypeSchema>;
+
+// Directory row (read shape): `balance_kopecks`/`operations_count` are the
+// ledger aggregates (SUM(amount_kopecks) and the row count — computed by the
+// repository, not columns). .strict() pins the contract — a stray key fails
+// loudly instead of being dropped (the #817 NotificationDelivery precedent
+// for a brand-new vertical).
+export const CashboxSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  commission_kind: CashboxCommissionKindSchema,
+  commission_basis_points: z.number().int(),
+  commission_fixed_kopecks: z.number().int().nullable(), // null = percent rule
+  is_active: z.boolean(),
+  balance_kopecks: z.number().int(),
+  operations_count: z.number().int(),
+  created_at: z.string(), // ISO datetime string
+  updated_at: z.string(), // ISO datetime string
+}).strict();
+export type Cashbox = z.infer<typeof CashboxSchema>;
+export const CashboxListResponseSchema = paginatedSchema(CashboxSchema).strict();
+export type CashboxListResponse = z.infer<typeof CashboxListResponseSchema>;
+
+// POST /api/v1/cashboxes body. `commission_kind` picks the meaningful rate
+// column: percent → commission_basis_points (absent → backend default 0 =
+// no commission); fixed → commission_fixed_kopecks REQUIRED (a fixed rule
+// without an amount is an incomplete rule, not a zero one). The inactive
+// rate field must stay ABSENT — an explicit null is a validation error
+// (no "blank the rate" intent exists; .optional() without .nullable()
+// rejects null at the field level, extra="forbid" parity via .strict()).
+export const CashboxCreateSchema = z
+  .object({
+    // The raw typed string; the server normalizes (trim + whitespace
+    // collapse + NFC) BEFORE the length check (NormalizedTitle) — the
+    // MyClientNameUpdate precedent: client sends raw, bounds mirror the
+    // post-normalization ceiling.
+    name: z.string().min(1).max(100),
+    commission_kind: CashboxCommissionKindSchema,
+    commission_basis_points: z.number().int().min(0).max(CASHBOX_MAX_BASIS_POINTS).optional(),
+    commission_fixed_kopecks: z.number().int().min(0).optional(),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.commission_kind === 'fixed') {
+      if (data.commission_fixed_kopecks === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['commission_fixed_kopecks'],
+          message: 'a fixed cashbox requires commission_fixed_kopecks',
+        });
+      }
+      if (data.commission_basis_points !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['commission_basis_points'],
+          message: 'a fixed cashbox must not carry commission_basis_points',
+        });
+      }
+    } else if (data.commission_fixed_kopecks !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['commission_fixed_kopecks'],
+        message: 'a percent cashbox must not carry commission_fixed_kopecks',
+      });
+    }
+  });
+export type CashboxCreate = z.input<typeof CashboxCreateSchema>;
+
+// PATCH /api/v1/cashboxes/{id} body — every field optional (absent = keep);
+// an explicit null on a rate field is a VALIDATION error (the generic PATCH
+// "null means don't change" idiom is narrowed: a rate is 0-or-greater, never
+// absent), while name/commission_kind keep the null = keep semantics the
+// backend strips service-side. Status and balance have NO fields here —
+// they move only through archive/restore and the ledger.
+export const CashboxPatchSchema = z
+  .object({
+    name: z.string().min(1).max(100).nullable().optional(),
+    commission_kind: CashboxCommissionKindSchema.nullable().optional(),
+    commission_basis_points: z.number().int().min(0).max(CASHBOX_MAX_BASIS_POINTS).optional(),
+    commission_fixed_kopecks: z.number().int().min(0).optional(),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    // One request may touch at most ONE rate field, and it must match the
+    // SENT kind. A rate field may travel alone (the kind stays unchanged —
+    // the backend compares against the sent value only, so an unsent kind
+    // does not constrain the rate field).
+    const bp = data.commission_basis_points !== undefined;
+    const fx = data.commission_fixed_kopecks !== undefined;
+    if (bp && fx) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['commission_basis_points'],
+        message: 'send only the one rate field matching commission_kind',
+      });
+    }
+    if (bp && data.commission_kind === 'fixed') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['commission_basis_points'],
+        message: 'a fixed cashbox takes commission_fixed_kopecks, not basis points',
+      });
+    }
+    if (fx && data.commission_kind === 'percent') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['commission_fixed_kopecks'],
+        message: 'a percent cashbox takes commission_basis_points, not the fixed amount',
+      });
+    }
+  });
+export type CashboxPatch = z.input<typeof CashboxPatchSchema>;
+
+// GET /api/v1/cashboxes query — the PaginationParams brick (page/per_page,
+// per_page ≤ 100; the ?id= set filter, GH #232) + the archive-status filter
+// (ACTIVE default — the directory page opens on live cashboxes). NO sort_by:
+// the order is fixed by contract (name ASC, id ASC).
+export const CashboxListParamsSchema = z.object({
+  page: z.number().int().min(1).optional().default(1),
+  per_page: z.number().int().min(1).max(100).optional().default(20),
+  id: z.array(z.string().uuid()).max(100).optional(),
+  status: ArchiveStatusSchema.optional().default('active'),
+});
+export type CashboxListParams = z.input<typeof CashboxListParamsSchema>;
+
+// GET /active row — id/name ONLY: masters pick a cashbox on the payment form
+// and must not see balances or commission rules (#850 spec «API и
+// безопасность»). Bare array — no envelope, no params.
+export const CashboxActiveItemSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+}).strict();
+export type CashboxActiveItem = z.infer<typeof CashboxActiveItemSchema>;
+export const CashboxActiveListResponseSchema = z.array(CashboxActiveItemSchema);
+export type CashboxActiveListResponse = z.infer<typeof CashboxActiveListResponseSchema>;
+
+// The originating-payment link of a ledger row — exposed ONLY while the
+// payment still exists (null when it was hard-deleted; the row itself
+// always stays). record_id is the admin-UI link target.
+export const CashboxOperationPaymentLinkSchema = z.object({
+  id: z.string(),
+  record_id: z.string(),
+}).strict();
+export type CashboxOperationPaymentLink = z.infer<typeof CashboxOperationPaymentLinkSchema>;
+
+// One row of GET /api/v1/cashboxes/{id}/operations (and the POST answer).
+// amount_kopecks is SIGNED (receipts positive; commission / reversal /
+// withdrawal / negative adjustment rows negative); balance_after_kopecks is
+// the server-computed running balance. Service and cashbox-name fields are
+// POSTING-TIME snapshots (renames/archives/deletes never rewrite history);
+// reason belongs to manual rows (null elsewhere); actor_id null reads as
+// «Система (миграция)» in the UI.
+export const CashboxOperationSchema = z.object({
+  id: z.string(),
+  posted_at: z.string(), // ISO datetime string
+  operation_type: CashboxOperationTypeSchema,
+  amount_kopecks: z.number().int(),
+  balance_after_kopecks: z.number().int(),
+  service_id: z.string().nullable(),
+  service_name: z.string().nullable(),
+  cashbox_name: z.string().nullable(),
+  reason: z.string().nullable(),
+  actor_id: z.string().nullable(),
+  payment: CashboxOperationPaymentLinkSchema.nullable(),
+}).strict();
+export type CashboxOperation = z.infer<typeof CashboxOperationSchema>;
+export const CashboxOperationListResponseSchema = paginatedSchema(CashboxOperationSchema).strict();
+export type CashboxOperationListResponse = z.infer<typeof CashboxOperationListResponseSchema>;
+
+// POST /api/v1/cashboxes/{id}/operations body — a discriminated union on
+// `kind` (a missing/unknown kind fails discrimination, 422 parity; the
+// shapes are strict — a withdrawal carrying an adjustment field is a
+// validation error, not a silent ignore).
+// `operation_id` is the client-supplied UUID that becomes the ledger row's
+// primary key — the idempotency key of the whole operation: a repeat with
+// the same UUID + body returns the ORIGINAL operation, a divergent body →
+// 409 CASHBOX_OPERATION_CONFLICT.
+// `reason` is edge-trimmed and must survive the trim (a blank reason is a
+// validation error before any DB round-trip).
+const CashboxManualOperationSchema = z.object({
+  operation_id: z.string().uuid(),
+  reason: z.string().trim().min(1),
+}).strict();
+
+// kind="withdrawal" — take money OUT: amount_kopecks is the POSITIVE amount
+// (the server writes the NEGATIVE ledger row); a zero withdrawal is not a
+// movement, fractional kopecks are not money.
+export const CashboxWithdrawalCreateSchema = CashboxManualOperationSchema.extend({
+  kind: z.literal('withdrawal'),
+  amount_kopecks: z.number().int().positive(),
+}).strict();
+export type CashboxWithdrawalCreate = z.infer<typeof CashboxWithdrawalCreateSchema>;
+
+// kind="adjustment" — reconcile the balance to a target:
+// expected_balance_kopecks is what the form was opened with (any integer —
+// the balance may legitimately be negative after a payment cancellation;
+// inequality → 409 CASHBOX_STALE); target_balance_kopecks is non-negative
+// (a manual operation never lands below zero; a zero difference → 422
+// CASHBOX_NO_CHANGE).
+export const CashboxAdjustmentCreateSchema = CashboxManualOperationSchema.extend({
+  kind: z.literal('adjustment'),
+  expected_balance_kopecks: z.number().int(),
+  target_balance_kopecks: z.number().int().min(0),
+}).strict();
+export type CashboxAdjustmentCreate = z.infer<typeof CashboxAdjustmentCreateSchema>;
+
+export const CashboxOperationCreateSchema = z.discriminatedUnion('kind', [
+  CashboxWithdrawalCreateSchema,
+  CashboxAdjustmentCreateSchema,
+]);
+export type CashboxOperationCreate = z.infer<typeof CashboxOperationCreateSchema>;
 
 // ─── VisitorCreate (request body) ────────────────────────────────────────
 
@@ -1522,9 +1803,14 @@ export type MyPaymentRecordContext = z.infer<typeof MyPaymentRecordContextSchema
 
 // `method` is nullable by model (null → «Способ не указан» on the screen);
 // the union itself is the shared PaymentMethod dictionary (#480).
+// #850: the cashbox label pair rides alongside `method` (both nullable — a
+// legacy payment without a cashbox shows the same label; the cabinet sees
+// ONLY the label, never commission or balance).
 export const MyPaymentItemSchema = z.object({
   id: z.string(),
   amount: z.number(),
+  cashbox_id: z.string().nullable(),
+  cashbox_name: z.string().nullable(),
   method: PaymentMethodSchema.nullable(),
   created_at: z.string(), // datetime
   record: MyPaymentRecordContextSchema,

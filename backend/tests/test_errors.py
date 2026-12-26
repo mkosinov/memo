@@ -23,7 +23,7 @@ class TestErrorCodeEnum:
 
     def test_total_code_count(self):
         """The registry includes the four #592 codes and the #832 code."""
-        assert len(ErrorCode) == 63
+        assert len(ErrorCode) == 74
 
     def test_expected_codes_exist(self):
         """Every code from spec §5 (plus auth/staff additions) exists."""
@@ -110,6 +110,18 @@ class TestErrorCodeEnum:
             "BOOKING_LOCATION_BUSY",         # 409 — the studio carries an overlapping activity
             # GH #765 — group booking inside the lead window
             "BOOKING_TOO_LATE",              # 422 — group booking closer than SITE_BOOKING_LEAD_MINUTES
+            # #850 — cashboxes directory + operation ledger
+            "CASHBOX_NAME_CONFLICT",         # 409 — active-name collision (create/rename/restore)
+            "CASHBOX_RATE_LOCKED",           # 409 — commission rule change after the first payment
+            "CASHBOX_STALE",                 # 409 — balance moved since the form was opened
+            "CASHBOX_OPERATION_CONFLICT",    # 409 — operation_id replay with another payload
+            "PAYMENT_SERVICE_UNAVAILABLE",   # 409 — the payment's record lost its service link
+            "CASHBOX_NOT_FOUND",             # 404 — unknown cashbox id
+            "CASHBOX_UNAVAILABLE",           # 422 — archived cashbox for a new payment
+            "CASHBOX_REQUIRED",              # 422 — a new payment without cashbox_id/method
+            "CASHBOX_BALANCE_NEGATIVE",      # 422 — manual op would take the balance below zero
+            "CASHBOX_NO_CHANGE",             # 422 — adjustment target equals the current balance
+            "DB_BUSY",                       # 503 — database is locked
         }
         actual = {code.value for code in ErrorCode}
         assert actual == expected
@@ -175,7 +187,7 @@ class TestErrorMessages:
 
     def test_total_count_matches(self):
         """ERROR_MESSAGES has exactly one entry per registered code."""
-        assert len(ERROR_MESSAGES) == 63
+        assert len(ERROR_MESSAGES) == 74
 
     def test_all_values_are_strings(self):
         """Every message is a non-empty string."""
@@ -291,7 +303,7 @@ class TestDeleteFamilyForm422:
         "prefix", ["/api/v1/visits", "/api/v1/payments", "/api/v1/my/admin/settings"],
     )
     def test_dry_run_with_expected_only_body_ignored_leaf_204(
-        self, api_client, prefix, create_record,
+        self, api_client, prefix, create_record, create_builtin_cashboxes,
     ) -> None:
         """§4.1 combinatorics: dry_run + expected-only body → legal shape,
         silently ignored — a leaf's empty preview answers 204 (the

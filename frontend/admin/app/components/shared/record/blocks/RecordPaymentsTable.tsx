@@ -1,9 +1,12 @@
 'use client';
 
 import { useState, useCallback, useMemo } from 'react';
-import { PaymentMethodSchema } from '@memo/api-client';
-import type { PaymentMethod, PaymentResponse } from '@memo/api-client';
+import Link from 'next/link';
+import type { PaymentResponse } from '@memo/api-client';
 import { useUI } from '@/contexts/UIContext';
+import { useAuth } from '@/contexts/AuthContext';
+import { useActiveCashboxes } from '@/hooks/useActiveCashboxes';
+import { parseApiError, isNetworkError } from '@/app/lib/api/parseApiError';
 import { RecordTable, type Column } from '@/app/components/shared/record/RecordTable';
 import { InlineEditCell } from '../InlineEditCell';
 import { InlineEditRow } from '../InlineEditRow';
@@ -15,13 +18,16 @@ export interface PaymentRow {
   /** Transient UUID for React key. Stripped before API send. */
   clientId: string;
   amount: number;
-  method: PaymentMethod;
+  /** #850: the assigned cashbox — both null on a legacy payment. */
+  cashbox_id: string | null;
+  cashbox_name: string | null;
   created_at: string;
 }
 
 interface PaymentFormState {
   amount: number;
-  method: PaymentMethod;
+  /** The active-cashbox id picked in the form; null = nothing picked yet. */
+  cashbox_id: string | null;
   created_at: string;
 }
 
@@ -33,13 +39,6 @@ function transientId(): string {
     return crypto.randomUUID();
   }
   return `tid-${++_idCounter}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-/** Contract methods as a runtime set — narrows select change events (#480 §3.4). */
-const METHOD_VALUES = new Set<string>(PaymentMethodSchema.options);
-
-function isPaymentMethod(value: string): value is PaymentMethod {
-  return METHOD_VALUES.has(value);
 }
 
 /**
@@ -66,22 +65,29 @@ function localDatetimeToISO(localDT: string): string {
   return localDT.length === 16 ? `${localDT}:00` : localDT;
 }
 
+/** #850: a payment IS a cashbox income — the row reads cashbox_name; the
+ * legacy method enum is gone (the read-side bridge stays in the contract,
+ * the admin form never sends it). */
+const LEGACY_CASHBOX_LABEL = 'Касса не указана';
+
 function paymentResponseToRow(payment: PaymentResponse): PaymentRow {
   return {
     id: payment.id,
     clientId: transientId(),
     amount: payment.amount,
-    method: payment.method ?? 'card',
+    cashbox_id: payment.cashbox_id,
+    cashbox_name: payment.cashbox_name,
     created_at: payment.created_at,
   };
 }
 
-function makeEmptyPaymentRow(defaultAmount: number = 0): PaymentRow {
+function makeEmptyPaymentRow(defaultAmount: number = 0, defaultCashboxId: string | null = null): PaymentRow {
   return {
     id: null,
     clientId: transientId(),
     amount: defaultAmount > 0 ? defaultAmount : 0,
-    method: 'card',
+    cashbox_id: defaultCashboxId,
+    cashbox_name: null,
     created_at: formatLocalDatetime(new Date()),
   };
 }
@@ -89,34 +95,29 @@ function makeEmptyPaymentRow(defaultAmount: number = 0): PaymentRow {
 function pickFormData(row: PaymentRow): PaymentFormState {
   return {
     amount: row.amount,
-    method: row.method,
+    cashbox_id: row.cashbox_id,
     created_at: row.created_at,
   };
 }
+
+/**
+ * Codes whose failure means the CHOSEN cashbox is stale/unavailable — the
+ * select's previous value is the answer (422 CASHBOX_UNAVAILABLE /
+ * CASHBOX_REQUIRED, 404 CASHBOX_NOT_FOUND). The active list is refetched so
+ * the just-archived option disappears; on saved rows the props-driven select
+ * shows the previous value again (nothing was written to the cache). The 409
+ * PAYMENT_SERVICE_UNAVAILABLE is NOT in this set: the record's service link
+ * is broken — the form keeps its state (spec «Сбои и восстановление»).
+ */
+const CASHBOX_STALE_CODES = new Set(['CASHBOX_UNAVAILABLE', 'CASHBOX_REQUIRED', 'CASHBOX_NOT_FOUND']);
 
 // ── Column definitions ────────────────────────────────────────────────────────
 
 const PAYMENT_COLUMNS: Column[] = [
   { key: 'date', label: 'Дата', width: 'w-[168px] shrink-0' },
-  { key: 'method', label: 'Метод', width: 'w-36 shrink-0', align: 'center' },
+  { key: 'cashbox', label: 'Касса', width: 'w-36 shrink-0', align: 'center' },
   { key: 'amount', label: 'Сумма', width: 'w-20 shrink-0', align: 'right' },
 ];
-
-// #480 §3.4: the option list derives from PaymentMethodSchema.options (the
-// backend PaymentMethod enum — declaration order). The former literal list
-// also carried a dead «Онлайн» value the contract rejects with 422.
-const METHOD_LABELS_BY_VALUE: Record<PaymentMethod, string> = {
-  cash: 'Наличные',
-  card: 'Карта',
-  transfer: 'Перевод',
-};
-
-const METHOD_OPTIONS: Array<{ value: PaymentMethod; label: string }> =
-  PaymentMethodSchema.options.map((value) => ({ value, label: METHOD_LABELS_BY_VALUE[value] }));
-
-const METHOD_LABELS: Record<string, string> = Object.fromEntries(
-  METHOD_OPTIONS.map((o) => [o.value, o.label]),
-);
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 
@@ -125,12 +126,19 @@ export interface RecordPaymentsTableProps {
   isReadOnly?: boolean;
   /** Pre-fill amount when opening the add form (e.g. "К оплате" from RecordSummary) */
   defaultAmount?: number;
-  /** POST new payment. Returns saved PaymentResponse. */
-  onAddPayment: (amount: number, method: PaymentMethod, date: string) => Promise<PaymentResponse>;
-  /** PATCH existing payment. Returns updated PaymentResponse. */
-  onPatchPayment: (paymentId: string, data: { amount?: number; method?: PaymentMethod }) => Promise<PaymentResponse>;
+  /** POST new payment (cashbox_id is REQUIRED — #850). Returns saved PaymentResponse. */
+  onAddPayment: (amount: number, cashboxId: string, date: string) => Promise<PaymentResponse>;
+  /** PATCH existing payment (amount / cashbox_id — never both sources). Returns updated PaymentResponse. */
+  onPatchPayment: (paymentId: string, data: { amount?: number; cashbox_id?: string }) => Promise<PaymentResponse>;
   /** DELETE existing payment. */
   onDeletePayment: (paymentId: string) => Promise<void>;
+  /**
+   * #850 «Сбои и восстановление»: refresh the record's payment list
+   * (invalidate + refetch). Two readers: the automatic refresh after an
+   * unknown-outcome POST failure (timeout / connection loss — the payment
+   * may have gone through), and the «Проверить ещё раз» affordance.
+   */
+  onRefreshPayments?: () => Promise<unknown> | void;
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -142,8 +150,19 @@ export function RecordPaymentsTable({
   onAddPayment,
   onPatchPayment,
   onDeletePayment,
+  onRefreshPayments,
 }: RecordPaymentsTableProps) {
   const { showToast } = useUI();
+  const { user } = useAuth();
+  // US-7 role branch: the empty-active-list message differs — an admin gets
+  // the «Создать кассу» link, a master the «Обратитесь к администратору»
+  // text (the same user?.role === 'master' read as the record views).
+  const isMaster = user?.role === 'master';
+  const {
+    data: activeCashboxes,
+    refetch: refetchCashboxes,
+    isError: cashboxesLoadError,
+  } = useActiveCashboxes();
 
   // ── Row state (#127 Task 6) ────────────────────────────────────────────
   // Single source of truth = the `payments` prop (cache-backed after Task 4).
@@ -160,12 +179,40 @@ export function RecordPaymentsTable({
   // "preserve submitted values behavior" window.
   const [drafts, setDrafts] = useState<PaymentRow[]>([]);
 
+  // ── Active-cashbox state (US-7) ────────────────────────────────────────
+  const cashboxesLoaded = activeCashboxes !== undefined;
+  const firstActiveCashboxId = activeCashboxes?.[0]?.id ?? null;
+  // Spec US-7: no active cashboxes → the new-payment form is BLOCKED (already
+  // saved payments stay visible); admin gets the «Создать кассу» link, master
+  // the message. While the list is still loading the form stays available.
+  // NOT gated on isReadOnly (#850 e2e US-7): the master's only live payments
+  // surface is the read-only record card — the spec's «мастер — сообщение
+  // "Обратитесь к администратору"» must reach it there. The banner is
+  // informational; the mutational parts (totals row, add button) stay behind
+  // their own !isReadOnly gates below.
+  const creationBlocked = cashboxesLoaded && activeCashboxes.length === 0;
+  // Spec «Сбои и восстановление»: a LOAD failure of the active list blocks
+  // creation too (explainable error + «Повторить»), without hiding already
+  // saved payments. Only a list with NO usable data blocks — a stale list
+  // (error after a successful load) keeps working; its staleness is handled
+  // by the POST-time CASHBOX_STALE_CODES branch.
+  const cashboxLoadBlocked = !isReadOnly && cashboxesLoadError && !cashboxesLoaded;
+
+  // ── Unknown-outcome state (spec «Сбои и восстановление») ───────────────
+  // A payment POST that died at the transport level has an UNKNOWN outcome:
+  // the payment may exist server-side. The form is reset (the draft row is
+  // removed — no clickable submit left to blind-repeat the POST), the
+  // payment list is refreshed, and an explanatory banner offers the
+  // «Проверить ещё раз» verification. Cleared by the verification click or
+  // by any subsequent successful save.
+  const [unknownOutcome, setUnknownOutcome] = useState(false);
+
   // ── Row mutations ─────────────────────────────────────────────────────────
 
-  /** Add a new empty draft row (id === null). */
+  /** Add a new empty draft row (id === null), prefilled with the first active cashbox. */
   const handleAddClick = useCallback(() => {
-    setDrafts((prev) => [...prev, makeEmptyPaymentRow(defaultAmount)]);
-  }, [defaultAmount]);
+    setDrafts((prev) => [...prev, makeEmptyPaymentRow(defaultAmount, firstActiveCashboxId)]);
+  }, [defaultAmount, firstActiveCashboxId]);
 
   /** Remove a new (unsaved) draft row from the array — no API call. */
   const handleRemove = useCallback((row: PaymentRow) => {
@@ -182,25 +229,88 @@ export function RecordPaymentsTable({
     await onDeletePayment(id);
   }, [onDeletePayment]);
 
-  /** POST a new payment. Returns saved row, or undefined if guard blocked. */
-  const handleAdd = useCallback(async (data: PaymentFormState): Promise<PaymentRow | undefined> => {
+  /**
+   * Inline cashbox change on a SAVED row (a legacy payment's assign or an
+   * ordinary re-point). PATCH {cashbox_id}; on failure the toast carries the
+   * parseApiError message and the cache stays untouched — the props-driven
+   * select shows the previous value again (the revert). The stale-cashbox
+   * codes additionally refetch the active list so the just-archived option
+   * disappears (the 409 keeps the form as-is — nothing to revert).
+   */
+  const patchCashbox = useCallback(
+    (paymentId: string, cashboxId: string) => {
+      onPatchPayment(paymentId, { cashbox_id: cashboxId }).catch((err) => {
+        const parsed = parseApiError(err);
+        showToast(parsed.message, 'error');
+        if (CASHBOX_STALE_CODES.has(parsed.code ?? '')) {
+          void refetchCashboxes();
+        }
+      });
+    },
+    [onPatchPayment, showToast, refetchCashboxes],
+  );
+
+  /**
+   * POST a new payment. Returns saved row, or undefined if a guard/error
+   * blocked. `row` is the draft the form belongs to — the unknown-outcome
+   * branch removes exactly that draft (the form resets).
+   */
+  const handleAdd = useCallback(async (data: PaymentFormState, row: PaymentRow): Promise<PaymentRow | undefined> => {
     if (data.amount <= 0) {
       showToast('Сумма должна быть больше 0', 'error');
       // Return undefined — InlineEditRow.triggerSave checks `if (saved)` and
       // skips onSaved, so the row keeps its original clientId and stays editable.
       return undefined;
     }
+    if (!data.cashbox_id) {
+      // A payment without a cashbox is not a valid POST body (#850 — the
+      // contract's «ровно одно из cashbox_id/method»; the form never sends
+      // the legacy method). Mirrors the amount guard: the row stays editable.
+      showToast('Выберите кассу', 'error');
+      return undefined;
+    }
     // Convert datetime-local value (local "YYYY-MM-DDTHH:mm") to ISO 8601 with seconds
     const isoDate = localDatetimeToISO(data.created_at);
-    const saved = await onAddPayment(data.amount, data.method, isoDate);
-    const row = paymentResponseToRow(saved);
-    // Preserve submitted values — the server response may have a different created_at.
-    return { ...row, amount: data.amount, method: data.method };
-  }, [onAddPayment, showToast]);
+    try {
+      const saved = await onAddPayment(data.amount, data.cashbox_id, isoDate);
+      const savedRow = paymentResponseToRow(saved);
+      // Connectivity proven again — a stale unknown-outcome banner is obsolete.
+      setUnknownOutcome(false);
+      // Preserve submitted values — the server response may have a different created_at.
+      return { ...savedRow, amount: data.amount, cashbox_id: data.cashbox_id };
+    } catch (err) {
+      // Transport-level failure (timeout / connection loss — GH #330's
+      // isNetworkError classification; an ApiError never matches): the server
+      // outcome is UNKNOWN — the payment may have gone through. Spec
+      // «Сбои и восстановление»: never blind-repeat the POST. The draft row
+      // is removed (the form resets — no clickable submit left behind), the
+      // payment list is refreshed, and the banner offers verification.
+      if (isNetworkError(err)) {
+        setUnknownOutcome(true);
+        setDrafts((prev) => prev.filter((r) => r !== row));
+        void onRefreshPayments?.();
+        return undefined;
+      }
+      // Definite server response: same channel as the guards above — the
+      // toast carries the mapped message (CODE_DEFAULTS mirrors
+      // backend/src/errors.py) and the row stays editable with its typed
+      // state. 422/404 stale-cashbox codes additionally refresh the active
+      // list; the 409 PAYMENT_SERVICE_UNAVAILABLE keeps everything as typed.
+      const parsed = parseApiError(err);
+      showToast(parsed.message, 'error');
+      if (CASHBOX_STALE_CODES.has(parsed.code ?? '')) {
+        void refetchCashboxes();
+      }
+      return undefined;
+    }
+  }, [onAddPayment, showToast, refetchCashboxes, onRefreshPayments]);
 
-  /** PATCH an existing payment. Returns updated row. */
+  /** PATCH an existing payment (row-level path). Returns updated row. */
   const handleUpdate = useCallback(async (id: string, data: PaymentFormState): Promise<PaymentRow> => {
-    const updated = await onPatchPayment(id, { amount: data.amount, method: data.method });
+    const updated = await onPatchPayment(id, {
+      amount: data.amount,
+      cashbox_id: data.cashbox_id ?? undefined,
+    });
     return paymentResponseToRow(updated);
   }, [onPatchPayment]);
 
@@ -214,6 +324,16 @@ export function RecordPaymentsTable({
   const handleSaved = useCallback((oldRow: PaymentRow, savedRow: PaymentRow) => {
     setDrafts((prev) => prev.map((r) => (r === oldRow ? savedRow : r)));
   }, []);
+
+  /**
+   * «Проверить ещё раз» — the unknown-outcome verification: refetch the
+   * record's payment list (the refreshed list above is then the truth) and
+   * dismiss the banner.
+   */
+  const handleVerifyPayments = useCallback(async () => {
+    await onRefreshPayments?.();
+    setUnknownOutcome(false);
+  }, [onRefreshPayments]);
 
   // ── Render list ─────────────────────────────────────────────────────────
   // Saved rows are the canonical source. Drafts (id === null) are appended.
@@ -239,6 +359,69 @@ export function RecordPaymentsTable({
     .filter((r) => r.id !== null)
     .reduce((sum, r) => sum + r.amount, 0);
 
+  /** Options of a saved row's cashbox select: the ACTIVE list; a saved
+   *  archived cashbox stays readable as its own (disabled) option — spec:
+   *  archived are not OFFERED, but old payments keep showing the name. */
+  const cashboxOptionsFor = useCallback(
+    (row: PaymentRow): Array<{ value: string; label: string; disabled?: boolean }> => {
+      const options: Array<{ value: string; label: string; disabled?: boolean }> = (activeCashboxes ?? []).map(
+        (c) => ({ value: c.id, label: c.name }),
+      );
+      const currentId = row.cashbox_id;
+      if (currentId && !options.some((o) => o.value === currentId)) {
+        options.unshift({ value: currentId, label: row.cashbox_name ?? LEGACY_CASHBOX_LABEL, disabled: true });
+      }
+      return options;
+    },
+    [activeCashboxes],
+  );
+
+  const renderCashboxSelect = (
+    row: PaymentRow,
+    formState: PaymentFormState,
+    isNew: boolean,
+    handleChange: (field: 'cashbox_id', value: string | null) => void,
+  ) => {
+    if (isNew) {
+      return (
+        <select
+          value={formState.cashbox_id ?? ''}
+          onChange={(e) => handleChange('cashbox_id', e.target.value || null)}
+          className="w-full rounded border px-2 py-0.5 text-sm bg-white text-center"
+          style={{ borderColor: 'var(--line)' }}
+          data-testid="add-payment-cashbox"
+        >
+          <option value="" disabled={formState.cashbox_id !== null}>{LEGACY_CASHBOX_LABEL}</option>
+          {(activeCashboxes ?? []).map((c) => (
+            <option key={c.id} value={c.id}>{c.name}</option>
+          ))}
+        </select>
+      );
+    }
+    // Saved row — «Касса не указана» IS the assign affordance: the empty
+    // value renders the legacy label and picking an active cashbox PATCHes
+    // it onto the payment.
+    const legacy = row.cashbox_id === null;
+    return (
+      <select
+        value={row.cashbox_id ?? ''}
+        onChange={(e) => {
+          if (e.target.value && e.target.value !== row.cashbox_id) {
+            patchCashbox(row.id!, e.target.value);
+          }
+        }}
+        className={`w-full rounded border px-2 py-0.5 text-sm bg-white text-center ${legacy ? 'text-ink-mid' : ''}`}
+        style={{ borderColor: 'var(--line)' }}
+        data-testid="payment-cashbox-select"
+      >
+        <option value="" disabled={!legacy}>{LEGACY_CASHBOX_LABEL}</option>
+        {cashboxOptionsFor(row).map((o) => (
+          <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>
+        ))}
+      </select>
+    );
+  };
+
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
@@ -258,12 +441,12 @@ export function RecordPaymentsTable({
             row={row}
             testIdPrefix="payment"
             columns={PAYMENT_COLUMNS}
-            onAdd={handleAdd}
+            onAdd={(data) => handleAdd(data, row)}
             onUpdate={handleUpdate}
             onDelete={handleDeleteRow}
             onRemove={handleRemove}
             onSaved={handleSaved}
-            emptyData={() => pickFormData(makeEmptyPaymentRow(defaultAmount))}
+            emptyData={() => pickFormData(makeEmptyPaymentRow(defaultAmount, firstActiveCashboxId))}
             pickFormData={pickFormData}
             isReadOnly={isReadOnly}
             renderCell={({ row: r, formState, isNew, handleChange }) => {
@@ -285,32 +468,10 @@ export function RecordPaymentsTable({
                   </span>
                 ),
 
-                method: isReadOnly ? (
-                  <span className="text-ink-mid">{METHOD_LABELS[formState.method] ?? formState.method ?? '—'}</span>
+                cashbox: isReadOnly ? (
+                  <span className="text-ink-mid">{r.cashbox_name ?? LEGACY_CASHBOX_LABEL}</span>
                 ) : (
-                  <select
-                    value={formState.method}
-                    onChange={(e) => {
-                      // Options are the contract methods — narrow the DOM
-                      // string through the schema-derived set (#480 §3.4).
-                      const method = isPaymentMethod(e.target.value) ? e.target.value : 'card';
-                      if (isNew) {
-                        handleChange('method', method);
-                      } else {
-                        onPatchPayment(r.id!, { method }).then(() => {
-                          // PATCH: trust the prop as the source of truth.
-                          // No local state mutation — useMemo re-derives from props.
-                        });
-                      }
-                    }}
-                    className="w-full rounded border px-2 py-0.5 text-sm bg-white text-center"
-                    style={{ borderColor: 'var(--line)' }}
-                    data-testid={isNew ? 'add-payment-method' : undefined}
-                  >
-                    {METHOD_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>{o.label}</option>
-                    ))}
-                  </select>
+                  renderCashboxSelect(r, formState, isNew, handleChange)
                 ),
 
                 amount: isReadOnly ? (
@@ -331,7 +492,17 @@ export function RecordPaymentsTable({
                           showToast('Сумма должна быть больше 0', 'error');
                           return false; // Reject — InlineEditCell reverts to previous value
                         }
-                        onPatchPayment(r.id!, { amount });
+                        onPatchPayment(r.id!, { amount }).catch((err) => {
+                          // Same channel as the cashbox PATCH: the mapped
+                          // message (PAYMENT_SERVICE_UNAVAILABLE included,
+                          // via CODE_DEFAULTS) and, for the stale-cashbox
+                          // codes, an active-list refresh.
+                          const parsed = parseApiError(err);
+                          showToast(parsed.message, 'error');
+                          if (CASHBOX_STALE_CODES.has(parsed.code ?? '')) {
+                            void refetchCashboxes();
+                          }
+                        });
                         // PATCH: trust the prop as the source of truth.
                         // No local state mutation — useMemo re-derives from props.
                       }
@@ -359,21 +530,92 @@ export function RecordPaymentsTable({
             testId="payments-total"
             columns={PAYMENT_COLUMNS}
             cells={{
-              date: (
+              date: creationBlocked ? (
+                <span className="text-xs text-ink-light">Новая оплата недоступна</span>
+              ) : (
                 <button
                   onClick={handleAddClick}
-                  className="text-xs text-brand hover:underline transition-colors"
+                  // Spec «Сбои и восстановление»: a failed active-list load
+                  // blocks creation (the banner below explains + retries);
+                  // already saved payments stay fully visible.
+                  disabled={cashboxLoadBlocked}
+                  className="text-xs text-brand hover:underline transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:no-underline"
                   data-testid="btn-add-payment"
                 >
                   + Добавить
                 </button>
               ),
-              method: <span className="text-sm text-ink-mid text-right block">Итого</span>,
+              cashbox: <span className="text-sm text-ink-mid text-right block">Итого</span>,
               amount: <span className="text-sm font-semibold text-ink">{totalPaid.toLocaleString('ru-RU')} ₽</span>,
             }}
           />
         )}
       </RecordTable>
+
+      {/* US-7 empty-active-list branch: the form is blocked, already saved
+          payments stay visible; admin gets the directory link, master the
+          escalate message. */}
+      {creationBlocked && (
+        <div
+          className="mt-2 px-3 py-2 rounded-lg border text-xs flex items-center gap-2"
+          style={{ borderColor: 'var(--line)', color: 'var(--ink-mid)' }}
+          data-testid="payments-no-active-cashboxes"
+        >
+          <span>Нет активных касс — новая оплата недоступна.</span>
+          {isMaster ? (
+            <span data-testid="payments-no-cashboxes-master">Обратитесь к администратору</span>
+          ) : (
+            <Link
+              href="/cashboxes"
+              className="text-brand hover:underline transition-colors"
+              data-testid="payments-create-cashbox-link"
+            >
+              Создать кассу
+            </Link>
+          )}
+        </div>
+      )}
+
+      {/* Spec «Сбои и восстановление»: the active-cashbox LOAD failed — the
+          form is blocked with an explainable message + «Повторить» refetch;
+          already saved payments stay visible above. */}
+      {cashboxLoadBlocked && (
+        <div
+          className="mt-2 px-3 py-2 rounded-lg border text-xs flex items-center gap-2"
+          style={{ borderColor: 'var(--line)', color: 'var(--ink-mid)' }}
+          data-testid="payments-cashbox-load-error"
+        >
+          <span>Не удалось загрузить кассы — новая оплата недоступна.</span>
+          <button
+            onClick={() => void refetchCashboxes()}
+            className="text-brand hover:underline transition-colors"
+            data-testid="payments-cashbox-retry"
+          >
+            Повторить
+          </button>
+        </div>
+      )}
+
+      {/* Spec «Сбои и восстановление»: the payment POST died at the transport
+          level — the outcome is unknown, the payment may have gone through.
+          The form was reset (no blind-repeat POST); the banner offers list
+          verification instead. */}
+      {unknownOutcome && (
+        <div
+          className="mt-2 px-3 py-2 rounded-lg border text-xs flex items-center gap-2"
+          style={{ borderColor: 'var(--line)', color: 'var(--ink-mid)' }}
+          data-testid="payments-unknown-outcome"
+        >
+          <span>Не удалось подтвердить создание оплаты — проверьте список платежей: платёж мог пройти.</span>
+          <button
+            onClick={() => void handleVerifyPayments()}
+            className="text-brand hover:underline transition-colors"
+            data-testid="payments-verify-again"
+          >
+            Проверить ещё раз
+          </button>
+        </div>
+      )}
     </div>
   );
 }

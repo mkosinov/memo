@@ -220,9 +220,9 @@ function FixedSizePanel({
       data-testid={panelTestId ?? "overlay-panel"}
       data-expanded={expanded}
       className="absolute bottom-0 left-0 right-0 mx-auto max-w-[480px] bg-white rounded-t-2xl shadow-lg flex flex-col overflow-hidden"
-      style={{ height }}
+      style={{ height: expanded ? "90dvh" : height }}
       initial={{ y: "100%" }}
-      animate={closing ? { y: "100%" } : { y: 0, height: expanded ? "90dvh" : height }}
+      animate={closing ? { y: "100%" } : { y: 0 }}
       exit={{ y: "100%" }}
       transition={
         closing

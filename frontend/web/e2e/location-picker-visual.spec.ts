@@ -22,6 +22,8 @@ test.describe('location picker visual states (linux)', () => {
 
     await panel.getByRole('tab', { name: 'Арт-поинты' }).click();
     await expect(panel.getByRole('button', { name: 'О поинте Арт-поинт в холле' })).toBeDisabled();
+    await panel.getByRole('button', { name: 'Что такое арт-поинты' }).click();
+    await expect(panel.getByRole('tooltip')).toHaveText('Импровизированная студия рисования в холле отеля');
     const grabber = await panel.getByTestId('overlay-grabber').boundingBox();
     expect(grabber).not.toBeNull();
     const x = grabber!.x + grabber!.width / 2;
@@ -31,8 +33,6 @@ test.describe('location picker visual states (linux)', () => {
     await page.mouse.move(x, y - 150, { steps: 12 });
     await page.mouse.up();
     await expect(panel).toHaveAttribute('data-expanded', 'true');
-    await panel.getByRole('button', { name: 'Что такое арт-поинты' }).click();
-    await expect(panel.getByRole('tooltip')).toHaveText('Импровизированная студия рисования в холле отеля');
     await expect(panel.getByRole('link', { name: 'Посмотреть все локации (На карте)' })).toBeVisible();
     await page.mouse.move(0, 0);
     await expect(panel).toHaveScreenshot('location-picker-expanded.png', { maxDiffPixels: 2000 });

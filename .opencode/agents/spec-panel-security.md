@@ -1,7 +1,7 @@
 ---
 description: Spec panel reviewer — application security perspective. Finds authentication, authorization/role, and security-model breakage risks in spec documents; returns an explicit no-attack-surface verdict when a spec touches none.
 mode: all
-model: opencode/subq-savant-1.4-free
+model: opencode/muse-ember-1.1-free
 temperature: 0.1
 permission:
   read: allow

@@ -151,6 +151,32 @@ async function loginClientAndSaveStorageState(
   }
 }
 
+async function canReuseClientStorageState(
+  backendBase: string,
+  storageStatePath: string,
+): Promise<boolean> {
+  if (!fs.existsSync(storageStatePath)) return false;
+
+  const { request: playwrightRequest } = await import('playwright/test');
+  try {
+    const ctx = await playwrightRequest.newContext({
+      baseURL: backendBase,
+      storageState: storageStatePath,
+    });
+    try {
+      const response = await ctx.get('/api/v1/my/client', { timeout: 5_000 });
+      if (!response.ok()) return false;
+      const client = (await response.json()) as { phone?: string };
+      return client.phone === SEED_CLIENT_C1_PHONE;
+    } finally {
+      await ctx.dispose();
+    }
+  } catch {
+    // An unreadable or invalid snapshot can be replaced by a fresh login.
+    return false;
+  }
+}
+
 export default async function globalSetup() {
   const dbPath = resolveTestDbPath({ testDbPath: process.env.TEST_DB_PATH });
   const backendBase = resolveBackendUrl();
@@ -158,12 +184,17 @@ export default async function globalSetup() {
 
   assertSeedDelta(dbPath);
   await waitForBackend(backendBase);
-  await loginClientAndSaveStorageState(
-    backendBase,
-    `http://127.0.0.1:${webPort}`,
-    SEED_CLIENT_C1_PHONE,
-    clientAuthStatePath(),
-  );
+  const storageStatePath = clientAuthStatePath();
+  if (await canReuseClientStorageState(backendBase, storageStatePath)) {
+    console.log('[web-e2e globalSetup] Reusing the seed client session');
+  } else {
+    await loginClientAndSaveStorageState(
+      backendBase,
+      `http://127.0.0.1:${webPort}`,
+      SEED_CLIENT_C1_PHONE,
+      storageStatePath,
+    );
+  }
 
   // Warm up the cabinet routes so the first spec doesn't race the Next
   // dev-server's on-demand compilation (the admin WARMUP_ROUTES lesson —

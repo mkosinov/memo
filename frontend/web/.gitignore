@@ -13,3 +13,5 @@
 
 # Local env files
 .env*.local
+
+/.playwright-auth/

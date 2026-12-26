@@ -21,8 +21,9 @@ import { readShardRunTag } from '../lib/db-path';
 
 export function clientAuthStatePath(): string {
   const scope = readShardRunTag() || 'standalone';
+  // Playwright clears its test-results output directory before each run.
   return path.resolve(
     __dirname,
-    `../../test-results/.auth/web-client-${scope}.json`,
+    `../../.playwright-auth/web-client-${scope}.json`,
   );
 }

@@ -37,7 +37,7 @@ import { UNDO_WINDOW_MS } from '@/lib/constants';
 import { expectedFromDependencies } from '@/lib/expectedFromDependencies';
 import { usePendingActions } from '@/contexts/PendingActionsContext';
 import { useUI } from '@/contexts/UIContext';
-import { invalidateEntities } from '@/lib/invalidate';
+import { invalidateEntities, invalidateEntitiesAsync } from '@/lib/invalidate';
 import { staleAwareOnError } from '@/lib/staleAwareOnError';
 import { qk } from '@/lib/queryKeys';
 
@@ -344,6 +344,6 @@ export function useIssuePasswordLink() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string): Promise<PasswordLinkResponse> => issuePasswordLink(id),
-    onSuccess: () => invalidateEntities(queryClient, ['staff']),
+    onSuccess: () => invalidateEntitiesAsync(queryClient, ['staff']),
   });
 }

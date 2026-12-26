@@ -114,6 +114,7 @@ function FieldRenderer({ field, value, onChange, error }: FieldRendererProps) {
           {labelEl}
           <textarea
             id={inputId}
+            data-testid={field.testId}
             value={(value as string) ?? ''}
             onChange={(e) => onChange(field.key, e.target.value)}
             placeholder={field.placeholder}

@@ -1204,3 +1204,113 @@ class TestShortTitleUniqueness:
             resp.json()["detail"]["code"]
             == ErrorCode.LOCATION_SHORT_TITLE_TAKEN.value
         )
+
+
+# ─── GH #854: payment — payment-terms text for notification templates ──────────
+
+
+class TestPaymentRoundTrip:
+    """``payment`` end-to-end through the API (GH #854).
+
+    Nullable Text, no normalization — stored as entered: never filled →
+    None stays None; cleared via PATCH with ``""`` → the DB holds the
+    empty string (NOT NULL). The response schema carries the field on
+    every read.
+    """
+
+    def test_create_with_payment_response_carries_it(
+        self, api_client
+    ) -> None:
+        payload = {
+            **LOCATION_PAYLOAD,
+            "short_title": "loc-pay-create",
+            "payment": "100% предоплата за 3 дня",
+        }
+
+        resp = api_client.post("/api/v1/locations", json=payload)
+
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["payment"] == "100% предоплата за 3 дня"
+
+    def test_create_without_payment_defaults_none(
+        self, api_client
+    ) -> None:
+        payload = {
+            **LOCATION_PAYLOAD,
+            "short_title": "loc-pay-absent",
+        }
+
+        resp = api_client.post("/api/v1/locations", json=payload)
+
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["payment"] is None
+
+    def test_put_changes_payment(self, api_client, create_location) -> None:
+        location = create_location(payment="старые условия")
+        payload = {
+            **LOCATION_PAYLOAD,
+            "short_title": location["short_title"],
+            "payment": "новые условия: 50/50",
+        }
+
+        resp = api_client.put(
+            f"/api/v1/locations/{location['id']}", json=payload
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["payment"] == "новые условия: 50/50"
+
+    def test_patch_sets_payment(self, api_client, create_location) -> None:
+        location = create_location()
+
+        resp = api_client.patch(
+            f"/api/v1/locations/{location['id']}",
+            json={"payment": "оплата на месте"},
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["payment"] == "оплата на месте"
+
+    def test_patch_clear_payment_empty_string_stored_not_null(
+        self, api_client, create_location
+    ) -> None:
+        """PATCH ``""`` clears the field to the EMPTY STRING — the DB
+        column holds ``''``, not NULL (no normalization)."""
+        location = create_location(payment="было заполнено")
+
+        resp = api_client.patch(
+            f"/api/v1/locations/{location['id']}", json={"payment": ""}
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["payment"] == ""
+        rows = query_db(
+            f"SELECT payment FROM locations WHERE id='{location['id']}'"
+        )
+        assert rows[0]["payment"] == ""
+        assert rows[0]["payment"] is not None
+
+    def test_patch_without_payment_key_leaves_stored_value(
+        self, api_client, create_location
+    ) -> None:
+        """PATCH omitting the key — exclude_unset semantics leave it alone."""
+        location = create_location(payment="тронь его — пропадёт")
+
+        resp = api_client.patch(
+            f"/api/v1/locations/{location['id']}",
+            json={"description": "только описание"},
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["payment"] == "тронь его — пропадёт"
+
+    def test_get_response_includes_payment(
+        self, api_client, create_location
+    ) -> None:
+        location = create_location(payment="по факту")
+
+        resp = api_client.get(f"/api/v1/locations/{location['id']}")
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["payment"] == "по факту"

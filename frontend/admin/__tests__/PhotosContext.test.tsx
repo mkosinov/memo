@@ -90,6 +90,7 @@ function makeLocation(id: string, overrides: Partial<LocationResponse> = {}): Lo
     title: `Location ${id}`,
     address: null,
     description: null,
+    payment: null,
     capacity: 10,
     yandex_map_url: null,
     review_url: null,

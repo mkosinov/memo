@@ -59,6 +59,9 @@ export function LocationsTable() {
       short_title: (data.short_title as string | null | undefined) ?? '',
       address: (data.address as string | null | undefined) ?? '',
       description: (data.description as string | null | undefined) ?? '',
+      // GH #854: payment-terms text — canonical PUT carries it like the other
+      // text fields (empty textarea → '' — stored as entered, never NULL).
+      payment: (data.payment as string | null | undefined) ?? '',
       capacity: data.capacity as number,
       yandex_map_url: (data.yandex_map_url as string | null | undefined) ?? '',
       review_url: (data.review_url as string | null | undefined) ?? '',

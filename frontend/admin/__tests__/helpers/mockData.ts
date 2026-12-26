@@ -233,6 +233,7 @@ export const mockLocationResponse: LocationResponse = {
   title: 'Студия на Невском',
   address: 'Невский пр. 28',
   description: 'Уютная студия',
+  payment: null, // GH #854: seed leaves payment-terms unset (NULL)
   capacity: 10,
   yandex_map_url: 'https://yandex.ru/maps/...',
   review_url: null,
@@ -251,6 +252,7 @@ export const mockLocationResponseArchived: LocationResponse = {
   title: 'Гранд Отель Поляна',
   address: 'Гранд Отель, лобби',
   description: null,
+  payment: null, // GH #854: seed leaves payment-terms unset (NULL)
   capacity: 20,
   yandex_map_url: null,
   review_url: null,

@@ -63,6 +63,7 @@ const locationId = 'loc-1';
 
 const mockLocation: LocationResponse = {
   id: locationId, title: 'Студия на Невском', address: 'Невский пр. 28', description: null,
+  payment: null,
   capacity: 10, yandex_map_url: null, review_url: null, record_info: null, image_url: null,
   location_hint: null, sort_order: 0, is_public: true, archived: false, created_at: '', updated_at: '',
 };

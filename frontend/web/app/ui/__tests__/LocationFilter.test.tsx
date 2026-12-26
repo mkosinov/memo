@@ -279,7 +279,8 @@ describe("LocationFilter", () => {
       .getAllByText("Все локации")
       .map((el) => el.closest("button")!)
       .find((b) => b.getAttribute("data-testid") !== "location-filter-trigger")!;
-    expect(allRow).toHaveClass("bg-[#004D56]/10");
+    expect(allRow.parentElement).toHaveClass("bg-[#004D56]/10");
+    expect(allRow.parentElement).toContainElement(screen.getByRole("link", { name: "Все локации на карте" }));
     // Галочка стоит на месте домика (решение владельца 07.12.2026) —
     // ведущая иконка одна, завершающей галочки больше нет.
     expect(allRow.querySelectorAll("svg").length).toBe(1);

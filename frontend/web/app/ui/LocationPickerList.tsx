@@ -59,16 +59,14 @@ export function LocationPickerList({
     <div className="px-2">
       {/* All locations option */}
       {!hideAllRow && (
-      <div className="flex items-center rounded-xl">
+      <div data-testid="all-locations-row" className={[
+        "flex h-16 items-center rounded-xl transition",
+        allSelected ? "bg-[#004D56]/10 text-[#004D56] font-medium" : "text-[#555555] hover:bg-gray-50",
+      ].join(" ")}>
       <button
         type="button"
         onClick={() => onPick(null)}
-        className={[
-          "flex-1 min-w-0 text-left px-3 py-3 rounded-xl transition flex items-center gap-3",
-          allSelected
-            ? "bg-[#004D56]/10 text-[#004D56] font-medium"
-            : "text-[#555555] hover:bg-gray-50",
-        ].join(" ")}
+        className="flex-1 min-w-0 text-left px-3 py-3 flex items-center gap-3"
       >
         {/* Галочка — на месте домика у выбранной строки (решение владельца
             07.12.2026): у всех строк списка ведущая иконка слева — либо
@@ -116,22 +114,28 @@ export function LocationPickerList({
 
       <div className="h-px bg-[#E0E0E1] my-1" />
 
-      <div role="tablist" aria-label="Тип локации" className="flex gap-1 border-b border-[#E0E0E1]">
+      <div role="tablist" aria-label="Тип локации" className="flex border-b border-[#E0E0E1]">
         {groups.map((group) => {
           const groupSelected = !allSelected && group.items.every((loc) => selectedLocationIds.includes(loc.id));
           return (
-          <div key={group.kind} className="flex min-w-0 flex-1 items-center">
-            <button type="button" role="tab" aria-selected={activeGroup?.kind === group.kind}
-              onClick={() => setActiveKind(group.kind)}
-              className={`min-w-0 flex-1 px-2 py-2 text-sm ${activeGroup?.kind === group.kind ? 'border-b-2 border-[#004D56] font-semibold text-[#004D56]' : 'text-[#666666]'}`}
-            >{group.label}</button>
+          <div key={group.kind} className={[
+            "flex min-w-0 flex-1 items-center justify-center gap-1 border-b-2 -mb-px transition-colors",
+            activeGroup?.kind === group.kind
+              ? "border-[#004D56] text-[#004D56] font-medium"
+              : "border-transparent text-[#666666]",
+          ].join(" ")}>
             {onPickGroup && !hideAllRow && (
               <button type="button" aria-label={`Выбрать все: ${group.label}`}
                 aria-pressed={groupSelected}
                 onClick={() => { setActiveKind(group.kind); onPickGroup(group.items.map((loc) => loc.id)); }}
-                className="mr-1 rounded p-1 text-[#004D56]" title={`Выбрать все: ${group.label}`}
-              ><span aria-hidden="true">{groupSelected ? '☑' : '☐'}</span></button>
+                className="ml-1 rounded p-1.5"
+                title={`Выбрать все: ${group.label}`}
+              ><span aria-hidden="true" className="flex h-4 w-4 items-center justify-center rounded border border-current text-xs leading-none">{groupSelected ? '✓' : ''}</span></button>
             )}
+            <button type="button" role="tab" aria-selected={activeGroup?.kind === group.kind}
+              onClick={() => setActiveKind(group.kind)}
+              className="min-w-0 min-h-11 px-1 py-2.5 text-sm whitespace-nowrap"
+            >{group.label}</button>
           </div>
         );
         })}
@@ -151,7 +155,7 @@ export function LocationPickerList({
           <div
             key={loc.id}
             className={[
-              "flex items-center rounded-xl transition",
+              "flex h-16 items-center rounded-xl transition",
               selected ? "bg-[#004D56]/10 text-[#004D56] font-medium" : "text-[#555555] hover:bg-gray-50",
             ].join(" ")}
           >
@@ -196,9 +200,7 @@ export function LocationPickerList({
                   точное название студии (на нём стоят точные поиски e2e). */}
               <span className="flex-1 min-w-0">
                 <span className="block truncate">{loc.title}</span>
-                {loc.hint && (
-                  <span aria-hidden="true" className="block text-[11px] text-[#888888] truncate">{loc.hint}</span>
-                )}
+                <span aria-hidden="true" className="block h-4 text-[11px] text-[#888888] truncate">{loc.hint ?? ""}</span>
               </span>
             </button>
             {pageHref && (

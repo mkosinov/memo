@@ -28,6 +28,12 @@ the pause matrix of the core is Task 4's SleepSpy coverage):
   entry — deliveries recorded, full status chains, everything acked;
 - ``__main__`` propagates the gates' exit codes (the registry gate
   fires BEFORE the transport gate; disabled → 0).
+
+US-5 (#854): the FULL confirmation text assembles on the NEW snapshot
+shape through the delivery loop — the human date line, ``fmt_time``,
+the guests count, the per-tariff price list and the location payment
+reach the transmitted text (key-substring assertions; exact whitespace
+is the owner's acceptance call).
 """
 
 import asyncio
@@ -36,12 +42,14 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from pydantic import SecretStr
 
 from src.core.config import settings
 from src.notification import worker
+from src.notification.assembly import validate_template_body
 from src.notification.channels.limits import ChannelLimiter
 from src.notification.channels.mock import InMemoryRecorder, MockChannel
 from src.notification.channels.registry import NOT_REGISTERED_MESSAGE
@@ -62,6 +70,49 @@ _WORKER_LOGGER = "memo.notification.worker"
 #: assertion: bodies never reach the worker's log.
 TEXT = "Готовый текст оповещения: мастер-класс в субботу"
 
+# ── US-5 (#854): the full confirmation text on the NEW snapshot shape ────────
+
+#: A grammar-valid FULL confirmation template: every #854 variable — the
+#: human date line, ``fmt_time``, the guests count, the service price
+#: list loop (``service.tariffs``) and the location payment line.
+_FULL_BODY = (
+    "Здравствуйте! Вы записаны на «{{ service.title }}» — "
+    "{{ activity.date_line }}, {{ activity.start | fmt_time }} "
+    "(длительность {{ activity.duration }} мин), гостей: {{ seats }}. "
+    "{% if service.tariffs %}Прайс:{% for t in service.tariffs %} "
+    "«{{ t.title }}» — {{ t.price | money }};{% endfor %}{% endif %} "
+    "Оплата: {{ location.payment }}."
+)
+
+#: The §4.1 render data in the #854 snapshot shape (frozen values; the
+#: NBSP in the expected money lines comes from the ``money`` filter).
+_FULL_PAYLOAD: dict[str, Any] = {
+    "event": {"type": "new_record", "occurred_at": "2026-11-19T10:00:00Z", "record_id": "r-854"},
+    "client": {"id": "c-854", "name": "Анна", "phone": "+79990001122"},
+    "activity": {
+        "start": "2026-11-19T17:00:00",
+        "duration": 60,
+        "date_line": "СЕГОДНЯ, Четверг, 19 ноября",
+    },
+    "service": {
+        "title": "Гончарный мастер-класс",
+        "tariffs": [
+            {"title": "Взрослый", "price": 3500},
+            {"title": "Детский", "price": 2500},
+        ],
+    },
+    "tariffs": [{"title": "Взрослый", "price": 3500}],
+    "total_price": 3500,
+    "seats": 2,
+    "location": {
+        "title": "Студия «Горы»",
+        "address": "ул. Ленина, 1",
+        "payment": "наличными или картой в студии",
+        "map_url": None,
+    },
+    "master": {"name": "Иванова Мария"},
+}
+
 #: Unreachable endpoint: nothing listens on port 1; localhost refusal is
 #: immediate. Credentials in the URL double as a leak probe.
 _UNREACHABLE_URL = "redis://default:topsecret@127.0.0.1:1/0"
@@ -81,20 +132,22 @@ def _task(
     address: str = "+79990001122",
     *,
     brak: bool = False,
+    **overrides: Any,
 ) -> TaskPayload:
     """A family §4.2 rev.5 payload (ONE channel, frozen render data +
     template — the literal template keeps the assembled text == TEXT);
     ``task_id`` — the live seam spelling: a UUID String(36)
     (``NotificationTask.id``, AbstractModel PK — ints are brak, #484
     follow-up). ``brak=True`` → a payload violating the shape (the
-    brak-path probe)."""
+    brak-path probe). ``**overrides`` — deep keys of the same shape
+    (``template_body``/``payload``), the US-5 full-text seam."""
     if brak:
         return {
             "task_id": task_id,
             "channel": "",
             "created_at": "2026-10-23T10:00:00Z",
             }
-    return {
+    task: TaskPayload = {
         "task_id": task_id,
         "channel": channel,
         "address": address,
@@ -104,6 +157,8 @@ def _task(
         "root_task_id": task_id,
         "created_at": "2026-10-23T10:00:00Z",
     }
+    task.update(overrides)
+    return task
 
 
 def _status_item() -> dict:
@@ -730,6 +785,64 @@ class TestDeliveryOnce:
         assert queue.claim_statuses() == []  # nothing was published
         queue.reclaim_hanging_tasks()
         assert queue.tasks == [task]  # NOT acked — back in delivery
+
+
+class TestFullConfirmationText:
+    """US-5 (#854) through the delivery loop: the worker assembles the
+    FULL confirmation text on the NEW snapshot shape and every #854
+    variable reaches the transmitted text — the human date line,
+    ``fmt_time``, the guests count, the per-tariff price lines (the
+    ``service.tariffs`` loop) and the location payment line. Assertions
+    are by KEY SUBSTRINGS: exact whitespace/line layout stays the
+    owner's acceptance call (spec, User Scenario 5)."""
+
+    async def test_new_fields_reach_the_delivered_text(self) -> None:
+        # the full body is a legal #854 template — the owner saves it
+        validate_template_body(_FULL_BODY)
+        queue = FakeQueue()
+        queue.enqueue_task(_task(template_body=_FULL_BODY, payload=_FULL_PAYLOAD))
+        channels, recorder = _mock_channels()
+
+        await worker.delivery_once(queue, channels, asyncio.Event())
+
+        text = recorder.deliveries[0]["text"]
+        for substring in (
+            "СЕГОДНЯ, Четверг, 19 ноября",  # date_line with the prefix
+            "17:00",  # fmt_time on activity.start
+            "гостей: 2",  # seats
+            "«Взрослый» — 3\u00a0500 ₽",  # price line 1 (money's NBSP)
+            "«Детский» — 2\u00a0500 ₽",  # price line 2 — the loop's second pass
+            "Оплата: наличными или картой в студии.",  # location.payment
+        ):
+            assert substring in text, f"missing {substring!r} in {text!r}"
+        # the batch closed normally: the full status chain, acked
+        statuses = queue.claim_statuses()
+        assert [(e["stage"], e["outcome"]) for e in statuses] == [
+            ("sending", "attempt"),
+            ("sent", "sent"),
+        ]
+        queue.reclaim_hanging_tasks()
+        assert queue.tasks == []
+
+    async def test_empty_price_list_prints_no_price_lines(self) -> None:
+        """The `{% if service.tariffs %}` insurance (spec §Снапшот) on
+        the worker seam: an empty price list prints no price lines while
+        the rest of the confirmation stays intact."""
+        payload = {
+            **_FULL_PAYLOAD,
+            "service": {"title": "Гончарный мастер-класс", "tariffs": []},
+        }
+        queue = FakeQueue()
+        queue.enqueue_task(_task(template_body=_FULL_BODY, payload=payload))
+        channels, recorder = _mock_channels()
+
+        await worker.delivery_once(queue, channels, asyncio.Event())
+
+        text = recorder.deliveries[0]["text"]
+        assert "Прайс:" not in text
+        assert "Взрослый" not in text
+        assert "гостей: 2" in text
+        assert "Оплата: наличными или картой в студии." in text
 
 
 class TestCanaryPass:

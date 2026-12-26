@@ -48,6 +48,12 @@ Covered (the S9 core matrix, unit — no Redis, no DB, no real clock):
   (§3.1: monitoring beats haste);
 - message bodies never reach the journal — identifiers and outcomes
   only.
+
+US-5 (#854): the FULL confirmation text assembles on the NEW snapshot
+shape — the human date line, ``fmt_time``, the guests count, the
+per-tariff price list and the location payment ride ``sent_text``
+(key-substring assertions; exact whitespace is the owner's acceptance
+call).
 """
 
 import asyncio
@@ -91,6 +97,49 @@ TEXT = "Готовый текст оповещения: мастер-класс 
 #: part-3 shape is a non-empty string, ints are brak (#484 follow-up;
 #: the original §4.2 int example was corrected by the #560 spec errata).
 TASK_ID = "7f9c24e1-6f4a-4c0e-9a2b-3d1e5f7a9c01"
+
+# ── US-5 (#854): the full confirmation text on the NEW snapshot shape ───────
+
+#: A grammar-valid FULL confirmation template: every #854 variable — the
+#: human date line, ``fmt_time``, the guests count, the service price
+#: list loop (``service.tariffs``) and the location payment line.
+_FULL_BODY = (
+    "Здравствуйте! Вы записаны на «{{ service.title }}» — "
+    "{{ activity.date_line }}, {{ activity.start | fmt_time }} "
+    "(длительность {{ activity.duration }} мин), гостей: {{ seats }}. "
+    "{% if service.tariffs %}Прайс:{% for t in service.tariffs %} "
+    "«{{ t.title }}» — {{ t.price | money }};{% endfor %}{% endif %} "
+    "Оплата: {{ location.payment }}."
+)
+
+#: The §4.1 render data in the #854 snapshot shape (frozen values; the
+#: NBSP in the expected money lines comes from the ``money`` filter).
+_FULL_PAYLOAD: dict[str, Any] = {
+    "event": {"type": "new_record", "occurred_at": "2026-11-19T10:00:00Z", "record_id": "r-854"},
+    "client": {"id": "c-854", "name": "Анна", "phone": "+79990001122"},
+    "activity": {
+        "start": "2026-11-19T17:00:00",
+        "duration": 60,
+        "date_line": "СЕГОДНЯ, Четверг, 19 ноября",
+    },
+    "service": {
+        "title": "Гончарный мастер-класс",
+        "tariffs": [
+            {"title": "Взрослый", "price": 3500},
+            {"title": "Детский", "price": 2500},
+        ],
+    },
+    "tariffs": [{"title": "Взрослый", "price": 3500}],
+    "total_price": 3500,
+    "seats": 2,
+    "location": {
+        "title": "Студия «Горы»",
+        "address": "ул. Ленина, 1",
+        "payment": "наличными или картой в студии",
+        "map_url": None,
+    },
+    "master": {"name": "Иванова Мария"},
+}
 
 
 # ── test seams ──────────────────────────────────────────────────────────────
@@ -469,6 +518,39 @@ class TestEscapeModeWiring:
         assert _trail(events) == [
             ("failed", "unavailable", "down"),
         ]
+
+
+class TestFullConfirmationText:
+    """US-5 (#854): the core assembles the FULL confirmation text on the
+    NEW snapshot shape — every #854 variable (the human date line,
+    ``fmt_time``, the guests count, the per-tariff price lines of the
+    ``service.tariffs`` loop, the location payment line) rides
+    ``sent_text``. Key-substring assertions: exact whitespace/line
+    layout stays the owner's acceptance call (spec, User Scenario 5)."""
+
+    async def test_sent_text_carries_every_new_field(self) -> None:
+        recorder = InMemoryRecorder()
+        channels: dict[str, Channel] = {"mock": MockChannel(recorder)}
+        task = _task(template_body=_FULL_BODY, payload=_FULL_PAYLOAD)
+
+        events, _ = await _run(task, channels)
+
+        assert _trail(events) == [
+            ("sending", "attempt", "mock"),
+            ("sent", "sent", "mock"),
+        ]
+        text = events[1]["sent_text"]
+        assert text is not None
+        for substring in (
+            "СЕГОДНЯ, Четверг, 19 ноября",  # date_line with the prefix
+            "17:00",  # fmt_time on activity.start
+            "гостей: 2",  # seats
+            "«Взрослый» — 3\u00a0500 ₽",  # price line 1 (money's NBSP)
+            "«Детский» — 2\u00a0500 ₽",  # price line 2 — the loop's second pass
+            "Оплата: наличными или картой в студии.",  # location.payment
+        ):
+            assert substring in text, f"missing {substring!r} in {text!r}"
+        assert recorder.deliveries[0]["text"] == text  # the transmitted text
 
 
 class TestTemplateOriginThreading:

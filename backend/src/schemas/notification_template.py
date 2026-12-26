@@ -24,7 +24,7 @@ class TemplatePreviewBody(BaseModel):
 
     event_type: TemplateEventCode
     channel: Literal["telegram"] | None
-    body: str = Field(min_length=1, max_length=4096)
+    body: str = Field(min_length=1, max_length=16384)
 
     @field_validator("body")
     @classmethod

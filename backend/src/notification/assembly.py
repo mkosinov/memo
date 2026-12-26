@@ -35,12 +35,14 @@ Decisions pinned by the spec (§5.2/§5.3):
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 import jinja2
 from jinja2 import StrictUndefined, nodes
 from jinja2.sandbox import ImmutableSandboxedEnvironment
+
+from src.util.business_time import business_now
 
 #: The escape mode a CHANNEL declares (spec §6.1) and the worker keys
 #: the assembly environment by: ``html`` — payload values are
@@ -105,6 +107,18 @@ def money(value: int | float) -> str:
     return f"{value:,}".replace(",", "\u00a0") + " ₽"
 
 
+def fmt_time(value: str | datetime) -> str:
+    """``fmt_time`` filter — stored naive local time → ``%H:%M`` only
+    (#854 решение 3: «17:00» out of ``activity.start``).
+
+    Same value rules as ``fmt_dt``: an ISO string or a ``datetime``, no
+    filter arguments; ``None`` or an unparseable string raises below and
+    the assembly boundary turns it into a ``RenderError``.
+    """
+    dt = value if isinstance(value, datetime) else datetime.fromisoformat(value)
+    return dt.strftime("%H:%M")
+
+
 def _build_environment(*, autoescape: bool) -> ImmutableSandboxedEnvironment:
     """One sandbox environment variant: the SAME strict undefineds and
     filters everywhere; ``autoescape`` is the ONLY axis (spec §5.2 — a
@@ -112,6 +126,7 @@ def _build_environment(*, autoescape: bool) -> ImmutableSandboxedEnvironment:
     env = ImmutableSandboxedEnvironment(undefined=StrictUndefined, autoescape=autoescape)
     env.filters["fmt_dt"] = fmt_dt
     env.filters["money"] = money
+    env.filters["fmt_time"] = fmt_time
     return env
 
 
@@ -120,15 +135,19 @@ def _build_environment(*, autoescape: bool) -> ImmutableSandboxedEnvironment:
 _ENV_PLAIN = _build_environment(autoescape=False)
 _ENV_HTML = _build_environment(autoescape=True)
 
+# The #854 whitelist (spec §Белый список): ``service.tariffs`` is the
+# service's price list (the For-iterator form below), ``location.payment``
+# the payment text, ``activity.date_line`` the human date, ``seats`` the
+# guests count.
 _PATHS = {
     "event": {"type", "occurred_at", "record_id"},
     "client": {"id", "name", "phone"},
-    "activity": {"start", "duration"},
-    "service": {"title"},
-    "location": {"title", "address", "map_url"},
+    "activity": {"start", "duration", "date_line"},
+    "service": {"title", "tariffs"},
+    "location": {"title", "address", "map_url", "payment"},
     "master": {"name"},
 }
-_SCALARS = {"total_price", "tariffs"}
+_SCALARS = {"total_price", "tariffs", "seats"}
 
 
 def validate_template_body(body: str) -> None:
@@ -142,7 +161,7 @@ def validate_template_body(body: str) -> None:
 
     def expression(node: nodes.Node, local: str | None) -> None:
         if isinstance(node, nodes.Name):
-            if node.name not in {"total_price", "tariffs"}:
+            if node.name not in _SCALARS:
                 raise RenderError("invalid notification template")
             return
         if isinstance(node, nodes.Getattr):
@@ -158,7 +177,7 @@ def validate_template_body(body: str) -> None:
             raise RenderError("invalid notification template")
         if isinstance(node, nodes.Filter):
             if (
-                node.name not in {"fmt_dt", "money"}
+                node.name not in {"fmt_dt", "money", "fmt_time"}
                 or node.args
                 or node.kwargs
                 or node.dyn_args
@@ -188,12 +207,22 @@ def validate_template_body(body: str) -> None:
                 statements(node.else_, local)
             elif isinstance(node, nodes.For):
                 loop_count += 1
+                # Iterator (spec #854 решение 4): the bare visit-tariffs
+                # name ``tariffs`` OR the service price list path
+                # ``service.tariffs`` — nothing else.
+                iterator_ok = isinstance(node.iter, nodes.Name) and node.iter.name == "tariffs"
+                if not iterator_ok and isinstance(node.iter, nodes.Getattr):
+                    iterator_ok = (
+                        not node.iter.attr.startswith("_")
+                        and isinstance(node.iter.node, nodes.Name)
+                        and node.iter.node.name == "service"
+                        and node.iter.attr == "tariffs"
+                    )
                 if (
                     loop_count > 1
                     or local is not None
                     or not isinstance(node.target, nodes.Name)
-                    or not isinstance(node.iter, nodes.Name)
-                    or node.iter.name != "tariffs"
+                    or not iterator_ok
                     or node.test is not None
                     or node.recursive
                     or node.else_
@@ -212,25 +241,62 @@ def validate_template_body(body: str) -> None:
     statements(tree.body, None)
 
 
-PREVIEW_SNAPSHOT: dict[str, Any] = {
-    "event": {"type": "new_record", "occurred_at": "2026-12-20T12:00:00Z", "record_id": "sample"},
-    "client": {"id": "sample", "name": "Анна <тест>", "phone": "+79990000000"},
-    "activity": {"start": "2026-12-21T15:00:00", "duration": 60},
-    "service": {"title": "Занятие"},
-    "tariffs": [{"title": "Разовое", "price": 1500}],
-    "total_price": 1500,
-    "location": {"title": "Студия", "address": "Центр", "map_url": "https://example.test"},
-    "master": {"name": "Иванова Мария"},
-}
+def preview_snapshot() -> dict[str, Any]:
+    """Fresh preview sample, rebuilt on EVERY preview (#854 решение 9).
+
+    The activity is «tomorrow 15:00» in business time and ``date_line``
+    comes from the SAME ``_human_date_line`` helper the live snapshot
+    uses — the preview always demonstrates the human-date mechanics
+    (the «ЗАВТРА» prefix) instead of contradicting its own activity
+    date, as the frozen constant did. New-sample fields per решение 9: ``seats``,
+    ``service.tariffs``, ``location.payment``; the other fields carry the
+    long-standing preview values.
+
+    The snapshot-side helpers are imported lazily: this module keeps its
+    «NO database imports» seam for the worker, and only the dispatcher
+    side (the admin preview endpoint) ever calls this function.
+    """  # noqa: RUF002 -- the tomorrow-prefix sample is the spec'd Russian domain output
+    # Local import: record_snapshots pulls the ORM models (producer side).
+    from src.usecases.record_snapshots import _human_date_line, _utc_now_iso_z
+
+    now = business_now()
+    start = (now + timedelta(days=1)).replace(hour=15, minute=0, second=0, microsecond=0)
+    return {
+        "event": {"type": "new_record", "occurred_at": _utc_now_iso_z(), "record_id": "sample"},
+        "client": {"id": "sample", "name": "Анна <тест>", "phone": "+79990000000"},
+        "activity": {
+            "start": start.isoformat(),
+            "duration": 60,
+            "date_line": _human_date_line(start, now),
+        },
+        "service": {
+            "title": "Занятие",
+            "tariffs": [
+                {"title": "дети от 6 до 12 лет", "price": 1900},
+                {"title": "взрослые и дети от 12 лет", "price": 2300},
+            ],
+        },
+        "tariffs": [{"title": "Разовое", "price": 1500}],
+        "total_price": 1500,
+        "seats": 1,
+        "location": {
+            "title": "Студия",
+            "address": "Центр",
+            "payment": "Оплата производится в студии наличными или картой.",
+            "map_url": "https://example.test",
+        },
+        "master": {"name": "Иванова Мария"},
+    }
 
 
 def preview_template(body: str, channel: str | None) -> list[dict[str, str]]:
-    """Render the same fixed snapshot in the modes used by live tasks."""
+    """Render a FRESH sample snapshot in the modes used by live tasks."""
     validate_template_body(body)
     modes: list[EscapeMode] = ["html"] if channel == "telegram" else ["none", "html"]
+    snapshot = preview_snapshot()
     samples = []
     for mode in modes:
-        result = assemble_text(body, PREVIEW_SNAPSHOT, escape_mode=mode)
+        result = assemble_text(body, snapshot, escape_mode=mode)
         if len(result) > 16_384:
             raise RenderError("notification preview is too long")
         samples.append({"render_mode": mode, "rendered_text": result})

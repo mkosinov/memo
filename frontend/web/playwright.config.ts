@@ -54,7 +54,7 @@ export default defineConfig({
   workers: 1,
   reporter: [
     ['list'],
-    ['html', { outputFolder: process.env.E2E_REPORT_DIR ?? 'playwright-report' }],
+    ['html', { open: 'never', outputFolder: process.env.E2E_REPORT_DIR ?? 'playwright-report' }],
     ['json', { outputFile: process.env.E2E_RESULTS_JSON ?? 'results.json' }],
   ],
   // Generous timeouts — the first hit on a Next dev-server route compiles

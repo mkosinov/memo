@@ -83,7 +83,7 @@ export default defineConfig({
   // other's artifacts; CI uses the defaults (one VM per job, no conflicts).
   reporter: [
     ['list'],
-    ['html', { outputFolder: process.env.E2E_REPORT_DIR ?? 'playwright-report' }],
+    ['html', { open: 'never', outputFolder: process.env.E2E_REPORT_DIR ?? 'playwright-report' }],
     ['json', { outputFile: process.env.E2E_RESULTS_JSON ?? 'results.json' }],
   ],
   // #278: collect visual specs only on CI (or the E2E_VISUAL investigation

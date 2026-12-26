@@ -24,6 +24,11 @@ export const locationColumns = (): ColumnDef<LocationResponse>[] => [
     render: (l) => (
       <span className="font-medium inline-flex items-center gap-1.5">
         {l.title}
+        {l.kind === 'art_point' && (
+          <span className="inline-flex items-center rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-700 whitespace-nowrap">
+            Арт-поинт
+          </span>
+        )}
         {!l.is_public && (
           <span
             data-testid="location-web-hidden-badge"

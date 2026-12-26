@@ -96,6 +96,46 @@ def _activity_payload(prereqs: dict, start: datetime | None = None) -> dict:
     }
 
 
+class TestArtPointActivityDuration:
+    def test_studio_to_art_point_refuses_unfinished_short_shift_atomically(self, api_client) -> None:
+        prereqs = _create_prerequisites(api_client)
+        activity = api_client.post(
+            "/api/v1/activities", json=_activity_payload(prereqs)
+        )
+        assert activity.status_code == 201, activity.text
+
+        rejected = api_client.patch(
+            f"/api/v1/locations/{prereqs['location_id']}", json={"kind": "art_point"}
+        )
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"]["code"] == ErrorCode.ART_POINT_SCHEDULE_INVALID.value
+        location = api_client.get(f"/api/v1/locations/{prereqs['location_id']}").json()
+        assert location["kind"] == "studio"
+
+    def test_art_point_requires_more_than_120_minutes_on_create_and_update(self, api_client) -> None:
+        prereqs = _create_prerequisites(api_client)
+        changed = api_client.patch(
+            f"/api/v1/locations/{prereqs['location_id']}", json={"kind": "art_point"}
+        )
+        assert changed.status_code == 200, changed.text
+
+        payload = _activity_payload(prereqs)
+        payload["duration"] = 120
+        rejected = api_client.post("/api/v1/activities", json=payload)
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"]["code"] == ErrorCode.ART_POINT_SCHEDULE_INVALID.value
+
+        payload["duration"] = 121
+        created = api_client.post("/api/v1/activities", json=payload)
+        assert created.status_code == 201, created.text
+        updated_payload = {**payload, "duration": 120}
+        rejected_update = api_client.put(
+            f"/api/v1/activities/{created.json()['id']}", json=updated_payload
+        )
+        assert rejected_update.status_code == 422
+        assert rejected_update.json()["detail"]["code"] == ErrorCode.ART_POINT_SCHEDULE_INVALID.value
+
+
 class TestActivitiesDateFiltering:
     """Date range filtering on /api/activities."""
 

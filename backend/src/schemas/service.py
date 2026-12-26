@@ -1,10 +1,10 @@
 """Pydantic schemas for the services domain."""
 
 from datetime import datetime
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, computed_field, model_validator
 
 from src.models.enums import ArchiveStatus, TariffAudience, TariffType
 from src.schemas.common import SortParams
@@ -15,6 +15,18 @@ from src.schemas.pagination import PaginationParams
 ServiceSortBy = Literal[
     "title", "duration", "age", "tariffs",
     "specialty", "archived", "created_at",
+]
+
+
+def _normalize_online_title(value: object) -> object:
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
+OnlineTitle = Annotated[
+    Annotated[str, Field(max_length=200)] | None,
+    BeforeValidator(_normalize_online_title),
 ]
 
 
@@ -142,6 +154,8 @@ class ServiceBase(BaseModel):
     # string returns as the read-only ``ServiceResponse.specialty``.
     specialty_id: UUID
     title: str
+    use_online_title: bool = False
+    online_title: OnlineTitle = None
     description: str
     image_url: str
     min_age: int
@@ -206,6 +220,8 @@ class ServicePatch(BaseModel):
 
     specialty_id: UUID | None = None
     title: str | None = None
+    use_online_title: bool | None = None
+    online_title: OnlineTitle = None
     description: str | None = None
     image_url: str | None = None
     min_age: int | None = None

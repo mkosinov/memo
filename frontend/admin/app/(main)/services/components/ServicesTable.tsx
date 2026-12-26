@@ -76,6 +76,8 @@ export function ServicesTable() {
       // ограничения»; the server schema is int | None.
       max_age: (data.max_age as number | null | undefined) ?? null,
       duration: data.duration as number,
+      use_online_title: data.use_online_title as boolean,
+      online_title: (data.online_title as string | null | undefined) ?? null,
       record_info: (data.record_info as string | null | undefined) ?? '',
       is_public: data.is_public as boolean,
       tariffs: (data.tariffs as ServiceUpdate['tariffs'] | undefined) ?? [],

@@ -133,7 +133,7 @@ function renderCreateWithTariff() {
   fireEvent.change(screen.getByLabelText(/^Направление/), { target: { value: 'spec-painting' } });
   fireEvent.click(screen.getByRole('button', { name: '+ Добавить тариф' }));
   // Tariff fields duplicate the top-level «Название» label — tariff one is [1].
-  changeValue(inputByLabel(/^Название/, 1), 'Базовый');
+  changeValue(inputByLabel(/^Название/, 2), 'Базовый');
   return rendered;
 }
 
@@ -319,7 +319,7 @@ describe('ServiceModal — required numbers and tariff item fields (GH #203 §4.
     // Tariff title stays at its '' init.
     clickSave();
 
-    const tariffTitle = inputByLabel(/^Название/, 1);
+    const tariffTitle = inputByLabel(/^Название/, 2);
     expect(errorTextFor(tariffTitle)).toBe('Обязательное поле');
     expect(onSubmit).not.toHaveBeenCalled();
   });
@@ -387,7 +387,7 @@ describe('ServiceModal — tariff audience select (GH #284)', () => {
     });
 
     expect(screen.getByLabelText('Возрастная группа: Базовый')).toBeInTheDocument();
-    changeValue(inputByLabel(/^Название/, 1), 'Холст малый');
+    changeValue(inputByLabel(/^Название/, 2), 'Холст малый');
     expect(screen.getByLabelText('Возрастная группа: Холст малый')).toBeInTheDocument();
     expect(screen.queryByLabelText('Возрастная группа: Базовый')).not.toBeInTheDocument();
   });
@@ -837,7 +837,7 @@ describe('ServiceModal — «Видно клиентам» switch (GH #606)', ()
 
   it('create: renders the switch labelled «Видно клиентам», ON by default', () => {
     renderModal({ service: null, title: 'Новая услуга' });
-    const toggle = screen.getByRole('switch');
+    const toggle = screen.getByRole('switch', { name: 'Видно клиентам' });
     expect(toggle).toHaveAttribute('data-testid', 'toggle-is-public');
     expect(toggle).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByText('Видно клиентам')).toBeInTheDocument();
@@ -863,8 +863,8 @@ describe('ServiceModal — «Видно клиентам» switch (GH #606)', ()
     changeValue(inputByLabel(/Длительность/), '90');
     // GH #599 post-merge: the direction select is required — pick one.
     fireEvent.change(screen.getByLabelText(/^Направление/), { target: { value: 'spec-painting' } });
-    fireEvent.click(screen.getByRole('switch'));
-    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(screen.getByRole('switch', { name: 'Видно клиентам' }));
+    expect(screen.getByRole('switch', { name: 'Видно клиентам' })).toHaveAttribute('aria-checked', 'false');
     clickSave();
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     const payload = onSubmit.mock.calls[0][0] as Record<string, unknown>;
@@ -874,7 +874,7 @@ describe('ServiceModal — «Видно клиентам» switch (GH #606)', ()
 
   it('edit: reflects is_public=false from the service and submits false', async () => {
     const { onSubmit } = renderModal({ service: HIDDEN_SERVICE });
-    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('switch', { name: 'Видно клиентам' })).toHaveAttribute('aria-checked', 'false');
     clickSave();
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     const payload = onSubmit.mock.calls[0][0] as Record<string, unknown>;
@@ -884,9 +884,9 @@ describe('ServiceModal — «Видно клиентам» switch (GH #606)', ()
 
   it('edit: toggling a visible service off submits is_public=false', async () => {
     const { onSubmit } = renderModal({ service: VISIBLE_SERVICE });
-    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
-    fireEvent.click(screen.getByRole('switch'));
-    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('switch', { name: 'Видно клиентам' })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByRole('switch', { name: 'Видно клиентам' }));
+    expect(screen.getByRole('switch', { name: 'Видно клиентам' })).toHaveAttribute('aria-checked', 'false');
     clickSave();
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     const payload = onSubmit.mock.calls[0][0] as Record<string, unknown>;
@@ -918,5 +918,26 @@ describe('ServiceModal — scroll-to-error reveal (GH #839)', () => {
     changeValue(titleInput, 'Новая услуга');
     expect(titleInput).not.toHaveAttribute('aria-invalid');
     expect(errorTextFor(titleInput)).toBeNull();
+  });
+});
+
+describe('ServiceModal — public service title (#865)', () => {
+  it('requires the public title only while enabled and preserves it when disabled', async () => {
+    const service = { ...NULL_AGE_SERVICE, use_online_title: false, online_title: 'Сохранённое имя' };
+    const { onSubmit } = renderModal({ service });
+    const toggle = screen.getByRole('switch', { name: 'Использовать онлайн-название' });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+    changeValue(inputByLabel(/^Название для онлайн записи/), '');
+    fireEvent.click(toggle);
+    clickSave();
+    expect(screen.getByText('Укажите название для сайта')).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    changeValue(inputByLabel(/^Название для онлайн записи/), '  Городской праздник  ');
+    clickSave();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0].online_title).toBe('  Городской праздник  ');
+    expect(onSubmit.mock.calls[0][0].use_online_title).toBe(true);
   });
 });

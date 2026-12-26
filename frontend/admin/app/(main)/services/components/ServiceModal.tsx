@@ -646,7 +646,7 @@ export function ServiceModal({
           ? // GH #606 (mirror of #601): nullish fallback — a boolean field
             // defaults to `true`, NOT the non-number empty string ('' would
             // leave the switch as a string and 422 the strict payload).
-            true
+            f.key === 'use_online_title' ? false : true
           : f.type === 'number'
             ? DEFAULT_EMPTY_NUMBER_KEYS.includes(f.key)
               ? ''
@@ -751,6 +751,11 @@ export function ServiceModal({
     if (isFilled(minAge) && isFilled(maxAge) && Number(minAge) > Number(maxAge)) {
       newErrors['min_age'] = 'Не может быть больше возраста до';
       newErrors['max_age'] = 'Не может быть меньше возраста от';
+    }
+    if (formData.use_online_title === true) {
+      const onlineTitle = String(formData.online_title ?? '').trim();
+      if (!onlineTitle) newErrors.online_title = 'Укажите название для сайта';
+      else if (onlineTitle.length > 200) newErrors.online_title = 'Не больше 200 символов';
     }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;

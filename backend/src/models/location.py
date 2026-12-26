@@ -32,6 +32,7 @@ class Location(AbstractModelSoftDelete):
     )
 
     title: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, default="studio", server_default="studio")
     short_title: Mapped[str | None] = mapped_column(String(50), nullable=True)
     address: Mapped[str | None] = mapped_column(Text, nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)

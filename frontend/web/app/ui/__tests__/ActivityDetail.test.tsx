@@ -67,6 +67,28 @@ function renderDetail(overrides: Partial<React.ComponentProps<typeof ActivityDet
 }
 
 describe("ActivityDetail", () => {
+  it('shows art-point information without an online booking action', () => {
+    const artPoint: ActivityView = {
+      ...mockActivity,
+      locationKind: 'art_point',
+      serviceDescription: 'Живопись на месте',
+      tariffs: [{ id: 'tariff-1', title: 'Групповой формат', price: 1800 }],
+    };
+    render(
+      <ActivityDetail
+        isOpen
+        onClose={vi.fn()}
+        activityId={artPoint.id}
+        activities={[artPoint]}
+        onBook={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Без предварительной записи')).toBeInTheDocument();
+    expect(screen.getByTestId('art-point-location-hint')).toHaveTextContent('Как найти');
+    expect(screen.getByTestId('art-point-tariffs')).toHaveTextContent('Групповой формат');
+    expect(screen.queryByRole('button', { name: 'Участвовать' })).not.toBeInTheDocument();
+  });
+
   it("does not render when isOpen is false", () => {
     const { container } = render(
       <ActivityDetail

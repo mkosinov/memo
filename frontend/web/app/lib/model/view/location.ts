@@ -1,6 +1,7 @@
 export interface LocationView {
   id: string;
   title: string;
+  kind?: 'studio' | 'art_point';
   /** #708: the `?locations=` link key; undefined — studio without a key. */
   shortTitle?: string;
   address: string;

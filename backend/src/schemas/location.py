@@ -73,6 +73,7 @@ class LocationBase(BaseModel):
     """Shared fields for location creation and updates."""
 
     title: str
+    kind: Literal["studio", "art_point"] = "studio"
     short_title: str | None = None
     address: str | None = None
     description: str | None = None
@@ -141,6 +142,7 @@ class LocationPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str | None = None
+    kind: Literal["studio", "art_point"] | None = None
     # GH #708: the site link key — WRITE-format only (see ``ShortTitle``).
     short_title: ShortTitle = None
     address: str | None = None
@@ -225,6 +227,7 @@ class LocationPublicResponse(BaseModel):
 
     id: str
     title: str
+    kind: Literal["studio", "art_point"]
     # GH #708: the site link key — read-only passthrough (NO format check:
     # legacy rows keep parsing; the format belongs to the write schemas).
     short_title: str | None = None

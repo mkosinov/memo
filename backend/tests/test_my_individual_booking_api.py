@@ -295,6 +295,17 @@ class TestRefusals:
         )
         assert _refusal(api_client, bookable) == (422, ErrorCode.LOCATION_NOT_BOOKABLE.value)
 
+    def test_art_point_location_is_not_bookable(self, api_client, bookable, owner) -> None:
+        query_db_params(
+            "UPDATE locations SET kind='art_point' WHERE id=:id",
+            {"id": bookable["location_id"]},
+        )
+        before_records = _count("records")
+        resp = api_client.post(URL, json=_payload(bookable))
+        assert resp.status_code == 422
+        assert resp.json()["detail"]["code"] == ErrorCode.LOCATION_NOT_BOOKABLE.value
+        assert _count("records") == before_records
+
     def test_unknown_location(self, api_client, bookable, owner) -> None:
         assert _refusal(api_client, bookable, location_id=str(uuid4())) == (
             422, ErrorCode.LOCATION_NOT_BOOKABLE.value,

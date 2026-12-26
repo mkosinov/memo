@@ -19,11 +19,11 @@ from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
 
 @pytest.mark.pure_unit
 class TestErrorCodeEnum:
-    """Verify the complete error-code registry, including #592 and #832."""
+    """Verify the complete error-code registry, including #865."""
 
     def test_total_code_count(self):
         """The registry includes the four #592 codes and the #832 code."""
-        assert len(ErrorCode) == 74
+        assert len(ErrorCode) == 76
 
     def test_expected_codes_exist(self):
         """Every code from spec §5 (plus auth/staff additions) exists."""
@@ -122,6 +122,9 @@ class TestErrorCodeEnum:
             "CASHBOX_BALANCE_NEGATIVE",      # 422 — manual op would take the balance below zero
             "CASHBOX_NO_CHANGE",             # 422 — adjustment target equals the current balance
             "DB_BUSY",                       # 503 — database is locked
+            # #865 — art points
+            "ART_POINT_ONLINE_BOOKING_DISABLED",  # online bookings are staff-only
+            "ART_POINT_SCHEDULE_INVALID",         # art point shifts must be long enough
         }
         actual = {code.value for code in ErrorCode}
         assert actual == expected
@@ -187,7 +190,7 @@ class TestErrorMessages:
 
     def test_total_count_matches(self):
         """ERROR_MESSAGES has exactly one entry per registered code."""
-        assert len(ERROR_MESSAGES) == 74
+        assert len(ERROR_MESSAGES) == 76
 
     def test_all_values_are_strings(self):
         """Every message is a non-empty string."""

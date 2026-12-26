@@ -1,102 +1,79 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { LocationPickerList } from "../LocationPickerList";
-import { LOCATION_FILTER_LABEL_ALL } from "../../lib/location-link";
 
 const LOCATIONS = [
-  { id: "l1", title: "Студия на Арбате" },
-  { id: "l2", title: "Студия на Патриарших" },
+  { id: "studio", title: "Студия", kind: "studio" as const },
+  { id: "point", title: "Арт-поинт", kind: "art_point" as const },
 ];
 
-describe("LocationPickerList — the «all» row (GH #761)", () => {
-  it('switches between studio and art-point tabs and selects a whole group', () => {
+describe("LocationPickerList", () => {
+  it("keeps the map button after the list, below the initial half-height viewport", () => {
+    render(<LocationPickerList locations={LOCATIONS} allSelected={false} selectedLocation={null}
+      selectedLocationIds={["studio"]} onPick={vi.fn()} onPickGroup={vi.fn()} />);
+
+    expect(screen.queryByRole("button", { name: "Все локации" })).not.toBeInTheDocument();
+    const map = screen.getByRole("link", { name: "Посмотреть все локации (На карте)" });
+    expect(map).toHaveAttribute("href", "https://yandex.ru/maps/?um=constructor%3A2382ba872218326dca1dc2de72f6caccf3d1fbffd2ee4199279926c294b9d04f&source=constructorLink");
+    expect(map).toHaveAttribute("target", "_blank");
+    expect(map.previousElementSibling).toHaveClass("min-h-[50dvh]");
+    expect(map.previousElementSibling).toContainElement(screen.getByRole("tabpanel", { name: "Студии" }));
+  });
+
+  it("toggles whole groups and explains art points on tap", () => {
     const onPickGroup = vi.fn();
-    render(
-      <LocationPickerList
-        locations={[
-          { id: 'studio', title: 'Студия', kind: 'studio' },
-          { id: 'art', title: 'Арт-зона', kind: 'art_point' },
-        ]}
-        allSelected
-        selectedLocation={null}
-        onPick={vi.fn()}
-        onPickGroup={onPickGroup}
-      />,
-    );
-    const studios = screen.getByRole('tab', { name: 'Студии' });
-    const artPoints = screen.getByRole('tab', { name: 'Арт-поинты' });
-    expect(studios.compareDocumentPosition(artPoints) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Выбрать все: Студии' })
+    render(<LocationPickerList locations={LOCATIONS} allSelected={false} selectedLocation={null}
+      selectedLocationIds={["studio"]} onPick={vi.fn()} onPickGroup={onPickGroup} />);
+
+    const studios = screen.getByRole("tab", { name: "Студии" });
+    const points = screen.getByRole("tab", { name: "Арт-поинты" });
+    expect(screen.getByRole("button", { name: "Выбрать все: Студии" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Выбрать все: Арт-поинты" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Выбрать все: Студии" })
       .compareDocumentPosition(studios) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Выбрать все: Арт-поинты' })
-      .compareDocumentPosition(artPoints) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Студия/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Арт-зона' })).not.toBeInTheDocument();
-    fireEvent.click(artPoints);
-    expect(screen.getByRole('button', { name: 'Арт-зона' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Выбрать все: Арт-поинты' }));
-    expect(onPickGroup).toHaveBeenCalledWith(['art']);
+    expect(screen.getByRole("button", { name: "Выбрать все: Арт-поинты" })
+      .compareDocumentPosition(points) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Что такое арт-поинты" }));
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Импровизированная студия рисования в холле отеля");
+    fireEvent.click(screen.getByRole("button", { name: "Выбрать все: Арт-поинты" }));
+    expect(onPickGroup).toHaveBeenCalledWith(["studio", "point"]);
+    fireEvent.click(points);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Арт-поинт" })).toBeInTheDocument();
   });
 
-  it("default: the row is there and picks «no single studio»", () => {
-    const onPick = vi.fn();
-    render(
-      <LocationPickerList
-        locations={LOCATIONS}
-        allSelected
-        selectedLocation={null}
-        onPick={onPick}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: LOCATION_FILTER_LABEL_ALL }));
-    expect(onPick).toHaveBeenCalledWith(null);
-    expect(screen.queryByRole('tab', { name: 'Арт-поинты' })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /Студия на/ })).toHaveLength(2);
-    expect(screen.getByRole('link', { name: 'Все локации на карте' })).toHaveAttribute(
-      'href',
-      'https://yandex.ru/maps/?um=constructor%3A2382ba872218326dca1dc2de72f6caccf3d1fbffd2ee4199279926c294b9d04f&source=constructorLink',
-    );
-    expect(screen.getByRole('link', { name: 'Все локации на карте' })).toHaveAttribute('target', '_blank');
-    const allRow = screen.getByTestId('all-locations-row');
-    expect(allRow).toHaveClass('bg-[#004D56]/10');
-    expect(allRow).toContainElement(screen.getByRole('link', { name: 'Все локации на карте' }));
+  it("hides the art-point tab when the directory has no art points", () => {
+    render(<LocationPickerList locations={[LOCATIONS[0]]} allSelected={false} selectedLocation={null}
+      onPick={vi.fn()} />);
+    expect(screen.queryByRole("tab", { name: "Арт-поинты" })).not.toBeInTheDocument();
   });
 
-  it("hideAllRow: the row is gone, both studios remain", () => {
-    render(
-      <LocationPickerList
-        locations={LOCATIONS}
-        allSelected={false}
-        selectedLocation="l1"
-        onPick={vi.fn()}
-        hideAllRow
-      />,
-    );
-    expect(
-      screen.queryByRole("button", { name: LOCATION_FILTER_LABEL_ALL }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Все локации на карте' })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /Студия на/ })).toHaveLength(2);
+  it("centers a title without a hint and keeps rows equal height", () => {
+    render(<LocationPickerList locations={[
+      { id: "with", title: "С подсказкой", hint: "Вход со двора" },
+      { id: "without", title: "Без подсказки" },
+    ]} allSelected={false} selectedLocation={null} onPick={vi.fn()} />);
+
+    const withHint = screen.getByRole("button", { name: "С подсказкой" });
+    const withoutHint = screen.getByRole("button", { name: "Без подсказки" });
+    expect(withHint.parentElement).toHaveClass("h-16");
+    expect(withoutHint.parentElement).toHaveClass("h-16");
+    expect(withHint).toHaveClass("h-full", "items-center");
+    expect(withoutHint).toHaveClass("h-full", "items-center");
+    expect(withoutHint.querySelector(".justify-center")).toHaveClass("flex-col");
+    expect(screen.getByText("Вход со двора")).toBeInTheDocument();
+    expect(withoutHint.querySelector('[aria-hidden="true"]')).toBeNull();
   });
 
-  it("keeps rows the same height with and without a hint", () => {
-    render(
-      <LocationPickerList
-        locations={[
-          { id: "with", title: "С подсказкой", hint: "Вход со двора" },
-          { id: "without", title: "Без подсказки" },
-        ]}
-        allSelected
-        selectedLocation={null}
-        onPick={vi.fn()}
-      />,
-    );
-    const withHint = screen.getByRole("button", { name: "С подсказкой" }).parentElement!;
-    const withoutHint = screen.getByRole("button", { name: "Без подсказки" }).parentElement!;
-    expect(withHint).toHaveClass("h-16");
-    expect(withoutHint).toHaveClass("h-16");
-    expect(screen.getByTestId("all-locations-row")).toHaveClass("h-16");
-    expect(withHint.querySelector('[aria-hidden="true"].h-4')).toHaveTextContent("Вход со двора");
-    expect(withoutHint.querySelector('[aria-hidden="true"].h-4')).toBeEmptyDOMElement();
+  it("shows a disabled point button until a page URL is supplied", () => {
+    const { rerender } = render(<LocationPickerList locations={LOCATIONS} allSelected={false}
+      selectedLocation="point" onPick={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "О поинте Арт-поинт" })).toBeDisabled();
+    expect(screen.queryByRole("link", { name: "О поинте Арт-поинт" })).not.toBeInTheDocument();
+
+    rerender(<LocationPickerList locations={[LOCATIONS[0], { ...LOCATIONS[1], pageHref: "/locations/point" }]}
+      allSelected={false} selectedLocation="point" onPick={vi.fn()} />);
+    expect(screen.getByRole("link", { name: "О поинте Арт-поинт" })).toHaveAttribute("href", "/locations/point");
   });
 });

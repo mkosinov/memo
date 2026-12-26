@@ -327,14 +327,20 @@ test.describe('#708 — прямая ссылка на расписание ст
     await expect(pill(page)).toHaveText('Гранд Отель Поляна');
   });
 
-  test('сценарий 5: «Все локации» задаёт общий фильтр в адресе, видны все 3 занятия', async ({
+  test('сценарий 5: выбор всех студий возвращает общий студийный фильтр, видны все 3 занятия', async ({
     page,
   }) => {
     await openHome(page, 'locations=grand');
 
-    await selectStudio(page, 'Все локации');
+    await pill(page).click();
+    await page.getByRole('button', { name: 'Выбрать все: Студии' }).click();
 
-    await expect.poll(() => locationKeys(page)).toEqual(['__all__']);
+    await expect.poll(() => locationKeys(page)).toEqual([]);
+    await page.waitForFunction(
+      () => !document.querySelector('[data-testid="overlay-backdrop"]'),
+      undefined,
+      { timeout: 15_000 },
+    );
 
     // The stack renders the top-2 real cards first; the swipe sequence
     // proves ALL THREE studios' activities are on the carousel.

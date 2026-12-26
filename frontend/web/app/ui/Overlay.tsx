@@ -23,6 +23,8 @@ export interface OverlayProps {
    * the content body stays natively scrollable. Flow curtains opt in; the small
    * filter sheets keep their plain header. */
   swipeToClose?: boolean;
+  /** Location pickers can grow from half-height when the grabber is pulled up. */
+  expandOnSwipe?: boolean;
   /** #697: the panel's data-testid. The booking flow passes "booking-panel" —
    * the activity-detail panel stays open beneath it, and e2e locators must
    * resolve each panel unambiguously. */
@@ -67,6 +69,7 @@ export function Overlay({
   hideClose,
   rightSlot,
   swipeToClose,
+  expandOnSwipe,
   panelTestId,
 }: OverlayProps) {
   const heightMap = {
@@ -127,6 +130,7 @@ export function Overlay({
               hideClose={hideClose}
               rightSlot={rightSlot}
               swipeToClose={swipeToClose}
+              expandOnSwipe={expandOnSwipe}
               panelTestId={panelTestId}
             >
               {children}
@@ -151,6 +155,7 @@ function FixedSizePanel({
   hideClose,
   rightSlot,
   swipeToClose,
+  expandOnSwipe,
   panelTestId,
   children,
 }: {
@@ -163,12 +168,14 @@ function FixedSizePanel({
   hideClose?: boolean;
   rightSlot?: ReactNode;
   swipeToClose?: boolean;
+  expandOnSwipe?: boolean;
   panelTestId?: string;
   children: ReactNode;
 }) {
   const height = heightMap[size];
   const dragControls = useDragControls();
   const [closing, setClosing] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
 
   /** #776: the content area joins the grabber/header as a drag surface —
@@ -184,7 +191,15 @@ function FixedSizePanel({
     info: { offset: { y: number }; velocity: { y: number } },
   ) => {
     if (closing) return;
+    if (expandOnSwipe && !expanded && (info.offset.y < -80 || info.velocity.y < -500)) {
+      setExpanded(true);
+      return;
+    }
     if (info.offset.y > 100 || info.velocity.y > 500) {
+      if (expanded) {
+        setExpanded(false);
+        return;
+      }
       setClosing(true);
       // After the slide-down animation completes, remove the panel
       setTimeout(() => {
@@ -203,10 +218,11 @@ function FixedSizePanel({
   return (
     <motion.div
       data-testid={panelTestId ?? "overlay-panel"}
+      data-expanded={expanded}
       className="absolute bottom-0 left-0 right-0 mx-auto max-w-[480px] bg-white rounded-t-2xl shadow-lg flex flex-col overflow-hidden"
       style={{ height }}
       initial={{ y: "100%" }}
-      animate={closing ? { y: "100%" } : { y: 0 }}
+      animate={closing ? { y: "100%" } : { y: 0, height: expanded ? "90dvh" : height }}
       exit={{ y: "100%" }}
       transition={
         closing
@@ -218,12 +234,13 @@ function FixedSizePanel({
       dragListener={false}
       dragControls={dragControls}
       dragConstraints={{ top: 0, bottom: 0 }}
-      dragElastic={{ top: 0, bottom: 0.4 }}
+      dragElastic={{ top: expandOnSwipe && !expanded ? 0.4 : 0, bottom: 0.4 }}
       onDragEnd={swipeToClose ? handleDragEnd : undefined}
     >
       {/* Grabber strip (swipe-to-close panels only) */}
       {swipeToClose && (
         <div
+          data-testid="overlay-grabber"
           className="flex justify-center pt-2 pb-1 cursor-grab active:cursor-grabbing touch-none flex-shrink-0"
           onPointerDown={startDrag}
         >
@@ -284,6 +301,7 @@ function FixedSizePanel({
           panels); when it overflows, the area stays a native scroller. */}
       <div
         ref={contentRef}
+        data-testid="overlay-content"
         className="flex-1 min-h-0 px-4 pb-4 overflow-y-auto overscroll-contain"
         onPointerDown={swipeToClose ? startContentDrag : undefined}
       >

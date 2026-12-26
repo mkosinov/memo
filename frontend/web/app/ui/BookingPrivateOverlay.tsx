@@ -655,6 +655,7 @@ export function BookingPrivateOverlay({
         size="half"
         title="Выберите локацию"
         swipeToClose
+        expandOnSwipe
         panelTestId="individual-location-panel"
       >
         <div data-testid="individual-location-list">
@@ -667,7 +668,6 @@ export function BookingPrivateOverlay({
               setLocationPickerOpen(false);
             }}
             onNavigate={() => setLocationPickerOpen(false)}
-            hideAllRow
           />
         </div>
       </Overlay>

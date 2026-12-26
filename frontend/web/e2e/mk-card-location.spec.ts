@@ -254,12 +254,12 @@ test.describe('#691 US-3 — возврат к «Все локации»: пил
     await selectStudio(page, STUDIO_TITLE);
     await expect(page.locator('[data-testid="card-location"]')).toHaveCount(0);
 
-    // ACT: return to «Все локации» — reopen via the workspace trigger
-    // (exact name; the Hero's «📍 <студия>» pill must not match), pick
-    // the overlay's «Все локации» option scoped to the backdrop, then
+    // ACT: return to all studios — reopen via the workspace trigger
+    // (exact name; the Hero's «📍 <студия>» pill must not match), select
+    // the studio group, then
     // re-anchor the stand day (see selectStandDay).
     await filterTrigger(page, STUDIO_TITLE).click();
-    await overlayOption(page, 'Все локации').click();
+    await overlayOption(page, 'Выбрать все: Студии').click();
     await selectStandDay(page, standDayIso);
 
     // VERIFY UI: the pills are back — same settle + exact texts as US-1.
@@ -273,9 +273,9 @@ test.describe('#691 US-3 — возврат к «Все локации»: пил
     // assert — otherwise the still-mounted option collides with the
     // trigger in strict mode (see overlayFullyClosed).
     await overlayFullyClosed(page);
-    // The trigger reads «Все локации» again (exact name — the Hero's
+    // The trigger reads «Все студии» again (exact name — the Hero's
     // «📍 …» pill reads «Рядом с вами» once the selection is reset).
-    await expect(filterTrigger(page, 'Все локации')).toBeVisible();
+    await expect(filterTrigger(page, 'Все студии')).toBeVisible();
   });
 });
 

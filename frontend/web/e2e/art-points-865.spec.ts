@@ -12,6 +12,42 @@ async function withSeed<T>(run: (seed: ArtPointsSeed) => Promise<T>): Promise<T>
 }
 
 test.describe('#865 арт-поинты — public E2E', () => {
+  test('map button is below the folded sheet and reachable by scrolling or pulling the grabber up', async ({ page }) => {
+    await withSeed(async () => {
+      await page.setViewportSize({ width: 360, height: 800 });
+      await page.goto('/');
+      await page.getByTestId('location-filter-trigger').click();
+      const panel = page.getByTestId('overlay-panel');
+      const content = panel.getByTestId('overlay-content');
+      const map = panel.getByRole('link', { name: 'Посмотреть все локации (На карте)' });
+      await expect.poll(async () => {
+        const [mapBox, contentBox] = await Promise.all([map.boundingBox(), content.boundingBox()]);
+        return Boolean(mapBox && contentBox && mapBox.y >= contentBox.y + contentBox.height);
+      }).toBe(true);
+
+      await content.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+      await expect.poll(async () => {
+        const [mapBox, contentBox] = await Promise.all([map.boundingBox(), content.boundingBox()]);
+        return Boolean(mapBox && contentBox && mapBox.y + mapBox.height <= contentBox.y + contentBox.height);
+      }).toBe(true);
+
+      await content.evaluate((element) => { element.scrollTop = 0; });
+      const grabber = await panel.getByTestId('overlay-grabber').boundingBox();
+      expect(grabber).not.toBeNull();
+      const x = grabber!.x + grabber!.width / 2;
+      const y = grabber!.y + grabber!.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y - 150, { steps: 12 });
+      await page.mouse.up();
+      await expect(panel).toHaveAttribute('data-expanded', 'true');
+      await expect.poll(async () => {
+        const [mapBox, contentBox] = await Promise.all([map.boundingBox(), content.boundingBox()]);
+        return Boolean(mapBox && contentBox && mapBox.y + mapBox.height <= contentBox.y + contentBox.height);
+      }).toBe(true);
+    });
+  });
+
   test('US-1 art-point-shared-schedule-and-filter: общий список и обе группы фильтра', async ({ page }) => {
     await withSeed(async (s) => {
       await page.goto('/');
@@ -23,9 +59,11 @@ test.describe('#865 арт-поинты — public E2E', () => {
       await expect(page.getByRole('tab', { name: 'Арт-поинты' })).toBeVisible();
       await expect(page.getByRole('button', { name: STUDIO_TITLE })).toBeVisible();
       await page.getByRole('tab', { name: 'Арт-поинты' }).click();
-      await expect(page.getByRole('button', { name: ART_POINT_TITLE })).toBeVisible();
-      await expect(page.getByRole('link', { name: 'Все локации на карте' })).toHaveAttribute('href', /constructor%3A2382ba872218326dca1dc2de72f6caccf3d1fbffd2ee4199279926c294b9d04f/);
-      await page.getByRole('button', { name: 'Все локации' }).click();
+      await expect(page.getByRole('button', { name: ART_POINT_TITLE, exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: `О поинте ${ART_POINT_TITLE}` })).toBeDisabled();
+      await expect(page.getByRole('link', { name: 'Посмотреть все локации (На карте)' })).toHaveAttribute('href', /constructor%3A2382ba872218326dca1dc2de72f6caccf3d1fbffd2ee4199279926c294b9d04f/);
+      await page.getByRole('button', { name: 'Выбрать все: Арт-поинты' }).click();
+      await expect(page.getByTestId('location-filter-trigger')).toHaveText('Все локации');
       await expect(page.locator(`[data-card-id="${s.artActivityId}"]`)).toBeVisible();
       await expect(page.locator(`[data-card-id="${s.artActivityId}"] [data-testid="card-location"]`)).toHaveText(/Арт-поинт.*865-E2E-Арт-поинт/);
       await expect(page.getByTestId('location-filter-trigger')).toBeVisible();

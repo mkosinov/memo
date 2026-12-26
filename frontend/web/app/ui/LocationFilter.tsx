@@ -2,17 +2,15 @@
 
 import { useState } from "react";
 import { Overlay } from "./Overlay";
-import { LocationPickerList } from "./LocationPickerList";
+import { LocationPickerList, type LocationPickerListProps } from "./LocationPickerList";
 
 export interface LocationFilterProps {
   /** GH #708: the selector item carries the link key — the layer from spec §5;
    * hint — подпись под названием в overlay (07.12.2026). */
-  locations: { id: string; title: string; kind?: 'studio' | 'art_point'; shortTitle?: string; hint?: string }[];
+  locations: LocationPickerListProps["locations"];
   /** Pill caption — computed by the parent via locationFilterLabel (#708). */
   label: string;
-  /** The address carries keys — the pill is filled with the brand colour;
-   * the «Все локации» row stays unhighlighted (no single selected id while
-   * two+ keys or the dictionary is not loaded yet). */
+  /** The address carries keys — the pill is filled with the brand colour. */
   active: boolean;
   allSelected?: boolean;
   /** Exactly one known studio — its id, otherwise null. */
@@ -82,7 +80,7 @@ export function LocationFilter({
       {/* Overlay with location list — разметка общая с пилюлей hero
           (LocationPickerList, решение владельца 07.12.2026); swipeToClose —
           как у overlay пилюль hero. */}
-      <Overlay isOpen={isOpen} onClose={() => setIsOpen(false)} size="half" title="Выберите локацию" swipeToClose>
+      <Overlay isOpen={isOpen} onClose={() => setIsOpen(false)} size="half" title="Выберите локацию" swipeToClose expandOnSwipe>
         <LocationPickerList
           locations={locations}
           allSelected={allSelected ?? !active}

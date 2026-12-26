@@ -158,4 +158,13 @@ describe('LocationModal — short_title link key (GH #708)', () => {
     fireEvent.click(screen.getByText('Сохранить'));
     await waitFor(() => expect(PROPS.onSubmit).toHaveBeenCalled());
   });
+
+  it('art point type is selectable and rides the create payload', async () => {
+    renderModal(null, 'Новая локация');
+    fillRequired('Арт-поинт');
+    fireEvent.change(screen.getByLabelText('Тип'), { target: { value: 'art_point' } });
+    fireEvent.click(screen.getByText('Сохранить'));
+    await waitFor(() => expect(PROPS.onSubmit).toHaveBeenCalled());
+    expect(PROPS.onSubmit.mock.calls[0][0].kind).toBe('art_point');
+  });
 });

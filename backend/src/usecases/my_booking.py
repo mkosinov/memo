@@ -165,6 +165,12 @@ async def create_my_record(
             ).model_dump(),
         )
 
+    location_kind = (await db_session.execute(
+        select(Location.kind).where(Location.id == activity.location_id)
+    )).scalar_one()
+    if location_kind == "art_point":
+        raise _booking_error(422, ErrorCode.ART_POINT_ONLINE_BOOKING_DISABLED)
+
     # ── GH #765: the time refusals — after the 404 probe, before the ──
     # tariffs and capacity. ONE clock read per request (the list side
     # reads it once too). A started session (``start < now``) is never
@@ -412,7 +418,7 @@ async def _book_individual(
     # ── 4. The studio is bookable (+ its guest ceiling, GH #832) ────
     location = (
         await db_session.execute(
-            select(Location.id, Location.capacity).where(
+            select(Location.id, Location.capacity, Location.kind).where(
                 Location.id == location_id,
                 Location.is_active.is_(True),
                 Location.is_public.is_(True),
@@ -420,6 +426,8 @@ async def _book_individual(
         )
     ).one_or_none()
     if location is None:
+        raise _booking_error(422, ErrorCode.LOCATION_NOT_BOOKABLE)
+    if location.kind == "art_point":
         raise _booking_error(422, ErrorCode.LOCATION_NOT_BOOKABLE)
 
     # ── 4b. The additional guests ride the group tariffs (GH #832) ──

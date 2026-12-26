@@ -24,6 +24,8 @@ export function buildSchedule<T extends { id: string; masterId: string; location
   items: T[],
   options: {
     getDateKey: (item: T) => string;
+    /** Optional extra dates that the item overlaps (end is exclusive). */
+    getDateKeys?: (item: T) => string[];
     getServiceKey?: (item: T) => string;
   },
 ): ScheduleIndex<T> {
@@ -44,16 +46,16 @@ export function buildSchedule<T extends { id: string; masterId: string; location
   for (const item of items) {
     byId.set(item.id, item);
 
-    const dateKey = options.getDateKey(item);
-    addTo(byDate, dateKey, item.id);
-    addTo(byMasterId, item.masterId, item.id);
-    addTo(byLocation['all'].byDate, dateKey, item.id);
-
-    // Per-location index (lazy init)
-    if (!byLocation[item.locationId]) {
-      byLocation[item.locationId] = { byDate: new Map(), byServiceId: new Map() };
+    const dateKeys = Array.from(new Set(options.getDateKeys?.(item) ?? [options.getDateKey(item)]));
+    for (const dateKey of dateKeys) {
+      addTo(byDate, dateKey, item.id);
+      addTo(byLocation['all'].byDate, dateKey, item.id);
+      if (!byLocation[item.locationId]) {
+        byLocation[item.locationId] = { byDate: new Map(), byServiceId: new Map() };
+      }
+      addTo(byLocation[item.locationId].byDate, dateKey, item.id);
     }
-    addTo(byLocation[item.locationId].byDate, dateKey, item.id);
+    addTo(byMasterId, item.masterId, item.id);
 
     // Service key (for web)
     if (options.getServiceKey) {

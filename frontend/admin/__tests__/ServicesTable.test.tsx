@@ -1161,7 +1161,7 @@ describe('ServicesTable', () => {
     fireEvent.click(screen.getByText('Скрытая Услуга').closest('tr')!);
 
     // Direct binding: the switch reflects the hidden state, no inversion.
-    const toggle = screen.getByRole('switch');
+    const toggle = screen.getByTestId('toggle-is-public');
     expect(toggle).toHaveAttribute('aria-checked', 'false');
 
     // Flip «Видно клиентам» back on (US-4) and save.

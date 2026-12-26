@@ -16,6 +16,8 @@ class ErrorCode(str, Enum):
 
     # 409 — conflict
     ACTIVITY_AT_CAPACITY = "ACTIVITY_AT_CAPACITY"
+    ART_POINT_SCHEDULE_INVALID = "ART_POINT_SCHEDULE_INVALID"
+    ART_POINT_ONLINE_BOOKING_DISABLED = "ART_POINT_ONLINE_BOOKING_DISABLED"
     CLIENT_DUPLICATE_PHONE = "CLIENT_DUPLICATE_PHONE"
 
     # 409 — the site individual booking conflicts (GH #761)
@@ -156,6 +158,8 @@ class ErrorDetail(BaseModel):
 # copy; this is the source of truth for the API itself.
 ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.ACTIVITY_AT_CAPACITY: "Недостаточно мест",
+    ErrorCode.ART_POINT_SCHEDULE_INVALID: "Смена арт-поинта должна длиться больше 120 минут",
+    ErrorCode.ART_POINT_ONLINE_BOOKING_DISABLED: "Запись на арт-поинт оформляет сотрудник",
     ErrorCode.ACTIVITY_NOT_FOUND: "Активность не найдена",
     ErrorCode.RECORD_NOT_FOUND: "Запись не найдена",
     ErrorCode.CLIENT_NOT_FOUND: "Клиент не найден",

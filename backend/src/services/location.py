@@ -16,8 +16,10 @@ Archive/restore flips no fields of these rules and is inherited
 unchanged from ``ArchiveService``.
 """
 
+from datetime import timedelta
 from functools import lru_cache
 
+from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import asc, func, select
 from sqlalchemy.exc import IntegrityError
@@ -28,6 +30,8 @@ from src.domain.errors import (
     LocationShortTitleRequiredError,
     LocationShortTitleTakenError,
 )
+from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
+from src.models.activity import Activity
 from src.models.location import Location
 from src.repositories.generic import get_archive_repository
 from src.repositories.search import SearchField
@@ -39,6 +43,7 @@ from src.schemas.location import (
 )
 from src.services.decorators import transactional
 from src.services.generic import BARE_LIST_MAX_ROWS, ArchiveService
+from src.util.business_time import business_now
 
 
 class LocationService(ArchiveService[LocationCreate, LocationUpdate, LocationResponse]):
@@ -50,7 +55,7 @@ class LocationService(ArchiveService[LocationCreate, LocationUpdate, LocationRes
     """
 
     # GH #601: is_public is NOT NULL — a PATCH null means 'don't change'.
-    NOT_NULL_FIELDS = {"title", "capacity", "sort_order", "is_public"}
+    NOT_NULL_FIELDS = {"title", "kind", "capacity", "sort_order", "is_public"}
 
     # Narrowed model contract (annotation-only; the SpecialtyService
     # idiom): the factory below always injects ``Location`` — the typed
@@ -109,6 +114,23 @@ class LocationService(ArchiveService[LocationCreate, LocationUpdate, LocationRes
         if (await db_session.execute(stmt)).scalar_one():
             raise LocationShortTitleTakenError(short_title)
 
+    async def _ensure_art_point_schedule_valid(
+        self, db_session: AsyncSession, location_id: str
+    ) -> None:
+        rows = (await db_session.execute(
+            select(Activity.start, Activity.duration).where(Activity.location_id == location_id)
+        )).all()
+        now = business_now()
+        if any(start + timedelta(minutes=duration) > now and duration <= 120
+               for start, duration in rows):
+            raise HTTPException(
+                status_code=422,
+                detail=ErrorDetail(
+                    code=ErrorCode.ART_POINT_SCHEDULE_INVALID,
+                    message=ERROR_MESSAGES[ErrorCode.ART_POINT_SCHEDULE_INVALID],
+                ).model_dump(),
+            )
+
     @transactional
     async def create(
         self, db_session: AsyncSession, data: LocationCreate
@@ -139,6 +161,11 @@ class LocationService(ArchiveService[LocationCreate, LocationUpdate, LocationRes
         An omitted key rides the schema default (``None``) — a public
         studio PUT without the key is rejected on the final state.
         """
+        current = await self._repository.get(db_session, self._model, id)
+        if current is None:
+            return None
+        if current.kind == "studio" and data.kind == "art_point":
+            await self._ensure_art_point_schedule_valid(db_session, id)
         await self._ensure_short_title_present(
             is_public=data.is_public, short_title=data.short_title
         )
@@ -172,6 +199,8 @@ class LocationService(ArchiveService[LocationCreate, LocationUpdate, LocationRes
         # an explicit null or '' clears it) wins over the stored one.
         final_public = payload.get("is_public", current.is_public)
         final_short = payload.get("short_title", current.short_title)
+        if current.kind == "studio" and payload.get("kind", current.kind) == "art_point":
+            await self._ensure_art_point_schedule_valid(db_session, id)
         await self._ensure_short_title_present(
             is_public=final_public, short_title=final_short
         )

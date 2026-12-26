@@ -2,7 +2,7 @@
 type: design-system
 scope: project
 sections: [colors, status-colors, status-icons, status-components, typography, shadows, spacing, border-radius, scrollbar, transitions, animations, components, patterns]
-updated: 2026-12-18
+updated: 2026-12-26
 source: frontend/admin (live code)
 ---
 
@@ -22,6 +22,14 @@ Naming: canonical terms per the naming table in
 `Position`, `Activity`, `Location`, `Service`, `Client`, `Visitor`). Real
 file paths are quoted as-is (legacy filenames such as `BookingFilters.tsx`
 are being renamed by #103).
+
+---
+
+## Location and service forms (#865)
+
+- LocationModal exposes a native select labelled «Тип» with «Студия» and «Арт-поинт»; new locations default to «Студия». The locations table marks art points with a violet «Арт-поинт» badge beside the title.
+- ServiceModal exposes «Использовать онлайн-название» as a switch and «Название для онлайн записи» as a text field. The latter is required and limited to 200 characters only while the switch is on. Turning the switch off keeps the saved value and public output uses the accounting title.
+- ActivityForm shows art-point hints below duration and capacity when an art-point location is selected. Duration must exceed 120 minutes; capacity does not limit cumulative staff visit accounting.
 
 ---
 

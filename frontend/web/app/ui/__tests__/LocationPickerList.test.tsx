@@ -9,6 +9,25 @@ const LOCATIONS = [
 ];
 
 describe("LocationPickerList — the «all» row (GH #761)", () => {
+  it('groups studios and art points in API order', () => {
+    render(
+      <LocationPickerList
+        locations={[
+          { id: 'studio', title: 'Студия', kind: 'studio' },
+          { id: 'art', title: 'Арт-зона', kind: 'art_point' },
+        ]}
+        allSelected
+        selectedLocation={null}
+        onPick={vi.fn()}
+      />,
+    );
+    const studios = screen.getByText('Студии');
+    const artPoints = screen.getByText('Арт-поинты');
+    expect(studios.compareDocumentPosition(artPoints) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Студия/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Арт-зона/ })).toBeInTheDocument();
+  });
+
   it("default: the row is there and picks «no single studio»", () => {
     const onPick = vi.fn();
     render(

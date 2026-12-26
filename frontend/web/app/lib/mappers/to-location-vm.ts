@@ -10,6 +10,7 @@ export function toLocationViewFromResponse(raw: LocationPublicResponse): Locatio
   return {
     id: raw.id,
     title: raw.title,
+    ...(raw.kind ? { kind: raw.kind } : {}),
     shortTitle: raw.short_title ?? undefined,
     address: raw.address ?? '',
     hint: raw.location_hint ?? undefined,

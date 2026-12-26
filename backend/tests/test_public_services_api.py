@@ -220,6 +220,16 @@ class TestPublicServicesList:
             else ids.index(twin_b["id"]) < ids.index(twin_a["id"])
         ), ids
 
+    def test_public_title_uses_enabled_online_title(self, anon_client, create_service) -> None:
+        service = create_service(
+            title="Учётное название", use_online_title=True, online_title="  Для сайта  "
+        )
+        body = anon_client.get(URL).json()
+        row = next(item for item in body if item["id"] == service["id"])
+        assert row["title"] == "Для сайта"
+        assert "use_online_title" not in row
+        assert "online_title" not in row
+
 
 def _bulk_seed_services(db_engine, n: int) -> None:
     """Bulk-insert ``n`` active + public services directly via

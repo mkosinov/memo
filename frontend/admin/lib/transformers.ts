@@ -32,6 +32,7 @@ export function transformLocation(raw: LocationResponse): Location {
   return {
     id: raw.id,
     title: raw.title,
+    kind: raw.kind ?? 'studio',
     shortTitle: raw.short_title ?? undefined,
     address: raw.address ?? undefined,
     defaultCapacity: raw.capacity,

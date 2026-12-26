@@ -31,7 +31,7 @@ export function toScheduleView(raw: WebScheduleDTO): ScheduleView {
     title: raw.serviceTitle,
     tags: raw.tags ?? [],
     imageUrl: raw.image_url ?? '',
-    time: raw.time,
+    time: raw.locationKind === 'art_point' ? `${raw.time} – ${raw.endTime}` : raw.time,
     duration: formatDuration(raw.durationMinutes),
     durationMinutes: raw.durationMinutes,
     location: {
@@ -40,6 +40,7 @@ export function toScheduleView(raw: WebScheduleDTO): ScheduleView {
       address: raw.locationAddress,
       shortTitle: raw.locationShortTitle,
     },
+    locationKind: raw.locationKind,
     guestsCount: raw.occupied,
     capacity: raw.capacity,
     free: computeFree(raw.capacity, raw.occupied),
@@ -51,7 +52,14 @@ export function toScheduleView(raw: WebScheduleDTO): ScheduleView {
     masterAvatar: raw.masterAvatar,
     date: raw.date,
     priceFormatted: formatPrice(raw.priceMin, raw.priceMax),
-    dateFormatted: formatDate(raw.date),
+    dateFormatted: raw.locationKind === 'art_point' && raw.endDate !== raw.date
+      ? `${formatDate(raw.date)} — ${formatDate(raw.endDate)}`
+      : formatDate(raw.date),
+    endDateFormatted: formatDate(raw.endDate),
+    endTime: raw.endTime,
+    serviceDescription: raw.serviceDescription,
+    hasPrice: raw.tariffs.length > 0,
+    cutoffKey: raw.cutoffKey,
     tagColors: getTagColors(raw.tags ?? []),
     nextTimes: (raw as unknown as Record<string, unknown>).nextTimes as { id: string; date: string; time: string }[] | undefined,
     priceHint: raw.priceHint,

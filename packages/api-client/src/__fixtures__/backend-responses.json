@@ -69,6 +69,7 @@
   },
   "location": {
     "active": {
+      "kind": "studio",
       "title": "Студия на Невском",
       "short_title": null,
       "address": "Невский пр. 28",
@@ -88,6 +89,7 @@
       "archived": false
     },
     "archived": {
+      "kind": "studio",
       "title": "Студия на Невском",
       "short_title": null,
       "address": "Невский пр. 28",
@@ -109,6 +111,8 @@
   },
   "service": {
     "active": {
+      "use_online_title": false,
+      "online_title": null,
       "specialty_id": "c1a11ce5-0003-4000-8000-000000000003",
       "title": "Мастер-класс по керамике",
       "description": "Лепим кружку",
@@ -150,6 +154,8 @@
       "archived": false
     },
     "archived": {
+      "use_online_title": false,
+      "online_title": null,
       "specialty_id": "c1a11ce5-0003-4000-8000-000000000003",
       "title": "Мастер-класс по керамике",
       "description": "Лепим кружку",

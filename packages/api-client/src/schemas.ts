@@ -309,6 +309,7 @@ export type SpecialtyPatch = z.input<typeof SpecialtyPatchSchema>;
 export const LocationResponseSchema = z.object({
   id: z.string(),
   title: z.string(),
+  kind: z.enum(['studio', 'art_point']).optional(),
   short_title: z.string().nullable().optional(),
   address: z.string().nullable(),
   description: z.string().nullable(),
@@ -341,6 +342,7 @@ export type LocationResponse = z.infer<typeof LocationResponseSchema>;
 export const LocationPublicResponseSchema = z.object({
   id: z.string(),
   title: z.string(),
+  kind: z.enum(['studio', 'art_point']).optional(),
   short_title: z.string().nullable(),
   address: z.string().nullable(),
   location_hint: z.string().nullable(),
@@ -458,6 +460,8 @@ export type ServiceMaterialLink = z.infer<typeof ServiceMaterialLinkSchema>;
 export const ServiceResponseSchema = z.object({
   id: z.string(),
   title: z.string(),
+  use_online_title: z.boolean().optional(),
+  online_title: z.string().nullable().optional(),
   description: z.string(),
   image_url: z.string(),
   // GH #599: the direction reference (required UUID) + the read-only display
@@ -1251,6 +1255,8 @@ export type TariffCreate = z.infer<typeof TariffCreateSchema>;
 
 export const ServiceCreateSchema = z.object({
   title: z.string().min(1).max(200),
+  use_online_title: z.boolean().optional().default(false),
+  online_title: z.string().trim().max(200).nullable().transform((value) => value || null).optional().default(null),
   description: z.string().optional().default(''),
   image_url: z.string().optional().default(''),
   // GH #599: the direction is a dictionary REFERENCE — required, no default
@@ -1270,17 +1276,18 @@ export const ServiceCreateSchema = z.object({
   is_public: z.boolean().optional().default(true),
 });
 
-export type ServiceCreate = z.infer<typeof ServiceCreateSchema>;
+export type ServiceCreate = z.input<typeof ServiceCreateSchema>;
 
 // is_active is NOT accepted (#207): archive/restore is via POST endpoints.
 // .strict() mirrors backend extra="forbid" — a stray is_active is rejected (422).
 export const ServiceUpdateSchema = ServiceCreateSchema.strict();
-export type ServiceUpdate = z.infer<typeof ServiceUpdateSchema>;
+export type ServiceUpdate = z.input<typeof ServiceUpdateSchema>;
 
 // ─── LocationCreate (request body) ───────────────────────────────────────
 
 export const LocationCreateSchema = z.object({
   title: z.string().min(1).max(200),
+  kind: z.enum(['studio', 'art_point']).optional().default('studio'),
   // GH #708: short_title is the ?locations= link key — client mirror of the
   // server rule (strip → empty is «не задано»; else ^[A-Za-z0-9-]{1,50}$).
   // Required-when-visible is a cross-field rule — enforced by the admin form
@@ -1307,12 +1314,12 @@ export const LocationCreateSchema = z.object({
   tag_ids: z.array(z.string()).default([]),
 });
 
-export type LocationCreate = z.infer<typeof LocationCreateSchema>;
+export type LocationCreate = z.input<typeof LocationCreateSchema>;
 
 // is_active is NOT accepted (#207): archive/restore is via POST endpoints.
 // .strict() mirrors backend extra="forbid" — a stray is_active is rejected (422).
 export const LocationUpdateSchema = LocationCreateSchema.strict();
-export type LocationUpdate = z.infer<typeof LocationUpdateSchema>;
+export type LocationUpdate = z.input<typeof LocationUpdateSchema>;
 
 // ─── MaterialResponse ───────────────────────────────────────────────────
 

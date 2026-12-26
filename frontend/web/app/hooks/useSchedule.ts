@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useCallback } from 'react';
+import { useMemo, useCallback, useEffect, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { getPublicActivities, getPublicMasters, getPublicServices, getPublicLocations } from '@memo/api-client';
 import type { PaginatedResponse } from '@memo/api-client';
@@ -9,7 +9,7 @@ import { buildWebSchedule, type WebScheduleDTO } from '@/app/lib/mappers/buildSc
 import { toScheduleView } from '@/app/lib/mappers/to-schedule-vm';
 import type { ScheduleView, ScheduleFiltersView } from '@/app/lib/model/view/schedule';
 import type { ActivityResponse, ServicePublicResponse, MasterPublicResponse, LocationPublicResponse } from '@memo/api-client';
-import { addDays, businessDate, calendarDateKey } from '@/app/lib/business-time';
+import { addDays, businessDate, businessTimeSecondKey, calendarDateKey } from '@/app/lib/business-time';
 
 export interface UseScheduleResult {
   schedules: ScheduleView[];
@@ -34,6 +34,7 @@ export function useSchedule(
   // requests activities (staleTime: 0, #680): one request per page open.
   options: { enabled?: boolean } = {},
 ): UseScheduleResult {
+  const [clockTick, setClockTick] = useState(0);
   const { date_from, date_to } = computeDateRange(filters);
   const enabled = options.enabled ?? true;
 
@@ -98,6 +99,7 @@ export function useSchedule(
       new Map(services.map((s) => [s.id, s])),
       new Map(masters.map((m) => [m.id, m])),
       new Map(locations.map((l) => [l.id, l])),
+      { dateFrom: date_from, dateTo: date_to },
     );
   }, [queries.map((q) => q.data)]);
 
@@ -106,19 +108,35 @@ export function useSchedule(
     return Array.from(index.byId.values()).map(toScheduleView);
   }, [index]);
 
+  const nowKey = businessTimeSecondKey();
+  const hasVisibleArtPoint = allSchedules.some(
+    (item) => item.locationKind === 'art_point' && item.cutoffKey && item.cutoffKey > nowKey,
+  );
+  useEffect(() => {
+    if (!hasVisibleArtPoint) return;
+    const timer = setInterval(() => setClockTick((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, [hasVisibleArtPoint]);
+  void clockTick;
+  const visibleSchedules = useMemo(
+    () => allSchedules.filter((item) => item.locationKind !== 'art_point' || !item.cutoffKey || item.cutoffKey > nowKey),
+    [allSchedules, nowKey],
+  );
+
   const getByDate = useCallback(
     (date: string, locationId = 'all'): ScheduleView[] => {
       if (!index) return [];
       const ids = index.byLocation[locationId]?.byDate.get(date) ?? [];
-      return ids.map((id: string) => toScheduleView(index.byId.get(id)!)).filter(Boolean);
+      return ids.map((id: string) => toScheduleView(index.byId.get(id)!)).filter(Boolean)
+        .filter((item) => item.locationKind !== 'art_point' || !item.cutoffKey || item.cutoffKey > nowKey);
     },
-    [index],
+    [index, nowKey],
   );
 
   const error = queries.find((q) => q.error)?.error ?? null;
 
   return {
-    schedules: allSchedules,
+    schedules: visibleSchedules,
     getByDate,
     isLoading: queries.some((q) => q.isLoading),
     error: error instanceof Error ? error : error ? new Error(String(error)) : null,

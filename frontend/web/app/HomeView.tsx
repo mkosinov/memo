@@ -47,6 +47,7 @@ function toActivityView(s: ScheduleView): ActivityView {
     time: s.time,
     duration: s.duration,
     location: s.location,
+    locationKind: s.locationKind,
     guestsCount: s.guestsCount,
     capacity: s.capacity,
     free: s.free,
@@ -59,6 +60,10 @@ function toActivityView(s: ScheduleView): ActivityView {
     date: s.date,
     priceFormatted: s.priceFormatted,
     dateFormatted: s.dateFormatted,
+    endDateFormatted: s.endDateFormatted,
+    endTime: s.endTime,
+    serviceDescription: s.serviceDescription,
+    cutoffKey: s.cutoffKey,
     categoryColor: s.tagColors[0] || "#888888",
     nextTimes: s.nextTimes,
     priceDetails: s.priceHint,
@@ -74,10 +79,11 @@ function toActivityView(s: ScheduleView): ActivityView {
 function toLocationOption(vm: LocationView): {
   id: string;
   title: string;
+  kind?: 'studio' | 'art_point';
   shortTitle?: string;
   hint?: string;
 } {
-  return { id: vm.id, title: vm.title, shortTitle: vm.shortTitle, hint: vm.hint };
+  return { id: vm.id, title: vm.title, kind: vm.kind, shortTitle: vm.shortTitle, hint: vm.hint };
 }
 
 /** Map GalleryPhotoView → GuestGallery photo */
@@ -174,6 +180,13 @@ export function HomeView({
     },
     { enabled: !fallback },
   );
+
+  useEffect(() => {
+    if (selectedActivity && !schedules.some((activity) => activity.id === selectedActivity.id)) {
+      setSelectedActivity(null);
+      setBookingActivity(null);
+    }
+  }, [schedules, selectedActivity]);
 
   // Tariffs data state for the booking overlay (#499): services feed the tariffs,
   // so the schedule query states stand in for the tariffs states.
@@ -318,6 +331,7 @@ export function HomeView({
 
   const handleBook = useCallback(() => {
     if (selectedActivity) {
+      if (selectedActivity.locationKind === 'art_point') return;
       // GH #634: second defence layer — a sold-out activity (free === 0) must
       // not open the booking form even if the (disabled) button somehow fires.
       if (selectedActivity.free === 0) return;

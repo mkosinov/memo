@@ -116,13 +116,14 @@ export function ActivityDetail({
   // GH #634: a sold-out activity (free === 0) must not reach the booking form —
   // the button renders natively disabled and a visible «Мест нет» label explains why.
   const isSoldOut = activity.free === 0;
+  const isArtPoint = activity.locationKind === 'art_point';
 
   // Подсказка локации: поле «Подсказка» — основное содержимое (решение
   // владельца 07.12.2026: связка по названию поля), «Адрес» — запас, чтобы
   // (i) не пропадал у локации с пустой подсказкой. «О студии» — переход на
   // статичную страницу студии по ключу (та же связка, что в селекторе, #731).
-  const locationHintDetails = activity.locationDetails ?? activity.location.address;
-  const studioHref = studioPageHrefByKey(activity.location.shortTitle);
+  const locationHintDetails = isArtPoint ? undefined : activity.locationDetails ?? activity.location.address;
+  const studioHref = isArtPoint ? undefined : studioPageHrefByKey(activity.location.shortTitle);
 
   // Strip composition (spec §6.5): cover first (when present), then service
   // photos in API order; the strip renders only when the photo set is
@@ -143,7 +144,7 @@ export function ActivityDetail({
 
   return (
     <Overlay isOpen={isOpen} onClose={onClose} size="dynamic" title={activity.title}
-      footer={onBook ? (
+      footer={onBook && !isArtPoint ? (
         isSoldOut ? (
           <div className="flex items-center gap-3">
             <Button variant="primary" size="lg" onClick={onBook} className="flex-1" disabled>
@@ -219,6 +220,10 @@ export function ActivityDetail({
           <span>{activity.time}</span>
         </div>
 
+        {isArtPoint && (
+          <div className="rounded-xl bg-[#004D56]/5 px-3 py-2 text-sm text-[#004D56]">Без предварительной записи</div>
+        )}
+
         {/* 3. Location + Teacher */}
         <div className="flex items-start justify-between text-sm">
           <div>
@@ -258,6 +263,17 @@ export function ActivityDetail({
           </div>
         </div>
 
+        {isArtPoint && (
+          <div className="space-y-2 text-sm">
+            {activity.location.address && <div><div className="text-xs text-[#888888]">Адрес</div><div>{activity.location.address}</div></div>}
+            {activity.locationDetails && <div data-testid="art-point-location-hint"><div className="text-xs text-[#888888]">Как найти</div><div>{activity.locationDetails}</div></div>}
+          </div>
+        )}
+
+        {isArtPoint && activity.serviceDescription && (
+          <p className="whitespace-pre-wrap text-sm text-[#555555]">{activity.serviceDescription}</p>
+        )}
+
         {/* 4. Material + Cost — the materials block renders ONLY when details exist (GH #223 §9:
             a service with zero linked materials renders no materials block at all) */}
         <div className="flex items-start justify-between text-sm">
@@ -269,7 +285,7 @@ export function ActivityDetail({
               </div>
             </div>
           )}
-          <div className="text-right ml-auto">
+          {!isArtPoint && <div className="text-right ml-auto">
             <div className="text-[#888888] text-xs">Стоимость</div>
             <div className="relative inline-block mt-0.5">
               <HintText details={activity.priceDetails} align="right" direction="up">
@@ -278,8 +294,20 @@ export function ActivityDetail({
                   : `${formatPrice(activity.priceMin)} – ${formatPrice(activity.priceMax)} ₽`}
               </HintText>
             </div>
-          </div>
+          </div>}
         </div>
+
+        {isArtPoint && (
+          <div data-testid="art-point-tariffs" className="min-w-0 space-y-2">
+            <div className="text-xs text-[#888888]">Форматы и стоимость</div>
+            {activity.tariffs?.length ? [...activity.tariffs].sort((a, b) => a.price - b.price || a.title.localeCompare(b.title, 'ru') || a.id.localeCompare(b.id)).map((tariff) => (
+              <div key={tariff.id} className="min-w-0 break-words rounded-lg border border-[#E0E0E1] px-3 py-2 text-sm">
+                <div className="flex items-start justify-between gap-3"><span className="min-w-0">{tariff.title}</span><span className="shrink-0 font-semibold">{formatPrice(tariff.price)} ₽</span></div>
+                {tariff.description && <div className="mt-1 whitespace-pre-wrap text-xs text-[#666666]">{tariff.description}</div>}
+              </div>
+            )) : <p className="text-sm">Стоимость уточняйте на месте</p>}
+          </div>
+        )}
 
         {/* 5. Other activities pills */}
         {activities.length > 1 && (

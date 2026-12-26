@@ -20,6 +20,7 @@ from src.domain.visit_status import (
 )
 from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
 from src.models.activity import Activity
+from src.models.location import Location
 from src.models.record import Record
 from src.models.visit import Visit
 from src.util.utc import utc_now
@@ -104,11 +105,16 @@ async def check_activity_capacity(
     with the other cascade functions. Both services use this directly.
     """
     result = await db_session.execute(
-        select(Activity).where(Activity.id == activity_id)
+        select(Activity, Location.kind).join(Location, Location.id == Activity.location_id)
+        .where(Activity.id == activity_id)
     )
-    activity = result.scalar_one_or_none()
-    if not activity:
+    row = result.one_or_none()
+    if not row:
         return  # activity not found — let caller handle
+    activity, location_kind = row
+
+    if location_kind == "art_point":
+        return
 
     occupied_result = await db_session.execute(
         select(func.coalesce(func.sum(Record.seats), 0)).where(

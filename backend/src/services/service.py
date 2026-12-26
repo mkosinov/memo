@@ -64,6 +64,8 @@ if TYPE_CHECKING:
 # is not an empty diff (spec §3.6).
 _SERVICE_MARK_FIELDS = (
     "title",
+    "use_online_title",
+    "online_title",
     "description",
     "image_url",
     "specialty_id",
@@ -129,7 +131,7 @@ class ServiceService(ArchiveService[ServiceCreate, ServiceUpdate, ServiceRespons
     # it with 422 (обнуление невозможно — spec §4.3).
     # GH #606: is_public is NOT NULL — a PATCH null means 'don't change'
     # (mirror of LocationService, #601).
-    NOT_NULL_FIELDS = {"title", "description", "image_url", "specialty_id", "min_age", "duration", "record_info", "is_public"}
+    NOT_NULL_FIELDS = {"title", "use_online_title", "description", "image_url", "specialty_id", "min_age", "duration", "record_info", "is_public"}
 
     # GH #212 search matrix (spec §5.2): substring on title/description
     # (each field ilike'd separately), exact id equality when q parses as
@@ -157,6 +159,17 @@ class ServiceService(ArchiveService[ServiceCreate, ServiceUpdate, ServiceRespons
                 detail=ErrorDetail(
                     code=ErrorCode.VALIDATION_ERROR,
                     message=f"Unknown specialty_id: {specialty_id}",
+                ).model_dump(),
+            )
+
+    @staticmethod
+    def _validate_online_title(*, enabled: bool, title: str | None) -> None:
+        if enabled and not title:
+            raise HTTPException(
+                status_code=422,
+                detail=ErrorDetail(
+                    code=ErrorCode.VALIDATION_ERROR,
+                    message="Укажите название для онлайн записи, если включено онлайн-название",
                 ).model_dump(),
             )
 
@@ -421,6 +434,7 @@ class ServiceService(ArchiveService[ServiceCreate, ServiceUpdate, ServiceRespons
         """Create service with nested tariffs, tag links, and material links."""
         tag_ids = data.tag_ids
         tariff_data = data.tariffs
+        self._validate_online_title(enabled=data.use_online_title, title=data.online_title)
         # GH #599: the direction reference is prevalidated (unknown id →
         # 422) and narrowed to the String(36) column value (UUID → str).
         await self._validate_specialty_id(db_session, str(data.specialty_id))
@@ -482,6 +496,7 @@ class ServiceService(ArchiveService[ServiceCreate, ServiceUpdate, ServiceRespons
         # GH #599: PUT is a full replace — the direction reference is
         # required, prevalidated, and narrowed to the column value.
         await self._validate_specialty_id(db_session, str(data.specialty_id))
+        self._validate_online_title(enabled=data.use_online_title, title=data.online_title)
         update_data = data.model_dump(exclude={"tariffs", "tag_ids", "materials"})
         update_data["specialty_id"] = str(update_data["specialty_id"])
 
@@ -547,6 +562,10 @@ class ServiceService(ArchiveService[ServiceCreate, ServiceUpdate, ServiceRespons
             return None
 
         data_dict = data.model_dump(exclude_unset=True)
+        self._validate_online_title(
+            enabled=data_dict.get("use_online_title", service.use_online_title),
+            title=data_dict.get("online_title", service.online_title),
+        )
 
         # Separate tag_ids, tariffs, and materials from scalar fields
         # (tariffs/materials MUST be popped: nested rows are applied via
@@ -661,7 +680,7 @@ async def list_public_services_view(
     def _public_item(service: Service) -> ServicePublicResponse:
         return ServicePublicResponse(
             id=service.id,
-            title=service.title,
+            title=service.online_title if service.use_online_title and service.online_title else service.title,
             description=service.description,
             image_url=service.image_url,
             specialty=service.specialty,
@@ -678,7 +697,7 @@ async def list_public_services_view(
                     # to the enum explicitly; garbage fails loudly here.
                     tariff_type=TariffType(t.tariff_type),
                 )
-                for t in service.tariffs
+                for t in service.tariffs if t.is_active
             ],
             materials=[
                 _public_material(sm)
@@ -692,7 +711,7 @@ async def list_public_services_view(
 
     stmt = (
         select(Service)
-        .where(Service.is_active.is_(True), Service.is_public.is_(True))
+            .where(Service.is_active.is_(True), Service.is_public.is_(True))
         .options(
             selectinload(Service.tariffs),
             selectinload(Service.tags),
@@ -818,7 +837,11 @@ async def list_individual_booking_options_view(
     location_rows = (
         await db_session.execute(
             select(Location.id, Location.capacity)
-            .where(Location.is_active.is_(True), Location.is_public.is_(True))
+            .where(
+                Location.is_active.is_(True),
+                Location.is_public.is_(True),
+                Location.kind == "studio",
+            )
             .order_by(asc(Location.title), asc(Location.id))
         )
     ).all()

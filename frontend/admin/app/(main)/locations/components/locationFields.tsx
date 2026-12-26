@@ -43,14 +43,27 @@ interface BooleanFieldConfig {
   testId?: string;
 }
 
+interface SelectFieldConfig {
+  type: 'select';
+  key: string;
+  label: string;
+  options: { value: string; label: string }[];
+  defaultValue: string;
+}
+
 export type LocationFieldConfig =
   | TextFieldConfig
   | NumberFieldConfig
   | TextareaFieldConfig
-  | BooleanFieldConfig;
+  | BooleanFieldConfig
+  | SelectFieldConfig;
 
 export const LOCATION_FIELDS: LocationFieldConfig[] = [
   { type: 'text', key: 'title', label: 'Название', required: true, placeholder: 'Студия на Тверской' },
+  { type: 'select', key: 'kind', label: 'Тип', defaultValue: 'studio', options: [
+    { value: 'studio', label: 'Студия' },
+    { value: 'art_point', label: 'Арт-поинт' },
+  ] },
   { type: 'text', key: 'short_title', label: 'Короткое название', placeholder: 'Например: grand' },
   { type: 'text', key: 'address', label: 'Адрес', placeholder: 'ул. Тверская, д. 1' },
   // GH #854: payment-terms text for notification templates (location.payment);

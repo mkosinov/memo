@@ -56,6 +56,7 @@ export function LocationsTable() {
     // stringifies this object verbatim).
     const payload: Omit<LocationUpdate, 'tag_ids'> = {
       title: data.title as string,
+      kind: (data.kind as LocationUpdate['kind'] | undefined) ?? 'studio',
       short_title: (data.short_title as string | null | undefined) ?? '',
       address: (data.address as string | null | undefined) ?? '',
       description: (data.description as string | null | undefined) ?? '',

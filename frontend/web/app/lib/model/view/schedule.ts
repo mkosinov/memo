@@ -19,6 +19,7 @@ export interface ScheduleView {
    * busy check reads the clock, not the label. */
   durationMinutes: number;
   location: { id: string; title: string; address?: string; shortTitle?: string };
+  locationKind?: 'studio' | 'art_point';
   guestsCount: number;
   /** Raw activity capacity (#634); undefined → capacity unknown (card degrades to «Уже N гостя/гостей»). */
   capacity?: number;
@@ -35,6 +36,11 @@ export interface ScheduleView {
   date: string;
   priceFormatted: string;
   dateFormatted: string;
+  endDateFormatted?: string;
+  endTime?: string;
+  serviceDescription?: string;
+  hasPrice?: boolean;
+  cutoffKey?: string;
   tagColors: string[];
   nextTimes?: NextTimeOption[];
   priceHint?: string;

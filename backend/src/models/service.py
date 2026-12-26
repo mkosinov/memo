@@ -19,6 +19,8 @@ class Service(AbstractModelSoftDelete):
     __tablename__ = "services"
 
     title: Mapped[str] = mapped_column(String(200))
+    use_online_title: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa.false())
+    online_title: Mapped[str | None] = mapped_column(String(200), nullable=True)
     description: Mapped[str] = mapped_column(Text)
     image_url: Mapped[str] = mapped_column(Text)
     # GH #599 R2: the free-text ``specialty`` column is dropped — the

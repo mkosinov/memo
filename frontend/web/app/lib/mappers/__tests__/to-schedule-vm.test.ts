@@ -33,6 +33,11 @@ function makeRawSchedule(overrides?: Partial<WebScheduleDTO>): WebScheduleDTO {
     material: 'Масло',
     size: '30x40 см',
     ...overrides,
+    locationKind: overrides?.locationKind ?? 'studio',
+    overlapDateKeys: overrides?.overlapDateKeys ?? ['2026-05-20'],
+    endDate: overrides?.endDate ?? '2026-05-20',
+    endTime: overrides?.endTime ?? '16:30',
+    serviceDescription: overrides?.serviceDescription ?? '',
   };
 }
 
@@ -47,6 +52,19 @@ describe('toScheduleView', () => {
     expect(vm.masterName).toBe('Ольга Середа');
     expect(vm.masterAvatar).toBe('https://example.com/avatar.jpg');
     expect(vm.guestsCount).toBe(3);
+  });
+
+  it('shows the full art-point shift interval and overnight dates', () => {
+    const vm = toScheduleView(makeRawSchedule({
+      locationKind: 'art_point',
+      endDate: '2026-05-21',
+      endTime: '02:30',
+      cutoffKey: '2026-05-21T00:30:00',
+    }));
+    expect(vm.time).toBe('14:00 – 02:30');
+    expect(vm.endTime).toBe('02:30');
+    expect(vm.cutoffKey).toBe('2026-05-21T00:30:00');
+    expect(vm.dateFormatted).toContain('—');
   });
 
   it('passes serviceId through to the view model', () => {

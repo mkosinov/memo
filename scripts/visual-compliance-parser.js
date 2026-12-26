@@ -65,7 +65,14 @@ function isAllowedAttr(a) {
 /** True if the words right before position `idx` deny the hinted thing. */
 function withinNegation(desc, idx) {
     const pre = desc.slice(Math.max(0, idx - 60), idx);
-    return NEGATION_RE.test(pre);
+    if (NEGATION_RE.test(pre)) return true;
+    // Russian prose commonly puts «нет» after the absent UI text
+    // (for example: `действия "Участвовать" нет`). Keep this limited to
+    // quoted strings so ordinary attribute hints remain prefix-negated.
+    const quote = desc[idx];
+    if (quote !== '"' && quote !== "'") return false;
+    const close = desc.indexOf(quote, idx + 1);
+    return close !== -1 && /^\s*нет(?:\s|$|[,.!?;:])/i.test(desc.slice(close + 1));
 }
 
 /**

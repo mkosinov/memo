@@ -606,3 +606,33 @@ class TestLeadZeroOffSwitch:
         body = self._list(anon_client)
         assert body["items"] == [], "started activities must stay hidden at lead 0"
         assert body["total"] == 0
+
+
+class TestArtPointSchedule:
+    def test_art_point_shift_overlaps_requested_day_and_hides_at_cutoff(
+        self, anon_client, create_location, create_activity,
+        freeze_business_now,
+    ) -> None:
+        """Night shifts appear on overlapping days through end−120m."""
+        now = freeze_business_now("src.services.activity")
+        art = create_location(kind="art_point")
+        # Starts the previous night and ends at 15:00 on the queried day.
+        visible = create_activity(
+            location_id=art["id"],
+            start=now.replace(hour=22) - timedelta(days=1),
+            duration=1020,
+        )
+        # End is exactly now+120m: visibility uses a strict greater-than.
+        cutoff = create_activity(
+            location_id=art["id"],
+            start=now.replace(hour=9),
+            duration=300,
+        )
+        resp = anon_client.get(
+            URL,
+            params={"date_from": now.date().isoformat(), "date_to": now.date().isoformat()},
+        )
+        assert resp.status_code == 200, resp.text
+        ids = [row["id"] for row in resp.json()["items"]]
+        assert visible["id"] in ids
+        assert cutoff["id"] not in ids

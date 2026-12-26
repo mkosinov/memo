@@ -1230,6 +1230,7 @@ describe('SpecialtyPatchSchema', () => {
 const validLocation = {
   id: 'loc-1',
   title: 'Студия на Невском',
+  kind: 'studio' as const,
   address: 'Невский пр. 28',
   description: 'Уютная студия',
   // GH #854: payment-terms for notification templates (seed leaves NULL).
@@ -1353,6 +1354,8 @@ const validServiceMaterialItem = {
 const validService = {
   id: 'service-1',
   title: 'Мастер-класс по живописи',
+  use_online_title: false,
+  online_title: null,
   description: 'Научитесь писать маслом',
   image_url: 'https://example.com/painting.jpg',
   specialty_id: '5f8a1c2d-000a-4000-8000-00000000000a', // GH #599: the dictionary reference
@@ -1778,6 +1781,7 @@ describe('LocationPublicResponseSchema (#601: ADR-015 audience schema)', () => {
     const parsed = LocationPublicResponseSchema.parse({
       id: 'l1',
       title: 'Альпика',
+      kind: 'studio',
       short_title: 'alpika',
       address: 'Альпика, 1 этаж',
       location_hint: '1 этаж, светлая студия с панорамными окнами',
@@ -1785,6 +1789,7 @@ describe('LocationPublicResponseSchema (#601: ADR-015 audience schema)', () => {
     expect(parsed).toStrictEqual({
       id: 'l1',
       title: 'Альпика',
+      kind: 'studio',
       short_title: 'alpika',
       address: 'Альпика, 1 этаж',
       location_hint: '1 этаж, светлая студия с панорамными окнами',
@@ -1795,6 +1800,7 @@ describe('LocationPublicResponseSchema (#601: ADR-015 audience schema)', () => {
     const parsed = LocationPublicResponseSchema.parse({
       id: 'l2',
       title: 'Поляна 1389',
+      kind: 'studio',
       short_title: '1389',
       address: null,
       location_hint: null,
@@ -1810,6 +1816,7 @@ describe('LocationPublicResponseSchema (#601: ADR-015 audience schema)', () => {
     const parsed = LocationPublicResponseSchema.parse({
       id: 'l4',
       title: 'Гранд Отель Поляна',
+      kind: 'studio',
       short_title: 'grand',
       address: null,
       location_hint: null,
@@ -1821,6 +1828,7 @@ describe('LocationPublicResponseSchema (#601: ADR-015 audience schema)', () => {
     const parsed = LocationPublicResponseSchema.parse({
       id: 'l5',
       title: 'Альпика',
+      kind: 'studio',
       short_title: null,
       address: null,
       location_hint: null,
@@ -1830,13 +1838,13 @@ describe('LocationPublicResponseSchema (#601: ADR-015 audience schema)', () => {
 
   it('rejects a row missing title', () => {
     expect(() =>
-      LocationPublicResponseSchema.parse({ id: 'l3', address: null, location_hint: null }),
+      LocationPublicResponseSchema.parse({ id: 'l3', kind: 'studio', address: null, location_hint: null }),
     ).toThrow();
   });
 
   it('list schema parses the dictionary as a bare array (no envelope)', () => {
     const rows = LocationPublicListResponseSchema.parse([
-      { id: 'l1', title: 'А', short_title: null, address: null, location_hint: null },
+      { id: 'l1', title: 'А', kind: 'studio', short_title: null, address: null, location_hint: null },
     ]);
     expect(rows).toHaveLength(1);
   });
@@ -2658,6 +2666,8 @@ describe('ServiceCreateSchema', () => {
     expect(result.min_age).toBe(0);
     expect(result.max_age).toBe(18);
     expect(result.record_info).toBe('');
+    expect(result.use_online_title).toBe(false);
+    expect(result.online_title).toBeNull();
     expect(result.tariffs).toEqual([]);
     expect(result.tag_ids).toEqual([]);
   });
@@ -2825,6 +2835,7 @@ describe('LocationCreateSchema', () => {
     expect(result.location_hint).toBe('');
     expect(result.tag_ids).toEqual([]);
     expect(result.is_public).toBe(true); // GH #601: default = visible
+    expect(result.kind).toBe('studio');
   });
 
   it('accepts is_public false (GH #601: hidden from the web)', () => {

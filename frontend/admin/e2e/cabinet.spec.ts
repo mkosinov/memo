@@ -740,8 +740,12 @@ test.describe('S11 — archived account: the live session stops and login is ref
       // Archive the card together with the account (D6 default).
       await archiveCard(request, staff.id, false);
 
-      // The live session stops working: the next guarded load goes to /login.
-      await page.reload();
+      // The guarded reload redirects to /login as soon as the archived
+      // account is rejected. That redirect can abort Playwright's reload
+      // navigation; the URL assertion below proves the intended outcome.
+      await page.reload({ waitUntil: 'commit' }).catch((error: unknown) => {
+        if (!/net::ERR_ABORTED|frame was detached/.test(String(error))) throw error;
+      });
       await expect(page).toHaveURL(/\/login/, { timeout: 15_000 });
 
       // A fresh login is refused.

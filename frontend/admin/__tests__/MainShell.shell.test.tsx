@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -87,6 +87,16 @@ describe('(main) shell — desktop structure pin (GH #808)', () => {
     expect(screen.getByTestId('center-content')).toHaveStyle({
       marginLeft: 'var(--sidebar-collapsed-w)',
     });
+  });
+
+  it('wraps page content in a scroll container below the mobile header (GH #854)', () => {
+    renderShell(<div>PAGE CONTENT</div>);
+    const wrapper = screen.getByTestId('center-scroll');
+    expect(wrapper).toHaveClass('flex-1', 'min-h-0', 'overflow-y-auto');
+    expect(within(wrapper).getByText('PAGE CONTENT')).toBeInTheDocument();
+    // The header stays OUTSIDE the wrapper: page scrolling must not carry it away.
+    expect(within(wrapper).queryByTestId('mobile-header')).toBeNull();
+    expect(within(screen.getByTestId('center-content')).getByTestId('mobile-header')).toBeInTheDocument();
   });
 });
 

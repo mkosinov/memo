@@ -20,6 +20,7 @@ function makeLocation(overrides: Partial<LocationResponse> = {}): LocationRespon
     title: 'Студия на Невском',
     address: 'Невский пр. 28',
     description: null,
+    payment: null,
     capacity: 10,
     yandex_map_url: null,
     review_url: null,

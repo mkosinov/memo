@@ -152,3 +152,54 @@ class TestShortTitleWriteSchemas:
         (pre-#708 data) keeps parsing on reads."""
         resp = LocationResponse(**_location_kwargs(short_title="Гранд"))
         assert resp.short_title == "Гранд"
+
+
+class TestPaymentSchemas:
+    """GH #854: ``payment`` — payment-terms text for notification templates.
+
+    Contract: nullable Text on every schema (Create / Update / Patch /
+    Response); NO normalization — stored as entered. A never-filled field
+    stays ``None``; a CLEARED field keeps the empty string as-is (``""``
+    is NOT coerced to ``None`` — unlike ``short_title``, which maps
+    empty/whitespace to «not set»).
+    """
+
+    @pytest.mark.pure_unit
+    @pytest.mark.parametrize("schema", [LocationCreate, LocationUpdate, LocationPatch])
+    def test_payment_default_none(self, schema) -> None:
+        """Omitted key → None («never filled»)."""
+        kwargs = {"title": "T", "capacity": 10} if schema is not LocationPatch else {"title": "T"}
+        obj = schema(**kwargs)
+        assert obj.payment is None
+
+    @pytest.mark.pure_unit
+    @pytest.mark.parametrize("schema", [LocationCreate, LocationUpdate, LocationPatch])
+    def test_payment_stored_as_entered(self, schema) -> None:
+        """A sent value passes through verbatim (no trim, no coercion)."""
+        raw = "  предоплата 100%  "
+        kwargs = {"title": "T", "capacity": 10, "payment": raw} if schema is not LocationPatch else {"title": "T", "payment": raw}
+        obj = schema(**kwargs)
+        assert obj.payment == raw
+
+    @pytest.mark.pure_unit
+    @pytest.mark.parametrize("schema", [LocationCreate, LocationUpdate, LocationPatch])
+    def test_payment_empty_string_stays_empty_string(self, schema) -> None:
+        """Cleared → the empty string round-trips as ``""`` (NOT None)."""
+        kwargs = {"title": "T", "capacity": 10, "payment": ""} if schema is not LocationPatch else {"title": "T", "payment": ""}
+        obj = schema(**kwargs)
+        assert obj.payment == ""
+
+    @pytest.mark.pure_unit
+    def test_payment_long_text_accepted(self) -> None:
+        """Text column — no length limit beyond the general rules."""
+        obj = LocationCreate(
+            title="T", capacity=10, payment="оплата" * 500
+        )
+        assert len(obj.payment) == 3000
+
+    @pytest.mark.pure_unit
+    def test_response_carries_payment(self) -> None:
+        """LocationResponse inherits ``payment`` — reads parse the ORM attr."""
+        orm = _location_orm(payment="100% предоплата")
+        resp = LocationResponse.model_validate(orm)
+        assert resp.payment == "100% предоплата"

@@ -1653,6 +1653,7 @@ describe('updateLocation', () => {
       short_title: '',
       address: '',
       description: '',
+      payment: '',
       capacity: 10,
       yandex_map_url: '',
       review_url: '',

@@ -1232,6 +1232,8 @@ const validLocation = {
   title: 'Студия на Невском',
   address: 'Невский пр. 28',
   description: 'Уютная студия',
+  // GH #854: payment-terms for notification templates (seed leaves NULL).
+  payment: null,
   capacity: 10,
   yandex_map_url: 'https://yandex.ru/maps/...',
   review_url: 'https://yandex.ru/reviews/...',
@@ -2520,6 +2522,9 @@ describe('Type exports', () => {
     const parsed = LocationCreateSchema.parse(l);
     expect(parsed.title).toBe('Новая студия');
     expect(parsed.address).toBe('');
+    // GH #854: payment defaults to the empty string like the other text
+    // fields (clearing stores '' — never NULL).
+    expect(parsed.payment).toBe('');
   });
 
   it('LocationUpdate is a valid type', () => {
@@ -2528,6 +2533,7 @@ describe('Type exports', () => {
       short_title: '',
       address: '',
       description: '',
+      payment: '',
       capacity: 10,
       yandex_map_url: '',
       review_url: '',

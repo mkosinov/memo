@@ -28,6 +28,7 @@ const locationFixture: LocationResponse = {
   title: 'Студия на Невском',
   address: 'Невский пр. 28',
   description: 'Уютная студия',
+  payment: null,
   capacity: 10,
   yandex_map_url: 'https://yandex.ru/maps/...',
   review_url: 'https://yandex.ru/reviews/...',

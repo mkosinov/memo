@@ -312,6 +312,9 @@ export const LocationResponseSchema = z.object({
   short_title: z.string().nullable().optional(),
   address: z.string().nullable(),
   description: z.string().nullable(),
+  // GH #854: payment-terms text for notification templates; never shown
+  // on the public site (admin-only field, mirrors backend LocationBase).
+  payment: z.string().nullable(),
   capacity: z.number(),
   yandex_map_url: z.string().nullable(),
   review_url: z.string().nullable(),
@@ -1285,6 +1288,9 @@ export const LocationCreateSchema = z.object({
   short_title: z.string().trim().regex(/^[A-Za-z0-9-]*$/).max(50).optional().default(''),
   address: z.string().optional().default(''),
   description: z.string().optional().default(''),
+  // GH #854: payment-terms text for notification templates; never shown
+  // on the public site (LocationUpdateSchema inherits via .strict() below).
+  payment: z.string().optional().default(''),
   // GH #551 rev.3: write bounds 0–99 (server 422 parity; 0 = «вместимость не
   // задана»). LocationUpdateSchema inherits via .strict(); response schema
   // stays unbounded — legacy rows above 99 keep parsing.

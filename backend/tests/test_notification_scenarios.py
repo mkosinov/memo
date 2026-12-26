@@ -43,6 +43,11 @@ Covered (#817 §Матрица + §Сценарная механика):
 decisions through the dispatcher's GROUP entry — claim of the
 ``notification`` group on ``domain_events:new_record`` → scenario → ack
 (real Redis, contour workspace).
+
+US-6 (#854): the manual resend REBUILDS the snapshot from the LIVE
+record — a fresh ``date_line`` on the resend-time clock and the new
+fields (seats, the service price list, location.payment) in the
+payload and the assembled text. Existing behavior pinned by a test.
 """
 
 import importlib.util
@@ -60,9 +65,11 @@ import src.models  # noqa: F401 — registration first; breaks the models↔noti
 from src.core.config import settings
 from src.domain_events.models import DomainEvent
 from src.domain_events.subscribe import Subscriber
+from src.models.activity import Activity
 from src.models.client import Client
 from src.models.record import Record
 from src.notification import dispatcher
+from src.notification.assembly import assemble_text
 from src.notification.channels.registry import parse_channel_priority
 from src.notification.models import NotificationTask, NotificationTemplate
 from src.notification.queue import FakeQueue
@@ -74,7 +81,12 @@ from src.notification.scenarios import (
     resend_notification,
 )
 from src.streams.transport import StreamTransport
-from src.usecases.record_snapshots import build_new_record_snapshot
+from src.usecases import record_snapshots
+from src.usecases.record_snapshots import (
+    _MONTHS_GENITIVE_RU,
+    _WEEKDAYS_RU,
+    build_new_record_snapshot,
+)
 from tests.conftest import insert_user, query_db_params
 from tests.notification_redis_support import contour_fixture, redis_marks, redis_url
 
@@ -108,6 +120,17 @@ _ALL_CODES = (
 )
 
 _UTC_ISO_Z = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$")
+
+#: US-6 (#854): the client-code template carrying the NEW variables —
+#: the manual resend freezes THIS body, and the REBUILT snapshot fills
+#: the fields into the text.
+_NEW_FIELDS_BODY = (
+    "Вы записаны на «{{ service.title }}» — {{ activity.date_line }}, "
+    "{{ activity.start | fmt_time }}, гостей: {{ seats }}. "
+    "{% if service.tariffs %}Прайс:{% for t in service.tariffs %} "
+    "«{{ t.title }}» — {{ t.price | money }};{% endfor %}{% endif %} "
+    "{% if location.payment %}Оплата: {{ location.payment }}.{% endif %}"
+)
 
 
 async def _seed_default_templates(
@@ -311,6 +334,114 @@ class TestManualResend:
         assert first.address == second.address == "+79990003344"
         assert first.payload["event"]["record_id"] == record["id"]
         assert source.address == "+79990001122"
+
+    async def test_rebuilds_snapshot_from_live_record_with_fresh_fields(
+        self, db_session, create_activity, create_record, create_client, monkeypatch
+    ) -> None:
+        """US-6 (#854): the manual resend REBUILDS the snapshot from the
+        LIVE record — the event's frozen snapshot is not reused. After
+        the first delivery the world moves: the activity start flips to
+        a day the fixed snapshot clock reads as «tomorrow», the location
+        gains its payment text, the service gains an active tariff, the
+        record gains a guest. The new root's payload carries the FRESH
+        ``date_line`` (computed at resend time via the snapshot module's
+        own ``business_now`` seam — the past-event predicate's clock is
+        NOT touched, the flipped start stays future on the real clock)
+        and the new fields, and they reach the assembled text through
+        the frozen template. Existing behavior — pinned by this test,
+        not new logic (spec, User Scenario 6)."""
+        client = create_client(phone="+79990001122")
+        event, record = await _stage_event(
+            db_session, create_activity, create_record,
+            start=_FUTURE, client=client,
+        )
+        # the client code's template carries the new variables; the
+        # other codes keep the §3.5 seed default
+        await _seed_default_templates(
+            db_session, codes=("new_record_master", "new_record_admin", "new_record")
+        )
+        db_session.add(
+            NotificationTemplate(
+                event_type="new_record_client",
+                title="Клиентский шаблон с новыми полями",
+                body=_NEW_FIELDS_BODY,
+                is_default=True,
+            )
+        )
+        await db_session.commit()
+
+        queue = FakeQueue()
+        await handle_new_record(event, db_session, queue)
+        source = _one(await _tasks(db_session), "client")
+        initial_payload = source.payload  # the frozen §4.1 snapshot
+        source_id = source.id  # before expire_all: an expired attr read is sync IO
+        source.status = "sent"
+        source.send_outcome = "sent"
+        await db_session.commit()
+
+        # the live world moves AFTER the original snapshot froze
+        activity = await db_session.get(Activity, record["activity_id"])
+        assert activity is not None
+        flip_start = (
+            datetime.now(UTC).replace(tzinfo=None) + timedelta(days=2)
+        ).replace(hour=17, minute=0, second=0, microsecond=0)
+        query_db_params(
+            "UPDATE activities SET start = :s WHERE id = :aid",
+            {"s": flip_start.strftime("%Y-%m-%d %H:%M:%S"), "aid": activity.id},
+        )
+        query_db_params(
+            "UPDATE locations SET payment = :p WHERE id = :l",
+            {"p": "наличными или картой в студии", "l": activity.location_id},
+        )
+        query_db_params(
+            "UPDATE records SET seats = 3 WHERE id = :rid", {"rid": record["id"]}
+        )
+        tariff_id = f"tariff-{uuid.uuid4().hex[:8]}"
+        query_db_params(
+            "INSERT INTO tariffs (id, service_id, title, price, is_active, "
+            "created_at, updated_at) VALUES (:id, :sid, :title, :price, 1, "
+            "datetime('now'), datetime('now'))",
+            {
+                "id": tariff_id,
+                "sid": activity.service_id,
+                "title": "Дошкольники",
+                "price": 1900,
+            },
+        )
+        db_session.expire_all()
+
+        # fix the snapshot clock: the flipped date reads as «tomorrow»
+        monkeypatch.setattr(
+            record_snapshots, "business_now", lambda: flip_start - timedelta(days=1)
+        )
+
+        new_root = await resend_notification(db_session, queue, source_id)
+
+        assert new_root.scenario == "manual_send"
+        assert new_root.template_body == _NEW_FIELDS_BODY
+        payload = new_root.payload
+        expected_line = (
+            f"ЗАВТРА, {_WEEKDAYS_RU[flip_start.weekday()]}, "
+            f"{flip_start.day} {_MONTHS_GENITIVE_RU[flip_start.month - 1]}"
+        )
+        assert payload["activity"]["date_line"] == expected_line
+        # the rebuild is real: the fresh line differs from the frozen one
+        assert payload["activity"]["date_line"] != initial_payload["activity"]["date_line"]
+        assert payload["seats"] == 3
+        assert payload["location"]["payment"] == "наличными или картой в студии"
+        assert [t["title"] for t in payload["service"]["tariffs"]] == ["Дошкольники"]
+        # the source task stayed on ITS frozen snapshot — the rebuild is
+        # the resend's own work, not an edit of the old rows
+        assert initial_payload["location"]["payment"] is None
+        assert initial_payload["seats"] == 1
+        assert initial_payload["service"]["tariffs"] == []
+        # the fresh fields reach the assembled TEXT through the frozen body
+        text = assemble_text(new_root.template_body, new_root.payload)
+        assert expected_line in text
+        assert "17:00" in text
+        assert "гостей: 3" in text
+        assert "«Дошкольники» — 1\u00a0900 ₽" in text
+        assert "Оплата: наличными или картой в студии." in text
 
     async def test_missing_live_record_does_not_create_root(
         self, db_session, create_activity, create_record, create_client

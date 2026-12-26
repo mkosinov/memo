@@ -76,6 +76,12 @@ class LocationBase(BaseModel):
     short_title: str | None = None
     address: str | None = None
     description: str | None = None
+    # GH #854: payment-terms text for notification templates. No
+    # normalization — stored as entered: an omitted/never-filled field
+    # stays None, a cleared field keeps the empty string as-is (NOT None).
+    # Inherited by Create/Update/Response; also declared on LocationPatch
+    # (which does not inherit this base).
+    payment: str | None = None
     capacity: int
     yandex_map_url: str | None = None
     review_url: str | None = None
@@ -139,6 +145,11 @@ class LocationPatch(BaseModel):
     short_title: ShortTitle = None
     address: str | None = None
     description: str | None = None
+    # GH #854: declared separately — LocationPatch does NOT inherit
+    # LocationBase. Same no-normalization contract: sent "" CLEARS to the
+    # empty string (stays "" in the DB, NOT NULL); absent/None = don't
+    # change.
+    payment: str | None = None
     # GH #551: 0-99 when sent; absent key leaves the stored value alone.
     capacity: int | None = Field(default=None, ge=0, le=99)
     yandex_map_url: str | None = None

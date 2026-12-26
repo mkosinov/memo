@@ -25,11 +25,14 @@ vi.mock('@memo/api-client', async (importOriginal) => {
   };
 });
 
-import { createNotificationTemplate, listNotificationTemplates } from '@memo/api-client';
+import {
+  createNotificationTemplate, listNotificationTemplates, previewNotificationTemplate,
+} from '@memo/api-client';
 import NotificationsTemplatesPage from '../app/(main)/notifications/templates/page';
 
 const mockList = vi.mocked(listNotificationTemplates);
 const mockCreate = vi.mocked(createNotificationTemplate);
+const mockPreview = vi.mocked(previewNotificationTemplate);
 
 // ─── Test data ───────────────────────────────────────────────────────────────
 
@@ -178,5 +181,73 @@ describe('NotificationsTemplates page — four event codes (#817)', () => {
     fireEvent.click(within(tr).getByText('Изменить'));
     const form = await screen.findByTestId('notification-template-form');
     expect(within(form).getByLabelText('Событие')).toBeDisabled();
+  });
+});
+
+// ─── GH #854: vars hint, editor limit, preview auto-scroll ──────────────────
+
+describe('NotificationsTemplates page — vars hint, editor limit, preview auto-scroll (#854)', () => {
+  const scrollSpy = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetNavigation('', '/notifications/templates');
+    // jsdom has no scrollIntoView; the page calls it optionally, so a plain
+    // prototype stub stands in for the browser API.
+    Element.prototype.scrollIntoView = scrollSpy;
+  });
+
+  afterEach(() => {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    vi.restoreAllMocks();
+  });
+
+  it('shows the vars hint under the body field with client.name and fmt_time visible', async () => {
+    mockList.mockResolvedValue(envelope([]));
+    renderPage();
+    fireEvent.click(await screen.findByText('Создать шаблон'));
+    const form = await screen.findByTestId('notification-template-form');
+    const hint = within(form).getByTestId('notification-template-vars');
+    expect(hint).toHaveTextContent('client.name');
+    expect(hint).toHaveTextContent('fmt_time');
+    expect(hint).toHaveTextContent('money');
+  });
+
+  it('raises the body editor limit to 16384 (whole chain moves off 4096)', async () => {
+    mockList.mockResolvedValue(envelope([]));
+    renderPage();
+    fireEvent.click(await screen.findByText('Создать шаблон'));
+    const form = await screen.findByTestId('notification-template-form');
+    expect(within(form).getByLabelText('Текст')).toHaveAttribute('maxLength', '16384');
+  });
+
+  it('scrolls the preview block into view after a SUCCESSFUL «Пробный рендер», not after a failure', async () => {
+    mockList.mockResolvedValue(envelope([]));
+    renderPage();
+    fireEvent.click(await screen.findByText('Создать шаблон'));
+    const form = await screen.findByTestId('notification-template-form');
+    fireEvent.change(within(form).getByLabelText('Текст'), {
+      target: { value: 'Привет, {{ client.name }}' },
+    });
+
+    mockPreview.mockRejectedValueOnce(new Error('render failed'));
+    fireEvent.click(within(form).getByText('Пробный рендер'));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Не удалось выполнить действие');
+    });
+    expect(screen.queryByTestId('notification-template-preview')).toBeNull();
+    expect(scrollSpy).not.toHaveBeenCalled();
+
+    mockPreview.mockResolvedValueOnce({
+      samples: [
+        { render_mode: 'none', rendered_text: 'Привет' },
+        { render_mode: 'html', rendered_text: '<b>Привет</b>' },
+      ],
+    });
+    fireEvent.click(within(form).getByText('Пробный рендер'));
+    const previewBlock = await screen.findByTestId('notification-template-preview');
+    expect(previewBlock).toHaveTextContent('Привет');
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalledTimes(1));
+    expect(scrollSpy).toHaveBeenCalledWith({ block: 'start', behavior: 'smooth' });
   });
 });

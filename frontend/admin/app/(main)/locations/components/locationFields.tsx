@@ -25,6 +25,8 @@ interface TextareaFieldConfig {
   label: string;
   rows?: number;
   placeholder?: string;
+  /** GH #854: E2E anchor for the payment field (`location-payment-input`). */
+  testId?: string;
 }
 
 /**
@@ -51,6 +53,9 @@ export const LOCATION_FIELDS: LocationFieldConfig[] = [
   { type: 'text', key: 'title', label: 'Название', required: true, placeholder: 'Студия на Тверской' },
   { type: 'text', key: 'short_title', label: 'Короткое название', placeholder: 'Например: grand' },
   { type: 'text', key: 'address', label: 'Адрес', placeholder: 'ул. Тверская, д. 1' },
+  // GH #854: payment-terms text for notification templates (location.payment);
+  // admin-only — never shown on the public site.
+  { type: 'textarea', key: 'payment', label: 'Оплата', rows: 3, placeholder: 'Наличными или картой в студии', testId: 'location-payment-input' },
   { type: 'textarea', key: 'description', label: 'Описание', rows: 3, placeholder: 'Описание локации...' },
   // GH #551 rev.3: 0–99 mirrors the server bounds (0 = «вместимость не
   // задана»); «Минимум/Максимум» messages derive from this config (LocationModal).

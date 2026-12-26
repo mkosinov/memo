@@ -42,6 +42,7 @@ const mockLocation: LocationResponse = {
   title: 'Основной зал',
   address: 'ул. Примерная, 1',
   description: null,
+  payment: null,
   capacity: 10,
   yandex_map_url: null,
   review_url: null,

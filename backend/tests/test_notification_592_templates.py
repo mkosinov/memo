@@ -50,6 +50,58 @@ def test_template_ast_and_preview() -> None:
             validate_template_body(bad)
 
 
+def test_body_limit_is_16384(api_client) -> None:
+    """#854 решение 8: ONE 16384 limit across the chain — a 4096-sized
+    body is no longer rejected; exactly 16384 chars pass BOTH the
+    preview request and the template record; 16385 is rejected by
+    both."""
+    assert (
+        api_client.post(
+            f"{BASE}/preview",
+            json={"event_type": "new_record", "channel": None, "body": "x" * 4096},
+        ).status_code
+        == 200
+    )
+
+    body_16k = "ш" * 16384
+    preview_16k = api_client.post(
+        f"{BASE}/preview", json={"event_type": "new_record", "channel": None, "body": body_16k}
+    )
+    assert preview_16k.status_code == 200, preview_16k.text
+    created = api_client.post(
+        BASE,
+        json={
+            "event_type": "new_record",
+            "channel": "telegram",
+            "title": "Лимит",
+            "body": body_16k,
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["body"] == body_16k
+
+    body_too_long = "ш" * 16385
+    assert (
+        api_client.post(
+            f"{BASE}/preview",
+            json={"event_type": "new_record", "channel": None, "body": body_too_long},
+        ).status_code
+        == 422
+    )
+    assert (
+        api_client.post(
+            BASE,
+            json={
+                "event_type": "new_record",
+                "channel": "telegram",
+                "title": "Лимит",
+                "body": body_too_long,
+            },
+        ).status_code
+        == 422
+    )
+
+
 def test_template_crud_preview_and_default(api_client) -> None:
     query_db_params(
         "INSERT INTO notification_templates (id,event_type,channel,title,body,is_default,created_at,updated_at) "
@@ -63,7 +115,7 @@ def test_template_crud_preview_and_default(api_client) -> None:
     assert api_client.get(f"{BASE}?channel=universal").json()["items"][0]["channel"] is None
     assert api_client.get(f"{BASE}?channel=").status_code == 422
 
-    for bad_body in ("   ", "x" * 4097):
+    for bad_body in ("   ", "x" * 16385):
         invalid_preview = api_client.post(
             f"{BASE}/preview",
             json={"event_type": "new_record", "channel": None, "body": bad_body},

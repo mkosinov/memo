@@ -13,7 +13,10 @@ Contract (family §4.1, fixed here): every top-level key is ALWAYS
 present; values may be null (client not linked, tariff deleted, no map
 url). ``tariffs`` carries ONE element per visit — the visit's tariff
 title (null when the tariff is gone) + the VISIT's price; repeats are
-allowed (aggregation belongs to the template).
+allowed (aggregation belongs to the template). ``service.tariffs`` is
+a DIFFERENT list — the service's ACTIVE price list (``{title, price}``
+per tariff, ``(created_at, id)`` order), not tied to the record's
+visits (GH #854).
 
 Time interpretation (spec §3.2 — single interpretation pinned there):
 - ``activity.start`` is stored naive local business time and is carried
@@ -24,7 +27,7 @@ Time interpretation (spec §3.2 — single interpretation pinned there):
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
@@ -36,8 +39,10 @@ from src.models.location import Location
 from src.models.master import Master
 from src.models.service import Service
 from src.models.staff import Staff
+from src.models.tariff import Tariff
 from src.models.visit import Visit
 from src.services.record import record_total_price
+from src.util.business_time import business_now
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,6 +53,57 @@ if TYPE_CHECKING:
 def _utc_now_iso_z() -> str:
     """UTC now → ISO 8601 with the ``Z`` suffix (spec §3.2)."""
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+# Russian human date (GH #854, spec решение 2): weekday capitalized, month in
+# the genitive, no year. Hardcoded arrays — no system locales (the pattern of
+# both frontends).
+_WEEKDAYS_RU = (
+    "Понедельник",
+    "Вторник",
+    "Среда",
+    "Четверг",
+    "Пятница",
+    "Суббота",
+    "Воскресенье",
+)
+_MONTHS_GENITIVE_RU = (
+    "января",
+    "февраля",
+    "марта",
+    "апреля",
+    "мая",
+    "июня",
+    "июля",
+    "августа",
+    "сентября",
+    "октября",
+    "ноября",
+    "декабря",
+)
+
+
+def _human_date_line(start: datetime | None, now: datetime) -> str | None:
+    """``activity.start`` → human date vs the business ``now`` (решение 2).
+
+    Comparison is by CALENDAR date (time of day ignored): today →
+    «СЕГОДНЯ, Четверг, 19 ноября», tomorrow → «ЗАВТРА, Пятница, 20 ноября»,
+    every other date (past included) without a prefix. Absent ``start``
+    → ``None``. The ``now`` is the business wall clock read once at
+    snapshot build time (``business_now()`` — the past/future predicate's
+    source); monkeypatching it in tests keeps the strings deterministic.
+    """  # noqa: RUF002 -- tomorrow example is the spec'd Russian domain output
+    if start is None:
+        return None
+    start_date = start.date()
+    today = now.date()
+    prefix = ""
+    if start_date == today:
+        prefix = "СЕГОДНЯ, "
+    elif start_date == today + timedelta(days=1):
+        prefix = "ЗАВТРА, "  # noqa: RUF001 — Russian domain output (errors.py precedent)
+    weekday = _WEEKDAYS_RU[start_date.weekday()]
+    return f"{prefix}{weekday}, {start_date.day} {_MONTHS_GENITIVE_RU[start_date.month - 1]}"
 
 
 async def build_new_record_snapshot(
@@ -81,6 +137,24 @@ async def build_new_record_snapshot(
         .scalars()
         .all()
     )
+    # GH #854: the service's ACTIVE price list — one read, stable creation
+    # order; NOT tied to the record's visits (visit-level ``tariffs`` below
+    # keep the frozen §4.1 shape).
+    service_tariffs: list[Tariff] = []
+    if service is not None:
+        service_tariffs = list(
+            (
+                await session.execute(
+                    select(Tariff)
+                    .where(Tariff.service_id == service.id, Tariff.is_active.is_(True))
+                    .order_by(Tariff.created_at, Tariff.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    # one business-clock read per build (GH #765 precedent)
+    now = business_now()
 
     return {
         "event": {
@@ -95,17 +169,30 @@ async def build_new_record_snapshot(
         "activity": {
             "start": activity.start.isoformat() if activity else None,
             "duration": activity.duration if activity else None,
+            "date_line": _human_date_line(activity.start, now) if activity else None,
         },
-        "service": {"title": service.title} if service else None,
+        "service": (
+            {
+                "title": service.title,
+                "tariffs": [
+                    {"title": t.title, "price": t.price} for t in service_tariffs
+                ],
+            }
+            if service
+            else None
+        ),
         # one element per visit; deleted tariff → title null, price stays
         "tariffs": [
             {"title": v.tariff.title if v.tariff else None, "price": v.price} for v in visits
         ],
         "total_price": record_total_price(visits),
+        # guests count of the record (spec решение 1)
+        "seats": record.seats,
         "location": (
             {
                 "title": location.title,
                 "address": location.address,
+                "payment": location.payment,
                 "map_url": location.yandex_map_url,
             }
             if location

@@ -4,7 +4,7 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ServerEventsProvider } from '../app/ServerEventsProvider';
 import { useUI } from '@/contexts/UIContext';
-import { eventsUrl, getTabId } from '@memo/api-client';
+import { eventsUrl, getMyStaffProfile, getTabId } from '@memo/api-client';
 import { createMockUIContext } from './helpers/mockContexts';
 import { setChannelDown, isChannelDown } from '../app/lib/connectionHealth';
 
@@ -83,6 +83,12 @@ class MockEventSource {
 vi.mock('@memo/api-client', () => ({
   eventsUrl: 'http://test/api/v1/events',
   getTabId: vi.fn(() => 'me'),
+  getMyStaffProfile: vi.fn(() => Promise.resolve({})),
+}));
+
+const auth = vi.hoisted(() => ({ branch: 'admin' as string | null }));
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => auth,
 }));
 
 vi.mock('@/contexts/UIContext', () => ({
@@ -109,15 +115,16 @@ function renderProvider() {
   // (the provider stores it to hide exactly this toast later).
   const showToast = vi.fn(() => 'toast-id');
   const hideToast = vi.fn();
+  const restartCountdown = vi.fn();
   mockUseUI.mockReturnValue(
-    createMockUIContext({ showToast: showToast as never, hideToast: hideToast as never }),
+    createMockUIContext({ showToast: showToast as never, hideToast: hideToast as never, restartCountdown }),
   );
   const rendered = render(
     <QueryClientProvider client={qc}>
       <ServerEventsProvider>{null}</ServerEventsProvider>
     </QueryClientProvider>,
   );
-  return { qc, showToast, hideToast, unmount: () => rendered.unmount() };
+  return { qc, showToast, hideToast, restartCountdown, unmount: () => rendered.unmount() };
 }
 
 function lastInstance(): MockEventSource {
@@ -137,6 +144,7 @@ beforeEach(() => {
   vi.mocked(getTabId).mockReturnValue('me');
   vi.stubGlobal('EventSource', MockEventSource as unknown as typeof EventSource);
   setChannelDown(false);
+  auth.branch = 'admin';
 });
 
 afterEach(() => {
@@ -287,7 +295,7 @@ describe('ServerEventsProvider — connection loss (GH #330 §5.1/§5.2)', () =>
       'Нет соединения с сервером. Обновления приостановлены.',
       'error',
       undefined,
-      undefined,
+      5000,
       undefined,
       true,
     );
@@ -319,69 +327,89 @@ describe('ServerEventsProvider — connection loss (GH #330 §5.1/§5.2)', () =>
     expect(isChannelDown()).toBe(false);
   });
 
-  it('reconnect after toast shown → hides the toast, resets flag, no second debounce', () => {
+  function lose() {
     vi.useFakeTimers();
-    const { showToast, hideToast } = renderProvider();
-    let toastId = 'unset';
-    showToast.mockImplementation(() => {
-      toastId = 'toast-from-show';
-      return toastId;
-    });
+    const r = renderProvider();
+    let n = 0;
+    r.showToast.mockImplementation(() => `t${++n}`);
     act(() => {
       lastInstance().errorRecoverable();
+      vi.advanceTimersByTime(5000);
     });
+    return r;
+  }
+
+  it('retries with a fresh connection every 5 s and restarts the ring', () => {
+    const { restartCountdown } = lose();
+    const first = lastInstance();
     act(() => {
       vi.advanceTimersByTime(5000);
     });
-    expect(showToast).toHaveBeenCalledTimes(1);
+    expect(first.closed).toBe(true);
+    expect(MockEventSource.instances).toHaveLength(2);
+    expect(restartCountdown).toHaveBeenCalledWith('t1');
+  });
+
+  it('stable reconnect → hides the loss toast, shows «Связь восстановлена»', () => {
+    const { showToast, hideToast } = lose();
     act(() => {
       lastInstance().open();
+      vi.advanceTimersByTime(1999);
     });
-    expect(hideToast).toHaveBeenCalledWith(toastId);
-    expect(isChannelDown()).toBe(false);
-    // Timer cancelled: no further toast without a new error.
+    expect(hideToast).not.toHaveBeenCalled();
     act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(hideToast).toHaveBeenCalledWith('t1');
+    expect(showToast).toHaveBeenLastCalledWith('Связь восстановлена', 'success', undefined, 5000);
+    expect(isChannelDown()).toBe(false);
+  });
+
+  it('drop inside the stability window keeps the loss toast', () => {
+    const { showToast, hideToast } = lose();
+    act(() => {
+      lastInstance().open();
+      vi.advanceTimersByTime(500);
+      lastInstance().errorRecoverable();
       vi.advanceTimersByTime(10000);
     });
+    expect(hideToast).not.toHaveBeenCalled();
     expect(showToast).toHaveBeenCalledTimes(1);
   });
 
-  it('fatal closure (readyState CLOSED, e.g. 401) → NO toast, flag stays up=false', () => {
+  it('loss right after recovery → loss toast at once', () => {
+    const { showToast, hideToast } = lose();
+    act(() => {
+      lastInstance().open();
+      vi.advanceTimersByTime(2000);
+      lastInstance().errorRecoverable();
+    });
+    expect(hideToast).toHaveBeenCalledWith('t2');
+    expect(showToast).toHaveBeenCalledTimes(3);
+  });
+
+  it('fatal closure with a staff session → toast, session check, retries', () => {
     vi.useFakeTimers();
     const { showToast } = renderProvider();
     act(() => {
-      lastInstance().errorRecoverable();
-    });
-    act(() => {
-      vi.advanceTimersByTime(3000);
       lastInstance().errorFatal();
-    });
-    act(() => {
-      vi.advanceTimersByTime(10000);
-    });
-    expect(showToast).not.toHaveBeenCalled();
-    expect(isChannelDown()).toBe(false);
-  });
-
-  it('fatal closure after toast shown → hides the toast and resets flag', () => {
-    vi.useFakeTimers();
-    const { showToast, hideToast } = renderProvider();
-    showToast.mockImplementation(() => 'toast-fatal-case');
-    act(() => {
-      lastInstance().errorRecoverable();
-    });
-    act(() => {
-      vi.advanceTimersByTime(5000);
-    });
-    act(() => {
-      lastInstance().errorFatal();
-    });
-    expect(hideToast).toHaveBeenCalledWith('toast-fatal-case');
-    expect(isChannelDown()).toBe(false);
-    act(() => {
       vi.advanceTimersByTime(10000);
     });
     expect(showToast).toHaveBeenCalledTimes(1);
+    expect(getMyStaffProfile).toHaveBeenCalledWith('admin');
+    expect(MockEventSource.instances).toHaveLength(2);
+  });
+
+  it('fatal closure for a guest → no toast, no retries', () => {
+    vi.useFakeTimers();
+    auth.branch = null;
+    const { showToast } = renderProvider();
+    act(() => {
+      lastInstance().errorFatal();
+      vi.advanceTimersByTime(20000);
+    });
+    expect(showToast).not.toHaveBeenCalled();
+    expect(MockEventSource.instances).toHaveLength(1);
   });
 
   it('repeated recoverable errors while down do not restart the debounce', () => {

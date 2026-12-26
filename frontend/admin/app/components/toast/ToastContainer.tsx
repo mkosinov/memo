@@ -53,7 +53,7 @@ export function ToastContainer() {
               <path d="M10.5 6A4.5 4.5 0 006 1.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             </svg>
           )}
-          {toast.countdownMs !== undefined && <CountdownRing countdownMs={toast.countdownMs} />}
+          {toast.countdownMs !== undefined && <CountdownRing key={toast.cycle ?? 0} countdownMs={toast.countdownMs} />}
           <span className="flex-1">{toast.message}</span>
           {toast.undo && (
             <button

@@ -274,7 +274,7 @@ describe('UIProvider', () => {
     vi.useRealTimers();
   });
 
-  it('ignores countdownMs for non-undo toasts (still 4500ms)', () => {
+  it('a non-undo toast with countdownMs lives exactly that window', () => {
     vi.useFakeTimers();
     renderWithContext();
     act(() => {
@@ -282,7 +282,7 @@ describe('UIProvider', () => {
     });
     expect(screen.getByTestId('toast-count').textContent).toBe('1');
     act(() => {
-      vi.advanceTimersByTime(4499);
+      vi.advanceTimersByTime(2999);
     });
     expect(screen.getByTestId('toast-count').textContent).toBe('1');
     act(() => {

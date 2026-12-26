@@ -18,6 +18,8 @@ interface Toast {
   action?: ToastAction;
   /** #330 §5.3: no auto-dismiss timer; hidden only via hideToast(id). */
   persistent?: boolean;
+  /** Bumped by restartCountdown — remounts the countdown ring. */
+  cycle?: number;
 }
 
 interface UIContextType {
@@ -40,6 +42,7 @@ interface UIContextType {
     persistent?: boolean,
   ) => string;
   hideToast: (id: string) => void;
+  restartCountdown: (id: string) => void;
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
   rightPanelCollapsed: boolean;
@@ -124,7 +127,7 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
       // #285 D4 (rev8): the lifetime rule is untouched — only `undo` selects
       // the countdown-window lifetime; action toasts (no undo) keep 4500ms.
       // #330 §5.3: persistent toasts get no timer — hidden via hideToast(id).
-      const duration = undoFn ? (cd ?? UNDO_WINDOW_MS) : 4500;
+      const duration = cd ?? (undoFn ? UNDO_WINDOW_MS : 4500);
       const timerId = setTimeout(() => {
         toastTimers.current.delete(id);
         setToasts(prev => prev.filter(t => t.id !== id));
@@ -141,6 +144,10 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
       toastTimers.current.delete(id);
     }
     setToasts(prev => prev.filter(t => t.id !== id));
+  }, []);
+
+  const restartCountdown = useCallback((id: string) => {
+    setToasts(prev => prev.map(t => (t.id === id ? { ...t, cycle: (t.cycle ?? 0) + 1 } : t)));
   }, []);
 
   const toggleSidebar = useCallback(() => {
@@ -175,6 +182,7 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
       toasts,
       showToast,
       hideToast,
+      restartCountdown,
       sidebarCollapsed,
       toggleSidebar,
       rightPanelCollapsed,

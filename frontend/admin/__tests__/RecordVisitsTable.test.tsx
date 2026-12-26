@@ -97,6 +97,7 @@ function renderVisitsTable(
     toasts: [],
     showToast,
     hideToast: vi.fn(),
+    restartCountdown: vi.fn(),
     sidebarCollapsed: false,
     toggleSidebar: vi.fn(),
     rightPanelCollapsed: true,

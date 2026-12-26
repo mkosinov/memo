@@ -371,7 +371,7 @@ function DynamicPanel({
       </div>
 
       {/* Dynamic details can exceed the viewport; keep the footer visible. */}
-      <div className="flex-1 min-h-0 px-4 pb-4 overflow-y-auto overscroll-contain">
+      <div data-testid="overlay-scroll-content" className="flex-1 min-h-0 px-4 pb-4 overflow-y-auto overscroll-contain">
         {children}
       </div>
 

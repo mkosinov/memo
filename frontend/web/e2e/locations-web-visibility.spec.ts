@@ -46,10 +46,10 @@ import { resolveWebPort } from './lib/stack-port';
 const BACKEND = resolveBackendUrl();
 
 /** Open the workspace location filter (the trigger pill shows
- * «Все локации» while nothing is selected; Hero's own overlay stays
+ * «Все студии» by default; Hero's own overlay stays
  * closed, so the pill is the only such button before the click). */
 async function openLocationFilter(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Все локации' }).click();
+  await page.getByRole('button', { name: 'Все студии' }).click();
 }
 
 test.describe('#601 US-2 — сайт не видит скрытую площадку', () => {

@@ -1,5 +1,13 @@
 # Activity — Domain Rules
 
+## Публичные смены арт-поинта (#865, проектное правило до IMPL)
+
+- Правило #765 ниже о скрытии всех начавшихся и пустых в окне запаса занятий после #865 относится только к `Location.kind=studio`; для `art_point` действует отдельная ветка этого раздела.
+- Тип публичного события выводится из `Location.kind`. Новых полей Activity и сущности «дежурство» нет. Событие арт-поинта использует обычные мастера, услугу, локацию, начало, длительность и вместимость. Длительность — время работы художника, а не одного гостя; обычно 4–5 часов, обязательно больше 120 минут (иначе 422 `ART_POINT_SCHEDULE_INVALID` на create/PUT/PATCH). Смена может перейти через полночь. Она относится к каждой бизнес-дате, с которой пересекается полуоткрытый интервал `[start, start + duration)`; окончание ровно в 00:00 не добавляет следующий день.
+- В `/api/v1/public/activities` студийное правило даты начала и #765 не меняется. Для арт-поинта дата запроса отбирается по пересечению интервала смены с полуоткрытым интервалом запрошенных бизнес-дат; одна Activity в ответе диапазона остаётся одной строкой. Арт-поинт может оставаться видимым после начала независимо от записей, пока `business_now() < start + duration − 120 минут`; в момент порога и позднее он скрыт во всех датах. Общие фильтры приватности, архива и публичности локации/услуги применяются до выдачи. Отбор по датам и порог входят в SQL до пагинации и действуют для `?id=`. Web индексирует id арт-смены под каждой пересечённой датой без копирования самой Activity; ночная смена отображает обе даты и полные часы работы.
+- `occupied` остаётся числом мест в активных записях за всё событие, а не текущей занятостью стола. Клиентская карточка/детали арт-поинта не выводят свободные места и не предлагают онлайн-запись. Только клиентский `POST /api/v1/my/client/records` получает 422 `ART_POINT_ONLINE_BOOKING_DISABLED` до проверки времени/тарифов и до записи. Staff/admin `POST /api/v1/records` остаётся разрешённым и после завершения смены: сотрудник по сообщению художника заводит анонимный Visit с выбранным тарифом, а получив чек, отдельно создаёт Payment через staff API. Статус оплаты определяется суммой платежей, нового булева флага нет.
+- `Activity.capacity` у арт-поинта отражает одновременную вместимость стола и не ограничивает суммарное число оказанных услуг за смену. Для staff создания/замены визитов в Record и добавления Visit к арт-событию проверка накопительного `occupied + seats <= capacity` пропускается даже при `capacity=0`; студийная проверка не меняется. Клиентские маршруты арт-поинта отказывают до проверки вместимости. Это не учёт текущей занятости стола в реальном времени.
+
 ## Description
 An Activity is a scheduled instance of a Service. It ties together a Master, Service, and Location with a specific date/time and capacity.
 
@@ -11,7 +19,7 @@ An Activity is a scheduled instance of a Service. It ties together a Master, Ser
 | location_id | string | ✅ | — | — | — | FK to Location |
 | start | datetime | ✅ | — | — | — | Start date/time |
 | duration | integer | ✅ | — | — | — | Duration in minutes |
-| capacity | integer | ✅ | 0 | 99 | — | Max attendees; **0 = «запись закрыта»** (GH #551, user decision 2026-11-13): booking guard 409s immediately |
+| capacity | integer | ✅ | 0 | 99 | — | Studio: max attendees; **0 = «запись закрыта»** (GH #551). Art point: simultaneous table seats; staff accounting is not capped by this cumulative value (#865) |
 | is_private | boolean | ❌ | — | — | false | Private class — hidden from all non-staff surfaces (GH #600) |
 | comment | string | ❌ | — | — | null | Internal comment |
 | record_info | string | ❌ | — | — | null | Info shown to clients |

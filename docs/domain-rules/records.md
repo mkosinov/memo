@@ -72,7 +72,7 @@ An **anonymous visit** is a VisitItem with neither `name` nor `visitor_id`: it i
 - Backend: No changes needed (Client fields all nullable)
 
 ## Invariants
-- Capacity check: `occupied + seats <= activity.capacity` (on create, and again on PUT / PATCH whenever the visits array is replaced; comment/custom_price-only patches skip the capacity query)
+- Studio capacity check: `occupied + seats <= activity.capacity` (on create, and again on PUT / PATCH whenever the visits array is replaced; comment/custom_price-only patches skip the capacity query). Staff accounting on art points bypasses this cumulative check (#865).
 - Activity must exist and be active (FK enforced)
 - Client is optional (anonymous booking possible)
 - **Record.status === derived from VisitItems.status** (see below). Record status is NEVER set independently.
@@ -116,7 +116,7 @@ An **anonymous visit** is a VisitItem with neither `name` nor `visitor_id`: it i
 ## Business Logic
 
 ### Backend
-- **Capacity check on create:** Sums all active Record.seats for the Activity via `check_activity_capacity()` / `active_record_filter()`. If occupied + new_seats > capacity → 409. The "active" filter is `Record.status IN ('waiting','visited')` — cancelled and missed records free their seats. Single source of truth: `ACTIVE_RECORD_STATUSES` constant in `src/domain/visit_status.py`, reused by both the booking guard and `ActivityService.sum_active_seats`.
+- **Capacity check on create:** For `Location.kind=studio`, sums all active Record.seats for the Activity via `check_activity_capacity()` / `active_record_filter()`. If occupied + new_seats > capacity → 409. The "active" filter is `Record.status IN ('waiting','visited')` — cancelled and missed records free their seats. Single source of truth: `ACTIVE_RECORD_STATUSES` constant in `src/domain/visit_status.py`, reused by both the booking guard and `ActivityService.sum_active_seats`. **#865 art-point exception:** staff Record create/PUT/PATCH visits and Visit create do not apply this cumulative limit to `Location.kind=art_point`, because seats at the table can be reused during a shift; `capacity=0` does not block retrospective accounting. Client art-point routes reject online booking before this check. `occupied` still sums active records and is not current table occupancy.
 - **Client resolution (dual flow):**
   - Phone-based (web): find-or-create Client by phone
   - Client-ID-based (admin): link directly
@@ -127,10 +127,10 @@ An **anonymous visit** is a VisitItem with neither `name` nor `visitor_id`: it i
   - ID-based: link existing Visitor
   - Anonymous: no Visitor linked — the Visit row is created with `visitor_id = NULL` and still carries a real tariff/price/status (#257)
 - **Seats = len(visits):** Always recomputed by `recompute_record_seats()` — recalculates on record create/update/patch and on `VisitService.create/delete`; never user-set
-- **Create sequence:** check capacity → resolve client → resolve visitors → create Record → create Visits → recompute seats/status → mark the `new_record` domain event (#482: the `@transactional` wrapper inserts the journal row in the same commit)
+- **Create sequence:** studio capacity check (art-point staff exception above) → resolve client → resolve visitors → create Record → create Visits → recompute seats/status → mark the `new_record` domain event (#482: the `@transactional` wrapper inserts the journal row in the same commit)
 - **notify flag gate (#482):** `RecordCreate.notify` (default `false`) is saved into the column as `true` ONLY when `audit.current_actor()` is not None — the booking route is public, so an anonymous call with `notify: true` is recorded as `false`. **Dispatcher gate (#817):** the `notify_off` skip applies only to `source=staff` records; `source=site` records bypass the notify check (the booking is the client's own action) — phone, consent and future-event gates still apply
-- **Update (PUT):** Full replacement — record's own visit rows hard-deleted, new Visits created, seats recomputed; capacity re-checked (409 when over)
-- **Patch:** Partial update. If `visits` in payload → old visit rows hard-deleted, new created, seats recomputed and capacity re-checked (409). A comment/custom_price-only patch skips the capacity query.
+- **Update (PUT):** Full replacement — record's own visit rows hard-deleted, new Visits created, seats recomputed; studio capacity re-checked (409 when over), art-point staff exception above.
+- **Patch:** Partial update. If `visits` in payload → old visit rows hard-deleted, new created, seats recomputed and studio capacity re-checked (409); art-point staff exception above. A comment/custom_price-only patch skips the capacity query.
 - **Delete (unified contract, #285 rev7/rev8, GH #139):**
   - **`?dry_run=true` — pure preview** (non-destructive, never touches rows, emits no SSE): zero deps → 204 WITHOUT deleting; deps → 409 + dependency tree; missing record → 404; combined with a resolutions body → 422 `dry_run_with_resolutions_forbidden` (checked before the existence probe).
   - **No-body DELETE abolished (rev7):** bare DELETE (no body, no flag) → 422 `expected_state_required`; a body without `expected` (e.g. `{"resolutions": {...}}` alone — rejected legacy shape) → the same 422. Every real deletion declares its state: clean commit → body `{"expected": {}}` → 204 hard delete; cascade commit → body `{resolutions, expected}` (Visits + Payments + record_tags join rows hard-deleted; Record row physically removed).
@@ -161,7 +161,7 @@ An **anonymous visit** is a VisitItem with neither `name` nor `visitor_id`: it i
 | GET | /api/v1/records | List — server-side filter/sort/paginate + `?q=` substring search (GH #212, client.name/phone/email + service.title + id) — see [list contract](#records-list-endpoint-get-apiv1records) below |
 | GET | /api/v1/records/view | Records-table view lookup (GH #213) — same params/sort as list + 8 display columns — see [view contract](#records-view-endpoint-get-apiv1recordsview) below |
 | GET | /api/v1/records/{id} | Get with visits |
-| POST | /api/v1/records | Create (capacity check) |
+| POST | /api/v1/records | Create (studio capacity check; art-point staff exception #865) |
 | PUT | /api/v1/records/{id} | Full update (visits replaced) |
 | PATCH | /api/v1/records/{id} | Partial update |
 | DELETE | /api/v1/records/{id} | Commit body `{resolutions?, expected}` — subset expected-match by id first (409 `stale_dependencies` + current tree), then resolutions validation → cascade hard-delete (visits + payments + record_tags cleaned); `?dry_run=true` = pure preview (204 no-deps / 409 tree / 404); bare DELETE (no body, no flag) or body without `expected` → 422 `expected_state_required` (#285 rev7) |
@@ -305,4 +305,3 @@ a different endpoint, never the admin addresses with a filter:
   details (visits/payments composition) never persist — the full tables
   are the online-only block. The cache is served only on a network
   failure; a logout/401/role change clears the storage.
-

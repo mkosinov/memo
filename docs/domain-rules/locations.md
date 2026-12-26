@@ -1,12 +1,20 @@
 # Location — Domain Rules
 
+## Арт-поинты (#865, проектное правило до IMPL)
+
+- `kind` — явный тип `studio | art_point`, NOT NULL, default `studio`; миграция относит все существующие локации к студиям. Тип задаётся в admin, отдельной сущности арт-поинта нет. `title`, `short_title`, `address`, `location_hint`, `capacity`, архив и `is_public` работают для обоих типов.
+- Публичный словарь `/api/v1/public/locations` добавляет `kind` к существующим полям. Оба типа участвуют в общем расписании и фильтре `locations` по `short_title`. Скрытая/архивная локация не выходит в публичный словарь и не открывает запись по прямому id.
+- Клиентская индивидуальная запись не предлагает `art_point` как локацию и отвергает прямой запрос с её id. Клиентская групповая онлайн-запись отвергается по типу локации события. Staff/admin учёт анонимных визитов с тарифами и отдельная фиксация оплаты сохраняются.
+- Вместимость локации только подставляется при создании события существующей admin-механикой; уже созданное событие не меняется вместе с локацией. Для арт-поинта вместимость — число мест за столом одновременно, не накопительный лимит staff-учёта визитов за смену; даже 0 (не задана) не блокирует запись фактически оказанной услуги. Смена типа немедленно меняет публичную классификацию её событий; только перевод `studio → art_point` отклоняется 422 `ART_POINT_SCHEDULE_INVALID`, если есть ещё не завершившееся событие (`start + duration > business_now()`) длительностью ≤120 минут. Ночные смены допустимы и индексируются на каждый пересечённый день. Завершившаяся история не блокирует перевод.
+
 ## Description
-A Location is a physical studio space where master classes take place.
+A Location is a physical place for studio master classes or art-point shifts.
 
 ## Fields
 | Field | Type | Required | Min | Max | Default | Description |
 |-------|------|----------|-----|-----|---------|-------------|
 | title | string | ✅ | 1 | 100 | — | Название локации |
+| kind | `studio` / `art_point` | ✅ | — | — | `studio` | Тип площадки (#865); существующие строки мигрируют как студии |
 | short_title | string | ❌ (✅ при `is_public = true`) | 1 | 50 | null | Короткое название — ключ ссылок на сайт (GH #708): латиница, цифры, дефис; обрезается по краям, пустое хранится как null; уникально без учёта регистра и крайних пробелов по всей таблице, включая архив. Показывается в админке (подпись студии на карточках расписания, колонка таблицы, поиск) |
 | address | string | ❌ | — | — | null | Адрес |
 | description | string | ❌ | — | — | null | Описание |
@@ -42,7 +50,7 @@ A Location is a physical studio space where master classes take place.
 ## API Endpoints
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | /api/v1/public/locations | Анонимный словарь для web: голый массив, без параметров; только неархивированные с `is_public = true`; схема ровно 5 полей (`id, title, short_title, address, location_hint`) (GH #708); порядок `sort_order ASC, title ASC, id ASC`; потолок `BARE_LIST_MAX_ROWS` (#601) |
+| GET | /api/v1/public/locations | Анонимный словарь для web: голый массив, без параметров; только неархивированные с `is_public = true`; схема из 6 полей (`id, title, short_title, address, location_hint, kind`) (#865 поверх GH #708); порядок `sort_order ASC, title ASC, id ASC`; потолок `BARE_LIST_MAX_ROWS` (#601) |
 | GET | /api/v1/locations | List records — `?status=active` (default) \| `archived` \| `all` — требует `locations:read` (аноним/клиент → 401, #601) |
 | GET | /api/v1/locations/{id} | Get — требует `locations:read` (аноним/клиент → 401, #601) |
 | POST | /api/v1/locations | Create |

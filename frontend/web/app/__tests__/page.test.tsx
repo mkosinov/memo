@@ -276,6 +276,43 @@ describe("Home (HomeView)", () => {
   });
 
   describe("section rendering", () => {
+    it("shows studios by default and switches to all locations or art points", () => {
+      const artActivity = {
+        ...mockSchedules[0],
+        id: "act-art",
+        title: "Занятие в арт-поинте",
+        locationKind: "art_point" as const,
+        location: { id: "art-1", title: "Арт-поинт 1", address: "Адрес 1" },
+      };
+      const activities = [mockSchedules[0], artActivity];
+      mocks.getByDate.mockReturnValue(activities);
+      mocks.useSchedule.mockReturnValue({
+        schedules: activities,
+        getByDate: mocks.getByDate,
+        isLoading: false,
+        error: null,
+      });
+      mocks.useLocations.mockReturnValue({
+        locations: [...mockLocations, { id: "art-1", title: "Арт-поинт 1", shortTitle: "art-1", kind: "art_point" }],
+        isLoading: false,
+        error: null,
+      });
+
+      const { rerender } = render(<HomeView locationKeys={[]} onSelectLocations={vi.fn()} />);
+      expect(screen.getByText("Акварельный пейзаж")).toBeInTheDocument();
+      expect(screen.queryByText("Занятие в арт-поинте")).not.toBeInTheDocument();
+      expect(screen.getByTestId("location-filter-trigger")).toHaveTextContent("Все студии");
+
+      rerender(<HomeView locationKeys={["__all__"]} onSelectLocations={vi.fn()} />);
+      expect(screen.getByText("Занятие в арт-поинте")).toBeInTheDocument();
+      expect(screen.getByTestId("location-filter-trigger")).toHaveTextContent("Все локации");
+
+      rerender(<HomeView locationKeys={["__art_points__"]} onSelectLocations={vi.fn()} />);
+      expect(screen.queryByText("Акварельный пейзаж")).not.toBeInTheDocument();
+      expect(screen.getByText("Занятие в арт-поинте")).toBeInTheDocument();
+      expect(screen.getByTestId("location-filter-trigger")).toHaveTextContent("Все арт-поинты");
+    });
+
     it("renders Hero section with title", () => {
       renderHome();
       expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
@@ -293,7 +330,7 @@ describe("Home (HomeView)", () => {
 
     it("renders LocationFilter trigger button", () => {
       renderHome();
-      expect(screen.getByRole("button", { name: /все локации/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /все студии/i })).toBeInTheDocument();
     });
 
     it("renders MKCarousel with activity cards", () => {
@@ -450,7 +487,7 @@ describe("Home (HomeView)", () => {
   describe("location filter selection", () => {
     it("has LocationFilter trigger button", () => {
       renderHome();
-      const trigger = screen.getByRole("button", { name: /все локации/i });
+      const trigger = screen.getByRole("button", { name: /все студии/i });
       expect(trigger).toBeInTheDocument();
     });
   });
@@ -579,7 +616,7 @@ describe("Home (HomeView)", () => {
       expect(urlStateMocks.update).toHaveBeenCalledWith({ locations: ["grand"] });
     });
 
-    it("«Все локации» writes { locations: [] } through update", () => {
+    it("«Все локации» writes the explicit all-locations key", () => {
       mocks.useLocations.mockReturnValue({
         locations: linkLocations,
         isLoading: false,
@@ -589,7 +626,23 @@ describe("Home (HomeView)", () => {
       render(<HomeUrlState />);
       fireEvent.click(screen.getByTestId("location-filter-trigger"));
       fireEvent.click(screen.getByRole("button", { name: "Все локации" }));
-      expect(urlStateMocks.update).toHaveBeenCalledWith({ locations: [] });
+      expect(urlStateMocks.update).toHaveBeenCalledWith({ locations: ['__all__'] });
+    });
+
+    it("selecting the art-point tab as a group writes all its location keys", () => {
+      mocks.useLocations.mockReturnValue({
+        locations: [
+          ...linkLocations,
+          { id: 'art-1', title: 'Арт-поинт 1', shortTitle: 'art-1', kind: 'art_point', address: 'Адрес 1' },
+          { id: 'art-2', title: 'Арт-поинт 2', shortTitle: 'art-2', kind: 'art_point', address: 'Адрес 2' },
+        ],
+        isLoading: false,
+        error: null,
+      });
+      render(<HomeUrlState />);
+      fireEvent.click(screen.getByTestId('location-filter-trigger'));
+      fireEvent.click(screen.getByRole('button', { name: 'Выбрать все: Арт-поинты' }));
+      expect(urlStateMocks.update).toHaveBeenCalledWith({ locations: ['__art_points__'] });
     });
   });
 

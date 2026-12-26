@@ -9,9 +9,12 @@ export interface HeroProps {
   onMenuToggle?: () => void;
   /** GH #708: the item carries the link key — the layer from spec §5;
    * hint — подпись под названием в overlay (07.12.2026). */
-  locations?: { id: string; title: string; shortTitle?: string; hint?: string }[];
+  locations?: { id: string; title: string; kind?: 'studio' | 'art_point'; shortTitle?: string; hint?: string }[];
   selectedLocation?: string | null;
+  selectedLocationIds?: string[];
+  allSelected?: boolean;
   onSelectLocation?: (locationId: string | null) => void;
+  onSelectGroup?: (locationIds: string[]) => void;
 }
 
 const PILLS = [
@@ -36,7 +39,7 @@ const PILLS = [
   },
 ] as const;
 
-export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocation }: HeroProps) {
+export function Hero({ onMenuToggle, locations, selectedLocation, selectedLocationIds, allSelected, onSelectLocation, onSelectGroup }: HeroProps) {
   const [activePill, setActivePill] = useState<string | null>(null);
 
   const currentLocationName = selectedLocation && locations
@@ -190,8 +193,10 @@ export function Hero({ onMenuToggle, locations, selectedLocation, onSelectLocati
       >
         <LocationPickerList
           locations={locations ?? []}
-          allSelected={!selectedLocation}
+          allSelected={allSelected ?? (!selectedLocation && !selectedLocationIds?.length)}
           selectedLocation={selectedLocation ?? null}
+          selectedLocationIds={selectedLocationIds}
+          onPickGroup={onSelectGroup ? (ids) => { onSelectGroup(ids); setActivePill(null); } : undefined}
           onPick={(locationId) => {
             onSelectLocation?.(locationId);
             setActivePill(null);

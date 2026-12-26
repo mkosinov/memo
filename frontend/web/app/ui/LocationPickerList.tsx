@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { LOCATION_FILTER_LABEL_ALL } from "../lib/location-link";
 import { studioPageHrefByKey } from "../content/studios";
+
+const ALL_LOCATIONS_MAP_URL = "https://yandex.ru/maps/?um=constructor%3A2382ba872218326dca1dc2de72f6caccf3d1fbffd2ee4199279926c294b9d04f&source=constructorLink";
 
 export interface LocationPickerListProps {
   /** GH #708: the selector item carries the link key — the layer from spec §5;
@@ -16,6 +18,8 @@ export interface LocationPickerListProps {
   selectedLocation: string | null;
   /** Row pick handler; closing the host overlay stays with the caller. */
   onPick: (locationId: string | null) => void;
+  selectedLocationIds?: string[];
+  onPickGroup?: (locationIds: string[]) => void;
   /** Called when an «О студии» link is tapped — the host closes its overlay. */
   onNavigate?: () => void;
   /** GH #761: hide the «Все локации» row — the individual booking form needs
@@ -33,6 +37,8 @@ export function LocationPickerList({
   allSelected,
   selectedLocation,
   onPick,
+  selectedLocationIds = [],
+  onPickGroup,
   onNavigate,
   hideAllRow = false,
 }: LocationPickerListProps) {
@@ -40,15 +46,25 @@ export function LocationPickerList({
     { kind: 'studio' as const, label: 'Студии', items: locations.filter((loc) => (loc.kind ?? 'studio') === 'studio') },
     { kind: 'art_point' as const, label: 'Арт-поинты', items: locations.filter((loc) => loc.kind === 'art_point') },
   ].filter((group) => group.items.length > 0);
+  const [activeKind, setActiveKind] = useState<'studio' | 'art_point'>(
+    locations.find((loc) => loc.id === selectedLocation)?.kind === 'art_point' ? 'art_point' : 'studio',
+  );
+  useEffect(() => {
+    if (selectedLocation) {
+      setActiveKind(locations.find((loc) => loc.id === selectedLocation)?.kind === 'art_point' ? 'art_point' : 'studio');
+    }
+  }, [locations, selectedLocation]);
+  const activeGroup = groups.find((group) => group.kind === activeKind) ?? groups[0];
   return (
     <div className="px-2">
       {/* All locations option */}
       {!hideAllRow && (
+      <div className="flex items-center rounded-xl">
       <button
         type="button"
         onClick={() => onPick(null)}
         className={[
-          "w-full text-left px-3 py-3 rounded-xl transition flex items-center gap-3",
+          "flex-1 min-w-0 text-left px-3 py-3 rounded-xl transition flex items-center gap-3",
           allSelected
             ? "bg-[#004D56]/10 text-[#004D56] font-medium"
             : "text-[#555555] hover:bg-gray-50",
@@ -85,23 +101,52 @@ export function LocationPickerList({
         )}
         <span>{LOCATION_FILTER_LABEL_ALL}</span>
       </button>
+      <a
+        href={ALL_LOCATIONS_MAP_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={onNavigate}
+        aria-label="Все локации на карте"
+        className="flex-shrink-0 mr-1.5 rounded-full border border-[#004D56]/30 px-2.5 py-1.5 text-sm text-[#004D56] hover:bg-[#004D56]/10 transition"
+      >
+        На карте
+      </a>
+      </div>
       )}
 
       <div className="h-px bg-[#E0E0E1] my-1" />
 
-      {groups.map((group) => (
-      <section key={group.kind} aria-label={group.label}>
-      <h3 className="px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-[#888888]">{group.label}</h3>
-      {group.items.map((loc) => {
+      <div role="tablist" aria-label="Тип локации" className="flex gap-1 border-b border-[#E0E0E1]">
+        {groups.map((group) => {
+          const groupSelected = !allSelected && group.items.every((loc) => selectedLocationIds.includes(loc.id));
+          return (
+          <div key={group.kind} className="flex min-w-0 flex-1 items-center">
+            <button type="button" role="tab" aria-selected={activeGroup?.kind === group.kind}
+              onClick={() => setActiveKind(group.kind)}
+              className={`min-w-0 flex-1 px-2 py-2 text-sm ${activeGroup?.kind === group.kind ? 'border-b-2 border-[#004D56] font-semibold text-[#004D56]' : 'text-[#666666]'}`}
+            >{group.label}</button>
+            {onPickGroup && !hideAllRow && (
+              <button type="button" aria-label={`Выбрать все: ${group.label}`}
+                aria-pressed={groupSelected}
+                onClick={() => { setActiveKind(group.kind); onPickGroup(group.items.map((loc) => loc.id)); }}
+                className="mr-1 rounded p-1 text-[#004D56]" title={`Выбрать все: ${group.label}`}
+              ><span aria-hidden="true">{groupSelected ? '☑' : '☐'}</span></button>
+            )}
+          </div>
+        );
+        })}
+      </div>
+      {activeGroup && <section role="tabpanel" aria-label={activeGroup.label}>
+      {activeGroup.items.map((loc) => {
         // #731: ссылка на страницу студии — только у той студии из базы,
         // для ключа которой есть статичная страница; сама строка выбора
         // остаётся отдельной кнопкой со своим именем.
-        const pageHref = studioPageHrefByKey(loc.shortTitle);
+        const pageHref = loc.kind === 'art_point' ? undefined : studioPageHrefByKey(loc.shortTitle);
         // Заливка выбора — на ВСЮ строку, вместе с кнопкой «О студии»
         // (решение владельца 07.12.2026). Галочка встаёт на место значка
         // локации: ширина текстовой зоны не зависит от выбора — название
         // не переносится на вторую строку (жалоба той же приёмки).
-        const selected = selectedLocation === loc.id;
+        const selected = selectedLocation === loc.id || selectedLocationIds.includes(loc.id);
         return (
           <div
             key={loc.id}
@@ -170,8 +215,7 @@ export function LocationPickerList({
           </div>
         );
       })}
-      </section>
-      ))}
+      </section>}
     </div>
   );
 }

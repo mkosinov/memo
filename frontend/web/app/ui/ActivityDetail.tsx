@@ -7,6 +7,7 @@ import { useServicePhotos } from "../hooks/useServicePhotos";
 import { Overlay } from "./Overlay";
 import { Button } from "./Button";
 import { studioPageHrefByKey } from "../content/studios";
+import type { TariffView } from "../lib/model/view/tariff";
 
 export interface ActivityDetailProps {
   isOpen: boolean;
@@ -19,6 +20,29 @@ export interface ActivityDetailProps {
 
 function formatPrice(value: number): string {
   return value.toLocaleString("ru-RU");
+}
+
+type FormatRow = { title: string; kid?: TariffView; adult?: TariffView; shared?: TariffView };
+
+function formatRows(tariffs: TariffView[]): FormatRow[] {
+  const rows: FormatRow[] = [];
+  for (const tariff of tariffs) {
+    // The anonymous service dictionary omits tariff.audience; the catalog
+    // contract for art points includes the age category in each tariff title.
+    const audience = /детск(?:ий|ая|ое|ого|ому)/i.test(tariff.title) ? 'kid'
+      : /взросл(?:ый|ая|ое|ого|ому)/i.test(tariff.title) ? 'adult' : 'all';
+    const title = audience === 'all' ? tariff.title.trim()
+      : tariff.title.replace(/детск(?:ий|ая|ое|ого|ому)|взросл(?:ый|ая|ое|ого|ому)/ig, '')
+        .replace(/^[\s():—–-]+|[\s():—–-]+$/g, '').replace(/\s{2,}/g, ' ').trim() || tariff.title.trim();
+    const key = audience === 'kid' ? 'kid' : audience === 'adult' ? 'adult' : 'shared';
+    let row = rows.find((item) => item.title.toLocaleLowerCase('ru') === title.toLocaleLowerCase('ru') && !item[key]);
+    if (!row) {
+      row = { title };
+      rows.push(row);
+    }
+    row[key] = tariff;
+  }
+  return rows;
 }
 
 /** Hint with underlined trigger text */
@@ -300,12 +324,25 @@ export function ActivityDetail({
         {isArtPoint && (
           <div data-testid="art-point-tariffs" className="min-w-0 space-y-2">
             <div className="text-xs text-[#888888]">Форматы и стоимость</div>
-            {activity.tariffs?.length ? [...activity.tariffs].sort((a, b) => a.price - b.price || a.title.localeCompare(b.title, 'ru') || a.id.localeCompare(b.id)).map((tariff) => (
-              <div key={tariff.id} className="min-w-0 break-words rounded-lg border border-[#E0E0E1] px-3 py-2 text-sm">
-                <div className="flex items-start justify-between gap-3"><span className="min-w-0">{tariff.title}</span><span className="shrink-0 font-semibold">{formatPrice(tariff.price)} ₽</span></div>
-                {tariff.description && <div className="mt-1 whitespace-pre-wrap text-xs text-[#666666]">{tariff.description}</div>}
+            {activity.tariffs?.length ? (
+              <div className="min-w-0 rounded-lg border border-[#E0E0E1] overflow-hidden text-xs">
+                <div className="grid grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,1fr))] gap-1 border-b border-[#E0E0E1] bg-[#F7F7F7] px-2 py-2 font-semibold">
+                  <span>Размер холста</span><span>Детский тариф</span><span>Взрослый тариф</span>
+                </div>
+                {formatRows(activity.tariffs).map((row, index) => (
+                  <div key={`${row.title}-${index}`} className="grid grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,1fr))] gap-1 border-b border-[#E0E0E1] last:border-0 px-2 py-2 break-words">
+                    <span>{row.title}</span>
+                    {row.shared ? <span className="col-span-2">{formatPrice(row.shared.price)} ₽ <span className="text-[#666666]">(общий тариф)</span></span> : <>
+                      <span>{row.kid ? `${formatPrice(row.kid.price)} ₽` : '—'}</span>
+                      <span>{row.adult ? `${formatPrice(row.adult.price)} ₽` : '—'}</span>
+                    </>}
+                    {[row.kid, row.adult, row.shared].filter((tariff) => tariff?.description).map((tariff) => (
+                      <span key={tariff!.id} className="col-span-3 whitespace-pre-wrap text-[#666666]">{tariff!.description}</span>
+                    ))}
+                  </div>
+                ))}
               </div>
-            )) : <p className="text-sm">Стоимость уточняйте на месте</p>}
+            ) : <p className="text-sm">Стоимость уточняйте на месте</p>}
           </div>
         )}
 

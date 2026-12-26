@@ -22,6 +22,11 @@ import { useGallery } from "./hooks/useGallery";
 import { useIndividualBookingOptions } from "./hooks/useIndividualBookingOptions";
 import { individualPriceLabel } from "./lib/individual-booking";
 import {
+  LOCATION_FILTER_LABEL_ALL,
+  LOCATION_FILTER_LABEL_ART_POINTS,
+  LOCATION_FILTER_LABEL_STUDIOS,
+  LOCATION_KEY_ALL,
+  LOCATION_KEY_ART_POINTS,
   locationFilterLabel,
   resolveLocationsByKeys,
 } from "./lib/location-link";
@@ -148,21 +153,29 @@ export function HomeView({
   // Справочник загружен и пришёл; во время загрузки и после ошибки — нет.
   const dictionaryLoaded = !locationsLoading && !locationsError;
   const hasKeys = locationKeys.length > 0;
+  const allLocationsSelected = locationKeys.length === 1 && locationKeys[0] === LOCATION_KEY_ALL;
+  const artPointsSelected = locationKeys.length === 1 && locationKeys[0] === LOCATION_KEY_ART_POINTS;
+  const studiosSelected = !hasKeys;
   const selectedLocations = useMemo(
     () => resolveLocationsByKeys(locationKeys, locations),
     [locationKeys, locations],
   );
   // Для одиночного селектора и окна «Рядом с вами»: одна знакомая студия.
   const selectedLocation = selectedLocations.length === 1 ? selectedLocations[0].id : null;
-  const filterLabel = useMemo(
-    () => locationFilterLabel({ hasKeys, selectedLocations, dictionaryLoaded }),
-    [hasKeys, selectedLocations, dictionaryLoaded],
-  );
+  const filterLabel = studiosSelected ? LOCATION_FILTER_LABEL_STUDIOS
+    : allLocationsSelected ? LOCATION_FILTER_LABEL_ALL
+    : artPointsSelected ? LOCATION_FILTER_LABEL_ART_POINTS
+    : locationFilterLabel({ hasKeys, selectedLocations, dictionaryLoaded });
   // Студия без ключа не выбирается и не показывается в селекторе.
   const locationOptions = useMemo(
     () => locations.filter((location) => location.shortTitle?.trim()).map(toLocationOption),
     [locations],
   );
+  const selectedLocationIds = studiosSelected
+    ? locationOptions.filter((location) => location.kind !== 'art_point').map((location) => location.id)
+    : artPointsSelected
+      ? locationOptions.filter((location) => location.kind === 'art_point').map((location) => location.id)
+      : selectedLocations.map((location) => location.id);
   // #761: для формы индивидуального МК — все публичные студии без фильтра
   // по ключу ссылки: запись от ключа не зависит.
   const bookingLocationOptions = useMemo(
@@ -210,11 +223,13 @@ export function HomeView({
         result = result.filter((s) => selectedIds.has(s.location.id));
       }
     }
+    if (studiosSelected) result = result.filter((s) => s.locationKind !== 'art_point');
+    if (artPointsSelected) result = result.filter((s) => s.locationKind === 'art_point');
     if (selectedTag) {
       result = result.filter((s) => s.tags.includes(selectedTag));
     }
     return result;
-  }, [selectedDateStr, selectedLocations, selectedTag, schedules, getByDate]);
+  }, [selectedDateStr, selectedLocations, selectedTag, schedules, getByDate, studiosSelected, artPointsSelected]);
 
   const {
     photos: galleryPhotos,
@@ -310,11 +325,28 @@ export function HomeView({
   const handleSelectLocation = useCallback(
     (locationId: string | null) => {
       if (locationId === null) {
-        onSelectLocations([]);
+        onSelectLocations([LOCATION_KEY_ALL]);
         return;
       }
       const key = locations.find((location) => location.id === locationId)?.shortTitle?.trim();
       onSelectLocations(key ? [key] : []);
+    },
+    [locations, onSelectLocations],
+  );
+  const handleSelectGroup = useCallback(
+    (ids: string[]) => {
+      const selected = new Set(ids);
+      const allStudios = locations.filter((location) => location.kind !== 'art_point' && location.shortTitle?.trim());
+      const allArtPoints = locations.filter((location) => location.kind === 'art_point' && location.shortTitle?.trim());
+      if (allStudios.length && selected.size === allStudios.length && allStudios.every((location) => selected.has(location.id))) {
+        onSelectLocations([]);
+        return;
+      }
+      if (allArtPoints.length && selected.size === allArtPoints.length && allArtPoints.every((location) => selected.has(location.id))) {
+        onSelectLocations([LOCATION_KEY_ART_POINTS]);
+        return;
+      }
+      onSelectLocations(locations.filter((location) => selected.has(location.id)).map((location) => location.shortTitle?.trim()).filter((key): key is string => Boolean(key)));
     },
     [locations, onSelectLocations],
   );
@@ -413,7 +445,10 @@ export function HomeView({
         onMenuToggle={handleMenuToggle}
         locations={locationOptions}
         selectedLocation={selectedLocation}
+        selectedLocationIds={selectedLocationIds}
+        allSelected={allLocationsSelected}
         onSelectLocation={handleSelectLocation}
+        onSelectGroup={handleSelectGroup}
       />
 
       {/* 2–6. Workspace — sticks to viewport when scrolled into view.
@@ -445,7 +480,10 @@ export function HomeView({
             label={filterLabel}
             active={hasKeys}
             selectedLocation={selectedLocation}
+            selectedLocationIds={selectedLocationIds}
+            allSelected={allLocationsSelected}
             onSelectLocation={handleSelectLocation}
+            onSelectGroup={handleSelectGroup}
           />
           <ActivityTagFilter
             selectedCategory={selectedTag}

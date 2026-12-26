@@ -370,8 +370,8 @@ function DynamicPanel({
         </button>
       </div>
 
-      {/* Scrollable content (no overflow auto — let parent clip so drag works everywhere) */}
-      <div className="flex-1 min-h-0 px-4 pb-4">
+      {/* Dynamic details can exceed the viewport; keep the footer visible. */}
+      <div className="flex-1 min-h-0 px-4 pb-4 overflow-y-auto overscroll-contain">
         {children}
       </div>
 

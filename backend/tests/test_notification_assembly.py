@@ -48,12 +48,18 @@ _PAYLOAD = {
 }
 
 #: The #854 service price-list payload — the loop tests' shared shape.
+#: ``description`` rides beside ``title``/``price`` (the #889 session's
+#: loop-local addition; both tariff lists share ONE element shape).
 _PRICE_LIST = {
     "service": {
         "title": "Гончарный мастер-класс",
         "tariffs": [
-            {"title": "дети от 6 до 12 лет", "price": 1900},
-            {"title": "взрослые и дети от 12 лет", "price": 2300},
+            {"title": "дети от 6 до 12 лет", "price": 1900, "description": "материалы включены"},
+            {
+                "title": "взрослые и дети от 12 лет",
+                "price": 2300,
+                "description": "материалы не включены",
+            },
         ],
     },
 }
@@ -206,6 +212,7 @@ class TestWhitelist854:
             "{% if service.tariffs %}Прайс-лист{% endif %}",
             "{% for t in tariffs %}{{ t.title }}{% endfor %}",
             "{% for t in service.tariffs %}{{ t.title }} = {{ t.price }}{% endfor %}",
+            "{% for t in service.tariffs %}{{ t.title }} {{ t.description }}{% endfor %}",
             "{{ activity.start | fmt_time }}",
         ],
     )
@@ -228,6 +235,8 @@ class TestWhitelist854:
             "{{ client.email }}",
             "{{ service.payments }}",
             "{{ seats.foo }}",
+            # a loop-local outside the shared element shape
+            "{% for t in tariffs %}{{ t.footage }}{% endfor %}",
             # loop iterator outside the two allowed forms
             "{% for t in location.tariffs %}x{% endfor %}",
             "{% for t in client.tariffs %}x{% endfor %}",
@@ -288,6 +297,31 @@ class TestServiceTariffsLoop854:
         text = assemble_text(body, payload, escape_mode="html")
 
         assert text == "<ul><li>&lt;взрослые&gt; — 2300</li></ul>"
+
+
+class TestTariffDescriptionLoop:
+    """``t.description`` joined the loop locals (the #889 session, owner
+    request): the per-tariff note renders from BOTH list forms — the
+    service price list and the per-guest visit ``tariffs`` (one shared
+    element shape)."""
+
+    def test_price_list_loop_renders_description(self) -> None:
+        body = "{% for t in service.tariffs %}{{ t.title }} — {{ t.description }}\n{% endfor %}"
+
+        text = assemble_text(body, _PRICE_LIST)
+
+        assert text == (
+            "дети от 6 до 12 лет — материалы включены\n"
+            "взрослые и дети от 12 лет — материалы не включены\n"
+        )
+
+    def test_visit_tariffs_loop_renders_description(self) -> None:
+        body = "{% for t in tariffs %}{{ t.title }} — {{ t.description }}\n{% endfor %}"
+        payload = {
+            "tariffs": [{"title": "Разовое", "price": 1500, "description": "одно занятие"}],
+        }
+
+        assert assemble_text(body, payload) == "Разовое — одно занятие\n"
 
 
 class TestFmtTime854:
@@ -376,8 +410,15 @@ class TestPreviewSnapshot854:
 
         assert snapshot["seats"] == 1
         assert snapshot["service"]["tariffs"] == [
-            {"title": "дети от 6 до 12 лет", "price": 1900},
-            {"title": "взрослые и дети от 12 лет", "price": 2300},
+            {"title": "дети от 6 до 12 лет", "price": 1900, "description": "материалы включены"},
+            {
+                "title": "взрослые и дети от 12 лет",
+                "price": 2300,
+                "description": "материалы не включены",
+            },
+        ]
+        assert snapshot["tariffs"] == [
+            {"title": "Разовое", "price": 1500, "description": "одно занятие"},
         ]
         assert snapshot["location"]["payment"] == (
             "Оплата производится в студии наличными или картой."

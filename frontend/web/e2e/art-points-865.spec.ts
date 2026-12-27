@@ -33,11 +33,14 @@ test.describe('#865 арт-поинты — public E2E', () => {
       }).toBe(true);
 
       await content.evaluate((element) => { element.scrollTop = 0; });
-      const grabber = await panel.getByTestId('overlay-grabber').boundingBox();
-      expect(grabber).not.toBeNull();
-      const x = grabber!.x + grabber!.width / 2;
-      const y = grabber!.y + grabber!.height / 2;
-      await page.mouse.move(x, y);
+      const grabber = panel.getByTestId('overlay-grabber');
+      // Wait until the sheet's opening animation has settled and the
+      // pointer is over the grabber. A bounding box can exist mid-animation.
+      await grabber.hover();
+      const bounds = await grabber.boundingBox();
+      if (!bounds) throw new Error('The overlay grabber has no bounding box');
+      const x = bounds.x + bounds.width / 2;
+      const y = bounds.y + bounds.height / 2;
       await page.mouse.down();
       await page.mouse.move(x, y - 150, { steps: 12 });
       await page.mouse.up();

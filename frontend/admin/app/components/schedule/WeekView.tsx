@@ -257,7 +257,7 @@ export function WeekView() {
           </ScheduleColumnHeader>
 
           {/* Grid row — scrollable */}
-          <div className="flex-1 flex overflow-auto relative">
+          <div data-testid="schedule-grid-scroll" className="flex-1 flex overflow-auto relative">
             <TimeColumn cellHeight={cellHeight} gridFrequency={gridFrequency} gridStartMinutes={gridStartMinutes} gridEndMinutes={gridEndMinutes} />
             {days.map((day, i) => (
               <DayColumn

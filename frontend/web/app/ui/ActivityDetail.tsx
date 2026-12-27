@@ -166,6 +166,13 @@ export function ActivityDetail({
     })),
   ];
 
+  const otherSessions = activity.serviceId
+    ? activities
+        .filter((item) => item.id !== activity.id && item.serviceId === activity.serviceId)
+        .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time))
+        .slice(0, 6)
+    : [];
+
   return (
     <Overlay isOpen={isOpen} onClose={onClose} size="dynamic" title={activity.title}
       footer={onBook && !isArtPoint ? (
@@ -347,20 +354,11 @@ export function ActivityDetail({
         )}
 
         {/* 5. Other activities pills */}
-        {activities.length > 1 && (
+        {otherSessions.length > 0 && (
           <div>
             <div className="text-xs text-[#888888] mb-1.5">В другой раз</div>
             <div className="flex flex-wrap gap-1.5">
-              {activities
-                .filter((a) =>
-                  a.id !== activity.id &&
-                  a.location.id === activity.location.id &&
-                  a.material === activity.material &&
-                  a.category === activity.category
-                )
-                .sort((a, b) => a.date.localeCompare(b.date))
-                .slice(0, 6)
-                .map((a) => (
+              {otherSessions.map((a) => (
                   <button
                     key={a.id}
                     type="button"

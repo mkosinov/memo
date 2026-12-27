@@ -59,13 +59,18 @@ export function MKCarousel({
   const wasDragged = useRef(false);
   const lastSwipeDir = useRef<"left" | "right" | null>(null);
 
-  // Reset when cards reference changes (e.g. new date filter)
+  // Data refreshes can rebuild the array without changing the stack.
   const cardsRef = useRef(cards);
   useEffect(() => {
-    if (cards !== cardsRef.current) {
-      setIndex(0);
-      cardsRef.current = cards;
+    const previous = cardsRef.current;
+    cardsRef.current = cards;
+    if (cards.length === previous.length && cards.every((card, i) => card.id === previous[i].id)) {
+      return;
     }
+    if (flyTimer.current) clearTimeout(flyTimer.current);
+    lastSwipeDir.current = null;
+    setFlyingDir(null);
+    setIndex(0);
   }, [cards]);
 
   // Clean up fly timer on unmount

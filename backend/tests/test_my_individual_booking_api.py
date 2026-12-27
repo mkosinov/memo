@@ -138,7 +138,7 @@ def bookable(create_service, create_location, create_master) -> dict:
         "service_id": service["id"],
         "location_id": create_location()["id"],
         "tariff_id": _tariff(service["id"], 4500),
-        "price": 4500,
+        "price": 8200,
     }
 
 
@@ -177,7 +177,7 @@ class TestHappyPath:
         assert body["location_id"] == bookable["location_id"]
         assert body["start"] == "2026-12-11T14:00:00"
         assert body["duration_minutes"] == 120
-        assert body["price"] == 4500
+        assert body["price"] == 8200
         assert body["comment"] == "Хочу керамику"
 
         activity = query_db(f"SELECT * FROM activities WHERE id = '{body['activity_id']}'")[0]
@@ -198,7 +198,7 @@ class TestHappyPath:
         assert len(visits) == 1
         assert (
             visits[0]["tariff_id"], visits[0]["price"], visits[0]["status"]
-        ) == (bookable["tariff_id"], 4500, "waiting")
+        ) == (bookable["tariff_id"], 8200, "waiting")
         visitor = query_db(
             "SELECT v.name, v.client_id FROM visitors v"
             f" JOIN visits vs ON vs.visitor_id = v.id WHERE vs.record_id = '{body['record_id']}'"
@@ -610,8 +610,8 @@ class TestAdditionalGuests:
 
         assert resp.status_code == 201, resp.text
         body = resp.json()
-        # 4500 (individual) + 2×3500 (adults) + 1×2500 (kid)
-        assert body["price"] == 14000
+        # 8200 (individual) + 2×3500 (adults) + 1×2500 (kid)
+        assert body["price"] == 17700
         activity = query_db(
             f"SELECT capacity FROM activities WHERE id = '{body['activity_id']}'"
         )[0]
@@ -623,12 +623,26 @@ class TestAdditionalGuests:
         visit_rows = query_db(
             f"SELECT tariff_id, price FROM visits WHERE record_id = '{body['record_id']}'"
         )
-        assert sorted(row["price"] for row in visit_rows) == [2500, 3500, 3500, 4500]
+        assert sorted(row["price"] for row in visit_rows) == [2500, 3500, 3500, 8200]
         assert {row["tariff_id"] for row in visit_rows} == {
             bookable["tariff_id"],
             adult,
             kid,
         }
+
+    def test_shared_group_tariff_covers_adult_extras(self, api_client, bookable, owner) -> None:
+        shared = _group_tariff(bookable["service_id"], 3500, "all")
+        options = api_client.get("/api/v1/public/individual-booking-options")
+        assert options.status_code == 200
+        service = next(
+            item for item in options.json()["services"] if item["service_id"] == bookable["service_id"]
+        )
+        assert service["adult_tariff"] == {"id": shared, "price": 3500}
+        assert service["kid_tariff"] is None
+
+        response = api_client.post(URL, json=_payload(bookable, additional_adults=1))
+        assert response.status_code == 201, response.text
+        assert response.json()["price"] == 8200 + 3500
 
     def test_capacity_is_the_ceiling_and_boundary_passes(
         self, api_client, bookable, owner

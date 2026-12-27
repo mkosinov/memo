@@ -458,49 +458,49 @@ export function DayView() {
         setActiveColumn(null);
       }}
     >
-      {/* Column headers — inside DndContext, using SortableContext for @dnd-kit sortable */}
-      <SortableContext items={orderedColumns.map(c => c.id)} strategy={horizontalListSortingStrategy}>
-        <ScheduleColumnHeader>
-          {orderedColumns.map((col, index) => (
-            <SortableColumnHeader
-              key={col.id}
-              col={col}
-              isDropTarget={false}
-              isFirst={index === 0}
-              isLast={index === orderedColumns.length - 1}
-              onMoveLeft={index > 0 ? () => {
-                const prevCol = orderedColumns[index - 1];
-                onColumnDrop(col.id, prevCol.id);
-              } : undefined}
-              onMoveRight={index < orderedColumns.length - 1 ? () => {
-                const nextCol = orderedColumns[index + 1];
-                onColumnDrop(nextCol.id, col.id);
-              } : undefined}
-            />
-          ))}
-          {/* GH #267: archived headers — plain (non-sortable), badged.
-              Text stays FULL-opacity --ink-mid (#555 → 7.46:1 on the white
-              header bar): Task 9 (90fdc27) rejected opacity-60 (4.08:1 < 4.5:1)
-              and even 70% composites to 3.54:1 for 12px text. Archived state
-              is signalled by the badge's own muted palette (stone-600 on
-              stone-200 = 6.08:1), not by dimming the name. */}
-          {archivedColumns.map((col) => (
-            <div
-              key={col.id}
-              data-testid={`archived-column-header-${col.id}`}
-              className="flex-1 text-center py-2 text-xs font-medium uppercase tracking-wide select-none flex items-center justify-center gap-1"
-              style={{ color: 'var(--ink-mid)' }}
-            >
-              <span>{col.name}</span>
-              <ArchiveBadge parts={columnMode === 'masters' ? ['мастер'] : ['локация']} />
-            </div>
-          ))}
-        </ScheduleColumnHeader>
-      </SortableContext>
-
       <div className="min-w-[600px] h-full flex flex-col">
+        {/* Column headers — inside DndContext, using SortableContext for @dnd-kit sortable */}
+        <SortableContext items={orderedColumns.map(c => c.id)} strategy={horizontalListSortingStrategy}>
+          <ScheduleColumnHeader>
+            {orderedColumns.map((col, index) => (
+              <SortableColumnHeader
+                key={col.id}
+                col={col}
+                isDropTarget={false}
+                isFirst={index === 0}
+                isLast={index === orderedColumns.length - 1}
+                onMoveLeft={index > 0 ? () => {
+                  const prevCol = orderedColumns[index - 1];
+                  onColumnDrop(col.id, prevCol.id);
+                } : undefined}
+                onMoveRight={index < orderedColumns.length - 1 ? () => {
+                  const nextCol = orderedColumns[index + 1];
+                  onColumnDrop(nextCol.id, col.id);
+                } : undefined}
+              />
+            ))}
+            {/* GH #267: archived headers — plain (non-sortable), badged.
+                Text stays FULL-opacity --ink-mid (#555 → 7.46:1 on the white
+                header bar): Task 9 (90fdc27) rejected opacity-60 (4.08:1 < 4.5:1)
+                and even 70% composites to 3.54:1 for 12px text. Archived state
+                is signalled by the badge's own muted palette (stone-600 on
+                stone-200 = 6.08:1), not by dimming the name. */}
+            {archivedColumns.map((col) => (
+              <div
+                key={col.id}
+                data-testid={`archived-column-header-${col.id}`}
+                className="flex-1 text-center py-2 text-xs font-medium uppercase tracking-wide select-none flex items-center justify-center gap-1"
+                style={{ color: 'var(--ink-mid)' }}
+              >
+                <span>{col.name}</span>
+                <ArchiveBadge parts={columnMode === 'masters' ? ['мастер'] : ['локация']} />
+              </div>
+            ))}
+          </ScheduleColumnHeader>
+        </SortableContext>
+
         {/* Grid row — scrollable */}
-        <div className="flex-1 flex overflow-auto relative">
+        <div data-testid="schedule-grid-scroll" className="flex-1 flex overflow-auto relative">
           <TimeColumn cellHeight={cellHeight} gridFrequency={gridFrequency} gridStartMinutes={gridStartMinutes} gridEndMinutes={gridEndMinutes} />
           {orderedColumns.map((col) => {
             const colActivities = activitiesByColumn.get(col.id) ?? [];

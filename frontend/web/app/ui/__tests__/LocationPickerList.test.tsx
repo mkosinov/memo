@@ -8,16 +8,15 @@ const LOCATIONS = [
 ];
 
 describe("LocationPickerList", () => {
-  it("keeps the map button after the list, below the initial half-height viewport", () => {
+  it("places the map link directly after the studio list", () => {
     render(<LocationPickerList locations={LOCATIONS} allSelected={false} selectedLocation={null}
       selectedLocationIds={["studio"]} onPick={vi.fn()} onPickGroup={vi.fn()} />);
 
     expect(screen.queryByRole("button", { name: "Все локации" })).not.toBeInTheDocument();
-    const map = screen.getByRole("link", { name: "Посмотреть все локации (На карте)" });
+    const map = screen.getByRole("link", { name: "Посмотреть все локации на карте" });
     expect(map).toHaveAttribute("href", "https://yandex.ru/maps/?um=constructor%3A2382ba872218326dca1dc2de72f6caccf3d1fbffd2ee4199279926c294b9d04f&source=constructorLink");
     expect(map).toHaveAttribute("target", "_blank");
-    expect(map.previousElementSibling).toHaveClass("min-h-[50dvh]");
-    expect(map.previousElementSibling).toContainElement(screen.getByRole("tabpanel", { name: "Студии" }));
+    expect(map.previousElementSibling).toBe(screen.getByRole("tabpanel", { name: "Студии" }));
   });
 
   it("toggles whole groups and explains art points on tap", () => {

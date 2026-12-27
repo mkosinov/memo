@@ -29,6 +29,13 @@ describe("toMyPaymentRowView (GET /my/client/payments item → «Мои плат
     });
   });
 
+  it.each(["2026-12-05T22:00:00", "2026-12-05T22:00:00Z", "2026-12-06T01:00:00+03:00"])(
+    "displays the studio's date for a UTC payment near midnight (%s)",
+    (created_at) => {
+      expect(toMyPaymentRowView(myPaymentItem({ created_at })).dateFormatted).toBe("6 декабря");
+    },
+  );
+
   it("translates every payment method to its exact Russian label", () => {
     const cases = [
       ["cash", "Наличные"],

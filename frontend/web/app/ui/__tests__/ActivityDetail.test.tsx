@@ -378,8 +378,15 @@ describe("ActivityDetail", () => {
     expect(screen.getByText("17 мая, суббота 10:30 – 12:30")).toBeInTheDocument();
   });
 
-  it("does not display other activities section when only one activity available", () => {
-    renderDetail();
+  it("does not suggest another service even when its location, material and category match", () => {
+    render(
+      <ActivityDetail
+        isOpen
+        onClose={vi.fn()}
+        activityId={mockActivity.id}
+        activities={[mockActivity, { ...mockActivity, id: "act-2", serviceId: "other-service" }]}
+      />
+    );
     expect(screen.queryByText("В другой раз")).not.toBeInTheDocument();
   });
 

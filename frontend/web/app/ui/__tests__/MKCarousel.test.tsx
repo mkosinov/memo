@@ -1,7 +1,27 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent } from "@testing-library/react";
 import { MKCarousel } from "../MKCarousel";
 import type { MKCardProps } from "../MKCard";
+
+vi.mock("framer-motion", async () => {
+  const { createElement } = await import("react");
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: {
+      div: ({
+        children, onDragEnd, onDragStart, drag, initial, animate, exit,
+        transition, dragConstraints, dragElastic, dragMomentum, dragSnapToOrigin,
+        ...props
+      }: React.ComponentProps<"div"> & {
+        onDragStart?: () => void;
+        onDragEnd?: (event: unknown, info: { offset: { x: number }; velocity: { x: number } }) => void;
+      } & Record<string, unknown>) => createElement("div", {
+        ...props,
+        onMouseUp: () => onDragEnd?.(null, { offset: { x: -120 }, velocity: { x: 0 } }),
+      }, children),
+    },
+  };
+});
 
 const mockCards: MKCardProps[] = [
   {
@@ -44,6 +64,25 @@ const mockCards: MKCardProps[] = [
 ];
 
 describe("MKCarousel", () => {
+  it("keeps the active card when a refresh returns new objects for the same sessions", async () => {
+    vi.useFakeTimers();
+    try {
+      const onSelectCard = vi.fn();
+      const { rerender } = render(<MKCarousel cards={mockCards} onSelectCard={onSelectCard} />);
+      fireEvent.mouseUp(screen.getByText("Card 1"));
+      await act(() => vi.advanceTimersByTimeAsync(250));
+      expect(screen.queryByText("Card 1")).not.toBeInTheDocument();
+
+      const refreshed = mockCards.map((card) => ({ ...card, title: `${card.title} refreshed` }));
+      rerender(<MKCarousel cards={refreshed} onSelectCard={onSelectCard} />);
+      expect(screen.queryByText("Card 1 refreshed")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByText("Card 2 refreshed"));
+      expect(onSelectCard).toHaveBeenCalledWith(refreshed[1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("renders cards from the data array", () => {
     render(
       <MKCarousel

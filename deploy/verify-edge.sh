@@ -63,7 +63,7 @@ trap cleanup EXIT
 #     <80|443>|<modifier-and-path>|<directive;directive;...>
 # (server tag by listen port; comments stripped, whitespace squeezed;
 # ROUTING directives only: set/proxy_pass/proxy_set_header/alias/
-# try_files/root/default_type/return/add_header/client_max_body_size —
+# try_files/root/default_type/return/add_header/client_max_body_size/limit_req/limit_req_status —
 # TLS/ssl and resolver infrastructure lines are ignored by design).
 # The comparison then enforces:
 #   - every location of the prod 443 server appears in the smoke conf
@@ -110,7 +110,7 @@ extract_locations() { # extract_locations <conf>
               if (f[1] == "set" || f[1] == "proxy_pass" || f[1] == "proxy_set_header" \
                || f[1] == "alias" || f[1] == "try_files" || f[1] == "root" \
                || f[1] == "default_type" || f[1] == "return" || f[1] == "add_header" \
-               || f[1] == "client_max_body_size") {
+               || f[1] == "client_max_body_size" || f[1] == "limit_req" || f[1] == "limit_req_status") {
                   sub(/;[ ]*$/, "", line); sub(/}$/, "", line)
                   gsub(/[ \t]+$/, "", line)
                   dirs = dirs (dirs == "" ? "" : ";") line

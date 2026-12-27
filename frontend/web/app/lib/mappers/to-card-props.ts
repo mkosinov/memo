@@ -13,7 +13,7 @@ export function toCardProps(
   return {
     id: vm.id,
     imageUrl: vm.imageUrl,
-    category: vm.tags[0] as MKCardProps["category"],
+    category: vm.tags[0],
     title: vm.title,
     locationKind: vm.locationKind,
     time: vm.time,

@@ -50,6 +50,7 @@ from src.domain.client_names import self_reported_name
 from src.domain.record_visits import active_record_filter
 from src.domain.site_booking import (
     SITE_BOOKING_SLOT_MINUTES,
+    SITE_INDIVIDUAL_BOOKING_PRICE,
     fits_working_hours,
     is_on_grid,
     lead_window_phrase,
@@ -83,6 +84,7 @@ from src.services.my_reads import session_client_id
 from src.services.service import (
     cheapest_group_tariff,
     get_individual_bookable_service,
+    individual_booking_adult_tariff,
 )
 from src.usecases.records import add_record
 from src.usecases.records import create_record as create_record_scenario
@@ -441,9 +443,7 @@ async def _book_individual(
     total_guests = 1 + extra_adults + extra_kids
     if total_guests > location.capacity:
         raise _booking_error(422, ErrorCode.BOOKING_TOO_MANY_GUESTS)
-    adult_tariff = (
-        cheapest_group_tariff(service.tariffs, TariffAudience.ADULT) if extra_adults else None
-    )
+    adult_tariff = individual_booking_adult_tariff(service.tariffs) if extra_adults else None
     kid_tariff = (
         cheapest_group_tariff(service.tariffs, TariffAudience.KID) if extra_kids else None
     )
@@ -451,7 +451,7 @@ async def _book_individual(
         raise _booking_error(422, ErrorCode.SERVICE_NOT_BOOKABLE)
     adults_price = adult_tariff.price if adult_tariff is not None else 0
     kids_price = kid_tariff.price if kid_tariff is not None else 0
-    total_price = tariff.price + extra_adults * adults_price + extra_kids * kids_price
+    total_price = SITE_INDIVIDUAL_BOOKING_PRICE + extra_adults * adults_price + extra_kids * kids_price
 
     # ── 5. The time: grid, working hours, lead ──────────────────────
     if not (
@@ -566,7 +566,7 @@ async def _book_individual(
                     age=None,
                     visitor_id=None,
                     tariff_id=tariff.id,
-                    price=tariff.price,
+                    price=SITE_INDIVIDUAL_BOOKING_PRICE,
                 ),
                 # The extras have no names yet — the visitors table is
                 # hidden until v1.2 (#698), so every extra seat is anonymous.

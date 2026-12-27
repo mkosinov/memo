@@ -3,7 +3,7 @@ import { Button } from "./Button";
 export interface MKCardProps {
   id: string;
   imageUrl?: string;
-  category?: "взрослым" | "вместе" | "детям";
+  category?: string;
   title: string;
   time?: string;
   duration?: string;
@@ -32,11 +32,11 @@ export interface MKCardProps {
   locationKind?: 'studio' | 'art_point';
 }
 
-const categoryColors: Record<NonNullable<MKCardProps["category"]>, string> = {
-  "взрослым": "bg-[#C49A2E]",
-  "вместе": "bg-[#5B8C7A]",
-  "детям": "bg-[#D4789A]",
-};
+const categoryStyles = new Map([
+  ["взрослым", "bg-[#C49A2E] text-white"],
+  ["вместе", "bg-[#5B8C7A] text-white"],
+  ["детям", "bg-[#D4789A] text-white"],
+]);
 
 function guestsLabel(count: number): string {
   if (count <= 4) return "гостя";
@@ -189,8 +189,8 @@ export function MKCard({
         {category && (
           <span
             className={[
-              "absolute top-3 right-3 px-2 py-0.5 rounded-full text-xs text-white font-medium",
-              categoryColors[category],
+              "absolute top-3 right-3 px-2 py-0.5 rounded-full border border-[#E0E0E1] text-xs font-medium",
+              categoryStyles.get(category) ?? "bg-white text-[#555555]",
             ].join(" ")}
             data-testid="activity-category"
           >

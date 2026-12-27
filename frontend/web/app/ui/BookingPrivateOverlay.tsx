@@ -18,8 +18,8 @@ import type { ScheduleView } from "@/app/lib/model/view/schedule";
 import { AuthScreen } from "./AuthScreen";
 import { Button } from "./Button";
 import { ContactForm, phoneToCompact } from "./ContactForm";
-import { Counter } from "./Counter";
-import { LocationPickerList } from "./LocationPickerList";
+import { TariffCounter } from "./Counter";
+import { LocationPickerList, type LocationPickerListProps } from "./LocationPickerList";
 import { Overlay } from "./Overlay";
 
 const UNAVAILABLE_MESSAGE =
@@ -41,7 +41,7 @@ export interface BookingPrivateOverlayProps {
   /** The studio picked on the home page; undefined = «Все студии». */
   preferredLocation?: string;
   /** GH #761: the studios of the home page dictionary — the same picker. */
-  locations: { id: string; title: string; shortTitle?: string; hint?: string }[];
+  locations: LocationPickerListProps["locations"];
   /** GH #761: the loaded public schedule — the group activities the form
    * treats as busy time (private ones stay invisible to the site; the
    * server is the arbiter). */
@@ -56,6 +56,13 @@ export function BookingPrivateOverlay({
   locations,
   schedules,
 }: BookingPrivateOverlayProps) {
+  const studios = useMemo(
+    () => locations.filter((location) => location.kind !== "art_point"),
+    [locations],
+  );
+  const preferredStudio = studios.some((studio) => studio.id === preferredLocation)
+    ? preferredLocation
+    : undefined;
   const today = useToday();
   const todayKey = today ? businessDateKey(today) : "";
   const {
@@ -74,6 +81,7 @@ export function BookingPrivateOverlay({
   // #831: the collapsed studio trigger — the list lives in the sheet overlay.
   const [locationPickerOpen, setLocationPickerOpen] = useState(false);
   // #832: the additional guests — adults and kids counters.
+  const [extraGuestsOpen, setExtraGuestsOpen] = useState(false);
   const [extraAdults, setExtraAdults] = useState(0);
   const [extraKids, setExtraKids] = useState(0);
   const [date, setDate] = useState("");
@@ -108,8 +116,9 @@ export function BookingPrivateOverlay({
     if (!isOpen) return;
     setStep("form");
     setServiceId("");
-    setLocationId(preferredLocation ?? "");
+    setLocationId(preferredStudio ?? "");
     setLocationPickerOpen(false);
+    setExtraGuestsOpen(false);
     setExtraAdults(0);
     setExtraKids(0);
     setDate(preferredDate && todayKey && preferredDate >= todayKey ? preferredDate : "");
@@ -130,7 +139,7 @@ export function BookingPrivateOverlay({
     submission.reset();
     // Same dependency list as the group form's reset effect (BookingActivityOverlay).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, preferredDate, preferredLocation]);
+  }, [isOpen, preferredDate, preferredStudio]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -308,11 +317,11 @@ export function BookingPrivateOverlay({
   };
 
   const studioTitle =
-    locations.find((location) => location.id === locationId)?.title ?? "";
+    studios.find((location) => location.id === locationId)?.title ?? "";
 
   if (step === "success" && booked && service) {
     const bookedStudio =
-      locations.find((location) => location.id === booked.location_id)?.title ?? "";
+      studios.find((location) => location.id === booked.location_id)?.title ?? "";
     return (
       // Terminal screen (#697): no back arrow — the button, the swipe and
       // the menu all close the overlay.
@@ -546,38 +555,54 @@ export function BookingPrivateOverlay({
               )}
             </div>
 
-            {/* GH #832: the additional guests — the group form's counters; the
-                ceiling is the studio's capacity (a missing group tariff or an
-                unchosen studio parks the counter at zero). */}
             <div>
-              <span className={LABEL_CLASS}>Дополнительные гости</span>
-              <div className="space-y-2">
-                <Counter
-                  label="Взрослые (доп.)"
-                  subLabel={
-                    adultTariff !== null ? `${formatPrice(adultTariff.price)} / чел.` : "Недоступно"
-                  }
-                  value={extraAdults}
-                  onChange={setExtraAdults}
-                  max={adultsMax}
-                  testId="individual-extra-adults"
-                />
-                <Counter
-                  label="Дети (доп.)"
-                  subLabel={
-                    kidTariff !== null ? `${formatPrice(kidTariff.price)} / чел.` : "Недоступно"
-                  }
-                  value={extraKids}
-                  onChange={setExtraKids}
-                  max={kidsMax}
-                  testId="individual-extra-kids"
-                />
+              <p className="mb-1 font-semibold text-[#1a1a1a]">Гостей: {1 + extraAdults + extraKids}</p>
+              <button
+                type="button"
+                aria-expanded={extraGuestsOpen}
+                aria-controls="individual-extra-guests"
+                onClick={() => setExtraGuestsOpen((open) => !open)}
+                className="flex w-full items-center justify-between gap-2 py-2 text-left text-sm font-medium text-[#555555]"
+              >
+                Указать дополнительных гостей
+                <svg
+                  aria-hidden="true"
+                  className={`h-3 w-3 shrink-0 transition-transform ${extraGuestsOpen ? "rotate-180" : ""}`}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
+              <div id="individual-extra-guests" hidden={!extraGuestsOpen}>
+                <div className="overflow-hidden rounded-xl">
+                  <TariffCounter
+                    label="Дети от 6 до 12 лет"
+                    price={kidTariff?.price ?? null}
+                    value={extraKids}
+                    onChange={setExtraKids}
+                    max={kidsMax}
+                    testId="individual-extra-kids"
+                  />
+                  <TariffCounter
+                    label="Взрослые и дети от 12 лет"
+                    price={adultTariff?.price ?? null}
+                    value={extraAdults}
+                    onChange={setExtraAdults}
+                    max={adultsMax}
+                    testId="individual-extra-adults"
+                  />
+                </div>
+                {(!service || locationCapacity === null) && (
+                  <p className="mt-1 text-xs text-[#888888]">
+                    Выберите мастер-класс и студию — от вместимости студии зависит число гостей
+                  </p>
+                )}
               </div>
-              {(!service || locationCapacity === null) && (
-                <p className="text-xs text-[#888888] mt-1">
-                  Выберите мастер-класс и студию — от вместимости студии зависит число гостей
-                </p>
-              )}
             </div>
           </div>
 
@@ -591,7 +616,6 @@ export function BookingPrivateOverlay({
                   extraAdults * (adultTariff?.price ?? 0) +
                   extraKids * (kidTariff?.price ?? 0),
               )}
-              {extraAdults === 0 && extraKids === 0 && " · за одного гостя"}
             </div>
           )}
 
@@ -660,7 +684,7 @@ export function BookingPrivateOverlay({
       >
         <div data-testid="individual-location-list">
           <LocationPickerList
-            locations={locations}
+            locations={studios}
             allSelected={false}
             selectedLocation={locationId || null}
             onPick={(id) => {

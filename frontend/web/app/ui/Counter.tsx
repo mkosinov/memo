@@ -84,4 +84,52 @@ export function Counter({
   );
 }
 
+interface TariffCounterProps extends Omit<CounterStepperProps, "min"> {
+  label: string;
+  description?: string;
+  price: number | null;
+  testId?: string;
+}
+
+export function TariffCounter({
+  label,
+  description,
+  price,
+  testId,
+  value,
+  onChange,
+  max,
+}: TariffCounterProps) {
+  const formatPrice = (amount: number) => `${amount.toLocaleString("ru-RU")} ₽`;
+
+  return (
+    <div
+      className={`flex items-center gap-3 px-2 py-2 transition-colors ${value > 0 ? "bg-[#004D56]/5" : ""}`}
+      data-testid={testId}
+    >
+      <CounterStepper value={value} onChange={onChange} max={price === null ? 0 : max} />
+      <div className="flex-1 min-w-0">
+        <div className="text-sm font-medium text-[#1a1a1a] leading-5">{label}</div>
+        {description && (
+          <div className="text-xs text-[#888888] leading-4 mt-0.5">{description}</div>
+        )}
+      </div>
+      <div className="text-right flex-shrink-0">
+        {price === null ? (
+          <div className="text-xs text-[#888888]">Недоступно</div>
+        ) : (
+          <>
+            <div className="text-base font-semibold text-[#1a1a1a] whitespace-nowrap tabular-nums">
+              {formatPrice(value * price)}
+            </div>
+            <div className="text-xs text-[#888888] whitespace-nowrap">
+              {formatPrice(price)} / чел.
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default Counter;

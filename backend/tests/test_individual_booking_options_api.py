@@ -93,14 +93,14 @@ class TestComposition:
         twins = sorted([first_twin["id"], second_twin["id"]])
         assert _service_ids(body) == [*twins, late["id"]]
 
-    def test_cheapest_individual_tariff_wins(self, api_client, anon_client, create_service) -> None:
+    def test_cheapest_individual_tariff_supplies_id_with_fixed_booking_price(self, api_client, anon_client, create_service) -> None:
         service = create_service(title="А два тарифа", duration=90)
         dear = _tariff(service["id"], 5000, title="Индивидуальный премиум")
         cheap = _tariff(service["id"], 3000)
 
         body = anon_client.get(URL).json()
 
-        assert body["services"][0]["tariff"] == {"id": cheap, "price": 3000}
+        assert body["services"][0]["tariff"] == {"id": cheap, "price": 8200}
         assert dear != cheap
 
     def test_equal_price_goes_to_the_smaller_id(self, api_client, anon_client, create_service) -> None:

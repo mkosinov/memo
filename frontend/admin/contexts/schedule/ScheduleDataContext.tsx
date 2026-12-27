@@ -225,6 +225,11 @@ export function ScheduleDataProvider({
   const [pendingActivityConfirm, setPendingActivityConfirm] =
     useState<PendingActivityConfirm | null>(null);
 
+  // Keep the grid optimistic even when an SSE event refetches the week.
+  const [pendingActivityDeletes, setPendingActivityDeletes] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
   // #286 fix round: navigating resets the pending confirm — the dry-run tree
   // was fetched for the OLD week's data. Week AND day navigation both move
   // dateFrom (single-day range in day view), so `weekStart` covers both; a
@@ -521,11 +526,20 @@ export function ScheduleDataProvider({
       // before the commit.
       await queryClient.cancelQueries({ queryKey: weekKey });
       const snapshots = captureActivitySnapshots(queryClient, id);
+      setPendingActivityDeletes((previous) => new Set(previous).add(id));
       removeActivityRows(queryClient, snapshots);
+      const clearPendingDelete = () => setPendingActivityDeletes((previous) => {
+        const remaining = new Set(previous);
+        remaining.delete(id);
+        return remaining;
+      });
       // Undo (D4): pure replace-by-id restore of the captured row objects —
       // no server calls (the dry-run guarantees nothing was deleted), no
       // invalidations.
-      const undo = () => restoreActivitySnapshots(queryClient, snapshots);
+      const undo = () => {
+        restoreActivitySnapshots(queryClient, snapshots);
+        clearPendingDelete();
+      };
       enqueuePendingAction({
         id: `delete-activity-${id}`,
         kind: 'delete',
@@ -533,14 +547,23 @@ export function ScheduleDataProvider({
         delayMs: UNDO_WINDOW_MS,
         undo,
         commit: async () => {
-          await deleteActivityWithExpected(id, { expected });
           try {
+            await deleteActivityWithExpected(id, { expected });
+          } catch (error) {
+            // A concurrent delete already achieved the requested outcome.
+            if (!(error instanceof ApiError && error.status === 404)) throw error;
+          }
+          try {
+            await queryClient.cancelQueries({ queryKey: ['activities'] });
+            removeActivityRows(queryClient, captureActivitySnapshots(queryClient, id));
             // Family rule via the shared map (#239): ['activities'] covers
             // the week-range key + activitiesForRecords readers.
             invalidateEntities(queryClient, ['activities']);
           } catch {
             // Non-fatal (D4): server state after 204 is authoritative;
             // SSE / next load converge.
+          } finally {
+            clearPendingDelete();
           }
         },
         // D7: the shared stale-aware handler parameterized on 'activities'.
@@ -623,13 +646,15 @@ export function ScheduleDataProvider({
   // (map lookups by id; archived entries simply render like any other).
   const enrichedData = useMemo(
     () => buildAdminSchedule(
-      activitiesRaw,
+      pendingActivityDeletes.size === 0
+        ? activitiesRaw
+        : activitiesRaw.filter((activity) => !pendingActivityDeletes.has(activity.id)),
       scheduleMasters,
       scheduleServices,
       scheduleLocations,
       currentWeek,
     ),
-    [activitiesRaw, scheduleMasters, scheduleServices, scheduleLocations, currentWeek],
+    [activitiesRaw, pendingActivityDeletes, scheduleMasters, scheduleServices, scheduleLocations, currentWeek],
   );
 
   // GH #267: archived-visibility gate inputs. The settings provider wraps the

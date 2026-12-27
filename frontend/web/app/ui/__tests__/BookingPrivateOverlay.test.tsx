@@ -544,11 +544,11 @@ describe("BookingPrivateOverlay — refusals and states (GH #761)", () => {
 });
 
 describe("BookingPrivateOverlay — additional guests (GH #832)", () => {
-  it("+1 adult: the total recomputes, the «за одного гостя» line drops, the payload carries the count", async () => {
+  it("+1 adult: the total recomputes and the payload carries the count", async () => {
     renderOverlay();
     await fillBooking();
     expect(screen.getByTestId("individual-total")).toHaveTextContent(
-      "Итого: 4 500 ₽ · за одного гостя",
+      /^Итого: 4 500 ₽$/,
     );
 
     const toggle = screen.getByRole("button", { name: "Указать дополнительных гостей" });
@@ -562,7 +562,6 @@ describe("BookingPrivateOverlay — additional guests (GH #832)", () => {
     );
 
     expect(screen.getByTestId("individual-total")).toHaveTextContent("Итого: 8 000 ₽");
-    expect(screen.getByTestId("individual-total")).not.toHaveTextContent("за одного гостя");
 
     fireEvent.click(toggle);
     expect(screen.getByText("Гостей: 2")).toBeVisible();

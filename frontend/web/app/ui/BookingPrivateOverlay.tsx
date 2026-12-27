@@ -616,7 +616,6 @@ export function BookingPrivateOverlay({
                   extraAdults * (adultTariff?.price ?? 0) +
                   extraKids * (kidTariff?.price ?? 0),
               )}
-              {extraAdults === 0 && extraKids === 0 && " · за одного гостя"}
             </div>
           )}
 

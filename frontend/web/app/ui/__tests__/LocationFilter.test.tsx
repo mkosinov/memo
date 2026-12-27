@@ -63,8 +63,8 @@ describe("LocationFilter", () => {
     const trigger = screen.getByRole("button", { name: /Все локации/i });
     fireEvent.click(trigger);
     expect(screen.getByText("Выберите локацию")).toBeInTheDocument();
-    // "Все локации" appears twice (trigger + overlay option), use getAllByText
-    expect(screen.getAllByText("Все локации").length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByTestId("all-locations-row")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Посмотреть все локации (На карте)" })).toBeInTheDocument();
     expect(screen.getByText("Альпика")).toBeInTheDocument();
     expect(screen.getByText("Гранд Отель Поляна")).toBeInTheDocument();
     expect(screen.getByText("Поляна 1389")).toBeInTheDocument();
@@ -87,7 +87,7 @@ describe("LocationFilter", () => {
     expect(onSelect).toHaveBeenCalledWith("2");
   });
 
-  it("calls onSelectLocation with null when 'Все локации' is selected in overlay", () => {
+  it("does not offer an all-locations row in the overlay", () => {
     const onSelect = vi.fn();
     render(
       <LocationFilter
@@ -101,9 +101,9 @@ describe("LocationFilter", () => {
     // Trigger shows the parent-provided label
     const trigger = screen.getByRole("button", { name: /Альпика/i });
     fireEvent.click(trigger);
-    // Click "Все локации" in the overlay
-    fireEvent.click(screen.getByText("Все локации"));
-    expect(onSelect).toHaveBeenCalledWith(null);
+    expect(screen.queryByTestId("all-locations-row")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Посмотреть все локации (На карте)" })).toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   // ── GH #708: pill caption comes from the `label` prop ────────────────────
@@ -213,7 +213,7 @@ describe("LocationFilter", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "true");
   });
 
-  // ── GH #708: `active` drives the pill fill and the «Все локации» row ─────
+  // ── GH #708: `active` drives the pill fill ────────────────────────────────
 
   it("fills the pill with the brand colour when active", () => {
     render(
@@ -244,47 +244,6 @@ describe("LocationFilter", () => {
     expect(trigger).not.toHaveClass("bg-[#004D56]");
     expect(trigger).not.toHaveClass("text-white");
     expect(trigger).toHaveClass("border");
-  });
-
-  it("does not highlight the 'Все локации' row when active", () => {
-    render(
-      <LocationFilter
-        locations={locations}
-        label="Гранд Отель Поляна"
-        active={true}
-        selectedLocation={null}
-        onSelectLocation={vi.fn()}
-      />
-    );
-    fireEvent.click(screen.getByTestId("location-filter-trigger"));
-    const allRow = screen.getByText("Все локации").closest("button")!;
-    expect(allRow).not.toHaveClass("bg-[#004D56]/10");
-    // No checkmark: the row renders a single svg (the house icon).
-    expect(allRow.querySelectorAll("svg").length).toBe(1);
-  });
-
-  it("highlights the 'Все локации' row when not active", () => {
-    render(
-      <LocationFilter
-        locations={locations}
-        label="Все локации"
-        active={false}
-        selectedLocation={null}
-        onSelectLocation={vi.fn()}
-      />
-    );
-    fireEvent.click(screen.getByTestId("location-filter-trigger"));
-    // The label text also sits on the trigger — take the overlay row.
-    const allRow = screen
-      .getAllByText("Все локации")
-      .map((el) => el.closest("button")!)
-      .find((b) => b.getAttribute("data-testid") !== "location-filter-trigger")!;
-    expect(allRow.parentElement).toHaveClass("bg-[#004D56]/10");
-    expect(allRow.parentElement).toContainElement(screen.getByRole("link", { name: "Все локации на карте" }));
-    // Галочка стоит на месте домика (решение владельца 07.12.2026) —
-    // ведущая иконка одна, завершающей галочки больше нет.
-    expect(allRow.querySelectorAll("svg").length).toBe(1);
-    expect(allRow.querySelector("svg polyline[points='20 6 9 17 4 12']")).not.toBeNull();
   });
 
   it("highlights the selected studio row by selectedLocation", () => {

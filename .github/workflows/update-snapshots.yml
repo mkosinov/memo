@@ -353,7 +353,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- frontend/web/e2e/free-slots-visual.spec.ts-snapshots
+          git add -- frontend/web/e2e/free-slots-visual.spec.ts-snapshots frontend/web/e2e/location-picker-visual.spec.ts-snapshots
           if git diff --cached --quiet; then
             echo "No snapshot changes — nothing to commit."
             exit 0
@@ -367,5 +367,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: updated-snapshots-web-visual
-          path: frontend/web/e2e/free-slots-visual.spec.ts-snapshots/**
+          path: |
+            frontend/web/e2e/free-slots-visual.spec.ts-snapshots/**
+            frontend/web/e2e/location-picker-visual.spec.ts-snapshots/**
           retention-days: 7

@@ -3,13 +3,13 @@
 import { useState } from "react";
 import { Header } from "../ui/Header";
 import { Overlay } from "../ui/Overlay";
-import { LocationPickerList } from "../ui/LocationPickerList";
+import { LocationPickerList, type LocationPickerListProps } from "../ui/LocationPickerList";
 
 export interface HeroProps {
   onMenuToggle?: () => void;
   /** GH #708: the item carries the link key — the layer from spec §5;
    * hint — подпись под названием в overlay (07.12.2026). */
-  locations?: { id: string; title: string; kind?: 'studio' | 'art_point'; shortTitle?: string; hint?: string }[];
+  locations?: LocationPickerListProps["locations"];
   selectedLocation?: string | null;
   selectedLocationIds?: string[];
   allSelected?: boolean;
@@ -190,6 +190,7 @@ export function Hero({ onMenuToggle, locations, selectedLocation, selectedLocati
         size="half"
         title="Выберите локацию"
         swipeToClose
+        expandOnSwipe
       >
         <LocationPickerList
           locations={locations ?? []}

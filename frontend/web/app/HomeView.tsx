@@ -162,10 +162,6 @@ export function HomeView({
   );
   // Для одиночного селектора и окна «Рядом с вами»: одна знакомая студия.
   const selectedLocation = selectedLocations.length === 1 ? selectedLocations[0].id : null;
-  const filterLabel = studiosSelected ? LOCATION_FILTER_LABEL_STUDIOS
-    : allLocationsSelected ? LOCATION_FILTER_LABEL_ALL
-    : artPointsSelected ? LOCATION_FILTER_LABEL_ART_POINTS
-    : locationFilterLabel({ hasKeys, selectedLocations, dictionaryLoaded });
   // Студия без ключа не выбирается и не показывается в селекторе.
   const locationOptions = useMemo(
     () => locations.filter((location) => location.shortTitle?.trim()).map(toLocationOption),
@@ -176,6 +172,15 @@ export function HomeView({
     : artPointsSelected
       ? locationOptions.filter((location) => location.kind === 'art_point').map((location) => location.id)
       : selectedLocations.map((location) => location.id);
+  const allGroupsSelected = allLocationsSelected || (
+    locationOptions.some((location) => location.kind !== 'art_point')
+    && locationOptions.some((location) => location.kind === 'art_point')
+    && locationOptions.every((location) => selectedLocationIds.includes(location.id))
+  );
+  const filterLabel = studiosSelected ? LOCATION_FILTER_LABEL_STUDIOS
+    : allGroupsSelected ? LOCATION_FILTER_LABEL_ALL
+    : artPointsSelected ? LOCATION_FILTER_LABEL_ART_POINTS
+    : locationFilterLabel({ hasKeys, selectedLocations, dictionaryLoaded });
   // #761: для формы индивидуального МК — все публичные студии без фильтра
   // по ключу ссылки: запись от ключа не зависит.
   const bookingLocationOptions = useMemo(
@@ -338,6 +343,11 @@ export function HomeView({
       const selected = new Set(ids);
       const allStudios = locations.filter((location) => location.kind !== 'art_point' && location.shortTitle?.trim());
       const allArtPoints = locations.filter((location) => location.kind === 'art_point' && location.shortTitle?.trim());
+      if (allStudios.length && allArtPoints.length && selected.size === allStudios.length + allArtPoints.length
+        && [...allStudios, ...allArtPoints].every((location) => selected.has(location.id))) {
+        onSelectLocations([LOCATION_KEY_ALL]);
+        return;
+      }
       if (allStudios.length && selected.size === allStudios.length && allStudios.every((location) => selected.has(location.id))) {
         onSelectLocations([]);
         return;
@@ -446,7 +456,7 @@ export function HomeView({
         locations={locationOptions}
         selectedLocation={selectedLocation}
         selectedLocationIds={selectedLocationIds}
-        allSelected={allLocationsSelected}
+        allSelected={allGroupsSelected}
         onSelectLocation={handleSelectLocation}
         onSelectGroup={handleSelectGroup}
       />
@@ -481,7 +491,7 @@ export function HomeView({
             active={hasKeys}
             selectedLocation={selectedLocation}
             selectedLocationIds={selectedLocationIds}
-            allSelected={allLocationsSelected}
+            allSelected={allGroupsSelected}
             onSelectLocation={handleSelectLocation}
             onSelectGroup={handleSelectGroup}
           />

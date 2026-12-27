@@ -616,20 +616,28 @@ describe("Home (HomeView)", () => {
       expect(urlStateMocks.update).toHaveBeenCalledWith({ locations: ["grand"] });
     });
 
-    it("«Все локации» writes the explicit all-locations key", () => {
+    it("checking both location groups writes the all-locations key", () => {
       mocks.useLocations.mockReturnValue({
-        locations: linkLocations,
+        locations: [
+          ...linkLocations,
+          { id: 'art-1', title: 'Арт-поинт 1', shortTitle: 'art-1', kind: 'art_point', address: 'Адрес 1' },
+        ],
         isLoading: false,
         error: null,
       });
-      urlStateMocks.keys = ["grand"];
-      render(<HomeUrlState />);
+      const { rerender } = render(<HomeUrlState />);
       fireEvent.click(screen.getByTestId("location-filter-trigger"));
-      fireEvent.click(screen.getByRole("button", { name: "Все локации" }));
+      fireEvent.click(screen.getByRole("button", { name: "Выбрать все: Арт-поинты" }));
       expect(urlStateMocks.update).toHaveBeenCalledWith({ locations: ['__all__'] });
+      urlStateMocks.keys = ['__all__'];
+      rerender(<HomeUrlState />);
+      expect(screen.getByTestId("location-filter-trigger")).toHaveTextContent("Все локации");
+      fireEvent.click(screen.getByTestId("location-filter-trigger"));
+      expect(screen.getByRole("button", { name: "Выбрать все: Студии" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "Выбрать все: Арт-поинты" })).toHaveAttribute("aria-pressed", "true");
     });
 
-    it("selecting the art-point tab as a group writes all its location keys", () => {
+    it("unchecking studios from both selected groups leaves only art points", () => {
       mocks.useLocations.mockReturnValue({
         locations: [
           ...linkLocations,
@@ -639,9 +647,10 @@ describe("Home (HomeView)", () => {
         isLoading: false,
         error: null,
       });
+      urlStateMocks.keys = ['__all__'];
       render(<HomeUrlState />);
       fireEvent.click(screen.getByTestId('location-filter-trigger'));
-      fireEvent.click(screen.getByRole('button', { name: 'Выбрать все: Арт-поинты' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Выбрать все: Студии' }));
       expect(urlStateMocks.update).toHaveBeenCalledWith({ locations: ['__art_points__'] });
     });
   });

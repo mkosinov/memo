@@ -64,7 +64,7 @@ describe("LocationFilter", () => {
     fireEvent.click(trigger);
     expect(screen.getByText("Выберите локацию")).toBeInTheDocument();
     expect(screen.queryByTestId("all-locations-row")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Посмотреть все локации (На карте)" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Посмотреть все локации на карте" })).toBeInTheDocument();
     expect(screen.getByText("Альпика")).toBeInTheDocument();
     expect(screen.getByText("Гранд Отель Поляна")).toBeInTheDocument();
     expect(screen.getByText("Поляна 1389")).toBeInTheDocument();
@@ -102,7 +102,7 @@ describe("LocationFilter", () => {
     const trigger = screen.getByRole("button", { name: /Альпика/i });
     fireEvent.click(trigger);
     expect(screen.queryByTestId("all-locations-row")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Посмотреть все локации (На карте)" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Посмотреть все локации на карте" })).toBeInTheDocument();
     expect(onSelect).not.toHaveBeenCalled();
   });
 

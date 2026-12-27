@@ -55,7 +55,6 @@ export function LocationPickerList({
   const selectedIds = new Set(allSelected ? locations.map((loc) => loc.id) : selectedLocationIds.length ? selectedLocationIds : selectedLocation ? [selectedLocation] : []);
   return (
     <div className="px-2">
-      <div className="min-h-[50dvh]">
       <div role="tablist" aria-label="Тип локации" className="flex border-b border-[#E0E0E1]">
         {groups.map((group) => {
           const groupSelected = group.items.every((loc) => selectedIds.has(loc.id));
@@ -189,12 +188,11 @@ export function LocationPickerList({
         );
       })}
       </section>}
-      </div>
       <a href={ALL_LOCATIONS_MAP_URL} target="_blank" rel="noopener noreferrer"
         onClick={onNavigate}
         className="mx-2 mb-2 mt-4 block rounded-full border border-[#004D56]/30 px-4 py-2.5 text-center text-sm text-[#004D56] hover:bg-[#004D56]/10 transition"
       >
-        Посмотреть все локации (На карте)
+        Посмотреть все локации на карте
       </a>
     </div>
   );

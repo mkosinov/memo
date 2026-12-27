@@ -12,18 +12,19 @@ async function withSeed<T>(run: (seed: ArtPointsSeed) => Promise<T>): Promise<T>
 }
 
 test.describe('#865 арт-поинты — public E2E', () => {
-  test('map button is below the folded sheet and reachable by scrolling or pulling the grabber up', async ({ page }) => {
+  test('map link follows the studio list and the sheet can expand', async ({ page }) => {
     await withSeed(async () => {
       await page.setViewportSize({ width: 360, height: 800 });
       await page.goto('/');
       await page.getByTestId('location-filter-trigger').click();
       const panel = page.getByTestId('overlay-panel');
       const content = panel.getByTestId('overlay-content');
-      const map = panel.getByRole('link', { name: 'Посмотреть все локации (На карте)' });
+      const map = panel.getByRole('link', { name: 'Посмотреть все локации на карте' });
+      const studios = panel.getByRole('tabpanel', { name: 'Студии' });
       await expect.poll(async () => {
-        const [mapBox, contentBox] = await Promise.all([map.boundingBox(), content.boundingBox()]);
-        return Boolean(mapBox && contentBox && mapBox.y >= contentBox.y + contentBox.height);
-      }).toBe(true);
+        const [mapBox, studiosBox] = await Promise.all([map.boundingBox(), studios.boundingBox()]);
+        return mapBox && studiosBox ? mapBox.y - studiosBox.y - studiosBox.height : Infinity;
+      }).toBeLessThanOrEqual(20);
 
       await content.evaluate((element) => { element.scrollTop = element.scrollHeight; });
       await expect.poll(async () => {
@@ -61,7 +62,7 @@ test.describe('#865 арт-поинты — public E2E', () => {
       await page.getByRole('tab', { name: 'Арт-поинты' }).click();
       await expect(page.getByRole('button', { name: ART_POINT_TITLE, exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: `О поинте ${ART_POINT_TITLE}` })).toBeDisabled();
-      await expect(page.getByRole('link', { name: 'Посмотреть все локации (На карте)' })).toHaveAttribute('href', /constructor%3A2382ba872218326dca1dc2de72f6caccf3d1fbffd2ee4199279926c294b9d04f/);
+      await expect(page.getByRole('link', { name: 'Посмотреть все локации на карте' })).toHaveAttribute('href', /constructor%3A2382ba872218326dca1dc2de72f6caccf3d1fbffd2ee4199279926c294b9d04f/);
       await page.getByRole('button', { name: 'Выбрать все: Арт-поинты' }).click();
       await expect(page.getByTestId('location-filter-trigger')).toHaveText('Все локации');
       await expect(page.locator(`[data-card-id="${s.artActivityId}"]`)).toBeVisible();

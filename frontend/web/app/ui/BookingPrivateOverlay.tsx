@@ -556,6 +556,7 @@ export function BookingPrivateOverlay({
             </div>
 
             <div>
+              <p className="mb-1 font-semibold text-[#1a1a1a]">Гостей: {1 + extraAdults + extraKids}</p>
               <button
                 type="button"
                 aria-expanded={extraGuestsOpen}
@@ -604,8 +605,6 @@ export function BookingPrivateOverlay({
               </div>
             </div>
           </div>
-
-          <p className="mb-1 font-semibold text-[#1a1a1a]">Гостей: {1 + extraAdults + extraKids}</p>
 
           {/* The price of the chosen service — the individual tariff billed
               for one guest (#831); the extras add the group tariffs (#832) */}

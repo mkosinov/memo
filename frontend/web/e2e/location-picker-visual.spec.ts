@@ -30,7 +30,7 @@ test.describe('location picker visual states (linux)', () => {
     await content.evaluate((element) => { element.scrollTop = element.scrollHeight; });
     await expect.poll(async () => {
       const [mapBox, contentBox] = await Promise.all([
-        panel.getByRole('link', { name: 'Посмотреть все локации (На карте)' }).boundingBox(),
+        panel.getByRole('link', { name: 'Посмотреть все локации на карте' }).boundingBox(),
         content.boundingBox(),
       ]);
       return Boolean(mapBox && contentBox && mapBox.y + mapBox.height <= contentBox.y + contentBox.height);

@@ -12,7 +12,11 @@ from sqlalchemy.orm import contains_eager, joinedload, selectinload
 
 from src.core.config import settings
 from src.domain.errors import BareListLimitExceededError
-from src.domain.site_booking import SITE_BOOKING_SLOT_MINUTES, slot_times
+from src.domain.site_booking import (
+    SITE_BOOKING_SLOT_MINUTES,
+    SITE_INDIVIDUAL_BOOKING_PRICE,
+    slot_times,
+)
 from src.domain.sorting import services_specialty_join
 from src.errors import ErrorCode, ErrorDetail
 from src.models.enums import ArchiveStatus, TariffAudience, TariffType
@@ -778,6 +782,13 @@ def cheapest_group_tariff(tariffs: Sequence[Tariff], audience: TariffAudience) -
     return min(group, key=lambda t: (t.price, t.id)) if group else None
 
 
+def individual_booking_adult_tariff(tariffs: Sequence[Tariff]) -> Tariff | None:
+    """Use the adult group tariff, or the shared group tariff when needed."""
+    return cheapest_group_tariff(tariffs, TariffAudience.ADULT) or cheapest_group_tariff(
+        tariffs, TariffAudience.ALL
+    )
+
+
 def _option_tariff(tariff: Tariff | None) -> IndividualBookingTariff | None:
     """The wire form of an optional tariff (GH #832)."""
     return None if tariff is None else IndividualBookingTariff(id=tariff.id, price=tariff.price)
@@ -821,9 +832,9 @@ async def list_individual_booking_options_view(
                 service_id=service.id,
                 title=service.title,
                 duration_minutes=service.duration,
-                tariff=IndividualBookingTariff(id=tariff.id, price=tariff.price),
+                tariff=IndividualBookingTariff(id=tariff.id, price=SITE_INDIVIDUAL_BOOKING_PRICE),
                 adult_tariff=_option_tariff(
-                    cheapest_group_tariff(service.tariffs, TariffAudience.ADULT)
+                    individual_booking_adult_tariff(service.tariffs)
                 ),
                 kid_tariff=_option_tariff(
                     cheapest_group_tariff(service.tariffs, TariffAudience.KID)

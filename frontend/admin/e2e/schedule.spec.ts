@@ -40,6 +40,23 @@ test.describe('Schedule — Week Navigation and UI', () => {
     await waitForScheduleReady(page, SEED_WEEK_MONDAY);
   });
 
+  test('the schedule scrolls vertically in week and day views', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    const grid = page.getByTestId('schedule-grid-scroll');
+
+    for (const view of ['week', 'day']) {
+      if (view === 'day') {
+        await page.getByTestId('week-day-header-0').click();
+        await expect(page.locator('[data-testid^="day-view-column-"]').first()).toBeVisible();
+      }
+
+      // Wheel over the time scale, outside the overlapping-card carousel.
+      await grid.hover({ position: { x: 30, y: 120 } });
+      await page.mouse.wheel(0, 480);
+      await expect.poll(() => grid.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    }
+  });
+
   // ── 1. Week navigation — arrows change displayed week ──────────────────
 
   test('week navigation — arrows change displayed week', async ({ page }) => {

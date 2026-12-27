@@ -40,11 +40,11 @@ function ScheduleView() {
           toggled by the stamp button in the Topbar (right of the zoom).
           #808: the stamp panel is a desktop mechanism — below md it never
           mounts (mobile week and day views render instead of the grid). */}
-      <div className="flex-1 flex overflow-hidden min-h-0">
+      <div className="flex h-full min-h-0 overflow-hidden">
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
           <Topbar />
           {user?.role === 'master' && <OfflineBanner lastUpdatedAt={activitiesUpdatedAt} />}
-          <div className="flex-1 overflow-auto">
+          <div className="flex-1 min-h-0 overflow-auto">
             {mobileWeek ? (
               <MobileWeekView />
             ) : mobileDay ? (

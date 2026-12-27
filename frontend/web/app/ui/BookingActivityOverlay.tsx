@@ -5,7 +5,7 @@ import type { MyRecordCreate } from "@memo/api-client";
 import { useState, useCallback, useEffect, useRef } from "react";
 import { Overlay } from "./Overlay";
 import { Button } from "./Button";
-import { Counter, CounterStepper } from "./Counter";
+import { Counter, TariffCounter } from "./Counter";
 import { ContactForm, phoneToCompact } from "./ContactForm";
 import { AuthScreen } from "./AuthScreen";
 import { buildMyRecordCreate, SEATS_KEY } from "@/app/lib/model/domain/booking";
@@ -450,35 +450,16 @@ export function BookingActivityOverlay({
           <div className="rounded-xl overflow-hidden mb-4">
             {counters.map((counter) =>
               hasTariffs ? (
-                <div
+                <TariffCounter
                   key={counter.id}
-                  className={[
-                    "flex items-center gap-3 px-2 py-2 transition-colors",
-                    (counts[counter.id] ?? 0) > 0 ? "bg-[#004D56]/5" : "",
-                  ].join(" ")}
-                  data-testid={counter.testId}
-                >
-                  <CounterStepper
-                    value={counts[counter.id] ?? 0}
-                    onChange={(value) => handleCountChange(counter.id, value)}
-                    max={counterMax(activity.free, totalCount, counts[counter.id] ?? 0)}
-                    min={0}
-                  />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-medium text-[#1a1a1a] leading-5">{counter.label}</div>
-                    {counter.description && (
-                      <div className="text-xs text-[#888888] leading-4 mt-0.5">{counter.description}</div>
-                    )}
-                  </div>
-                  <div className="text-right flex-shrink-0">
-                    <div className="text-base font-semibold text-[#1a1a1a] whitespace-nowrap tabular-nums">
-                      {formatPrice((counts[counter.id] ?? 0) * counter.price)}
-                    </div>
-                    <div className="text-xs text-[#888888] whitespace-nowrap">
-                      {formatPrice(counter.price)} / чел.
-                    </div>
-                  </div>
-                </div>
+                  label={counter.label}
+                  description={counter.description}
+                  price={counter.price}
+                  testId={counter.testId}
+                  value={counts[counter.id] ?? 0}
+                  onChange={(value) => handleCountChange(counter.id, value)}
+                  max={counterMax(activity.free, totalCount, counts[counter.id] ?? 0)}
+                />
               ) : (
                 <Counter
                   key={counter.id}

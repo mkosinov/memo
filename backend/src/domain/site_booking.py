@@ -16,6 +16,9 @@ from datetime import date, datetime, time, timedelta
 #: site form and the server — not a studio setting.
 SITE_BOOKING_SLOT_MINUTES = 30
 
+#: Fixed price of the first guest in an individual website booking (#878).
+SITE_INDIVIDUAL_BOOKING_PRICE = 8_200
+
 
 def slot_times(
     work_start: time, work_end: time, duration_minutes: int, slot_minutes: int

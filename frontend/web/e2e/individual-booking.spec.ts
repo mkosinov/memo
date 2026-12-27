@@ -352,6 +352,7 @@ async function restoreSeedClientName(page: Page): Promise<void> {
     try {
       const panel = await openIndividualForm(page);
       await fillBooking(page, panel, studio.title, bookingDay(), TIME);
+      await panel.getByRole('button', { name: 'Указать дополнительных гостей' }).click();
       // +1 adult extra: the first guest rides the individual tariff, the
       // extra one rides the service's cheapest group adult tariff.
       await panel
@@ -388,10 +389,10 @@ async function restoreSeedClientName(page: Page): Promise<void> {
             ` JOIN activities a ON a.service_id = t.service_id` +
             ` WHERE a.id = '${activityId}' AND t.is_active = 1 AND ${where}`,
         ).map((row) => Number(row.price));
-      // The multiset {cheapest individual, cheapest group adult} — the
+      // The multiset {fixed individual price, cheapest group adult} — the
       // visitors table is hidden (#698), so the extra seat is anonymous.
       const expected = [
-        Math.min(...tariffPrices(`t.tariff_type = 'individual'`)),
+        8200,
         Math.min(...tariffPrices(`t.tariff_type = 'group' AND t.audience = 'adult'`)),
       ].sort((a, b) => a - b);
       expect(visitPrices).toEqual(expected);

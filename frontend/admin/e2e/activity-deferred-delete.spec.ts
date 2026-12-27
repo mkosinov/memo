@@ -126,6 +126,50 @@ test.describe('Deferred activity delete with undo (GH #286)', () => {
     }
   });
 
+  test('GH #693: a booking refetch does not resurrect a pending delete', async ({ page, request }) => {
+    const activity = await createTestActivity(request);
+    const other = await createTestActivity(request, { start: `${SEED_WEEK_MONDAY}T13:30:00` });
+    const client = await createTestClient(request);
+    let recordId: string | undefined;
+
+    try {
+      await waitForScheduleReady(page, SEED_WEEK_MONDAY);
+      const card = page.getByTestId(`activity-${activity.id}`);
+      const otherCard = page.getByTestId(`activity-${other.id}`);
+      await expect(card).toBeVisible();
+      await expect(otherCard).toContainText('0/8');
+      await enableDeleteMode(page);
+      const commitWait = commitDeleteWait(page, activity.id);
+
+      await withUndoWindow(page, async () => {
+        await clickCard(page, activity.id);
+        await page.clock.fastForward(150);
+        await expect(undoToast(page)).toBeVisible();
+
+        const refetch = page.waitForResponse((response) =>
+          new URL(response.url()).pathname === '/api/v1/activities'
+          && response.request().method() === 'GET'
+          && response.ok(),
+        );
+        recordId = (await createTestRecord(request, other.id, client.id)).id;
+        await (await refetch).finished();
+        await expect.poll(async () => {
+          await page.clock.fastForward(10);
+          return otherCard.textContent();
+        }).toContain('1/8');
+        await expect(card).toHaveCount(0);
+      });
+
+      expect((await commitWait).status()).toBe(204);
+      await expect(card).toHaveCount(0);
+    } finally {
+      if (recordId) await cleanupRecord(request, recordId);
+      await cleanup(request, `/api/v1/activities/${other.id}`);
+      await cleanup(request, `/api/v1/activities/${activity.id}`);
+      await cleanup(request, `/api/v1/clients/${client.id}`);
+    }
+  });
+
   // ── S2: undo inside the window — no committing DELETE was ever sent ──────
 
   test('S2: undo — card returns, no committing DELETE with body, activity survives', async ({

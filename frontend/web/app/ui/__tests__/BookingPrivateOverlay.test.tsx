@@ -378,6 +378,20 @@ describe("BookingPrivateOverlay — the fields (GH #761)", () => {
     expect(screen.getAllByText("Обязательное поле")).toHaveLength(1);
   });
 
+  it("excludes art points from the picker and ignores an art point preselection", () => {
+    renderOverlay({
+      preferredLocation: "art-1",
+      locations: [...LOCATIONS, { id: "art-1", title: "Арт-поинт", kind: "art_point" }],
+    });
+
+    expect(screen.getByTestId("individual-location-trigger")).toHaveTextContent("Выберите студию");
+    fireEvent.click(screen.getByTestId("individual-location-trigger"));
+    const list = within(screen.getByTestId("individual-location-list"));
+    expect(list.getByRole("button", { name: LOCATIONS[0].title })).toBeVisible();
+    expect(list.queryByText("Арт-поинт")).not.toBeInTheDocument();
+    expect(list.queryByText("Арт-поинты")).not.toBeInTheDocument();
+  });
+
   it("the studio picked on the home page is preselected — its title is the form's third line", async () => {
     renderOverlay({ preferredLocation: "loc2" });
 
@@ -537,6 +551,10 @@ describe("BookingPrivateOverlay — additional guests (GH #832)", () => {
       "Итого: 4 500 ₽ · за одного гостя",
     );
 
+    const toggle = screen.getByRole("button", { name: "Указать дополнительных гостей" });
+    expect(screen.getByText("Гостей: 1")).toBeVisible();
+    expect(screen.getByTestId("individual-extra-adults")).not.toBeVisible();
+    fireEvent.click(toggle);
     fireEvent.click(
       within(screen.getByTestId("individual-extra-adults")).getByRole("button", {
         name: "Increase",
@@ -545,6 +563,13 @@ describe("BookingPrivateOverlay — additional guests (GH #832)", () => {
 
     expect(screen.getByTestId("individual-total")).toHaveTextContent("Итого: 8 000 ₽");
     expect(screen.getByTestId("individual-total")).not.toHaveTextContent("за одного гостя");
+
+    fireEvent.click(toggle);
+    expect(screen.getByText("Гостей: 2")).toBeVisible();
+    expect(screen.getByTestId("individual-total")).toHaveTextContent("Итого: 8 000 ₽");
+    expect(screen.getByTestId("individual-extra-adults")).not.toBeVisible();
+    fireEvent.click(toggle);
+    expect(within(screen.getByTestId("individual-extra-adults")).getByText("1")).toBeVisible();
 
     await submit();
     await waitFor(() => expect(mocked.create).toHaveBeenCalledTimes(1));
@@ -555,6 +580,7 @@ describe("BookingPrivateOverlay — additional guests (GH #832)", () => {
     renderOverlay({ preferredLocation: "loc1" });
     await fillBooking();
 
+    fireEvent.click(screen.getByRole("button", { name: "Указать дополнительных гостей" }));
     const increase = within(screen.getByTestId("individual-extra-adults")).getByRole("button", {
       name: "Increase",
     });
@@ -567,6 +593,7 @@ describe("BookingPrivateOverlay — additional guests (GH #832)", () => {
   it("no studio chosen — the counters are parked at zero with the hint", async () => {
     renderOverlay();
     await waitFor(() => expect(screen.getByTestId("individual-extra-adults")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Указать дополнительных гостей" }));
 
     expect(
       within(screen.getByTestId("individual-extra-adults")).getByRole("button", {
@@ -597,6 +624,7 @@ describe("BookingPrivateOverlay — additional guests (GH #832)", () => {
     });
     renderOverlay({ preferredLocation: "loc1" });
     await waitFor(() => expect(screen.getByTestId("individual-extra-kids")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Указать дополнительных гостей" }));
 
     expect(
       within(screen.getByTestId("individual-extra-kids")).getByRole("button", {

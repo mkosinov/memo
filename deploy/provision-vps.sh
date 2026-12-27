@@ -325,16 +325,26 @@ install_authorized_keys() { # $1 home, $2 keys (newline-separated, no trailing \
   local user_home=$1
   local keys=$2
   local ak="$user_home/.ssh/authorized_keys"
-  if [ -f "$ak" ] && [ "$(cat -- "$ak")" = "$keys" ]; then
-    log 'authorized_keys already up to date'
-    return 0
-  fi
   mkdir -p -- "$user_home/.ssh"
   chmod 0700 -- "$user_home/.ssh"
-  printf '%s\n' "$keys" | tee -- "$ak" >/dev/null
-  chmod 0600 -- "$ak"
-  chown -R "$deploy_user:$deploy_user" -- "$user_home/.ssh"
-  log "authorized_keys installed for $deploy_user ($(printf '%s\n' "$keys" | grep -c .) key(s))"
+  (
+    umask 077
+    flock -x 9
+    local key
+    while IFS= read -r key; do
+      if grep -Fqx -- "$key" "$ak"; then
+        continue
+      fi
+      # Keep the existing last key intact even if it has no final newline.
+      if [ -s "$ak" ] && [ -n "$(tail -c 1 -- "$ak")" ]; then
+        printf '\n' >&9
+      fi
+      printf '%s\n' "$key" >&9
+    done <<< "$keys"
+    chmod 0600 -- "$ak"
+    chown -R "$deploy_user:$deploy_user" -- "$user_home/.ssh"
+  ) 9>>"$ak"
+  log "authorized_keys ensured for $deploy_user"
 }
 
 install_sshd_hardening() {

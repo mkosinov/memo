@@ -4,6 +4,7 @@ import {
   PAYMENT_METHOD_LABELS,
   PAYMENT_METHOD_UNSET_LABEL,
 } from "@/app/lib/model/domain/payment-method";
+import { businessDateKey } from "@/app/lib/business-time";
 import { formatDate, formatPrice } from "@/app/lib/mappers/format";
 
 /** Contract payment (GET /my/client/payments items[], #584 branch path) →
@@ -25,13 +26,17 @@ export function toMyPaymentRowView(raw: MyPaymentItem): MyPaymentRowView {
       : raw.method !== null
         ? PAYMENT_METHOD_LABELS[raw.method]
         : PAYMENT_METHOD_UNSET_LABEL;
+  // Payment timestamps are stored as UTC, including legacy values without an offset.
+  const createdAt = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw.created_at)
+    ? raw.created_at
+    : `${raw.created_at}Z`;
   return {
     id: raw.id,
     amountFormatted: formatPrice(raw.amount),
     methodLabel,
     cashboxId: raw.cashbox_id,
     cashboxName: raw.cashbox_name,
-    dateFormatted: formatDate(raw.created_at),
+    dateFormatted: formatDate(businessDateKey(new Date(createdAt))),
     serviceTitle: raw.record.service_title,
     lessonDateFormatted: formatDate(raw.record.activity_date),
   };

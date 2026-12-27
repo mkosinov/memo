@@ -345,11 +345,7 @@ export function DayColumn({ dayIndex, activities, masters, locations = [], servi
     const el = columnRef.current;
     if (!el) return;
     const handler = (e: WheelEvent) => {
-      const now = Date.now();
-      if (now - lastWheelTime.current < 200) {
-        e.preventDefault();
-        return;
-      }
+      if (e.deltaY === 0 || e.ctrlKey) return;
 
       const rect = el.getBoundingClientRect();
       const y = e.clientY - rect.top;
@@ -411,6 +407,8 @@ export function DayColumn({ dayIndex, activities, masters, locations = [], servi
       if (cycleActivities.length <= 1) return;
 
       e.preventDefault();
+      const now = Date.now();
+      if (now - lastWheelTime.current < 200) return;
       lastWheelTime.current = now;
 
       setActiveGroupId(primaryGroup.id);

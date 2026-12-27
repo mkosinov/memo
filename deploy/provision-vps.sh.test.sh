@@ -522,10 +522,16 @@ check '(extra) sudoers grants NOPASSWD'          file_has "$SCEN_DIR/etc/sudoers
 check '(extra) authorized_keys installed'        file_has "$SCEN_DIR/home_root/deploy/.ssh/authorized_keys" "$KEY"
 check '(extra) authorized_keys mode 0600'        mode_is "$SCEN_DIR/home_root/deploy/.ssh/authorized_keys" 600
 
+OWNER_KEY='ssh-ed25519 AAAAOwnerKeyFixture personal@host'
+DEPLOY_KEYS="$SCEN_DIR/home_root/deploy/.ssh/authorized_keys"
+printf '%s\n' "$OWNER_KEY" >> "$DEPLOY_KEYS"
+cp "$DEPLOY_KEYS" "$SCEN_DIR/expected-authorized-keys"
+
 # — run 2 on the SAME state, journal truncated (mutations must NOT repeat) —
 : > "$JOURNAL"
 run_provision --user deploy --pubkey "$SCEN_DIR/pubkey.txt" --server-ip "$GATE_IP"
 
+check 'T2: authorized_keys preserved byte-for-byte' cmp -s "$SCEN_DIR/expected-authorized-keys" "$DEPLOY_KEYS"
 check 'T2: second run exits 0'                       test "$RC" -eq 0
 check 'T2 control: blocks re-ran (ufw journaled)'    jhas '^ufw limit 22/tcp'
 check 'T2 control: blocks re-ran (ln journaled)'     jhas '^ln -sf'

@@ -12,11 +12,14 @@ for the text.
 Contract (family §4.1, fixed here): every top-level key is ALWAYS
 present; values may be null (client not linked, tariff deleted, no map
 url). ``tariffs`` carries ONE element per visit — the visit's tariff
-title (null when the tariff is gone) + the VISIT's price; repeats are
-allowed (aggregation belongs to the template). ``service.tariffs`` is
-a DIFFERENT list — the service's ACTIVE price list (``{title, price}``
-per tariff, ``(created_at, id)`` order), not tied to the record's
-visits (GH #854).
+title and description (null when the tariff is gone) + the VISIT's
+price; repeats are allowed (aggregation belongs to the template).
+``service.tariffs`` is a DIFFERENT list — the service's ACTIVE price
+list (``{title, price, description}`` per tariff, ``(created_at, id)``
+order), not tied to the record's visits (GH #854), filtered to the
+ACTIVITY'S FORMAT: group tariffs for an ordinary lesson, individual
+for a private one (GH #889 — the same ``tariff_type`` selection the
+web schedule and the individual booking already make).
 
 Time interpretation (spec §3.2 — single interpretation pinned there):
 - ``activity.start`` is stored naive local business time and is carried
@@ -35,6 +38,7 @@ from sqlalchemy.orm import selectinload
 
 from src.models.activity import Activity
 from src.models.client import Client
+from src.models.enums import TariffType
 from src.models.location import Location
 from src.models.master import Master
 from src.models.service import Service
@@ -139,14 +143,21 @@ async def build_new_record_snapshot(
     )
     # GH #854: the service's ACTIVE price list — one read, stable creation
     # order; NOT tied to the record's visits (visit-level ``tariffs`` below
-    # keep the frozen §4.1 shape).
+    # keep the frozen §4.1 shape). GH #889: the price list matches the
+    # ACTIVITY'S FORMAT — ``service`` only loads behind an activity, so the
+    # format filter rides the same WHERE clause.
     service_tariffs: list[Tariff] = []
-    if service is not None:
+    if service is not None and activity is not None:
+        format_type = TariffType.INDIVIDUAL if activity.is_private else TariffType.GROUP
         service_tariffs = list(
             (
                 await session.execute(
                     select(Tariff)
-                    .where(Tariff.service_id == service.id, Tariff.is_active.is_(True))
+                    .where(
+                        Tariff.service_id == service.id,
+                        Tariff.is_active.is_(True),
+                        Tariff.tariff_type == format_type,
+                    )
                     .order_by(Tariff.created_at, Tariff.id)
                 )
             )
@@ -175,15 +186,22 @@ async def build_new_record_snapshot(
             {
                 "title": service.title,
                 "tariffs": [
-                    {"title": t.title, "price": t.price} for t in service_tariffs
+                    {"title": t.title, "price": t.price, "description": t.description}
+                    for t in service_tariffs
                 ],
             }
             if service
             else None
         ),
-        # one element per visit; deleted tariff → title null, price stays
+        # one element per visit; deleted tariff → title/description null,
+        # price stays
         "tariffs": [
-            {"title": v.tariff.title if v.tariff else None, "price": v.price} for v in visits
+            {
+                "title": v.tariff.title if v.tariff else None,
+                "price": v.price,
+                "description": v.tariff.description if v.tariff else None,
+            }
+            for v in visits
         ],
         "total_price": record_total_price(visits),
         # guests count of the record (spec решение 1)

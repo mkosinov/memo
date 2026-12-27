@@ -58,6 +58,8 @@ const TEMPLATE_FILTERS = [
   "fmt_time («17:00»)",
   "money («1 500 ₽»)",
 ] as const;
+// The For rule's loop locals (both tariff lists share one element shape).
+const TEMPLATE_LOOP_VARS = ["t.title", "t.price", "t.description"] as const;
 const TEMPLATE_MARKUP_NOTE =
   "Шаблон канала «telegram» использует HTML-разметку (<b>жирный</b>); " +
   "в примере money («1 500 ₽») разделитель тысяч и пробел перед знаком " +
@@ -222,6 +224,9 @@ function TemplatesContent() {
         </p>
         <p><span className="font-semibold">Фильтры: </span>
           {TEMPLATE_FILTERS.map(f => <code key={f} className="mr-1 rounded bg-white px-1 py-0.5">{f}</code>)}
+        </p>
+        <p><span className="font-semibold">Внутри цикла по тарифам (t): </span>
+          {TEMPLATE_LOOP_VARS.map(v => <code key={v} className="mr-1 rounded bg-white px-1 py-0.5">{v}</code>)}
         </p>
         <p>{TEMPLATE_MARKUP_NOTE}</p>
       </div>

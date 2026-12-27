@@ -16,7 +16,11 @@ every top-level key ALWAYS present, values may be null. Covered:
 - minimal snapshot: no client, no tariff, no map — null tolerance,
   new keys present with empty/None values;
 - ``service.tariffs``: active-only, ``(created_at, id)`` order,
-  not tied to the record's visits;
+  not tied to the record's visits, format-matched to the ACTIVITY
+  (GH #889: group tariffs for an ordinary lesson, individual for a
+  private one);
+- tariff element shape: ``{title, price, description}`` on BOTH lists
+  (``description`` null when the tariff is gone or unset).
 - ``activity.date_line``: СЕГОДНЯ/ЗАВТРА prefixes and plain dates —
   the business clock (``business_now``) is monkeypatched for
   determinism;
@@ -68,20 +72,30 @@ def _insert_tariff(
     *,
     tariff_id: str | None = None,
     is_active: int = 1,
+    tariff_type: str = "group",
     created_at: str = "datetime('now')",
 ) -> str:
     """Insert a tariff row directly (no tariff write API) — FK-safe.
 
     ``created_at`` is a SQL literal expression (``datetime('now')`` or a
     quoted ISO string) — explicit stamps make the ``(created_at, id)``
-    snapshot order deterministic.
+    snapshot order deterministic. ``tariff_type`` is the booking FORMAT
+    (``group`` server default; ``individual`` for the private-lesson
+    price, GH #889 fixtures).
     """
     tid = tariff_id if tariff_id is not None else f"tariff-{uuid.uuid4().hex[:8]}"
     query_db_params(
         "INSERT INTO tariffs (id, service_id, title, price, is_active, "
-        f"created_at, updated_at) VALUES (:id, :sid, :title, :price, :ia, "
+        f"tariff_type, created_at, updated_at) VALUES (:id, :sid, :title, :price, :ia, :tt, "
         f"{created_at}, {created_at})",
-        {"id": tid, "sid": service_id, "title": title, "price": price, "ia": is_active},
+        {
+            "id": tid,
+            "sid": service_id,
+            "title": title,
+            "price": price,
+            "ia": is_active,
+            "tt": tariff_type,
+        },
     )
     return tid
 
@@ -193,9 +207,9 @@ class TestFullSnapshot:
         snapshot = await build_new_record_snapshot(db_session, record)
 
         # exact §4.1 top-level key set — always ALL keys; the frozen visit
-        # tariff entry keeps exactly {title, price}
+        # tariff entry keeps exactly {title, price, description}
         assert set(snapshot) == SNAPSHOT_KEYS
-        assert all(set(t) == {"title", "price"} for t in snapshot["tariffs"])
+        assert all(set(t) == {"title", "price", "description"} for t in snapshot["tariffs"])
 
         # event block
         event = snapshot["event"]
@@ -225,15 +239,15 @@ class TestFullSnapshot:
         assert snapshot["service"] == {
             "title": "Картина маслом",
             "tariffs": [
-                {"title": "Взрослый", "price": 3500},
-                {"title": "Детский", "price": 2500},
+                {"title": "Взрослый", "price": 3500, "description": None},
+                {"title": "Детский", "price": 2500, "description": None},
             ],
         }
 
         # visit tariffs: one element per visit — tariff title + VISIT price
         assert sorted(snapshot["tariffs"], key=lambda t: t["price"]) == [
-            {"title": "Детский", "price": 2500},
-            {"title": "Взрослый", "price": 3500},
+            {"title": "Детский", "price": 2500, "description": None},
+            {"title": "Взрослый", "price": 3500, "description": None},
         ]
 
         assert snapshot["total_price"] == 6000
@@ -299,8 +313,8 @@ class TestMinimalSnapshot:
 
         assert set(snapshot) == SNAPSHOT_KEYS
         assert snapshot["client"] is None
-        # deleted/unattached tariff → title null, price = the visit's price
-        assert snapshot["tariffs"] == [{"title": None, "price": 1500}]
+        # deleted/unattached tariff → title/description null, price = the visit's price
+        assert snapshot["tariffs"] == [{"title": None, "price": 1500, "description": None}]
         assert snapshot["total_price"] == 1500
         # GH #854: new keys present on the incomplete-data shape too
         assert snapshot["seats"] == 1
@@ -372,15 +386,135 @@ class TestServiceTariffs:
         # the oldest tariff is INACTIVE — excluded; the rest in stamp order,
         # the same-stamp pair by id (А before Б)
         assert snapshot["service"]["tariffs"] == [
-            {"title": "Январь", "price": 1000},
-            {"title": "Февраль", "price": 2000},
-            {"title": "Март", "price": 3000},
-            {"title": "А-пара", "price": 100},
-            {"title": "Б-пара", "price": 200},
+            {"title": "Январь", "price": 1000, "description": None},
+            {"title": "Февраль", "price": 2000, "description": None},
+            {"title": "Март", "price": 3000, "description": None},
+            {"title": "А-пара", "price": 100, "description": None},
+            {"title": "Б-пара", "price": 200, "description": None},
         ]
         # NOT tied to visits: the visit has no tariff (frozen shape keeps
         # title None) while the price list is full
-        assert snapshot["tariffs"] == [{"title": None, "price": 3500}]
+        assert snapshot["tariffs"] == [{"title": None, "price": 3500, "description": None}]
+        json.dumps(snapshot)
+
+
+class TestServiceTariffsFormat:
+    """GH #889: ``service.tariffs`` matches the ACTIVITY'S FORMAT —
+    group tariffs for an ordinary lesson (``is_private`` false), individual
+    for a private one. A service with mixed tariffs must not leak the other
+    format's prices into the confirmation's price block; an empty result
+    after the filter keeps the key with ``[]`` (the template guard skips
+    the block)."""
+
+    async def test_group_activity_lists_only_group_tariffs(
+        self,
+        api_client,
+        db_session,
+        create_master,
+        create_service,
+        create_location,
+        create_client,
+    ) -> None:
+        master = create_master()
+        service = create_service()
+        location = create_location()
+        activity = _post_activity(
+            api_client, master, service, location, datetime(2026, 11, 19, 18, 0)
+        )
+        _insert_tariff(service["id"], "Взрослый", 3000, created_at="'2026-01-02 10:00:00'")
+        _insert_tariff(service["id"], "Детский", 2500, created_at="'2026-01-03 10:00:00'")
+        _insert_tariff(
+            service["id"],
+            "Индивидуальное",
+            5000,
+            tariff_type="individual",
+            created_at="'2026-01-04 10:00:00'",
+        )
+
+        client = create_client()
+        body = _post_record(api_client, activity, client, price=3000)
+        record = await _load_record(db_session, body["id"])
+        snapshot = await build_new_record_snapshot(db_session, record)
+
+        assert snapshot["service"]["tariffs"] == [
+            {"title": "Взрослый", "price": 3000, "description": None},
+            {"title": "Детский", "price": 2500, "description": None},
+        ]
+        json.dumps(snapshot)
+
+    async def test_private_activity_lists_only_individual_tariffs(
+        self,
+        api_client,
+        db_session,
+        create_master,
+        create_service,
+        create_location,
+        create_client,
+    ) -> None:
+        master = create_master()
+        service = create_service()
+        location = create_location()
+        activity = _post_activity(
+            api_client, master, service, location, datetime(2026, 11, 19, 18, 0)
+        )
+        _insert_tariff(service["id"], "Взрослый", 3000, created_at="'2026-01-02 10:00:00'")
+        _insert_tariff(
+            service["id"],
+            "Индивидуальное",
+            5000,
+            tariff_type="individual",
+            created_at="'2026-01-03 10:00:00'",
+        )
+
+        # book the record first (booking rules see the ordinary activity),
+        # then flip the format via SQL — the _stage_event precedent for
+        # shaping snapshot inputs after the booking
+        client = create_client()
+        body = _post_record(api_client, activity, client, price=5000)
+        query_db_params(
+            "UPDATE activities SET is_private = 1 WHERE id = :aid",
+            {"aid": activity["id"]},
+        )
+        record = await _load_record(db_session, body["id"])
+        snapshot = await build_new_record_snapshot(db_session, record)
+
+        assert snapshot["service"]["tariffs"] == [
+            {"title": "Индивидуальное", "price": 5000, "description": None},
+        ]
+        json.dumps(snapshot)
+
+    async def test_no_format_match_leaves_empty_price_list(
+        self,
+        api_client,
+        db_session,
+        create_master,
+        create_service,
+        create_location,
+        create_client,
+    ) -> None:
+        master = create_master()
+        service = create_service()
+        location = create_location()
+        activity = _post_activity(
+            api_client, master, service, location, datetime(2026, 11, 19, 18, 0)
+        )
+        _insert_tariff(
+            service["id"],
+            "Индивидуальное",
+            5000,
+            tariff_type="individual",
+            created_at="'2026-01-02 10:00:00'",
+        )
+
+        client = create_client()
+        body = _post_record(api_client, activity, client, price=5000)
+        record = await _load_record(db_session, body["id"])
+        snapshot = await build_new_record_snapshot(db_session, record)
+
+        # the filter leaves nothing — the key stays with [], the template's
+        # {% if service.tariffs %} guard skips the price block
+        assert snapshot["service"]["title"] == service["title"]
+        assert snapshot["service"]["tariffs"] == []
         json.dumps(snapshot)
 
 

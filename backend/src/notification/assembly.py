@@ -170,7 +170,10 @@ def validate_template_body(body: str) -> None:
             root = node.node
             if not isinstance(root, nodes.Name):
                 raise RenderError("invalid notification template")
-            if root.name == local and node.attr in {"title", "price"}:
+            # Loop locals: both tariff lists share ONE element shape
+            # (``{title, price, description}``) — ``description`` joined
+            # beside ``title``/``price`` (the #889 session, owner request).
+            if root.name == local and node.attr in {"title", "price", "description"}:
                 return
             if node.attr in _PATHS.get(root.name, set()):
                 return
@@ -250,7 +253,8 @@ def preview_snapshot() -> dict[str, Any]:
     (the «ЗАВТРА» prefix) instead of contradicting its own activity
     date, as the frozen constant did. New-sample fields per решение 9: ``seats``,
     ``service.tariffs``, ``location.payment``; the other fields carry the
-    long-standing preview values.
+    long-standing preview values. Both tariff samples carry ``description``
+    (the #889 session's loop-local addition) so a preview shows the note text.
 
     The snapshot-side helpers are imported lazily: this module keeps its
     «NO database imports» seam for the worker, and only the dispatcher
@@ -272,11 +276,15 @@ def preview_snapshot() -> dict[str, Any]:
         "service": {
             "title": "Занятие",
             "tariffs": [
-                {"title": "дети от 6 до 12 лет", "price": 1900},
-                {"title": "взрослые и дети от 12 лет", "price": 2300},
+                {"title": "дети от 6 до 12 лет", "price": 1900, "description": "материалы включены"},
+                {
+                    "title": "взрослые и дети от 12 лет",
+                    "price": 2300,
+                    "description": "материалы не включены",
+                },
             ],
         },
-        "tariffs": [{"title": "Разовое", "price": 1500}],
+        "tariffs": [{"title": "Разовое", "price": 1500, "description": "одно занятие"}],
         "total_price": 1500,
         "seats": 1,
         "location": {

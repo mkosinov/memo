@@ -125,6 +125,7 @@ export function WeekView() {
     updateActivity,
     showToast,
     gridFrequency,
+    gridStartMinutes,
   });
 
   // Use pre-built index from schedule context for O(1) day lookups

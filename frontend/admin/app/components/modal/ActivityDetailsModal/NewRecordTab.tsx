@@ -8,10 +8,27 @@ import { getClientsPaged, ChannelSchema } from '@memo/api-client';
 import type { Channel } from '@memo/api-client';
 import type { Tariff } from '@memo/domain';
 import type { CreateRecordInput } from '@/hooks/useRecordMutations';
+import { useQuery } from '@tanstack/react-query';
+import { getClientVisitors } from '@memo/api-client';
+import { qk } from '@/lib/queryKeys';
+import { VisitorSuggestions } from '@/app/components/shared/record/VisitorSuggestions';
 import { resolveDefaultTariff } from '@/lib/tariff-resolver';
+
+function PickedClientVisitorSuggestions({
+  clientId,
+  ...props
+}: Omit<React.ComponentProps<typeof VisitorSuggestions>, 'visitors'> & { clientId: string }) {
+  const { data = [] } = useQuery({
+    queryKey: qk.visitors(clientId),
+    queryFn: () => getClientVisitors(clientId),
+  });
+
+  return <VisitorSuggestions {...props} visitors={data.map((visitor) => [visitor.id, visitor] as const)} />;
+}
 
 interface NewVisitor {
   tempId: string;
+  visitor_id?: string;
   name: string;
   age: string;
   tariffId: string;
@@ -57,10 +74,12 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
   // belongs to the client card). × detaches the pick and restores typing.
   const handlePick = useCallback((client: PickedClient) => {
     setPickedClient(client);
+    setVisitors((rows) => rows.filter((row) => !row.visitor_id));
   }, []);
 
   const handleClearPick = useCallback(() => {
     setPickedClient(null);
+    setVisitors((rows) => rows.filter((row) => !row.visitor_id));
     setPhone('');
     setName('');
   }, []);
@@ -86,7 +105,7 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
       ...prev,
       // GH #284: default via the single resolver (empty age → adult side).
       {
-        tempId: `v_${Date.now()}`,
+        tempId: crypto.randomUUID(),
         name: '',
         age: '',
         tariffId: resolveDefaultTariff(serviceTariffs, null)?.id ?? '',
@@ -100,7 +119,7 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
 
   const updateVisitor = useCallback((tempId: string, field: keyof NewVisitor, value: string) => {
     setVisitors((prev) =>
-      prev.map((v) => (v.tempId === tempId ? { ...v, [field]: value } : v)),
+      prev.map((v) => (v.tempId === tempId ? { ...v, [field]: value, visitor_id: field === 'name' ? undefined : v.visitor_id } : v)),
     );
   }, []);
 
@@ -169,10 +188,15 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
         showToast('Проверьте номер телефона — возможно, он введён не полностью');
         return; // nothing fetched, nothing created
       }
+      const trimmedName = name.trim();
+      if (!trimmedName) {
+        showToast('Укажите имя клиента');
+        return;
+      }
       onSubmit({
         kind: 'unpicked',
         phone,
-        name,
+        name: trimmedName,
         client_id: null,
         visitors,
         notify,
@@ -264,12 +288,30 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
               value={visitor.name}
               onChange={(e) => updateVisitor(visitor.tempId, 'name', e.target.value)}
             />
+            {pickedClient && (
+              <PickedClientVisitorSuggestions
+                clientId={pickedClient.id}
+                name={visitor.name}
+                selectedId={visitor.visitor_id}
+                usedIds={new Set(visitors.map((row) => row.visitor_id))}
+                onSelect={(id, selected) => {
+                  setVisitors((rows) => rows.map((row) => row.tempId === visitor.tempId ? {
+                    ...row,
+                    visitor_id: id,
+                    name: selected.name,
+                    age: selected.age?.toString() ?? '',
+                    tariffId: resolveDefaultTariff(serviceTariffs, selected.age)?.id ?? row.tariffId,
+                  } : row));
+                }}
+              />
+            )}
             <input
               type="number"
               placeholder="Возраст"
               className="w-20 rounded-lg border px-3 py-2 text-sm max-md:min-h-11"
               style={inputStyle}
               value={visitor.age}
+              disabled={!!visitor.visitor_id}
               onChange={(e) => updateVisitorAge(visitor.tempId, e.target.value, visitor.tariffId)}
             />
             <select

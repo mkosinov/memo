@@ -223,6 +223,8 @@ export function DayView() {
     updateActivity,
     showToast,
     gridFrequency,
+    gridStartMinutes,
+    preserveActivityDay: true,
     columnField,
     archivedColumnIds,
   });

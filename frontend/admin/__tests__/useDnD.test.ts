@@ -81,7 +81,7 @@ describe('useDnD', () => {
     );
   }
 
-  function renderDnDWithFrequency(freq: number) {
+  function renderDnDWithFrequency(freq: number, gridStartMinutes?: number) {
     return renderHook(() =>
       useDnD({
         activities: mocks.activities,
@@ -89,6 +89,7 @@ describe('useDnD', () => {
         updateActivity: mocks.updateActivity,
         showToast: mocks.showToast,
         gridFrequency: freq,
+        gridStartMinutes,
       }),
     );
   }
@@ -384,6 +385,21 @@ describe('useDnD', () => {
   });
 
   describe('gridFrequency snapping', () => {
+    it('previews and saves the slot on the same timeline when the grid starts at 08:00', () => {
+      const { result } = renderDnDWithFrequency(30, 480);
+      act(() => {
+        result.current.onDragStart({
+          active: { id: 'ev_1', data: { current: { activity: mockActivities[0] } } },
+        });
+      });
+      const over = { id: 'slot-0-4', data: {} };
+      act(() => result.current.onDragOver({ over }));
+      expect(result.current.draggedSnappedTime).toBe(600);
+
+      act(() => result.current.onDragEnd({ active: { id: 'ev_1' }, over }));
+      expect(mocks.updateActivity).toHaveBeenCalledWith('ev_1', { dayIndex: 0, startMinutes: 600 });
+    });
+
     it('snaps to 15-min grid when gridFrequency=15', () => {
       // With gridFrequency=15, slot-0-1 = 540 + 1*15 = 555 (9:15)
       const { result } = renderDnDWithFrequency(15);

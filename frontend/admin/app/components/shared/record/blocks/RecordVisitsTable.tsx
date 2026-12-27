@@ -1,5 +1,6 @@
 'use client';
 
+import { VisitorSuggestions } from '../VisitorSuggestions';
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import type { VisitResponse, TariffResponse, VisitPatch } from '@memo/api-client';
 import type { VisitStatus } from '@memo/domain';
@@ -29,6 +30,7 @@ export interface VisitRow {
 }
 
 interface VisitFormState {
+  visitor_id?: string;
   name: string;
   age: number | null;
   tariff_id: string | null;
@@ -123,7 +125,7 @@ export interface RecordVisitsTableProps {
   clientId: string;
   isReadOnly?: boolean;
   /** POST new visit (2-step: createVisitor → createVisit). Returns saved VisitResponse. */
-  onAddVisit: (data: { client_id: string; name: string; age?: number; tariff_id?: string | null; price: number }) => Promise<VisitResponse>;
+  onAddVisit: (data: { client_id: string; visitor_id?: string; name: string; age?: number; tariff_id?: string | null; price: number }) => Promise<VisitResponse>;
   /** PATCH existing visit (tariff/price/status). Returns updated VisitResponse. */
   onPatchVisit: (visitId: string, data: VisitPatch) => Promise<VisitResponse>;
   /** DELETE existing visit. */
@@ -152,13 +154,16 @@ function AgeSelect({
   value,
   onChange,
   testId,
+  disabled,
 }: {
   value: number | null;
   onChange: (age: number | null) => void;
   testId?: string;
+  disabled?: boolean;
 }) {
   return (
     <select
+      disabled={disabled}
       value={value != null ? String(value) : 'adult'}
       onChange={(e) => {
         const v = e.target.value;
@@ -313,6 +318,7 @@ export function RecordVisitsTable({
       const saved = await onAddVisit({
         client_id: clientId,
         name: data.name,
+        ...(data.visitor_id ? { visitor_id: data.visitor_id } : {}),
         age: data.age ?? undefined,
         tariff_id: data.tariff_id,
         price: data.price,
@@ -422,14 +428,41 @@ export function RecordVisitsTable({
                   <span className={`truncate ${formState.name ? 'text-ink' : 'text-ink-light italic'}`}>
                     {formState.name || 'Аноним'}
                   </span>
+                ) : isNew ? (
+                  <div>
+                    <input
+                      autoFocus
+                      value={formState.name}
+                      placeholder="Имя нового посетителя"
+                      data-testid="add-visitor-name"
+                      className="w-full rounded border px-2 py-0.5 text-sm"
+                      onChange={(event) => {
+                        handleChange('name', event.target.value);
+                        handleChange('visitor_id', undefined);
+                      }}
+                    />
+                    <VisitorSuggestions
+                      visitors={visitorsMap}
+                      name={formState.name}
+                      selectedId={formState.visitor_id}
+                      usedIds={new Set(visits.map((visit) => visit.visitor_id))}
+                      onSelect={(id, selected) => {
+                        handleChange('visitor_id', id);
+                        handleChange('name', selected.name);
+                        handleChange('age', selected.age);
+                        const tariff = resolveDefaultTariff(tariffs, selected.age);
+                        if (tariff) {
+                          handleChange('tariff_id', tariff.id);
+                          handleChange('price', tariff.price);
+                        }
+                      }}
+                    />
+                  </div>
                 ) : (
                   <InlineEditCell
-                    value={isNew ? formState.name : (visitor?.name ?? formState.name)}
+                    value={visitor?.name ?? formState.name}
                     onCommit={(v) => {
-                      if (isNew) {
-                        handleChange('name', v);
-                        // Save is triggered by row-level handleSave (Enter/blur)
-                      } else if (r.id && r.visitor_id == null) {
+                      if (r.id && r.visitor_id == null) {
                         // #257 D7: convert the saved anonymous row — one point
                         // PATCH /visits/{id} {visitor_id}. Track the typed name
                         // in formState so the settle-reset below produces a real
@@ -446,8 +479,6 @@ export function RecordVisitsTable({
                     }}
                     title={formState.name || ''}
                     placeholder="Аноним"
-                    autoFocus={isNew}
-                    data-testid={isNew ? 'add-visitor-name' : undefined}
                   />
                 ),
 
@@ -457,6 +488,7 @@ export function RecordVisitsTable({
                   </span>
                 ) : (
                   <AgeSelect
+                    disabled={isNew && !!formState.visitor_id}
                     value={isNew ? formState.age : (visitor?.age ?? formState.age)}
                     onChange={(age) => {
                       // GH #284 (spec §2.5): ANY age change re-substitutes the

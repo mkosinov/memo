@@ -1,5 +1,6 @@
 'use client';
 
+import { VisitorSuggestions } from '@/app/components/shared/record/VisitorSuggestions';
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import type { DependencyNode, RecordResponse, RecordView } from '@memo/api-client';
 import { patchVisitor, ApiError } from '@memo/api-client';
@@ -88,6 +89,7 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
   // Cleared by the verification click or any subsequent successful save.
   const [unknownOutcome, setUnknownOutcome] = useState(false);
   const [addVisitorOpen, setAddVisitorOpen] = useState(false);
+  const [selectedVisitorId, setSelectedVisitorId] = useState<string>();
   const [newVisitorName, setNewVisitorName] = useState('');
   const [newVisitorAge, setNewVisitorAge] = useState('');
   const [commentEditing, setCommentEditing] = useState(false);
@@ -176,6 +178,7 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
     addVisit({
       client_id: clientId,
       name,
+      visitor_id: selectedVisitorId,
       age: newVisitorAge.trim() === '' ? undefined : Number(newVisitorAge),
       tariff_id: firstTariff?.id ?? null,
       price: firstTariff?.price ?? 0,
@@ -183,10 +186,11 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
       .then(() => {
         setAddVisitorOpen(false);
         setNewVisitorName('');
+        setSelectedVisitorId(undefined);
         setNewVisitorAge('');
       })
       .catch((err) => showToast(parseApiError(err).message, 'error'));
-  }, [newVisitorName, newVisitorAge, clientId, tariffs, addVisit, showToast]);
+  }, [newVisitorName, newVisitorAge, selectedVisitorId, clientId, tariffs, addVisit, showToast]);
 
   const handleSubmitPayment = useCallback(() => {
     const amount = Number(payAmount);
@@ -384,8 +388,22 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
                 className="w-full rounded-lg border px-3 py-2 text-sm max-md:min-h-11"
                 style={{ borderColor: 'var(--line)' }}
                 value={newVisitorName}
-                onChange={(e) => setNewVisitorName(e.target.value)}
+                onChange={(e) => {
+                  setNewVisitorName(e.target.value);
+                  setSelectedVisitorId(undefined);
+                }}
                 data-testid="record-new-visitor-name"
+              />
+              <VisitorSuggestions
+                visitors={visitorsMap}
+                name={newVisitorName}
+                selectedId={selectedVisitorId}
+                usedIds={new Set(visits.map((visit) => visit.visitor_id))}
+                onSelect={(id, visitor) => {
+                  setSelectedVisitorId(id);
+                  setNewVisitorName(visitor.name);
+                  setNewVisitorAge(visitor.age?.toString() ?? '');
+                }}
               />
               <input
                 type="text"
@@ -394,6 +412,7 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
                 className="w-full rounded-lg border px-3 py-2 text-sm max-md:min-h-11"
                 style={{ borderColor: 'var(--line)' }}
                 value={newVisitorAge}
+                disabled={!!selectedVisitorId}
                 onChange={(e) => setNewVisitorAge(e.target.value.replace(/[^\d]/g, ''))}
                 data-testid="record-new-visitor-age"
               />
@@ -404,7 +423,7 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
                 className="w-full rounded-lg px-3 py-2 text-sm font-medium text-white disabled:opacity-40 max-md:min-h-11"
                 style={{ backgroundColor: 'var(--brand)' }}
               >
-                Добавить
+                {selectedVisitorId ? 'Добавить выбранного' : 'Создать нового'}
               </button>
             </div>
           )}

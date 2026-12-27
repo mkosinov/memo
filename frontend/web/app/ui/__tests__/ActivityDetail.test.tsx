@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import type { ActivityView } from "../../lib/model/view/activity";
 import type { GalleryPhotoView } from "../../lib/model/view/gallery";
@@ -356,113 +356,42 @@ describe("ActivityDetail", () => {
     expect(screen.queryByText(/Включает материалы и холст/)).not.toBeInTheDocument();
   });
 
-  // --- "В другой раз" with clickable activity pills ---
+  describe("В другой раз", () => {
+    const current = { ...mockActivity, time: "17:30" };
+    const tomorrow = { ...current, id: "tomorrow", date: "2026-05-21", time: "20:30" };
 
-  it('displays "В другой раз" section with other activities', () => {
-    const act2: ActivityView = {
-      ...mockActivity,
-      id: "act-2",
-      title: "Акварельный этюд",
-      dateFormatted: "17 мая, суббота",
-      time: "10:30 – 12:30",
-    };
-    render(
-      <ActivityDetail
-        isOpen
-        onClose={vi.fn()}
-        activityId="act-1"
-        activities={[mockActivity, act2]}
-      />
-    );
-    expect(screen.getByText("В другой раз")).toBeInTheDocument();
-    expect(screen.getByText("17 мая, суббота 10:30 – 12:30")).toBeInTheDocument();
-  });
+    beforeEach(() => { vi.setSystemTime(new Date("2026-05-20T12:00:00Z")); });
+    afterEach(() => { vi.useRealTimers(); });
 
-  it("does not suggest another service even when its location, material and category match", () => {
-    render(
-      <ActivityDetail
-        isOpen
-        onClose={vi.fn()}
-        activityId={mockActivity.id}
-        activities={[mockActivity, { ...mockActivity, id: "act-2", serviceId: "other-service" }]}
-      />
-    );
-    expect(screen.queryByText("В другой раз")).not.toBeInTheDocument();
-  });
+    it("lists only tomorrow when the other rows are the opened slot or a different service", () => {
+      const select = vi.fn();
+      render(<ActivityDetail isOpen onClose={vi.fn()} activityId={current.id}
+        activities={[current, tomorrow, { ...current, id: "same-slot" },
+          { ...tomorrow, id: "different-service", serviceId: "different-service", time: "19:00" }]}
+        onSelectActivity={select} />);
+      expect(screen.getByText("В другой раз")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Сегодня в 17:30" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Завтра в 19:00" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Завтра в 20:30" }));
+      expect(select).toHaveBeenCalledWith(tomorrow);
+    });
 
-  it("calls onSelectActivity when an activity pill is clicked", () => {
-    const handleSelect = vi.fn();
-    const act2: ActivityView = {
-      ...mockActivity,
-      id: "act-2",
-      title: "Акварельный этюд",
-      dateFormatted: "17 мая, суббота",
-      time: "10:30 – 12:30",
-    };
-    render(
-      <ActivityDetail
-        isOpen
-        onClose={vi.fn()}
-        activityId="act-1"
-        activities={[mockActivity, act2]}
-        onSelectActivity={handleSelect}
-      />
-    );
-    const pill = screen.getByText("17 мая, суббота 10:30 – 12:30");
-    fireEvent.click(pill);
-    expect(handleSelect).toHaveBeenCalledWith(act2);
-  });
+    it("includes other upcoming times today and keeps chronological order", () => {
+      render(<ActivityDetail isOpen onClose={vi.fn()} activityId={current.id}
+        activities={[current, tomorrow, { ...current, id: "later", time: "19:30" },
+          { ...current, id: "earlier", time: "16:00" }, { ...current, id: "past", time: "11:00" }]} />);
+      expect(screen.getAllByRole("button", { name: /^(Сегодня|Завтра) в/ }).map((button) => button.textContent))
+        .toEqual(["Сегодня в 16:00", "Сегодня в 19:30", "Завтра в 20:30"]);
+    });
 
-  it("calls onSelectActivity with correct activity when multiple options exist", () => {
-    const handleSelect = vi.fn();
-    const act2: ActivityView = {
-      ...mockActivity,
-      id: "act-2",
-      title: "Акварельный этюд",
-      dateFormatted: "17 мая, суббота",
-      time: "10:30 – 12:30",
-    };
-    const act3: ActivityView = {
-      ...mockActivity,
-      id: "act-3",
-      title: "Масляная живопись",
-      dateFormatted: "18 мая, воскресенье",
-      time: "17:00 – 19:00",
-    };
-    render(
-      <ActivityDetail
-        isOpen
-        onClose={vi.fn()}
-        activityId="act-1"
-        activities={[mockActivity, act2, act3]}
-        onSelectActivity={handleSelect}
-      />
-    );
-    const pill = screen.getByText("18 мая, воскресенье 17:00 – 19:00");
-    fireEvent.click(pill);
-    expect(handleSelect).toHaveBeenCalledWith(act3);
-  });
-
-  it("limits other activities to 6 options maximum", () => {
-    const extraActivities = Array.from({ length: 8 }, (_, i) => ({
-      ...mockActivity,
-      id: `act-${i + 2}`,
-      title: `Активность ${i + 2}`,
-      dateFormatted: `${17 + i} мая, пятница`,
-      time: "10:30 – 12:30",
-    }));
-    render(
-      <ActivityDetail
-        isOpen
-        onClose={vi.fn()}
-        activityId="act-1"
-        activities={[mockActivity, ...extraActivities]}
-      />
-    );
-    const pills = screen.getAllByText(/мая, пятница/);
-    expect(pills.length).toBe(6);
-    const seventh = screen.queryByText("24 мая, пятница 10:30 – 12:30");
-    expect(seventh).not.toBeInTheDocument();
+    it("limits the options to six", () => {
+      const extras = Array.from({ length: 8 }, (_, i) => ({
+        ...tomorrow, id: `session-${i}`, time: `${10 + i}:30`,
+      }));
+      render(<ActivityDetail isOpen onClose={vi.fn()} activityId={current.id}
+        activities={[current, ...extras]} />);
+      expect(screen.getAllByRole("button", { name: /^Завтра в/ })).toHaveLength(6);
+    });
   });
 
   // ── Photo strip (GH #576, spec §6.5): cover + service photos ──

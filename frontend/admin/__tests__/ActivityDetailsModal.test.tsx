@@ -1491,6 +1491,15 @@ describe('NewRecordTab — unpicked completeness guard (GH #221 Task 7)', () => 
     );
   });
 
+  it.each(['', '   '])('blocks an unpicked client with name %j', (name) => {
+    render(<NewRecordTab {...guardProps} />);
+    fireEvent.change(screen.getByTestId('input-client-name'), { target: { value: name } });
+    fireEvent.click(screen.getByTestId('btn-create-record'));
+
+    expect(guardProps.onSubmit).not.toHaveBeenCalled();
+    expect(guardProps.showToast).toHaveBeenCalledWith('Укажите имя клиента');
+  });
+
   it('(0c) out-of-list paste («без страны» with digits) blocks the save with «Выберите страну из списка»; nothing submitted (GH #414 fix)', () => {
     // The pasted «+1 …» number has no list country: the compact lift is ''
     // (indistinguishable from empty), so pre-fix the save sailed through and

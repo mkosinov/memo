@@ -548,18 +548,33 @@ test.describe('ActivityDetailsModal — Real User Scenarios', () => {
 
   // ── Scenario 10: Validation — cannot submit without name ──────────────
 
-  test('10. Can create record without name (name is optional)', async ({ page }) => {
+  test('10. Requires a client name and allows booking without a phone (#813)', async ({ page }) => {
     await openAddTab(page);
+    const name = page.getByTestId('input-client-name');
+    const submit = page.getByTestId('btn-create-record');
+    const countClients = () => queryDBRow('SELECT COUNT(*) AS count FROM clients')?.count;
+    const countRecords = () => queryDBRow('SELECT COUNT(*) AS count FROM records')?.count;
+    const clientsBefore = countClients();
+    const recordsBefore = countRecords();
 
-    // Leave name empty
-    await page.locator('[data-testid="input-client-name"]').fill('');
+    await name.fill('   ');
+    await submit.click();
 
-    // Submit
-    await page.locator('[data-testid="btn-create-record"]').click();
+    await expect(page.getByText('Укажите имя клиента', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('new-record-tab')).toBeVisible();
+    expect(countClients()).toBe(clientsBefore);
+    expect(countRecords()).toBe(recordsBefore);
 
-    // Should succeed — name is optional, verify success toast appears
-    // The toast role="status" shows "Запись создана"
-    await expect(page.locator('[role="status"]')).toBeVisible({ timeout: 5000 });
+    const clientName = 'Гость без телефона — E2E #813';
+    await name.fill(clientName);
+    await submit.click();
+
+    await expect(page.getByText('Запись создана', { exact: true })).toBeVisible();
+    const saved = queryDBRow(
+      `SELECT clients.phone FROM records JOIN clients ON clients.id = records.client_id WHERE clients.name = '${clientName}'`,
+    );
+    expect(saved).not.toBeNull();
+    expect(saved?.phone || null).toBeNull();
   });
 
   // ── Scenario 11: Channel select always visible ────────────────────────

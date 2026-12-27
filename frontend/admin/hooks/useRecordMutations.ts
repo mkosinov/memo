@@ -75,7 +75,7 @@ interface CreateRecordBase {
    *  RecordCreate has always carried `comment`; normalized (trimmed,
    *  empty → null) in the create body. */
   comment?: string;
-  visitors: Array<{ name: string; age?: string; tariffId: string }>;
+  visitors: Array<{ visitor_id?: string; name: string; age?: string; tariffId: string }>;
 }
 
 /**
@@ -182,6 +182,10 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
       //    blocked (fail closed), never a silent create of an unchecked
       //    client.
       let clientId: string;
+      const selectedIds = input.visitors.flatMap((v) => v.visitor_id ? [v.visitor_id] : []);
+      if (new Set(selectedIds).size !== selectedIds.length) {
+        throw new ApiError(0, 'Посетитель уже добавлен в эту запись');
+      }
       let createdClientId: string | null = null;
       if (input.kind === 'picked') {
         clientId = input.client_id;
@@ -216,10 +220,12 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
         }
       }
 
-      // 2. Create visitors (skip empty names)
+      // Link selected visitors before falling back to creating named visitors.
       const visitData: Array<{ visitorId: string; tariffId?: string }> = [];
       for (const v of input.visitors) {
-        if (v.name) {
+        if (v.visitor_id) {
+          visitData.push({ visitorId: v.visitor_id, tariffId: v.tariffId || undefined });
+        } else if (v.name.trim()) {
           const visitor = await createVisitor({
             client_id: clientId,
             name: v.name,
@@ -562,10 +568,33 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
    * visit. Without this, booking 1 anonymous seat and then naming the
    * visitor produced 2 seats: «именной посетитель и аноним».
    */
+  const linkingVisitorIds = useRef(new Set<string>());
   const addVisit = useCallback(
-    async (data: { client_id: string; name: string; age?: number; tariff_id?: string | null; price: number }) => {
+    async (data: { client_id: string; visitor_id?: string; name: string; age?: number; tariff_id?: string | null; price: number }) => {
       const record = queryClient.getQueryData<RecordResponse>(qk.record(recordId));
       const anonymousVisit = record?.visits.find((v) => !v.visitor_id);
+      if (linkingVisitorIds.current.size && !linkingVisitorIds.current.has(data.visitor_id ?? '')) {
+        throw new ApiError(0, 'Дождитесь сохранения посетителя и повторите');
+      }
+      if (data.visitor_id) {
+        const visitorId = data.visitor_id;
+        const pending = linkingVisitorIds.current;
+        if (pending.has(visitorId) || record?.visits.some((visit) => visit.visitor_id === visitorId)) {
+          throw new ApiError(0, 'Посетитель уже добавлен в эту запись');
+        }
+        pending.add(visitorId);
+        try {
+          const fields = { visitor_id: visitorId, tariff_id: data.tariff_id ?? null, price: data.price };
+          const visit = anonymousVisit
+            ? await patchVisit(anonymousVisit.id, fields)
+            : await createVisit({ record_id: recordId, ...fields });
+          if (!anonymousVisit) upsertVisit(queryClient, recordId, visit);
+          invalidateRecordAndLists();
+          return visit;
+        } finally {
+          pending.delete(visitorId);
+        }
+      }
       if (anonymousVisit) {
         const visit = await convertAnonymousVisit(
           anonymousVisit.id,
@@ -596,7 +625,7 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
       invalidateRecordAndLists();
       return visit;
     },
-    [recordId, queryClient, convertAnonymousVisit, invalidateRecordAndLists],
+    [recordId, queryClient, patchVisit, convertAnonymousVisit, invalidateRecordAndLists],
   );
 
   const patchPayment = useCallback(

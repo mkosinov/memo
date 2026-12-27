@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useCallback, useMemo } from 'react';
-import { DndContext, DragOverlay, closestCorners, rectIntersection, useSensor, useSensors, PointerSensor, TouchSensor, KeyboardSensor } from '@dnd-kit/core';
+import { DndContext, DragOverlay, closestCorners, pointerWithin, rectIntersection, useSensor, useSensors, PointerSensor, TouchSensor, KeyboardSensor } from '@dnd-kit/core';
 import type { CollisionDetection } from '@dnd-kit/core';
 import { SortableContext, horizontalListSortingStrategy, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
@@ -27,7 +27,7 @@ import { formatTime, toISODate } from '@/lib/datetime';
 /**
  * Custom collision detection that separates column drags from activity drags.
  * When dragging a column header, only considers other column headers as drop targets.
- * When dragging an activity, uses standard closestCorners for slot-based drops.
+ * Activity drops with a pointer target the time slot under that pointer.
  */
 const separatedCollisionDetection: CollisionDetection = (args) => {
   const { active, droppableContainers } = args;
@@ -49,8 +49,9 @@ const separatedCollisionDetection: CollisionDetection = (args) => {
     });
   }
 
-  // Activity drag: standard closestCorners for slot-based drops
-  return closestCorners(args);
+  const slots = droppableContainers.filter((container) => container.data.current?.type === 'slot');
+  const slotArgs = { ...args, droppableContainers: slots };
+  return args.pointerCoordinates ? pointerWithin(slotArgs) : closestCorners(slotArgs);
 };
 
 export function DayView() {
@@ -223,6 +224,8 @@ export function DayView() {
     updateActivity,
     showToast,
     gridFrequency,
+    gridStartMinutes,
+    preserveActivityDay: true,
     columnField,
     archivedColumnIds,
   });

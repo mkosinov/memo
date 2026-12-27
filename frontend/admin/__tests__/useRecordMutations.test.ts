@@ -285,6 +285,24 @@ describe('useRecordMutations', () => {
       visitors: [],
     };
 
+    it('links an existing visitor without creating another visitor', async () => {
+      const { wrapper } = createQueryClientWrapper();
+      const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });
+
+      await act(async () => {
+        await result.current.createRecord({
+          ...pickedInput,
+          seats: 1,
+          visitors: [{ visitor_id: 'existing', name: 'Маша', tariffId: '' }],
+        }, serviceTariffs);
+      });
+
+      expect(mockCreateVisitor).not.toHaveBeenCalled();
+      expect(mockCreateRecord).toHaveBeenCalledWith(expect.objectContaining({
+        visits: [expect.objectContaining({ visitor_id: 'existing' })],
+      }));
+    });
+
     it('creates the record bound to client_id and never calls getClientByPhone/createClient', async () => {
       const { queryClient, wrapper } = createQueryClientWrapper();
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
@@ -913,6 +931,33 @@ describe('useRecordMutations', () => {
   });
 
   describe('addVisit', () => {
+    it('links an existing visitor to a booked anonymous seat and blocks a second link', async () => {
+      const { queryClient, wrapper } = createQueryClientWrapper();
+      queryClient.setQueryData(['record', recordId], {
+        ...mockRecordResponse,
+        visits: [mockAnonymousVisitResponse],
+      });
+      mockPatchVisit.mockResolvedValue({
+        ...mockAnonymousVisitResponse,
+        visitor_id: 'existing',
+      } as never);
+      const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });
+      const input = {
+        client_id: 'c1', visitor_id: 'existing', name: 'Маша', tariff_id: 't1', price: 3500,
+      };
+
+      await act(async () => {
+        await result.current.addVisit(input);
+      });
+      await expect(result.current.addVisit(input)).rejects.toThrow('Посетитель уже добавлен');
+
+      expect(mockPatchVisit).toHaveBeenCalledExactlyOnceWith(mockAnonymousVisitResponse.id, {
+        visitor_id: 'existing', tariff_id: 't1', price: 3500,
+      });
+      expect(mockCreateVisitor).not.toHaveBeenCalled();
+      expect(mockCreateVisit).not.toHaveBeenCalled();
+    });
+
     it('creates a visitor then a visit referencing it, and returns the visit', async () => {
       const { wrapper } = createQueryClientWrapper();
       const { result } = renderHook(() => useRecordMutations(activityId, recordId), { wrapper });

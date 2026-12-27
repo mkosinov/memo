@@ -19,6 +19,8 @@ interface UseDnDOptions {
   showToast: (message: string, undo?: () => void) => void;
   /** Grid frequency in minutes (5, 15, 30, or 60). DnD snaps dropped times to the nearest multiple. */
   gridFrequency?: number;
+  gridStartMinutes?: number;
+  preserveActivityDay?: boolean;
   /** When set, cross-column drops update this Activity field (e.g. 'masterId' or 'locationId'). */
   columnField?: 'masterId' | 'locationId';
   /**
@@ -110,7 +112,7 @@ export function snapToGrid(minutes: number, gridFrequency: number): number {
   return Math.round(minutes / gridFrequency) * gridFrequency;
 }
 
-export function useDnD({ activities, addActivity, updateActivity, showToast, gridFrequency = 30, columnField, archivedColumnIds }: UseDnDOptions) {
+export function useDnD({ activities, addActivity, updateActivity, showToast, gridFrequency = 30, gridStartMinutes = 540, preserveActivityDay = false, columnField, archivedColumnIds }: UseDnDOptions) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragCopy, setDragCopy] = useState(false);
   const [ghostPosition, setGhostPosition] = useState<GhostPosition | null>(null);
@@ -119,8 +121,8 @@ export function useDnD({ activities, addActivity, updateActivity, showToast, gri
   /** The snapped start (integer minutes from midnight) during drag. Shows as preview on the card. */
   const draggedSnappedTime = useMemo(() => {
     if (!ghostPosition || !activeDragActivity) return null;
-    return snapToGrid(slotIndexToMinutes(ghostPosition.slotIndex, gridFrequency), gridFrequency);
-  }, [ghostPosition, activeDragActivity, gridFrequency]);
+    return slotIndexToMinutes(ghostPosition.slotIndex, gridFrequency, gridStartMinutes);
+  }, [ghostPosition, activeDragActivity, gridFrequency, gridStartMinutes]);
 
   const onDragStart = useCallback(
     (event: DragStartEvent, input?: DragStartInput) => {
@@ -167,7 +169,7 @@ export function useDnD({ activities, addActivity, updateActivity, showToast, gri
       }
 
       const { dayIndex, slotIndex, columnId: parsedColumnId } = parsed;
-      const newStartMinutes = snapToGrid(slotIndexToMinutes(slotIndex, gridFrequency), gridFrequency);
+      const newStartMinutes = slotIndexToMinutes(slotIndex, gridFrequency, gridStartMinutes);
 
       // Use over.columnId if provided, otherwise fall back to parsed columnId
       const targetColumnId = over.columnId ?? parsedColumnId;
@@ -183,10 +185,13 @@ export function useDnD({ activities, addActivity, updateActivity, showToast, gri
         return;
       }
 
+      // Day-view columns identify a master/location rather than a weekday.
+      const targetDay = preserveActivityDay ? activeDragActivity?.day ?? dayIndex : dayIndex;
+
       if (dragCopy && activeDragActivity) {
         // Create a copy at the new position (optionally in a different column)
         addActivity({
-          dayIndex,
+          dayIndex: targetDay,
           masterId: columnField === 'masterId' && targetColumnId ? targetColumnId : activeDragActivity.masterId,
           serviceId: activeDragActivity.serviceId,
           locationId: columnField === 'locationId' && targetColumnId ? targetColumnId : activeDragActivity.locationId,
@@ -201,7 +206,7 @@ export function useDnD({ activities, addActivity, updateActivity, showToast, gri
         const original = activities.find((a) => a.id === dragId);
         if (original) {
           const updates: UpdateActivityInput = {
-            dayIndex,
+            dayIndex: targetDay,
             startMinutes: newStartMinutes,
           };
 
@@ -232,7 +237,7 @@ export function useDnD({ activities, addActivity, updateActivity, showToast, gri
       setGhostPosition(null);
       setActiveDragActivity(null);
     },
-    [dragId, dragCopy, activeDragActivity, activities, addActivity, updateActivity, showToast, gridFrequency, columnField, archivedColumnIds],
+    [dragId, dragCopy, activeDragActivity, activities, addActivity, updateActivity, showToast, gridFrequency, gridStartMinutes, preserveActivityDay, columnField, archivedColumnIds],
   );
 
   const handleDragCancel = useCallback(() => {

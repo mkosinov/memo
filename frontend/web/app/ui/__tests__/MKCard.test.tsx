@@ -246,6 +246,16 @@ describe("MKCard", () => {
       expect(pill).not.toHaveClass("left-3");
     });
 
+    it.each(["вдвоём", "есть только 1 час", "для компаний", "Новая категория"])(
+      "renders a background and border for category %s",
+      (category) => {
+        render(<MKCard {...defaultProps} category={category} />);
+        const pill = screen.getByTestId("activity-category");
+        expect(pill).toHaveTextContent(category);
+        expect(pill).toHaveClass("bg-white", "border", "border-[#E0E0E1]");
+      },
+    );
+
     it("places the location pill in the top-left corner (top-3 left-3) even when a category is present — no 'under the category' binding", () => {
       render(<MKCard {...defaultProps} locationTitle="Студия на Пушкина" />);
       const pill = screen.getByTestId("card-location");

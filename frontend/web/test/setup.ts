@@ -118,7 +118,7 @@ vi.mock("framer-motion", async () => {
   return {
     motion: mockMotion,
     AnimatePresence: (props: Record<string, unknown>) => props.children,
-    useMotionValue: () => ({ get: () => 0, set: () => {} }),
+    useMotionValue: () => ({ get: () => 0, set: () => {}, jump: () => {}, on: () => () => {} }),
     useTransform: () => ({ get: () => 0 }),
     useAnimation: () => ({ start: () => {}, stop: () => {} }),
     useScroll: () => ({ scrollYProgress: { get: () => 0 } }),

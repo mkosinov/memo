@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useMotionValue } from "framer-motion";
 import { Hero } from "./sections/Hero";
 import { Reviews } from "./sections/Reviews";
 import { GuestGallery, toGalleryEmptyState } from "./sections/GuestGallery";
@@ -441,6 +442,7 @@ export function HomeView({
   const canAdvance = nextDate !== null && days.some(
     day => day.date !== null && isSameCalendarDate(day.date, nextDate),
   );
+  const dateSwipeProgress = useMotionValue(0);
   const advancingFrom = useRef<string | null>(null);
   const handleNextDay = () => {
     if (!canAdvance || !nextDate || advancingFrom.current === selectedDateStr) return;
@@ -483,6 +485,7 @@ export function HomeView({
         {/* CalendarLine */}
         <CalendarLine
           selectedDate={selectedDate}
+          swipeProgress={dateSwipeProgress}
           days={days}
           onSelectDay={handleSelectDay}
           disabled={isLoading}
@@ -516,6 +519,7 @@ export function HomeView({
             onTapLastCard={handleTapLastCard}
             onShowAgain={handleShowAgain}
             onNextDay={canAdvance ? handleNextDay : undefined}
+            dateSwipeProgress={dateSwipeProgress}
             dateLabel={carouselDateLabel}
           />
         </div>

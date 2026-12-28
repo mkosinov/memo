@@ -389,6 +389,52 @@ describe('ServerEventsProvider — connection loss (GH #330 §5.1/§5.2)', () =>
     expect(showToast).toHaveBeenCalledTimes(3);
   });
 
+  it('ignores a background interruption and silently reconnects on return', () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    try {
+      const { showToast } = renderProvider();
+      const original = lastInstance();
+      act(() => {
+        original.open();
+        original.errorRecoverable();
+        hidden.mockReturnValue(true);
+        document.dispatchEvent(new Event('visibilitychange'));
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(original.closed).toBe(true);
+      act(() => {
+        hidden.mockReturnValue(false);
+        document.dispatchEvent(new Event('visibilitychange'));
+        vi.advanceTimersByTime(2000);
+        lastInstance().open();
+        vi.advanceTimersByTime(7000);
+      });
+      expect(lastInstance()).not.toBe(original);
+      expect(showToast).not.toHaveBeenCalled();
+    } finally {
+      hidden.mockRestore();
+    }
+  });
+
+  it('warns when the resumed stream is still unavailable after the foreground grace period', () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    try {
+      const { showToast } = renderProvider();
+      act(() => {
+        hidden.mockReturnValue(false);
+        document.dispatchEvent(new Event('visibilitychange'));
+        vi.advanceTimersByTime(4999);
+      });
+      expect(showToast).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(1));
+      expect(showToast).toHaveBeenCalledTimes(1);
+    } finally {
+      hidden.mockRestore();
+    }
+  });
+
   it('retries a fatal startup error before showing a connection toast', () => {
     vi.useFakeTimers();
     const { showToast } = renderProvider();

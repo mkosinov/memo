@@ -35,7 +35,7 @@ function groupMastersBySpecialty(master: Master): string | string[] {
 /** Options of the single view selector (the «Вид» dropdown). */
 const VIEW_OPTIONS = [
   { kind: 'masters', label: 'День мастеров' },
-  { kind: 'locations', label: 'День локаций' },
+  { kind: 'locations', label: 'День' },
   { kind: 'week', label: 'Неделя' },
 ] as const;
 

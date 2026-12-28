@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { motion, useMotionValue, useTransform, type MotionValue } from "framer-motion";
 import useEmblaCarousel from "embla-carousel-react";
 import type { CalendarDay } from "@/app/lib/model/view/calendar";
 import { useToday } from "@/app/hooks/useToday";
@@ -12,6 +13,7 @@ export interface CalendarLineProps {
   days: CalendarDay[];
   onSelectDay: (date: Date) => void;
   disabled?: boolean;
+  swipeProgress?: MotionValue<number>;
 }
 
 export function CalendarLine({
@@ -19,6 +21,7 @@ export function CalendarLine({
   days,
   onSelectDay,
   disabled = false,
+  swipeProgress,
 }: CalendarLineProps) {
   // GH #727: today comes from useToday only (the studio's calendar date).
   // Outside the browser it is unknown (null): the tabs keep their shape and
@@ -44,6 +47,11 @@ export function CalendarLine({
     tomorrow !== null &&
     isSameCalendarDate(selectedDate, tomorrow);
 
+  const idleProgress = useMotionValue(0);
+  // A numbered chip is 40px wide plus the strip's 0.75rem gap.
+  const frameX = useTransform(swipeProgress ?? idleProgress, progress =>
+    `calc(${progress * 100}% + ${progress * 0.75}rem)`,
+  );
   const numberedIndex = days.findIndex(day => day.isSelected);
   const selectedIndex = todaySelected ? 0 : tomorrowSelected ? 1 :
     numberedIndex < 0 ? null : numberedIndex + 2;
@@ -59,6 +67,20 @@ export function CalendarLine({
     emblaApi.on("reInit", revealSelection);
     return () => { emblaApi.off("reInit", revealSelection); };
   }, [emblaApi, selectedIndex]);
+
+  useEffect(() => {
+    if (!emblaApi || !swipeProgress || numberedIndex < 0) return;
+    let moving = false;
+    return swipeProgress.on("change", progress => {
+      if (progress > 0 && !moving) {
+        const visible = emblaApi.slidesInView();
+        if (!visible.includes(numberedIndex + 2) || !visible.includes(numberedIndex + 3)) {
+          emblaApi.scrollTo(numberedIndex + 2);
+        }
+      }
+      moving = progress > 0;
+    });
+  }, [emblaApi, numberedIndex, swipeProgress]);
 
   return (
       <div
@@ -109,13 +131,18 @@ export function CalendarLine({
               aria-hidden={day.date === null}
               aria-pressed={day.isSelected}
               className={[
-                "flex flex-col items-center justify-center rounded-lg transition-colors min-w-[40px] py-1",
-                day.isSelected
-                  ? "border-2 border-[#C8503C] bg-white"
-                  : "border-2 border-transparent",
+                "relative flex w-10 shrink-0 flex-col items-center justify-center rounded-lg border-2 border-transparent py-1",
                 disabled ? "opacity-40 cursor-not-allowed" : "",
               ].join(" ")}
             >
+              {day.isSelected && (
+                <motion.span
+                  aria-hidden="true"
+                  data-testid="calendar-date-frame"
+                  className="pointer-events-none absolute -inset-0.5 rounded-lg border-2 border-[#C8503C]"
+                  style={{ x: frameX }}
+                />
+              )}
               <span
                 className={[
                   "text-[9px] uppercase leading-none min-h-[9px] mb-0.5",

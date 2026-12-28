@@ -253,7 +253,7 @@ describe('Topbar', () => {
 
   it('trigger label follows the day option (day by locations)', () => {
     renderTopbar({ view: { viewMode: 'day', columnMode: 'locations' } });
-    expect(screen.getByTestId('view-selector')).toHaveTextContent('День локаций');
+    expect(screen.getByTestId('view-selector')).toHaveTextContent('День');
   });
 
   it('dropdown opens with three options, active marked per current view', () => {
@@ -261,7 +261,7 @@ describe('Topbar', () => {
     fireEvent.click(screen.getByTestId('view-selector'));
     expect(screen.getByTestId('view-mode-menu')).toBeInTheDocument();
     expect(screen.getByTestId('view-masters')).toHaveTextContent('День мастеров');
-    expect(screen.getByTestId('view-locations')).toHaveTextContent('День локаций');
+    expect(screen.getByTestId('view-locations')).toHaveTextContent('День');
     expect(screen.getByTestId('view-week')).toHaveTextContent('Неделя');
     expect(screen.getByTestId('view-week')).toHaveAttribute('data-active', 'true');
     expect(screen.getByTestId('view-masters')).toHaveAttribute('data-active', 'false');

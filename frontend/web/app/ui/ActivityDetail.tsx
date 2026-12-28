@@ -7,6 +7,7 @@ import { useServicePhotos } from "../hooks/useServicePhotos";
 import { Overlay } from "./Overlay";
 import { Button } from "./Button";
 import { studioPageHrefByKey } from "../content/studios";
+import { addDays, businessTimeKey, calendarDateKey, dateFromKey } from "../lib/business-time";
 import type { TariffView } from "../lib/model/view/tariff";
 
 export interface ActivityDetailProps {
@@ -166,12 +167,22 @@ export function ActivityDetail({
     })),
   ];
 
+  const now = businessTimeKey();
+  const today = now.slice(0, 10);
+  const tomorrow = calendarDateKey(addDays(dateFromKey(today), 1));
+  const startKey = (item: ActivityView) => `${item.date}T${item.time.slice(0, 5)}`;
+  const currentStart = startKey(activity);
   const otherSessions = activity.serviceId
     ? activities
         .filter((item) => item.id !== activity.id && item.serviceId === activity.serviceId)
-        .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time))
+        .filter((item) => startKey(item) >= now && startKey(item) !== currentStart)
+        .sort((a, b) => startKey(a).localeCompare(startKey(b)))
         .slice(0, 6)
     : [];
+  const sessionLabel = (item: ActivityView) => {
+    const day = item.date === today ? "Сегодня" : item.date === tomorrow ? "Завтра" : item.dateFormatted;
+    return `${day} в ${item.time.slice(0, 5)}`;
+  };
 
   return (
     <Overlay isOpen={isOpen} onClose={onClose} size="dynamic" title={activity.title}
@@ -365,7 +376,7 @@ export function ActivityDetail({
                     onClick={() => onSelectActivity?.(a)}
                     className="px-3 py-1.5 rounded-full border border-[#004D56]/30 text-xs text-[#004D56] hover:bg-[#004D56] hover:text-white transition"
                   >
-                    {a.dateFormatted} {a.time}
+                    {sessionLabel(a)}
                   </button>
                 ))}
             </div>

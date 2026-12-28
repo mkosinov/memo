@@ -280,11 +280,7 @@ export function HomeView({
     [galleryPhotos],
   );
 
-  // Backward compat: adapted schedules for old UI components
-  const adaptedActivities = useMemo(
-    () => filteredActivities.map(toActivityView),
-    [filteredActivities],
-  );
+  const overlayActivities = useMemo(() => schedules.map(toActivityView), [schedules]);
 
   const carouselDateLabel = useMemo(() => {
     // GH #727: the default selection is today, even before its date is known.
@@ -538,11 +534,12 @@ export function HomeView({
           isOpen={!!selectedActivity}
           onClose={handleCloseActivityDetail}
           activityId={selectedActivity.id}
-          activities={adaptedActivities}
+          activities={overlayActivities}
           onBook={handleBook}
-          onSelectActivity={
-            handleSelectActivity as unknown as (a: ActivityView) => void
-          }
+          onSelectActivity={(option) => {
+            const session = schedules.find(({ id }) => id === option.id);
+            if (session) handleSelectActivity(session);
+          }}
         />
       )}
 
@@ -553,7 +550,7 @@ export function HomeView({
           onClose={handleCloseBooking}
           onExitFlow={handleExitBookingFlow}
           activityId={bookingActivity.id}
-          activities={adaptedActivities}
+          activities={overlayActivities}
           tariffsStatus={tariffsStatus}
         />
       )}

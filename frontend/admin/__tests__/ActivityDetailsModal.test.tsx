@@ -12,6 +12,7 @@ import { NewRecordTab } from '../app/components/modal/ActivityDetailsModal/NewRe
 // ─── Shared mock data & context factories ────────────────────────────────
 
 import {
+  createMockLocationResponse,
   mockActivity,
   mockClient,
   mockRecord,
@@ -1706,6 +1707,21 @@ describe('create mode', () => {
 // между вкладками — исходная жалоба #74); скролл принадлежит внутреннему
 // div-у панели-потребителя (min-h-0 + overscroll-contain), не обёртке общего
 // Modal. Тело несёт тестид — селектор геометрических ассертов e2e (US-2).
+
+describe('ActivityDetailsModal — форма записи по умолчанию', () => {
+  it.each([
+    ['art_point', 'Быстрая запись', 'Стандартная запись'],
+    ['studio', 'Стандартная запись', 'Быстрая запись'],
+  ] as const)('opens the appropriate form for %s and lets the admin switch', (kind, initial, alternative) => {
+    mockUseScheduleData.mockReturnValue(createMockScheduleData({
+      scheduleLocations: [createMockLocationResponse({ id: mockActivity.locationId, kind })],
+    }));
+    render(<ActivityDetailsModal isOpen onClose={vi.fn()} activity={mockActivity} mode="quickAdd" />);
+    expect(screen.getByRole('button', { name: initial })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: alternative }));
+    expect(screen.getByRole('button', { name: alternative })).toHaveAttribute('aria-pressed', 'true');
+  });
+});
 
 describe('ActivityDetailsModal — fixed height & scroll ownership (GH #598)', () => {
   it('create mode: container carries the fixed height class h-[85dvh]', () => {

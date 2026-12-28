@@ -48,6 +48,7 @@ import {
   RecordViewListResponseSchema,
   type RecordView,
   type RecordCreate,
+  type QuickRecordCreate,
   type RecordUpdate,
   ClientResponseSchema,
   type ClientResponse,
@@ -980,6 +981,13 @@ export async function getPaymentTotals(recordIds: string[]): Promise<Record<stri
 
 export async function createRecord(data: RecordCreate): Promise<RecordResponse> {
   return api('/api/v1/records', RecordResponseSchema, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function createQuickRecord(data: QuickRecordCreate): Promise<RecordResponse> {
+  return api('/api/v1/records/quick', RecordResponseSchema, {
     method: 'POST',
     body: JSON.stringify(data),
   });

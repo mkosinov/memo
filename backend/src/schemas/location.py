@@ -3,6 +3,7 @@
 import re
 from datetime import datetime
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import (
     AfterValidator,
@@ -56,6 +57,9 @@ def validate_payment_redirect_url(value: str | None) -> str | None:
 PaymentRedirectUrl = Annotated[str | None, AfterValidator(validate_payment_redirect_url)]
 
 
+QuickRecordCashboxId = Annotated[str, AfterValidator(lambda value: str(UUID(value)))]
+
+
 # Sort whitelist for GET /api/v1/locations (#205 Task 3, spec §4.5; #172:
 # ``name`` → ``title`` — thing-title canon).
 LocationSortBy = Literal[
@@ -97,6 +101,7 @@ class LocationBase(BaseModel):
     # (which does not inherit this base).
     payment: str | None = None
     payment_redirect_url: str | None = None
+    quick_record_cashbox_ids: list[QuickRecordCashboxId] = Field(default_factory=list)
     capacity: int
     yandex_map_url: str | None = None
     review_url: str | None = None
@@ -169,6 +174,7 @@ class LocationPatch(BaseModel):
     # empty string (stays "" in the DB, NOT NULL); absent/None = don't
     # change.
     payment: str | None = None
+    quick_record_cashbox_ids: list[QuickRecordCashboxId] | None = None
     # GH #551: 0-99 when sent; absent key leaves the stored value alone.
     capacity: int | None = Field(default=None, ge=0, le=99)
     yandex_map_url: str | None = None

@@ -64,6 +64,7 @@ export function LocationsTable() {
       // text fields (empty textarea → '' — stored as entered, never NULL).
       payment: (data.payment as string | null | undefined) ?? '',
       payment_redirect_url: (data.payment_redirect_url as string | undefined)?.trim() || null,
+      quick_record_cashbox_ids: data.quick_record_cashbox_ids as string[],
       capacity: data.capacity as number,
       yandex_map_url: (data.yandex_map_url as string | null | undefined) ?? '',
       review_url: (data.review_url as string | null | undefined) ?? '',

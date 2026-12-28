@@ -20,6 +20,7 @@ from src.errors import ErrorCode, ErrorDetail
 from src.models.record import Record
 from src.schemas.common import PaginatedResponse
 from src.schemas.record import (
+    QuickRecordCreate,
     RecordCreate,
     RecordDeleteBody,
     RecordListParams,
@@ -35,6 +36,7 @@ from src.services.record import (
     list_records_view,
     map_record,
 )
+from src.usecases.records import create_quick_record
 from src.usecases.records import (
     create_record as create_record_scenario,
 )
@@ -200,6 +202,23 @@ async def create_record(
         data=data,
     )
     return map_record(record)
+
+
+@router.post(
+    "/quick", response_model=RecordResponse, status_code=201,
+    dependencies=[
+        *_WRITE_GUARD,
+        Depends(require_permission("payments:read")),
+        Depends(require_permission("payments:write")),
+    ],
+)
+async def quick_record(
+    data: QuickRecordCreate,
+    session: SessionDep,
+    scope: ScopeContext = Depends(get_scope),
+) -> RecordResponse:
+    await _activity_scoped_or_404(session, data.activity_id, scope)
+    return map_record(await create_quick_record(db_session=session, data=data))
 
 
 async def _scoped_or_404(

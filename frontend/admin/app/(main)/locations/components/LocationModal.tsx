@@ -6,6 +6,7 @@ import {
   type LocationFieldConfig,
 } from './locationFields';
 import { Modal } from '@/app/components/shared/modal/Modal';
+import { useActiveCashboxes } from '@/hooks/useActiveCashboxes';
 import { useErrorReveal } from '@/app/components/shared/errorReveal';
 
 export interface LocationModalProps {
@@ -210,8 +211,14 @@ export function LocationModal({
       initial[f.key] =
         location[f.key] ?? (f.type === 'boolean' ? true : f.type === 'number' ? 0 : f.type === 'select' ? f.defaultValue : '');
     });
+    initial.quick_record_cashbox_ids = location?.quick_record_cashbox_ids ?? [];
     return initial;
   });
+  const { data: cashboxes, isError: cashboxesError, refetch } = useActiveCashboxes();
+  const cashboxIds = formData.quick_record_cashbox_ids as string[];
+  const archivedCashboxIds = cashboxes
+    ? cashboxIds.filter((id) => !cashboxes.some((cashbox) => cashbox.id === id))
+    : [];
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isDirty, setIsDirty] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -349,6 +356,38 @@ export function LocationModal({
               error={errors[field.key]}
             />
           ))}
+          <fieldset className="space-y-2 text-sm">
+            <legend className="text-xs font-medium text-ink-light">Кассы для быстрой записи</legend>
+            {cashboxes?.map((cashbox) => (
+              <label key={cashbox.id} className="flex items-center gap-2 min-h-9">
+                <input
+                  type="checkbox"
+                  checked={cashboxIds.includes(cashbox.id)}
+                  onChange={(event) => handleChange('quick_record_cashbox_ids', event.target.checked
+                    ? [...cashboxIds, cashbox.id]
+                    : cashboxIds.filter((id) => id !== cashbox.id))}
+                />
+                {cashbox.name}
+              </label>
+            ))}
+            {archivedCashboxIds.length > 0 && (
+              <button
+                type="button"
+                className="text-brand underline"
+                onClick={() => handleChange('quick_record_cashbox_ids', cashboxIds.filter((id) => !archivedCashboxIds.includes(id)))}
+              >
+                Убрать недоступные кассы ({archivedCashboxIds.length})
+              </button>
+            )}
+            {cashboxesError && (
+              <button type="button" className="text-brand underline" onClick={() => void refetch()}>
+                Не удалось загрузить кассы. Повторить
+              </button>
+            )}
+            {cashboxes && cashboxIds.length === 0 && (
+              <p className="text-xs text-ink-mid">Без выбора доступны все активные кассы.</p>
+            )}
+          </fieldset>
         </div>
       </Modal>
     </div>

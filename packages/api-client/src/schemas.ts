@@ -317,6 +317,7 @@ export const LocationResponseSchema = z.object({
   // on the public site (admin-only field, mirrors backend LocationBase).
   payment: z.string().nullable(),
   payment_redirect_url: z.string().nullish(),
+  quick_record_cashbox_ids: z.array(z.string()).optional(),
   capacity: z.number(),
   yandex_map_url: z.string().nullable(),
   review_url: z.string().nullable(),
@@ -922,6 +923,21 @@ export const RecordCreateSchema = z.object({
 
 export type RecordCreate = z.infer<typeof RecordCreateSchema>;
 
+export const QuickRecordCreateSchema = z.strictObject({
+  activity_id: z.string(),
+  status: z.enum(['visited', 'waiting']).optional(),
+  tariffs: z.array(z.strictObject({
+    tariff_id: z.string().nullable(),
+    quantity: z.number().int().min(1).max(99),
+  })).min(1).max(99).refine((rows) => rows.reduce((sum, row) => sum + row.quantity, 0) <= 99),
+  payments: z.array(z.strictObject({
+    cashbox_id: z.string().uuid(),
+    amount: z.number().int().positive(),
+  })).max(99).optional(),
+});
+
+export type QuickRecordCreate = z.infer<typeof QuickRecordCreateSchema>;
+
 // PUT /records/{id} — own shape, deliberately NOT RecordCreateSchema.partial():
 // the backend RecordUpdate is a separate full-replacement contract
 // (activity_id required, visits replaced wholesale; NO phone — phone-based
@@ -1301,6 +1317,7 @@ export const LocationCreateSchema = z.object({
   // on the public site (LocationUpdateSchema inherits via .strict() below).
   payment: z.string().optional().default(''),
   payment_redirect_url: z.string().nullish(),
+  quick_record_cashbox_ids: z.array(z.string()).optional(),
   // GH #551 rev.3: write bounds 0–99 (server 422 parity; 0 = «вместимость не
   // задана»). LocationUpdateSchema inherits via .strict(); response schema
   // stays unbounded — legacy rows above 99 keep parsing.

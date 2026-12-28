@@ -40,6 +40,9 @@ class Location(AbstractModelSoftDelete):
     # on the public site.
     payment: Mapped[str | None] = mapped_column(Text, nullable=True)
     payment_redirect_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    quick_record_cashbox_ids: Mapped[list[str]] = mapped_column(
+        sa.JSON, nullable=False, default=list, server_default=sa.text("'[]'"),
+    )
     capacity: Mapped[int] = mapped_column(Integer)
     yandex_map_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     review_url: Mapped[str | None] = mapped_column(Text, nullable=True)

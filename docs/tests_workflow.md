@@ -161,7 +161,7 @@ already export both vars with the same host, so the guard is a no-op there.
   (`e2e/lib/backend-url.ts`).
 
 ### Full (on demand)
-- `bash scripts/test-all.sh` (from repo root) — orchestrates all stages in parallel. (The root `pnpm test:all` is `turbo test:all` — it routes to admin's own `test:all` script, NOT to `scripts/test-all.sh`.)
+- `pnpm test:all` (from repo root) runs `scripts/test-all.sh --full` with managed admin desktop/mobile shards and a managed web E2E stack. Set `VISUAL_COMPLIANCE=1` to also run the separate visual compliance gate against an already-running dev server. Running `bash scripts/test-all.sh` directly keeps the desktop-only admin E2E selection.
 - Typical runtime: ~10-15 minutes
 - Skip visual compliance: `VISUAL_COMPLIANCE=0 bash scripts/test-all.sh`
 - Sequential mode (debugging): `SEQUENTIAL=1 bash scripts/test-all.sh`

@@ -7,7 +7,7 @@
     "lint": "turbo lint",
     "test": "turbo test",
     "test:e2e": "turbo test:e2e",
-    "test:all": "turbo test:all",
+    "test:all": "bash scripts/test-all.sh --full",
     "postinstall": "bash scripts/install-hooks.sh",
     "format": "prettier --write \"**/*.{ts,tsx,md}\""
   },

@@ -91,7 +91,8 @@ test.describe('guest gallery placeholder (GH #694)', () => {
       await route.continue();
     });
 
-    await page.goto('/');
+    // The test releases the photo response after checking the loading state.
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
     await expectPlaceholder(page, LOADING_TEXT);
     await held;
     await expectPlaceholder(page, LOADING_TEXT);

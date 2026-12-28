@@ -2,7 +2,8 @@
 # test_auto_impl_watch_lock.sh — regression tests for the #539 stale-lock
 # self-detection fix in auto_impl_watch.sh.
 #
-# Runs the watcher ONLY in --check-lock mode against temp locks: never enters
+# Checks locks with --check-lock and exercises the orphan loop with stubs.
+# The real watcher never enters
 # the scan loop, never touches the production lock/log, never runs the watcher
 # from its canonical path (the canonical string is used only as the cmdline
 # fake for the guard's hardcoded comparison). Spec:
@@ -88,5 +89,37 @@ AUTO_IMPL_LOCK="$TMP/x.lock" bash "$WATCHER" --nonsense >/dev/null 2>&1; m2=$?
 set -e
 expect_rc "misuse: no AUTO_IMPL_LOCK" 2 "$m1"
 expect_rc "misuse: unknown argument" 2 "$m2"
+
+# #717: run only the orphan loop, with no board, database or OpenCode access.
+# Wait for the fake nudge at auto-log so it reads before the next iteration.
+awk '/^[[:space:]]*python3 .*gh_board.py orphans / { loop=1 }
+     loop { print }
+     loop && /^    done$/ { exit }' "$WATCHER" > "$TMP/orphan-loop.sh"
+(
+    set -m
+    cd "$TMP"
+    REPO="$TMP"
+    STATE="$TMP"
+    HOST_LABEL=test
+    python3() {
+        case "$2" in
+            orphans) printf 'impl 694\nimpl 713\n' ;;
+            auto-log) wait ;;
+            show|gate) : ;;
+        esac
+    }
+    bash() { :; } # upstream readiness probe
+    sqlite3() { printf 'test-session\n'; }
+    nohup() { printf '%s\n' "${@: -1}"; cat; }
+    source "$TMP/orphan-loop.sh"
+) > "$TMP/orphan-loop.out"
+expect_marker "#717 first orphan gets a nudge" "#694 nudge (impl) sent" "$TMP/orphan-loop.out"
+expect_marker "#717 second orphan gets a nudge" "#713 nudge (impl) sent" "$TMP/orphan-loop.out"
+expect_marker "#717 first message reached OpenCode" "^Auto-IMPL nudge:" "$TMP/auto-impl-694-nudge.log"
+expect_marker "#717 second message reached OpenCode" "^Auto-IMPL nudge:" "$TMP/auto-impl-713-nudge.log"
+if grep -qx 'impl 713' "$TMP/auto-impl-694-nudge.log"; then
+    echo "FAIL: #717 first nudge consumed the next orphan"
+    FAIL=1
+fi
 
 if [ "$FAIL" = 0 ]; then echo "ALL GREEN"; else echo "RED: $FAIL failure(s)"; exit 1; fi

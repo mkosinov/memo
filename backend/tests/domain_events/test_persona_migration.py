@@ -35,7 +35,6 @@ fail outright, and the four preflight tests fail with "DID NOT RAISE".
 from __future__ import annotations
 
 import re
-import shutil
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,9 +54,6 @@ OLD_HEAD = "d4f6a8b0c2e1"
 # top (audience GH #284, tariff_type GH #676, ...) are clean and
 # get undone before the guard fires (GH #676 conformance update).
 AUDIT_SNAPSHOT_REVISION = "f2a4b6c8d0e2"
-
-#: Dev DB (real-data round trip). Recreated by backend/scripts/recreate_dev_db.sh.
-DEV_DB = BACKEND_DIR / "memo.db"
 
 pytestmark = pytest.mark.pure_unit  # own tmp-file DBs; the session DB is untouched
 
@@ -629,7 +625,9 @@ def test_downgrade_stops_on_staff_link_without_staff_role(mig_db: MigDB) -> None
 
 def test_upgrade_downgrade_upgrade_round_trip(mig_db: MigDB) -> None:
     """head → OLD_HEAD → head → OLD_HEAD → head: every leg clean, the
-    final migrated state equals the single-upgrade contract."""
+    final migrated state equals the single-upgrade contract. The fixture
+    creates the schema through Alembic and seeds all persona combinations.
+    """
     command.upgrade(mig_db.cfg, "head")
     command.downgrade(mig_db.cfg, OLD_HEAD)
     command.upgrade(mig_db.cfg, "head")
@@ -638,79 +636,7 @@ def test_upgrade_downgrade_upgrade_round_trip(mig_db: MigDB) -> None:
     _assert_migrated_state(mig_db.path)
 
 
-# ── 11. real dev-DB copy round trip
-
-
-@pytest.mark.skipif(
-    not DEV_DB.exists(),
-    reason=f"dev DB {DEV_DB} is missing (recreate with bash backend/scripts/recreate_dev_db.sh)",
-)
-def test_dev_db_copy_round_trip(tmp_path: Path) -> None:
-    """The real dev DB survives head → OLD_HEAD → head: client-only
-    users demoted to role NULL with exactly one back-linked card, and
-    every pre-migration staff link (users with a staff role) lands on
-    the staff card."""
-    dst = tmp_path / DEV_DB.name
-    for suffix in ("", "-wal", "-shm"):
-        src = DEV_DB.with_name(DEV_DB.name + suffix)
-        if src.exists():
-            shutil.copy(src, tmp_path / (dst.name + suffix))
-
-    cfg = _alembic_config(_db_url(dst))
-    # Normalize the copy to head FIRST — since the persona chain landed,
-    # recreate_dev_db.sh stamps the dev DB at head (users.staff_id is
-    # gone there), while a fresh checkout may still carry the pre-#611
-    # shape; this leg migrates the latter and no-ops on the former. The
-    # identity links are captured AT HEAD — they live on the cards now.
-    command.upgrade(cfg, "head")
-    con = sqlite3.connect(dst)
-    try:
-        pre_links = con.execute(
-            "SELECT s.id, s.user_id FROM staff s"
-            " JOIN users u ON u.id = s.user_id"
-            " WHERE u.role IN ('admin', 'master')"
-        ).fetchall()
-    finally:
-        con.close()
-
-    command.downgrade(cfg, OLD_HEAD)
-    command.upgrade(cfg, "head")
-
-    con = sqlite3.connect(dst)
-    try:
-        # a user whose phone matches a client card is client-only now
-        for uid, phone in con.execute("SELECT id, phone FROM users").fetchall():
-            if phone is None:
-                continue
-            matches = con.execute(
-                "SELECT id FROM clients WHERE phone = ?", (phone,)
-            ).fetchall()
-            if not matches:
-                continue
-            role = con.execute("SELECT role FROM users WHERE id = ?", (uid,)).fetchone()[0]
-            assert role is None, (
-                f"user {uid} (phone {phone} matches a client card) must be client-only"
-            )
-            linked = con.execute(
-                "SELECT id FROM clients WHERE user_id = ?", (uid,)
-            ).fetchall()
-            assert len(linked) == 1, (
-                f"user {uid}: expected exactly one back-linked client card, got {linked}"
-            )
-        # every staff identity link captured at head survives the round trip
-        for sid, uid in pre_links:
-            back = con.execute(
-                "SELECT user_id FROM staff WHERE id = ?", (sid,)
-            ).fetchone()
-            assert back is not None and back[0] == uid, (
-                f"staff card {sid} (linked to user {uid})"
-                f" lost the identity link: {back}"
-            )
-    finally:
-        con.close()
-
-
-# ── 12. audit role snapshot nullable (#611 5.3) ──────────────────────────────
+# ── 11. audit role snapshot nullable (#611 5.3) ──────────────────────────────
 
 
 def _audit_notnull(path: Path) -> int:

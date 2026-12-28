@@ -25,6 +25,7 @@ const nextConfig = {
   // GH #264) so a parallel `next dev` (dev.sh / playground) never shares
   // build state with an e2e run. Unset → the default 'dist'.
   distDir: process.env.NEXT_DIST_DIR || 'dist',
+  typescript: { tsconfigPath: process.env.NEXT_E2E_TSCONFIG || 'tsconfig.json' },
   allowedDevOrigins: ['imac.local'],
   // Inline the resolved version (static export has no runtime env). The
   // build env keeps precedence: appVersion already prefers it — this only

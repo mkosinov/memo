@@ -10,6 +10,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    HttpUrl,
     computed_field,
 )
 
@@ -42,6 +43,18 @@ ShortTitle = Annotated[
     BeforeValidator(_normalize_short_title),
     AfterValidator(_check_short_title),
 ]
+
+def validate_payment_redirect_url(value: str | None) -> str | None:
+    if value is None or not value.strip():
+        return None
+    url = HttpUrl(value.strip())
+    if url.scheme != "https" or url.username is not None or url.password is not None:
+        raise ValueError("Payment provider URL must use HTTPS and contain no credentials")
+    return str(url)
+
+
+PaymentRedirectUrl = Annotated[str | None, AfterValidator(validate_payment_redirect_url)]
+
 
 # Sort whitelist for GET /api/v1/locations (#205 Task 3, spec §4.5; #172:
 # ``name`` → ``title`` — thing-title canon).
@@ -83,6 +96,7 @@ class LocationBase(BaseModel):
     # Inherited by Create/Update/Response; also declared on LocationPatch
     # (which does not inherit this base).
     payment: str | None = None
+    payment_redirect_url: str | None = None
     capacity: int
     yandex_map_url: str | None = None
     review_url: str | None = None
@@ -108,6 +122,7 @@ class LocationCreate(LocationBase):
 
     # GH #708: the site link key — WRITE-format only (see ``ShortTitle``).
     short_title: ShortTitle = None
+    payment_redirect_url: PaymentRedirectUrl = None
 
 
 class LocationUpdate(LocationBase):
@@ -125,6 +140,7 @@ class LocationUpdate(LocationBase):
 
     # GH #708: the site link key — WRITE-format only (see ``ShortTitle``).
     short_title: ShortTitle = None
+    payment_redirect_url: PaymentRedirectUrl = None
 
 
 class LocationPatch(BaseModel):
@@ -145,6 +161,7 @@ class LocationPatch(BaseModel):
     kind: Literal["studio", "art_point"] | None = None
     # GH #708: the site link key — WRITE-format only (see ``ShortTitle``).
     short_title: ShortTitle = None
+    payment_redirect_url: PaymentRedirectUrl = None
     address: str | None = None
     description: str | None = None
     # GH #854: declared separately — LocationPatch does NOT inherit

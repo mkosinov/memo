@@ -129,3 +129,44 @@ class TestPublicLocationsList:
         assert (
             ids.index(first["id"]) < ids.index(second["id"]) < ids.index(third["id"])
         ), ids
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_location_payment_redirect(anon_client, create_location, api_client, method):
+    location = create_location(title="Payment Studio", short_title="payment-studio")
+    params = {"location": "PAYMENT-STUDIO"}
+    url = "/api/v1/public/pay"
+    assert anon_client.request(method, url, params=params).status_code == 404
+
+    target = "https://yookassa.ru/my/i/Z3e2ggyKPj-h/l"
+    admin_url = f"/api/v1/locations/{location['id']}"
+    payload = {"title": location["title"], "short_title": location["short_title"], "capacity": 20}
+    saved = api_client.put(admin_url, json={**payload, "payment_redirect_url": f" {target} "})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["payment_redirect_url"] == target
+
+    legacy_update = api_client.put(admin_url, json=payload)
+    assert legacy_update.status_code == 200, legacy_update.text
+    assert legacy_update.json()["payment_redirect_url"] == target
+    response = anon_client.request(method, url, params=params, follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == target
+    assert response.headers["cache-control"] == "no-store"
+
+    response = api_client.post(f"/api/v1/locations/{location['id']}/archive")
+    assert response.status_code == 200
+    assert anon_client.request(method, url, params=params).status_code == 404
+
+
+def test_location_payment_url_can_be_cleared_and_requires_https(api_client, create_location):
+    target = "https://yookassa.ru/my/i/Z3e2ggyKPj-h/l"
+    location = create_location(payment_redirect_url=target)
+    assert location["payment_redirect_url"] == target
+    url = f"/api/v1/locations/{location['id']}"
+    for invalid in ("http://example.com/pay", "https://user@example.com/pay", "not a URL"):
+        result = api_client.patch(url, json={"payment_redirect_url": invalid})
+        assert result.status_code == 422, result.text
+
+    result = api_client.patch(url, json={"payment_redirect_url": ""})
+    assert result.status_code == 200, result.text
+    assert result.json()["payment_redirect_url"] is None

@@ -10,6 +10,7 @@
 # Next.js build output — the e2e stack isolates its own dist dir (NEXT_DIST_DIR).
 /dist/
 /dist-e2e*/
+/tsconfig.e2e-*.json
 
 # Local env files
 .env*.local

@@ -262,6 +262,17 @@ export function LocationModal({
       newErrors.short_title =
         'Заполните короткое название — по нему студия находится в ссылках на сайт';
     }
+    const paymentUrl = String(formData.payment_redirect_url ?? '').trim();
+    if (paymentUrl) {
+      try {
+        const url = new URL(paymentUrl);
+        if (url.protocol !== 'https:' || url.username || url.password) {
+          newErrors.payment_redirect_url = 'Введите HTTPS-ссылку без логина и пароля';
+        }
+      } catch {
+        newErrors.payment_redirect_url = 'Введите HTTPS-ссылку без логина и пароля';
+      }
+    }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   }, [formData]);

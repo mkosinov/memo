@@ -10,6 +10,8 @@ precedent, ``schemas/my.py``).
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import RedirectResponse
+from pydantic import HttpUrl
 
 from src.db import SessionDep
 from src.domain.errors import BareListLimitExceededError
@@ -26,7 +28,7 @@ from src.schemas.service import (
     ServicePublicResponse,
 )
 from src.services.activity import list_public_activities_view
-from src.services.location import list_public_locations_view
+from src.services.location import get_location_payment_url, list_public_locations_view
 from src.services.master import list_public_masters_view
 from src.services.photo import list_public_photos_view
 from src.services.service import (
@@ -35,6 +37,25 @@ from src.services.service import (
 )
 
 router = APIRouter(tags=["public"])
+
+
+@router.get("/pay", response_class=RedirectResponse, status_code=302)
+@router.head("/pay", response_class=RedirectResponse, status_code=302, include_in_schema=False)
+async def redirect_to_location_payment(
+    session: SessionDep,
+    location: Annotated[str, Query(pattern=r"^[A-Za-z0-9-]{1,50}$")],
+) -> RedirectResponse:
+    headers = {"Cache-Control": "no-store"}
+    target = await get_location_payment_url(session, location)
+    if target:
+        try:
+            url = HttpUrl(target)
+        except ValueError:
+            pass
+        else:
+            if url.scheme == "https" and url.username is None and url.password is None:
+                return RedirectResponse(str(url), status_code=302, headers=headers)
+    raise HTTPException(status_code=404, detail="Payment link not found", headers=headers)
 
 
 @router.get("/photos", response_model=PaginatedResponse[PhotoPublicResponse])

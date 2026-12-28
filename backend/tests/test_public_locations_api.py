@@ -24,6 +24,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import query_db_params
 from src.schemas.location import LocationPublicResponse
 
 pytestmark = pytest.mark.api
@@ -129,3 +130,25 @@ class TestPublicLocationsList:
         assert (
             ids.index(first["id"]) < ids.index(second["id"]) < ids.index(third["id"])
         ), ids
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_location_payment_redirect(anon_client, create_location, api_client, method):
+    location = create_location(title="Payment Studio", short_title="payment-studio")
+    params = {"location": "PAYMENT-STUDIO"}
+    url = "/api/v1/public/pay"
+    assert anon_client.request(method, url, params=params).status_code == 404
+
+    target = "https://yookassa.ru/my/i/Z3e2ggyKPj-h/l"
+    query_db_params(
+        "UPDATE locations SET payment_redirect_url = :url WHERE id = :id",
+        {"url": target, "id": location["id"]},
+    )
+    response = anon_client.request(method, url, params=params, follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == target
+    assert response.headers["cache-control"] == "no-store"
+
+    response = api_client.post(f"/api/v1/locations/{location['id']}/archive")
+    assert response.status_code == 200
+    assert anon_client.request(method, url, params=params).status_code == 404

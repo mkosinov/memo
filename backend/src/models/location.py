@@ -39,6 +39,7 @@ class Location(AbstractModelSoftDelete):
     # GH #854: payment-terms text for notification templates; never shown
     # on the public site.
     payment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payment_redirect_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     capacity: Mapped[int] = mapped_column(Integer)
     yandex_map_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     review_url: Mapped[str | None] = mapped_column(Text, nullable=True)

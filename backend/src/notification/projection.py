@@ -72,7 +72,7 @@ def project_loaded_chain(
         status = message.recipient_status or ("delivery_failed" if negative else None)
         message_views.append(MessageView(
             channel=message.channel,
-            source="Telegram" if message.channel == "telegram" else message.channel,
+            source={"telegram": "Telegram", "max": "MAX"}.get(message.channel, message.channel),
             sent_at=message.sent_at,
             recipient_status=status,
             recipient_status_supported=bool(message.supported_receipts),

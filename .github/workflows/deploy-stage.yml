@@ -41,15 +41,11 @@
 # (stage's OWN values — session/OTP isolation from prod, spec §4.5),
 # SMSRU_CALLCHECK_API_KEY (the shared prod key — real transports on stage,
 # spec D2), REDIS_PASSWORD (stage's OWN value — the #818 stage redis
-# container; same URL-safe generation rule as prod). Deliberately NOT
-# forwarded (spec D4/D5, #818 §3.7): HAWK_DSN (candidate errors must not
-# reach prod monitoring), the TELEGRAM_* quartet (stage rehearses
-# notifications on the mock channel — no real transport; the absent
-# secrets and the mock channel priority are two independent «no real
-# sends» layers), OTP_TRANSPORT (SMS-code login is off on stage exactly
-# like on prod until #586). REDIS_URL is not forwarded at all — the
-# render step assembles redis://:<password>@redis:6379/0 from the stage
-# REDIS_PASSWORD. Fixed literals instead of vars: ENV=production,
+# container; same URL-safe generation rule as prod). Real notification
+# transports use the GitHub secrets below and the stage recipient allowlist.
+# HAWK_DSN and OTP_TRANSPORT stay out of the stage environment. REDIS_URL is
+# assembled from the stage password.
+# Fixed literals instead of vars: ENV=production,
 # CALLCHECK_TRANSPORT=smsru, the #818 notification flags (NOTIFICATION_
 # ENABLED / DOMAIN_EVENTS_ENABLED / NOTIFICATION_REDIS_INTERNAL — static
 # configuration, not operational switches; the mock opt-in + mock
@@ -295,6 +291,13 @@ jobs:
       # #818: the stage redis password (stage's OWN value — session/queue
       # isolation from prod). REDIS_URL is assembled in the render step.
       REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+      GREEN_API_URL: ${{ secrets.GREEN_API_URL || secrets.GREEN_API_API_URL || secrets.GREEN_API_BASE_URL }}
+      GREEN_API_ID_INSTANCE: ${{ secrets.GREEN_API_ID_INSTANCE || secrets.GREEN_API_INSTANCE_ID }}
+      GREEN_API_TOKEN_INSTANCE: ${{ secrets.GREEN_API_TOKEN_INSTANCE || secrets.GREEN_API_API_TOKEN_INSTANCE || secrets.GREEN_API_TOKEN }}
+      TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+      TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+      TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+      STAGE_NOTIFICATION_ALLOWLIST: ${{ vars.STAGE_NOTIFICATION_ALLOWLIST }}
       SSH_OPTS: >-
         -i ~/.ssh/id_ed25519
         -o IdentitiesOnly=yes
@@ -359,12 +362,12 @@ jobs:
       # Same payload discipline as deploy.yml: secrets travel over ssh stdin,
       # never argv, never disk on the runner. Fixed literals (spec §4.5,
       # #818 §3.7): ENV=production, stage paths, stage CORS origin, REAL
-      # callcheck transport, notifications ON rehearsed on the MOCK channel
+      # callcheck transport, real messaging limited to stage acceptance numbers
       # (static flags: NOTIFICATION_ENABLED, DOMAIN_EVENTS_ENABLED,
       # NOTIFICATION_REDIS_INTERNAL, the mock opt-in + mock channel
       # priority — configuration, not operational switches; the operational
       # switch is the admin-console pause flag, a DB setting), an assembled
-      # REDIS_URL from the stage REDIS_PASSWORD secret; no HAWK/TELEGRAM/
+      # REDIS_URL from the stage REDIS_PASSWORD secret; no HAWK/
       # OTP_TRANSPORT. redis.conf / redis.env are dedicated ssh-stdin FILE
       # transfers (render-env.sh's KEY=VALUE channel is NOT used for them):
       # same-directory temp + chmod 0600 + rename; redis.conf additionally
@@ -400,6 +403,11 @@ jobs:
             echo "::error::REDIS_PASSWORD does not match the URL-safe alphanumeric contract (runbook generation rule) — refusing to assemble REDIS_URL."
             exit 1
           fi
+          if [[ -n "$STAGE_NOTIFICATION_ALLOWLIST" &&
+                ! "$STAGE_NOTIFICATION_ALLOWLIST" =~ ^\+[1-9][0-9]{6,14}(,\+[1-9][0-9]{6,14})*$ ]]; then
+            echo "::error::STAGE_NOTIFICATION_ALLOWLIST must contain comma-separated E.164 numbers."
+            exit 1
+          fi
           # The value never leaves this shell except through ssh stdin.
           REDIS_URL="redis://:${REDIS_PASSWORD}@redis:6379/0"
           ENV_PAYLOAD="$(
@@ -408,15 +416,18 @@ jobs:
             printf '%s=%s\n' 'FILES_DIR' '/opt/memo-stage/media'
             printf '%s=%s\n' 'CORS_ORIGINS' 'https://stage.colourmountains.ru'
             printf '%s=%s\n' 'CALLCHECK_TRANSPORT' 'smsru'
-            # #818: notifications ON, rehearsed on the mock channel (static
-            # config flags). No TELEGRAM_* secrets on stage — the mock
-            # priority and the absent secrets are two independent «no real
-            # sends» layers.
             printf '%s=%s\n' 'NOTIFICATION_ENABLED' 'true'
             printf '%s=%s\n' 'DOMAIN_EVENTS_ENABLED' 'true'
             printf '%s=%s\n' 'NOTIFICATION_REDIS_INTERNAL' 'true'
             printf '%s=%s\n' 'NOTIFICATION_MOCK_ALLOWED' 'true'
-            printf '%s=%s\n' 'NOTIFICATION_CHANNEL_PRIORITY' 'mock'
+            printf '%s=%s\n' 'NOTIFICATION_CHANNEL_PRIORITY' 'telegram,max,mock'
+            printf '%s=%s\n' 'NOTIFICATION_REAL_SEND_ALLOWLIST' "$STAGE_NOTIFICATION_ALLOWLIST"
+            emit GREEN_API_URL "$GREEN_API_URL"
+            emit GREEN_API_ID_INSTANCE "$GREEN_API_ID_INSTANCE"
+            emit GREEN_API_TOKEN_INSTANCE "$GREEN_API_TOKEN_INSTANCE"
+            emit TELEGRAM_API_ID "$TELEGRAM_API_ID"
+            emit TELEGRAM_API_HASH "$TELEGRAM_API_HASH"
+            emit TELEGRAM_SESSION "$TELEGRAM_SESSION"
             emit SECRET_KEY "${SECRET_KEY}"
             emit OTP_PEPPER "${OTP_PEPPER}"
             emit SMSRU_CALLCHECK_API_KEY "${SMSRU_CALLCHECK_API_KEY}"

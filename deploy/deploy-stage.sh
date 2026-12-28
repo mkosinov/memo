@@ -245,8 +245,7 @@ fi
 # Full stack, UNCONDITIONALLY (GH #818, spec §3.7): redis + relay/dispatcher/
 # worker start on every deploy — no env flag removes the notification
 # infrastructure. Whether anything is SENT is gated by the admin-console
-# pause flag (and on stage nothing is real by construction: mock channel
-# priority, no TELEGRAM_* secrets), not by container presence.
+# pause flag. Real stage sends are restricted to acceptance numbers.
 log "compose up -d"
 if ! compose up -d; then
   die 5 "docker compose up -d failed"

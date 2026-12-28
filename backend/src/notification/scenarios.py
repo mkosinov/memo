@@ -80,6 +80,7 @@ from src.notification.channels.registry import parse_channel_priority
 from src.notification.models import NotificationTask, NotificationTemplate
 from src.notification.queue import build_task_payload
 from src.notification.render import RenderError, find_template
+from src.notification.routing import channel_order
 from src.util.business_time import business_now
 
 if TYPE_CHECKING:
@@ -493,7 +494,7 @@ async def handle_new_record(
     # this near-dead in real databases (the global-default tier of
     # :func:`find_template` backstops the rest).
     channel_name = _first_priority_channel()
-    templates: dict[str, NotificationTemplate] = {}
+    templates: dict[tuple[str, str], NotificationTemplate] = {}
     for code in _NEW_RECORD_TASK_CODES:
         template = await find_template(session, code, channel_name)
         if template is None:
@@ -501,14 +502,24 @@ async def handle_new_record(
                 f"no notification template for event_type={code!r}"
                 f" channel={channel_name!r} and no default (spec §3.7)"
             )
-        templates[code] = template
+        templates[code, channel_name] = template
 
     # Freeze each queued task's template, then commit the WHOLE fan-out
     # in one transaction (§4.4 idempotency backstop: the functional root
     # index).
     for task in pending:
         if task.status == "queued":
-            template = templates[task.scenario]
+            task.channel_order = await channel_order(
+                task.address or "", is_client=task.recipient_type == NotificationRecipient.CLIENT,
+            )
+            task.channel = task.channel_order[0]
+            key = (task.scenario, task.channel)
+            template = templates.get(key)
+            if template is None:
+                template = await find_template(session, *key)
+                if template is None:
+                    raise RenderError(f"no notification template for {key!r}")
+                templates[key] = template
             task.template_id = template.id
             task.template_body = template.body
             task.template_channel = template.channel
@@ -585,7 +596,10 @@ async def _new_queued_task(
         staff_id = source.staff_id
         address = user.phone
 
-    channel_name = _first_priority_channel()
+    priority = await channel_order(
+        address, is_client=recipient == NotificationRecipient.CLIENT,
+    )
+    channel_name = priority[0]
     template = await find_template(session, source.scenario, channel_name)
     if template is None:
         return None
@@ -597,6 +611,7 @@ async def _new_queued_task(
         recipient_type=recipient,
         status="queued",
         channel=channel_name,
+        channel_order=priority,
         address=address,
         payload=snapshot,
         template_id=template.id,

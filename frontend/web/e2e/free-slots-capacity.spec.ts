@@ -60,6 +60,8 @@ import {
   assertNoLeftoverRecords,
 } from './fixtures/free-slots-flow';
 import { queryDBRow } from './fixtures/db-query';
+import { uniqueTestPhone } from './fixtures/callcheck';
+import { cleanupMintedLogin, mintClientLogin } from './fixtures/minted-client';
 
 /** The booking wire — POST /api/v1/my/client/records (the route the
  * authenticated form submits to; booking-error-l10n's filter). */
@@ -130,17 +132,22 @@ test.describe('#634 — свободные места на карточке и �
     // guaranteed — pick by the canon titles), an activity on it with
     // 3 free seats and no pre-bookings.
     const service = await createTwoTariffService();
-    const basic = service.tariffs.find((t) => t.title === TARIFF_BASIC_TITLE);
-    const premium = service.tariffs.find((t) => t.title === TARIFF_PREMIUM_TITLE);
-    if (!basic || !premium) {
-      throw new Error(
-        `[free-slots] two-tariff service lacks the canon tariffs: ` +
-          `${JSON.stringify(service.tariffs)}`,
-      );
-    }
+    const clientPhone = uniqueTestPhone();
+    let clientToken: string | null = null;
     let activity: TestActivity | null = null;
     let bodyError: unknown = null;
     try {
+      const basic = service.tariffs.find((t) => t.title === TARIFF_BASIC_TITLE);
+      const premium = service.tariffs.find((t) => t.title === TARIFF_PREMIUM_TITLE);
+      if (!basic || !premium) {
+        throw new Error(
+          `[free-slots] two-tariff service lacks the canon tariffs: ` +
+            `${JSON.stringify(service.tariffs)}`,
+        );
+      }
+      // The form saves the name before every booking. Use a fresh account
+      // so this test does not rename c1 or spend its rename quota.
+      clientToken = await mintClientLogin(page, clientPhone, 'Тест Клиент');
       activity = await createTomorrowActivity({ capacity: 3, serviceId: service.id });
 
       // ACT: card → detail → booking form (shared UI path —
@@ -153,11 +160,14 @@ test.describe('#634 — свободные места на карточке и �
 
       // US-3 (#649) + #771: the logged-in client's session phone is shown
       // FORMATTED in the composite field — «+7 ⌄» selector + the grouped
-      // remainder of the c1 session phone (+79001234567), never the raw
+      // remainder of the test client's session phone, never the raw
       // wire string — and it is EDITABLE (the #499 lock is revoked); the
       // untouched value matches the session → the green check.
       const phoneInput = panel.locator('#contact-phone');
-      await expect(phoneInput).toHaveValue('900 123-45-67');
+      const national = clientPhone.slice(2);
+      await expect(phoneInput).toHaveValue(
+        `${national.slice(0, 3)} ${national.slice(3, 6)}-${national.slice(6, 8)}-${national.slice(8)}`,
+      );
       await expect(phoneInput).not.toHaveAttribute('readonly');
       await expect(panel.locator('[data-testid="phone-confirmed"]')).toHaveAttribute(
         'aria-label',
@@ -186,11 +196,16 @@ test.describe('#634 — свободные места на карточке и �
       await expect(basicPlus).toBeDisabled();
       await expect(premiumPlus).toBeDisabled();
 
-      // SUBMIT: authenticated c1 → POST flies immediately → 201.
+      // SUBMIT: the separate name write succeeds before the booking POST.
+      const namePut = page.waitForResponse(
+        (response) => response.url().endsWith('/api/v1/my/client') &&
+          response.request().method() === 'PUT',
+      );
       const bookingPost = page.waitForResponse(isBookingPost);
       await panel.getByRole('button', { name: 'Записаться' }).click();
-      const resp = await bookingPost;
-      expect(resp.status()).toBe(201);
+      const [nameResponse, bookingResponse] = await Promise.all([namePut, bookingPost]);
+      expect(nameResponse.status()).toBe(200);
+      expect(bookingResponse.status()).toBe(201);
 
       // VERIFY UI: the success screen the other booking specs assert.
       // (#697: the «Вы записаны!» title moved into the panel header —
@@ -211,9 +226,13 @@ test.describe('#634 — свободные места на карточке и �
     } finally {
       // ORDER CONTRACT (Task 1): the activity FIRST — the service is
       // undeletable under a live activity — then the service.
-      if (activity) await deleteTestActivity(activity.id);
-      await deleteTestService(service.id);
-      if (activity) assertNoLeftoverRecords(activity.id, bodyError);
+      try {
+        if (activity) await deleteTestActivity(activity.id);
+        await deleteTestService(service.id);
+        if (activity) assertNoLeftoverRecords(activity.id, bodyError);
+      } finally {
+        if (clientToken) cleanupMintedLogin(clientPhone, clientToken);
+      }
     }
   });
 });

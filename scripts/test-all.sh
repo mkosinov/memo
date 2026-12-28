@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Local test suite runner. Run by pre-push hook or manually via `pnpm test:all`.
-# Exits 1 on any failure, blocking the push.
+# Local test suite runner. Run `pnpm test:all` for the full suite.
 #
 # Parallelization strategy:
 # - Backend pytest runs in parallel with frontend stages.
@@ -24,8 +23,11 @@
 # at startup — manual debugging always knows where each stack lives. The
 # legacy fixed ports 3002/3003/8001/8002 are NEVER occupied or cleaned here.
 #
+# --full includes admin mobile and the managed web E2E suite.
+#
 # Env vars:
-#   VISUAL_COMPLIANCE=0   Skip visual compliance check (default: 1, run it)
+#   VISUAL_COMPLIANCE=0   Skip the external dev-server gate (default: 0 with
+#                         --full, 1 otherwise).
 #   SEQUENTIAL=1          Run all stages sequentially (legacy, ~15 min).
 #                         Used for debugging. Skips the whole tag/port
 #                         machinery (no shards are started by it).
@@ -68,6 +70,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+ADMIN_PROJECT_ARGS=(--project=e2e)
+FULL_SUITE=false
+if [ "${1:-}" = "--full" ]; then
+  FULL_SUITE=true
+  ADMIN_PROJECT_ARGS=()
+  VISUAL_COMPLIANCE="${VISUAL_COMPLIANCE:-0}"
+fi
+
 # ── Heavy-run lock: self-acquisition (#472, spec «Точки входа» п.1) ─────────
 # Placed BEFORE `export CI=true` on purpose: the bypass notice must honor
 # the REAL CI environment (GitHub sets CI=true → suppressed), not this
@@ -107,6 +117,9 @@ if [ "${SEQUENTIAL:-0}" = "1" ]; then
   (cd frontend/admin && CI= pnpm exec playwright test --workers=1) 9>&-
   echo "  → backend pytest..."
   (cd backend && uv run pytest) 9>&-
+  if [ "$FULL_SUITE" = true ]; then
+    pnpm --filter @memo/web run test:e2e:stack 9>&-
+  fi
   if [ "${VISUAL_COMPLIANCE:-1}" != "0" ]; then
     echo "  → visual-compliance-check..."
     # ... (same as below)
@@ -634,7 +647,7 @@ for i in $(seq 0 1); do
     NEXT_PUBLIC_API_URL="$BACKEND_URL" \
     E2E_RESULTS_JSON="results-shard${SHARD_NUM}.json" \
     E2E_REPORT_DIR="playwright-report-shard${SHARD_NUM}" \
-    CI= pnpm exec playwright test --project=e2e --shard=${SHARD_NUM}/2 --workers=1 \
+    CI= pnpm exec playwright test "${ADMIN_PROJECT_ARGS[@]}" --shard=${SHARD_NUM}/2 --workers=1 \
       > "$LOG_DIR/pw-shard-${SHARD_NUM}.log" 2>&1
   ) 9>&- &
   ALL_PIDS+=($!)
@@ -683,6 +696,11 @@ if [ $FAIL -ne 0 ]; then
     echo "  → $(basename "$log")"
   done
   exit 1
+fi
+
+if [ "$FULL_SUITE" = true ]; then
+  echo "  → web Playwright (managed stack)..."
+  CI= pnpm --filter @memo/web run test:e2e:stack 9>&-
 fi
 
 # ── Visual compliance (needs dev server, runs after parallel stages) ──────

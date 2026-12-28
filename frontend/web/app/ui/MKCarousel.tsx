@@ -130,7 +130,7 @@ export function MKCarousel({
         if (dir === "right") {
           commitSwipe("right"); // Swipe right goes back!
         }
-        // Swipe left does nothing, card snaps back automatically due to dragSnapToOrigin
+        else onNextDay?.();
         return;
       }
 
@@ -151,7 +151,7 @@ export function MKCarousel({
         setFlyingDir(null);
       }, FLY_DURATION_MS);
     },
-    [commitSwipe, index],
+    [commitSwipe, index, onNextDay, topCard],
   );
 
   // ── Tap handler ──
@@ -187,6 +187,7 @@ export function MKCarousel({
                 return (
                   <motion.div
                     key="empty"
+                    data-testid="carousel-completion-card"
                     className={`absolute left-[3%] h-[98%] ${STACK_WIDTH_CLASS(i)} bg-[#F4F4F6] rounded-2xl ring-1 ring-black/10 shadow-lg flex flex-col items-center justify-center gap-4 px-4 overflow-y-auto no-scrollbar`}
                     initial={{
                       x: cfg.x,
@@ -247,6 +248,7 @@ export function MKCarousel({
               return (
                 <motion.div
                   key={card.id}
+                  data-testid={`carousel-card-${card.id}`}
                   className={`absolute left-[3%] h-[98%] ${STACK_WIDTH_CLASS(i)} ${!isTop ? "ring-1 ring-black/10 shadow-lg" : ""}`}
                   exit={{ opacity: 0, transition: { duration: 0.1 } }}
                   initial={

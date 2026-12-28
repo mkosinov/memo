@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useMemo } from 'react';
+import { useAuth } from '@/contexts/AuthContext';
 import type { StampState } from '@memo/domain';
 import { useScheduleView as useScheduleViewHook } from '@/hooks/useScheduleView';
 import type {
@@ -28,7 +29,8 @@ const ScheduleViewContext = createContext<ScheduleViewContextType | null>(null);
 
 export function ScheduleViewProvider({ children }: { children: React.ReactNode }) {
   // One hook call — every view field below is its value, verbatim.
-  const view = useScheduleViewHook();
+  const { user } = useAuth();
+  const view = useScheduleViewHook(user?.role === 'master');
 
   const [stamp, setStamp] = useState<StampState>({
     masterId: null,

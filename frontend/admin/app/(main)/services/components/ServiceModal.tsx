@@ -337,7 +337,7 @@ const SpecialtyField = memo(function SpecialtyField({ field, value, onChange, er
 interface NestedListProps {
   field: Extract<ServiceFieldConfig, { type: 'nested-list' }>;
   items: Record<string, unknown>[];
-  onChange: (items: Record<string, unknown>[]) => void;
+  onChange: (update: (items: Record<string, unknown>[]) => Record<string, unknown>[]) => void;
   /** Composite-key errors (tariffs.<index>.<key>) from validate(). */
   itemErrors?: Record<string, string>;
 }
@@ -353,19 +353,18 @@ const NestedList = memo(function NestedList({ field, items, onChange, itemErrors
       newItem[f.key] =
         f.type === 'number' ? 0 : f.type === 'select' ? (f.defaultValue ?? f.options[0]?.value ?? '') : '';
     });
-    onChange([...items, newItem]);
+    onChange(previous => [...previous, newItem]);
   };
 
-  const removeItem = (index: number) => {
-    onChange(items.filter((_, i) => i !== index));
-  };
+  const removeItem = useCallback((index: number) => {
+    onChange(previous => previous.filter((_, i) => i !== index));
+  }, [onChange]);
 
-  const updateItem = (index: number, key: string, value: unknown) => {
-    const updated = items.map((item, i) =>
+  const updateItem = useCallback((index: number, key: string, value: unknown) => {
+    onChange(previous => previous.map((item, i) =>
       i === index ? { ...item, [key]: value } : item,
-    );
-    onChange(updated);
-  };
+    ));
+  }, [onChange]);
 
   return (
     <div className="flex flex-col gap-2">
@@ -378,43 +377,15 @@ const NestedList = memo(function NestedList({ field, items, onChange, itemErrors
         </div>
       )}
       {items.map((item, index) => (
-        <div
+        <TariffRow
           key={index}
-          className="rounded-lg border p-3 relative"
-          style={{ borderColor: 'var(--line)', backgroundColor: 'var(--surface)' }}
-        >
-          <div className="flex justify-between items-center mb-2">
-            <span className="text-xs font-medium" style={{ color: 'var(--ink-mid)' }}>
-              {field.itemLabel} {index + 1}
-            </span>
-            <button
-              onClick={() => removeItem(index)}
-              className="text-xs hover:text-red-500"
-              style={{ color: 'var(--ink-light)' }}
-              aria-label={`Удалить ${field.itemLabel}`}
-            >
-              🗑
-            </button>
-          </div>
-          <div className="space-y-2">
-            {field.itemFields.map((itemField) => (
-              <FieldRenderer
-                key={itemField.key}
-                field={itemField}
-                value={item[itemField.key]}
-                onChange={(key, val) => updateItem(index, key, val)}
-                error={itemErrors?.[`${index}.${itemField.key}`]}
-                // GH #284: programmatic label keyed by the ROW's tariff title
-                // (live — renames retarget it), NOT the shared column label.
-                selectAriaLabel={
-                  itemField.type === 'select'
-                    ? `${itemField.label}: ${String(item.title ?? '')}`
-                    : undefined
-                }
-              />
-            ))}
-          </div>
-        </div>
+          field={field}
+          item={item}
+          index={index}
+          errors={itemErrors ?? EMPTY_FIELD_ERRORS}
+          onRemove={removeItem}
+          onUpdate={updateItem}
+        />
       ))}
       <button
         onClick={addItem}
@@ -423,6 +394,65 @@ const NestedList = memo(function NestedList({ field, items, onChange, itemErrors
       >
         {field.addButtonText}
       </button>
+    </div>
+  );
+});
+
+const EMPTY_FIELD_ERRORS: Record<string, string> = {};
+
+interface TariffRowProps {
+  field: NestedListProps['field'];
+  item: Record<string, unknown>;
+  index: number;
+  errors: Record<string, string>;
+  onRemove: (index: number) => void;
+  onUpdate: (index: number, key: string, value: unknown) => void;
+}
+
+const TariffRow = memo(function TariffRow({
+  field, item, index, errors, onRemove, onUpdate,
+}: TariffRowProps) {
+  const changeField = useCallback((key: string, value: unknown) => {
+    onUpdate(index, key, value);
+  }, [index, onUpdate]);
+
+  return (
+    <div
+      className="rounded-lg border p-3 relative"
+      style={{ borderColor: 'var(--line)', backgroundColor: 'var(--surface)' }}
+    >
+      <div className="flex justify-between items-center mb-2">
+        <span className="text-xs font-medium" style={{ color: 'var(--ink-mid)' }}>
+          {field.itemLabel} {index + 1}
+        </span>
+        <button
+          type="button"
+          onClick={() => onRemove(index)}
+          className="text-xs hover:text-red-500"
+          style={{ color: 'var(--ink-light)' }}
+          aria-label={`Удалить ${field.itemLabel}`}
+        >
+          🗑
+        </button>
+      </div>
+      <div className="space-y-2">
+        {field.itemFields.map((itemField) => (
+          <FieldRenderer
+            key={itemField.key}
+            field={itemField}
+            value={item[itemField.key]}
+            onChange={changeField}
+            error={errors[`${index}.${itemField.key}`]}
+            // GH #284: programmatic label keyed by the ROW's tariff title
+            // (live — renames retarget it), NOT the shared column label.
+            selectAriaLabel={
+              itemField.type === 'select'
+                ? `${itemField.label}: ${String(item.title ?? '')}`
+                : undefined
+            }
+          />
+        ))}
+      </div>
     </div>
   );
 });
@@ -446,9 +476,10 @@ interface MaterialsFieldProps {
 const MaterialsField = memo(function MaterialsField({ field, value, onChange }: MaterialsFieldProps) {
   const baseId = useId();
   const { data: materials = [] } = useMaterialsRaw();
+  const linksById = new Map(value.map(link => [link.material_id, link]));
 
   const toggle = (materialId: string) => {
-    if (value.some((l) => l.material_id === materialId)) {
+    if (linksById.has(materialId)) {
       onChange(value.filter((l) => l.material_id !== materialId));
     } else {
       onChange([...value, { material_id: materialId, note: '' }]);
@@ -471,7 +502,7 @@ const MaterialsField = memo(function MaterialsField({ field, value, onChange }: 
       )}
       <div className="flex flex-col gap-1">
         {materials.map((m) => {
-          const link = value.find((l) => l.material_id === m.id);
+          const link = linksById.get(m.id);
           const checked = link !== undefined;
           const checkboxId = `${baseId}-mat-${m.id}`;
           const noteId = `${baseId}-mat-${m.id}-note`;
@@ -562,19 +593,13 @@ function toMaterialLinks(state: MaterialLinkState[]): ServiceMaterialLink[] {
  * list's item renderers.
  */
 function errorsFrom(
-  listValue: unknown,
   errors: Record<string, string>,
   listKey: string,
 ): Record<string, string> {
-  const items = Array.isArray(listValue) ? listValue : [];
   const result: Record<string, string> = {};
   Object.entries(errors).forEach(([key, text]) => {
     if (key.startsWith(`${listKey}.`)) {
-      const rest = key.slice(listKey.length + 1);
-      const index = Number(rest.split('.', 1)[0]);
-      if (!isNaN(index) && index >= 0 && index < items.length) {
-        result[rest] = text;
-      }
+      result[key.slice(listKey.length + 1)] = text;
     }
   });
   return result;
@@ -661,8 +686,8 @@ export function ServiceModal({
   // GH #839: failed save → scroll to the first errored field + shake it.
   const { ref: dialogRef, revealAfterSubmit } = useErrorReveal();
 
-  const handleChange = useCallback((key: string, value: unknown) => {
-    setFormData((prev) => ({ ...prev, [key]: value }));
+  const updateField = useCallback((key: string, update: (previous: unknown) => unknown) => {
+    setFormData(prev => ({ ...prev, [key]: update(prev[key]) }));
     setIsDirty(true);
     setErrors((prev) => {
       // GH #840: no new object when there is nothing to clear — the memoized
@@ -675,6 +700,10 @@ export function ServiceModal({
     });
   }, []);
 
+  const handleChange = useCallback((key: string, value: unknown) => {
+    updateField(key, () => value);
+  }, [updateField]);
+
   // GH #840: stable per-section handlers — the memoized SpecialtyField /
   // NestedList / MaterialsField compare props by identity.
   const handleSpecialtyChange = useCallback(
@@ -683,11 +712,13 @@ export function ServiceModal({
     },
     [handleChange],
   );
-  const handleTariffsChange = useCallback(
-    (items: Record<string, unknown>[]) => {
-      if (NESTED_LIST_FIELD) handleChange(NESTED_LIST_FIELD.key, items);
+  const handleTariffsChange: NestedListProps['onChange'] = useCallback(
+    update => {
+      if (NESTED_LIST_FIELD) {
+        updateField(NESTED_LIST_FIELD.key, previous => update(previous as Record<string, unknown>[]));
+      }
     },
-    [handleChange],
+    [updateField],
   );
   const handleMaterialsChange = useCallback(
     (links: MaterialLinkState[]) => {
@@ -698,8 +729,8 @@ export function ServiceModal({
 
   const tariffsValue = NESTED_LIST_FIELD ? formData[NESTED_LIST_FIELD.key] : undefined;
   const tariffsItemErrors = useMemo(
-    () => (NESTED_LIST_FIELD ? errorsFrom(tariffsValue, errors, NESTED_LIST_FIELD.key) : {}),
-    [tariffsValue, errors],
+    () => (NESTED_LIST_FIELD ? errorsFrom(errors, NESTED_LIST_FIELD.key) : EMPTY_FIELD_ERRORS),
+    [errors],
   );
 
   const validate = useCallback((): boolean => {

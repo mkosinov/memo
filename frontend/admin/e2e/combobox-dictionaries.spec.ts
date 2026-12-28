@@ -180,6 +180,17 @@ test.describe('Combobox dictionary scenarios (US-1…US-6)', () => {
     );
     await expect(serviceTrigger).toBeVisible();
 
+    await serviceTrigger.click();
+    const search = page.getByTestId('combobox-search');
+    const selected = page.getByRole('option', { selected: true });
+    const selectedId = await selected.getAttribute('id');
+    expect(selectedId).toBeTruthy();
+    await expect(search).toHaveAttribute('aria-activedescendant', selectedId!);
+    await search.press('ArrowDown');
+    await expect(search).not.toHaveAttribute('aria-activedescendant', selectedId!);
+    await expect(selected).toHaveAttribute('aria-selected', 'true');
+    await search.press('Escape');
+
     // GH #310: no manual restore of the seed activity afterwards — the
     // per-test canonical reset fully restores the fixed-week record before the next
     // test, mutations of seed rows are allowed by policy.

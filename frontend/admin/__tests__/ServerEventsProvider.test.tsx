@@ -86,7 +86,7 @@ vi.mock('@memo/api-client', () => ({
   getMyStaffProfile: vi.fn(() => Promise.resolve({})),
 }));
 
-const auth = vi.hoisted(() => ({ branch: 'admin' as string | null }));
+const auth = vi.hoisted(() => ({ branch: 'admin' as string | null, status: 'authenticated' }));
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => auth,
 }));
@@ -145,6 +145,7 @@ beforeEach(() => {
   vi.stubGlobal('EventSource', MockEventSource as unknown as typeof EventSource);
   setChannelDown(false);
   auth.branch = 'admin';
+  auth.status = 'authenticated';
 });
 
 afterEach(() => {
@@ -388,16 +389,40 @@ describe('ServerEventsProvider — connection loss (GH #330 §5.1/§5.2)', () =>
     expect(showToast).toHaveBeenCalledTimes(3);
   });
 
+  it('retries a fatal startup error before showing a connection toast', () => {
+    vi.useFakeTimers();
+    const { showToast } = renderProvider();
+    const initial = lastInstance();
+    act(() => {
+      initial.errorFatal();
+      vi.advanceTimersByTime(1000);
+    });
+    expect(lastInstance()).not.toBe(initial);
+    act(() => {
+      lastInstance().open();
+      vi.advanceTimersByTime(6000);
+    });
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it('waits for session restoration before opening the channel', () => {
+    auth.status = 'loading';
+    renderProvider();
+    expect(MockEventSource.instances).toHaveLength(0);
+  });
+
   it('fatal closure with a staff session → toast, session check, retries', () => {
     vi.useFakeTimers();
     const { showToast } = renderProvider();
     act(() => {
       lastInstance().errorFatal();
-      vi.advanceTimersByTime(10000);
+      vi.advanceTimersByTime(1000);
+      lastInstance().errorFatal();
+      vi.advanceTimersByTime(9000);
     });
     expect(showToast).toHaveBeenCalledTimes(1);
     expect(getMyStaffProfile).toHaveBeenCalledWith('admin');
-    expect(MockEventSource.instances).toHaveLength(2);
+    expect(MockEventSource.instances).toHaveLength(3);
   });
 
   it('fatal closure for a guest → no toast, no retries', () => {

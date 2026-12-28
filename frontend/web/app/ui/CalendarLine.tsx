@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import useEmblaCarousel from "embla-carousel-react";
 import type { CalendarDay } from "@/app/lib/model/view/calendar";
 import { useToday } from "@/app/hooks/useToday";
@@ -27,10 +28,11 @@ export function CalendarLine({
   const today = useToday();
   const tomorrow = today === null ? null : addDays(today, 1);
 
-  const [emblaRef] = useEmblaCarousel({
+  const [emblaRef, emblaApi] = useEmblaCarousel({
     align: "start",
     containScroll: "trimSnaps",
     dragFree: true,
+    inViewThreshold: 0.9,
   });
 
   // No picked day means today is selected by default — even before its date
@@ -41,6 +43,22 @@ export function CalendarLine({
     selectedDate !== null &&
     tomorrow !== null &&
     isSameCalendarDate(selectedDate, tomorrow);
+
+  const numberedIndex = days.findIndex(day => day.isSelected);
+  const selectedIndex = todaySelected ? 0 : tomorrowSelected ? 1 :
+    numberedIndex < 0 ? null : numberedIndex + 2;
+  useEffect(() => {
+    if (!emblaApi || selectedIndex === null) return;
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    const revealSelection = () => {
+      if (!emblaApi.slidesInView().includes(selectedIndex)) {
+        emblaApi.scrollTo(selectedIndex, reduceMotion);
+      }
+    };
+    revealSelection();
+    emblaApi.on("reInit", revealSelection);
+    return () => { emblaApi.off("reInit", revealSelection); };
+  }, [emblaApi, selectedIndex]);
 
   return (
       <div
@@ -89,6 +107,7 @@ export function CalendarLine({
               onClick={() => day.date !== null && onSelectDay(day.date)}
               disabled={disabled || day.date === null}
               aria-hidden={day.date === null}
+              aria-pressed={day.isSelected}
               className={[
                 "flex flex-col items-center justify-center rounded-lg transition-colors min-w-[40px] py-1",
                 day.isSelected

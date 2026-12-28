@@ -356,6 +356,16 @@ describe('MobileHeader drawer — user plate and release tag (#845)', () => {
     expect(screen.getByTestId('mobile-user-avatar')).toHaveTextContent('О');
   });
 
+  it('logs out from the account row without opening personal data', () => {
+    const auth = mockAuthState('admin');
+    mockUseAuth.mockReturnValue(auth);
+    renderHeader();
+    fireEvent.click(screen.getByTestId('mobile-menu-btn'));
+    fireEvent.click(screen.getByRole('button', { name: 'Выйти' }));
+    expect(auth.logout).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('falls back to «Аноним» when the account has no card', () => {
     mockUseAuth.mockReturnValue({ ...mockAuthState('admin'), card: null } as unknown as ReturnType<typeof useAuth>);
     renderHeader();

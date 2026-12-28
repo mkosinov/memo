@@ -215,8 +215,9 @@ while true; do
         else
             OMSG="Auto-IMPL nudge: прогон прервался во время недоступности LLM (сессии молчали больше часа, клиент-процесс мёртв). Продолжи выполнение плана с места остановки: проверь состояние последнего таска/диспатча и продолжай. Если упрёшься в вопрос к пользователю — «auto-impl blocked: …» в лог и python3 .opencode/scripts/gh_board.py gate $ONUM blocked, и стоп."
         fi
+        # Keep the background client from consuming the orphan loop's input.
         nohup opencode run --attach "http://localhost:${OPENCODE_PORT:-4096}" --dir "$REPO" \
-            --session "$OSID" "$OMSG" > "$STATE/auto-impl-$ONUM-nudge.log" 2>&1 &
+            --session "$OSID" "$OMSG" < /dev/null > "$STATE/auto-impl-$ONUM-nudge.log" 2>&1 &
         echo "$(date -Is) #$ONUM nudge ($OKIND) sent (session $OSID, log: $STATE/auto-impl-$ONUM-nudge.log)"
         python3 .opencode/scripts/gh_board.py auto-log "$ONUM" "NUDGE-$OKIND: auto-nudge sent (owner sessions silent >60 min, client process dead)" >/dev/null 2>&1 || true
         # пауза кончилась — снять auto-retry, если стояла (строго: только своё
@@ -269,12 +270,12 @@ while true; do
         MSG="Auto-IMPL retry: время отдыха по прежнему блокеру прошло — переоцени гейты и продолжай работу (если на карточке стоял gate=blocked — сними: gh_board.py gate $N none). Если блокер ещё в силе — снова auto-impl blocked (и gate blocked, если он ждёт пользователя) и стоп, ничего не начиная."
         # --attach: сессия живёт на работающем сервере (:4096) — сразу видна в вебе
         nohup opencode run --attach "http://localhost:${OPENCODE_PORT:-4096}" --dir "$REPO" \
-            --session "$SID" "$MSG" > "$STATE/auto-impl-$N.log" 2>&1 &
+            --session "$SID" "$MSG" < /dev/null > "$STATE/auto-impl-$N.log" 2>&1 &
     else
         HANDOFF="Авто-IMPL: карточка #$N взята из Ready to IMPL (статус уже In IMPL). Организуй IMPL по её спеке и плану из репо. ПЕРЕД СТАРТОМ проверь гейты плана (T0): если зависимость не смержена или в плане открытое юзер-решение — верни карточку на борде в статус Ready to IMPL, а на issue ДОПОЛНИ комментарий, начинающийся с «auto-impl log:», строкой «auto-impl blocked: <причина>» (gh issue view $N --json comments → найди id → gh api -X PATCH repos/mkosinov/memo/issues/comments/<id> -f body=<весь текст с новой строкой>; не выходит — создай обычный комментарий с тем же началом), и остановись, ничего не начиная. Блокеры по ходу работы — так же допиши «auto-impl blocked: …»; карточку в Ready to IMPL не возвращать. Блокер, который ждёт решения пользователя, ДОПОЛНИТЕЛЬНО отметь полем gate на борде: python3 .opencode/scripts/gh_board.py gate $N blocked (снял блокер и продолжил — gh_board.py gate $N none; обычный уход карточки из In IMPL снимает автоматически, а возврат зависшего прогона СОХРАНЯЕТ blocked на Ready-карточке). Если юзер ответил на блокер в сессии opencode, а карточка после возврата лежит в Ready to IMPL с gate=blocked — верни её в In IMPL: python3 .opencode/scripts/gh_board.py status $N \"In IMPL\" (host проставится сам), сними gate (gh_board.py gate $N none) и продолжай. Зависимостные блокеры (мерж не случился) gate НЕ ставят — они снимаются сами. По завершении — штатный finishing: PR, борд In-main, сдвиг очереди."
         # --attach: сессия создаётся на работающем сервере (:4096) — сразу видна в вебе
         nohup opencode run --attach "http://localhost:${OPENCODE_PORT:-4096}" --dir "$REPO" \
-            --title "$TITLE" "$HANDOFF" > "$STATE/auto-impl-$N.log" 2>&1 &
+            --title "$TITLE" "$HANDOFF" < /dev/null > "$STATE/auto-impl-$N.log" 2>&1 &
     fi
     echo "$(date -Is) #$N launched (pid $!, session: ${SID:-new}, title: $TITLE, log: $STATE/auto-impl-$N.log)"
 done

@@ -727,7 +727,6 @@ export function ServiceModal({
     [handleChange],
   );
 
-  const tariffsValue = NESTED_LIST_FIELD ? formData[NESTED_LIST_FIELD.key] : undefined;
   const tariffsItemErrors = useMemo(
     () => (NESTED_LIST_FIELD ? errorsFrom(errors, NESTED_LIST_FIELD.key) : EMPTY_FIELD_ERRORS),
     [errors],

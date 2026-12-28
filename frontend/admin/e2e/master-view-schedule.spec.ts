@@ -33,7 +33,7 @@ test.beforeAll(() => {
 test.describe('GH #809 scenario 1 — master schedule (desktop)', () => {
   useMasterSession();
 
-  test('menu is exactly two items; creation surfaces and filters are hidden', async ({
+  test('menu is exactly two items; creation surfaces and the master filter are hidden', async ({
     page,
   }) => {
     await page.goto(`/schedule?date=${SEED_WEEK_MONDAY}`);
@@ -50,8 +50,9 @@ test.describe('GH #809 scenario 1 — master schedule (desktop)', () => {
     await expect(menubar.getByRole('button', { name: 'Справочники' })).toHaveCount(0);
     await expect(menubar.getByRole('button', { name: 'Мастера', exact: true })).toHaveCount(0);
 
-    // The schedule header: no masters/locations filters, no stamp toggle.
-    await expect(page.locator('[data-testid="topbar-filters-area"]')).toHaveCount(0);
+    const filters = page.getByTestId('topbar-filters-area');
+    await expect(filters.getByRole('button', { name: 'Мастера' })).toHaveCount(0);
+    await expect(filters.getByRole('button', { name: 'Локации' })).toBeVisible();
     await expect(page.locator('[data-testid="stamp-toggle"]')).toHaveCount(0);
     // The view selector and the calendar STAY (spec: the header keeps them).
     await expect(page.locator('[data-testid="topbar-view-area"]')).toHaveCount(1);

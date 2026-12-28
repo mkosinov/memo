@@ -130,7 +130,7 @@ export function MKCarousel({
         if (dir === "right") {
           commitSwipe("right"); // Swipe right goes back!
         }
-        // Swipe left does nothing, card snaps back automatically due to dragSnapToOrigin
+        else onNextDay?.();
         return;
       }
 
@@ -151,7 +151,7 @@ export function MKCarousel({
         setFlyingDir(null);
       }, FLY_DURATION_MS);
     },
-    [commitSwipe, index],
+    [commitSwipe, index, onNextDay, topCard],
   );
 
   // ── Tap handler ──
@@ -187,6 +187,8 @@ export function MKCarousel({
                 return (
                   <motion.div
                     key="empty"
+                    data-testid="carousel-completion-card"
+                    data-active={canInteract}
                     className={`absolute left-[3%] h-[98%] ${STACK_WIDTH_CLASS(i)} bg-[#F4F4F6] rounded-2xl ring-1 ring-black/10 shadow-lg flex flex-col items-center justify-center gap-4 px-4 overflow-y-auto no-scrollbar`}
                     initial={{
                       x: cfg.x,
@@ -218,6 +220,10 @@ export function MKCarousel({
                     dragSnapToOrigin
                     onDragStart={canInteract ? () => { wasDragged.current = true; } : undefined}
                     onDragEnd={canInteract ? handleDragEnd : undefined}
+                    onPointerDown={canInteract ? () => { wasDragged.current = false; } : undefined}
+                    onClickCapture={event => {
+                      if (event.detail > 0 && wasDragged.current) event.stopPropagation();
+                    }}
                   >
                     <p className="text-text-secondary text-center text-lg max-w-xs select-none">
                       Все мастер-классы на {dateLabel || "этот день"} просмотрены
@@ -247,6 +253,8 @@ export function MKCarousel({
               return (
                 <motion.div
                   key={card.id}
+                  data-testid={`carousel-card-${card.id}`}
+                  data-active={canInteract}
                   className={`absolute left-[3%] h-[98%] ${STACK_WIDTH_CLASS(i)} ${!isTop ? "ring-1 ring-black/10 shadow-lg" : ""}`}
                   exit={{ opacity: 0, transition: { duration: 0.1 } }}
                   initial={
@@ -281,19 +289,9 @@ export function MKCarousel({
                   dragSnapToOrigin
                   onDragStart={canInteract ? () => { wasDragged.current = true; } : undefined}
                   onDragEnd={canInteract ? handleDragEnd : undefined}
+                  onPointerDown={canInteract ? () => { wasDragged.current = false; } : undefined}
                   onClick={canInteract ? () => {
-                    if (wasDragged.current) {
-                      wasDragged.current = false;
-                      return;
-                    }
-                    handleTap();
-                  } : undefined}
-                  onTap={canInteract ? () => {
-                    if (wasDragged.current) {
-                      wasDragged.current = false;
-                      return;
-                    }
-                    handleTap();
+                    if (!wasDragged.current) handleTap();
                   } : undefined}
                 >
                   <MKCard

@@ -34,6 +34,21 @@ describe('Combobox', () => {
     expect(screen.getByTestId('combobox-option-m2').querySelector('[data-color="#4ECDC4"]')).toBeInTheDocument();
   });
 
+  it.each(['', 'm2'])('opens on the current selection (%s)', value => {
+    renderCombobox({ value });
+    fireEvent.click(screen.getByTestId('combobox-trigger'));
+    const search = screen.getByRole('combobox');
+    const selected = screen.getByRole('option', { selected: true });
+    expect(search).toHaveAttribute('aria-activedescendant', selected.id);
+    expect(screen.getByTestId('combobox-option-m1')).not.toHaveClass('bg-gray-100');
+
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    const active = document.getElementById(search.getAttribute('aria-activedescendant')!);
+    expect(active).toHaveClass('ring-inset');
+    expect(active).toHaveAttribute('aria-selected', 'false');
+    expect(selected).toHaveClass('bg-gray-100');
+  });
+
   it('3. opens on click listing all options + pinned clear first; closes on outside mousedown and on select', () => {
     const onChange = vi.fn();
     renderCombobox({ onChange });

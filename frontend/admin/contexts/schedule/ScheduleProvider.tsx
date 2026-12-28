@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { useAuth } from '@/contexts/AuthContext';
 import { GridSettingsProvider, useGridSettings } from './GridSettingsContext';
 import { ScheduleViewProvider, useScheduleView } from './ScheduleViewContext';
 import { ScheduleDataProvider } from './ScheduleDataContext';
@@ -27,9 +28,10 @@ function ScheduleDataGate({ children }: { children: React.ReactNode }) {
 }
 
 export function ScheduleProvider({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
   return (
     <GridSettingsProvider>
-      <ScheduleViewProvider>
+      <ScheduleViewProvider locationsOnly={user?.role === 'master'}>
         <ScheduleDataGate>{children}</ScheduleDataGate>
       </ScheduleViewProvider>
     </GridSettingsProvider>

@@ -437,10 +437,19 @@ export function HomeView({
     // Reset carousel to show cards again — handled by MKCarousel.resetToStack()
   }, []);
 
-  const handleNextDay = useCallback(() => {
-    if (!selectedDate) return;
-    selectDate(addDays(selectedDate, 1));
-  }, [selectedDate, selectDate]);
+  const nextDate = selectedDate ? addDays(selectedDate, 1) : null;
+  const canAdvance = nextDate !== null && days.some(
+    day => day.date !== null && isSameCalendarDate(day.date, nextDate),
+  );
+  const advancingFrom = useRef<string | null>(null);
+  const handleNextDay = () => {
+    if (!canAdvance || !nextDate || advancingFrom.current === selectedDateStr) return;
+    advancingFrom.current = selectedDateStr;
+    selectDate(nextDate);
+  };
+  useEffect(() => {
+    advancingFrom.current = null;
+  }, [selectedDateStr]);
 
   return (
     <main className="bg-surface min-h-screen">
@@ -506,7 +515,7 @@ export function HomeView({
             onSelectCard={handleSelectCard}
             onTapLastCard={handleTapLastCard}
             onShowAgain={handleShowAgain}
-            onNextDay={handleNextDay}
+            onNextDay={canAdvance ? handleNextDay : undefined}
             dateLabel={carouselDateLabel}
           />
         </div>

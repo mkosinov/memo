@@ -81,13 +81,13 @@ export interface ScheduleView {
  * Invalid or missing params silently fall back to defaults
  * (view=week, col=masters, date=today) — no UI error.
  */
-export function useScheduleView(): ScheduleView {
+export function useScheduleView(locationsOnly = false): ScheduleView {
   const router = useRouter();
   const searchParams = useSearchParams();
 
   const viewMode = parseEnumParam<ScheduleViewMode>(searchParams.get('view'), VIEW_MODES) ?? 'week';
   const selectedDay = parseDateParam(searchParams.get('date')) ?? today();
-  const columnMode =
+  const columnMode = locationsOnly ? 'locations' :
     parseEnumParam<ScheduleColumnMode>(searchParams.get('col'), COLUMN_MODES) ?? 'masters';
   const weekLocationId = parseIdParam(searchParams.get('location'));
   const currentWeek = getMonday(selectedDay);
@@ -141,7 +141,7 @@ export function useScheduleView(): ScheduleView {
   const setViewMode = useCallback(
     (mode: ScheduleViewMode) => {
       const updates: Partial<Record<'view' | 'date' | 'col', string>> = { view: mode };
-      if (mode === 'day' && viewMode !== 'day') {
+      if (mode === 'day' && viewMode !== 'day' && !locationsOnly) {
         // Week → Day: today when the viewed week is the current week,
         // else the Monday of the viewed week (moved from Topbar).
         const weekMonday = currentWeek;
@@ -155,7 +155,7 @@ export function useScheduleView(): ScheduleView {
       }
       updateParams(updates, 'push');
     },
-    [viewMode, selectedDay, currentWeek, updateParams],
+    [viewMode, selectedDay, currentWeek, locationsOnly, updateParams],
   );
 
   const setSelectedDay = useCallback(
@@ -176,9 +176,9 @@ export function useScheduleView(): ScheduleView {
 
   const openDayView = useCallback(
     (date: Date, mode: ScheduleColumnMode) => {
-      updateParams({ view: 'day', date: toISODate(date), col: mode }, 'push');
+      updateParams({ view: 'day', date: toISODate(date), col: locationsOnly ? 'locations' : mode }, 'push');
     },
-    [updateParams],
+    [locationsOnly, updateParams],
   );
 
   const goToToday = useCallback(

@@ -64,7 +64,7 @@ export function Topbar() {
     setColumnMode,
     prevPeriod,
     nextPeriod,
-  } = useScheduleUrlView();
+  } = useScheduleUrlView(isMaster);
   // Non-view concerns (filter lists) stay on the context.
   const {
     filterMasterIds,
@@ -237,11 +237,8 @@ export function Topbar() {
         )}
       </div>
 
-      {/* ── Area: Filters (masters + locations) — GH #809: hidden for the
-          master (his scope is one master; the filter would do nothing) ── */}
-      {!isMaster && (
       <TopbarArea label="Фильтры" data-testid="topbar-filters-area" className="max-md:contents">
-        <MultiSelect<Master>
+        {!isMaster && <MultiSelect<Master>
           items={masters}
           selectedIds={filterMasterIds}
           onSelectionChange={setFilterMasterIds}
@@ -267,7 +264,7 @@ export function Topbar() {
               onChange={(next) => updateSettings({ showArchivedMasters: next })}
             />
           }
-        />
+        />}
         <MultiSelect<Location>
           items={locations}
           selectedIds={filterLocationIds}
@@ -277,16 +274,15 @@ export function Topbar() {
           compactBelowMd
           getId={(l) => l.id}
           getLabel={(l) => l.title}
-          footer={
+          footer={!isMaster && (
             <ArchivedToggle
               testId="show-archived-locations-toggle"
               checked={settings.showArchivedLocations}
               onChange={(next) => updateSettings({ showArchivedLocations: next })}
             />
-          }
+          )}
         />
       </TopbarArea>
-      )}
 
       {/* ── Area: View — single dropdown selector (day by masters / day by locations / week).
           #808 acceptance: the desktop selector now renders on phones too (owner
@@ -323,7 +319,7 @@ export function Topbar() {
               role="menu"
               data-testid="view-mode-menu"
             >
-              {VIEW_OPTIONS.map(({ kind, label }) => {
+              {VIEW_OPTIONS.filter(({ kind }) => !isMaster || kind !== 'masters').map(({ kind, label }) => {
                 const active = activeViewOption === kind;
                 return (
                   <button

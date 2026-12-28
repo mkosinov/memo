@@ -37,6 +37,7 @@ const TOAST_BURST_WINDOW_MS = 1000;
  *  been continuously down for this long — flaps shorter than the window
  *  (onerror → onopen) show nothing. */
 const LOST_DEBOUNCE_MS = 5000;
+const STARTUP_RETRY_MS = 1000;
 
 /** While the loss toast is up, a fresh connection is tried this often; the
  *  toast's countdown ring shows the same window. */
@@ -52,7 +53,7 @@ export function ServerEventsProvider({ children }: { children: React.ReactNode }
   const qc = useQueryClient();
   const { showToast, hideToast, restartCountdown } = useUI();
   // Staff branch of the session; null for a guest (login page).
-  const { branch } = useAuth();
+  const { branch, status } = useAuth();
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -60,8 +61,12 @@ export function ServerEventsProvider({ children }: { children: React.ReactNode }
     // inherit a stale down-flag; a real outage re-asserts it on first onerror.
     setChannelDown(false);
 
+    if (status === 'loading') return;
+
     let es: EventSource;
     let hadError = false;
+    let hasOpened = false;
+    let startupRetry: ReturnType<typeof setTimeout> | null = null;
     let lostTimer: ReturnType<typeof setTimeout> | null = null;
     let stableTimer: ReturnType<typeof setTimeout> | null = null;
     let retryTimer: ReturnType<typeof setInterval> | null = null;
@@ -128,6 +133,7 @@ export function ServerEventsProvider({ children }: { children: React.ReactNode }
     };
 
     const onOpen = () => {
+      hasOpened = true;
       clearLostTimer();
       stopRetrying();
       setChannelDown(false);
@@ -157,6 +163,11 @@ export function ServerEventsProvider({ children }: { children: React.ReactNode }
         hideLost();
         setChannelDown(false);
         return;
+      }
+      // A fatal first request will never reconnect itself. Retry once
+      // during the grace period, so a short startup failure can recover silently.
+      if (!hasOpened && !hadError && es.readyState === EventSource.CLOSED) {
+        startupRetry = setTimeout(retry, STARTUP_RETRY_MS);
       }
       hadError = true;
       setChannelDown(true);
@@ -215,6 +226,7 @@ export function ServerEventsProvider({ children }: { children: React.ReactNode }
         clearTimeout(toastTimer.current);
         toastTimer.current = null;
       }
+      if (startupRetry) clearTimeout(startupRetry);
       clearLostTimer();
       clearStableTimer();
       hideLost();
@@ -222,8 +234,8 @@ export function ServerEventsProvider({ children }: { children: React.ReactNode }
       es.close();
     };
     // The UIContext callbacks are stable; the channel is re-created only when
-    // the session's branch changes (login / logout).
-  }, [qc, branch, showToast, hideToast, restartCountdown]);
+    // session restoration completes or the active session changes.
+  }, [qc, branch, status, showToast, hideToast, restartCountdown]);
 
   return <>{children}</>;
 }

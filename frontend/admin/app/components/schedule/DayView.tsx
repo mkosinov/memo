@@ -233,11 +233,14 @@ export function DayView() {
   // Determine columns based on filter selection and user column order preference
   const columns = useMemo(() => {
     if (columnMode === 'locations') {
-      const allLocations = locations;
+      const occupiedIds = new Set(dayActivities.map(activity => activity.locationId));
+      const allLocations = isMaster
+        ? locations.filter(location => occupiedIds.has(location.id))
+        : locations;
       // Empty filter = show all locations (ordered by user settings or default)
       if (filterLocationIds.length === 0) {
         const order = getColumnOrder('locations');
-        return order.length > 0
+        return order.length > 0 && !isMaster
           ? order.map(id => allLocations.find(l => l.id === id)).filter(Boolean) as typeof allLocations
           : allLocations;
       }
@@ -287,7 +290,7 @@ export function DayView() {
         .map(id => allMasters.find(m => m.id === id))
         .filter(Boolean) as typeof allMasters;
     }
-  }, [columnMode, locations, masters, filterMasterIds, filterLocationIds, getColumnOrder]);
+  }, [columnMode, locations, masters, filterMasterIds, filterLocationIds, getColumnOrder, dayActivities, isMaster]);
 
   // Column reorder
   const {
@@ -373,7 +376,9 @@ export function DayView() {
     );
   }
 
-  const hasFilters = filterMasterIds.length > 0 || filterLocationIds.length > 0;
+  const hasFilters = isMaster
+    ? filterLocationIds.length > 0 && filterLocationIds.length < locations.length
+    : filterMasterIds.length > 0 || filterLocationIds.length > 0;
 
   return (
     <>

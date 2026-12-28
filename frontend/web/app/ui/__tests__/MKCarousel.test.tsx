@@ -64,6 +64,13 @@ const mockCards: MKCardProps[] = [
 ];
 
 describe("MKCarousel", () => {
+  it("advances the calendar when the completion card is swiped left", () => {
+    const onNextDay = vi.fn();
+    render(<MKCarousel cards={[]} onSelectCard={vi.fn()} onNextDay={onNextDay} />);
+    fireEvent.mouseUp(screen.getByText(/Все мастер-классы на/));
+    expect(onNextDay).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the active card when a refresh returns new objects for the same sessions", async () => {
     vi.useFakeTimers();
     try {

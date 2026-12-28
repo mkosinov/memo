@@ -26,9 +26,9 @@ export interface ScheduleViewContextType extends ScheduleView {
 
 const ScheduleViewContext = createContext<ScheduleViewContextType | null>(null);
 
-export function ScheduleViewProvider({ children }: { children: React.ReactNode }) {
+export function ScheduleViewProvider({ children, locationsOnly = false }: { children: React.ReactNode; locationsOnly?: boolean }) {
   // One hook call — every view field below is its value, verbatim.
-  const view = useScheduleViewHook();
+  const view = useScheduleViewHook(locationsOnly);
 
   const [stamp, setStamp] = useState<StampState>({
     masterId: null,

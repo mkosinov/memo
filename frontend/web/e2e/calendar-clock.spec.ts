@@ -22,7 +22,7 @@
  *
  * No stand data: the dictionaries and the schedule may be empty.
  */
-import { test, expect } from 'playwright/test';
+import { test, expect, type Locator } from 'playwright/test';
 import { dayChipName } from './fixtures/calendar';
 
 /** The numbered day chips of the strip (the «Сегодня»/«Завтра» tabs are not
@@ -128,4 +128,54 @@ test.describe('#727 day strip — US-3: browser zone ≠ site zone', () => {
     const { searchParams } = new URL((await scheduleRequest).url());
     expect(searchParams.get('date_from')).toBe(standToday);
   });
+});
+
+test('#880 swiping the completion card reveals and selects the next day', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/');
+  const chips = page.locator(CHIPS);
+  await expect(chips.last()).toBeEnabled();
+
+  await chips.nth(12).evaluate((chip: HTMLButtonElement) => chip.click());
+  const strip = page.locator(STRIP);
+  await strip.scrollIntoViewIfNeeded();
+  await expect(chips.nth(12)).toBeInViewport();
+  const onscreenStrip = (await strip.boundingBox())!;
+  // Scroll the date strip back independently of its selection.
+  await page.mouse.move(20, onscreenStrip.y + onscreenStrip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(345, onscreenStrip.y + onscreenStrip.height / 2, { steps: 15 });
+  await page.mouse.up();
+  await expect(chips.last()).not.toBeInViewport();
+
+  const swipeLeft = async (card: Locator) => {
+    await expect(card).toHaveAttribute('data-active', 'true');
+    await card.click({ trial: true });
+    const box = await card.boundingBox();
+    expect(box).not.toBeNull();
+    const x = box!.x + box!.width * 0.75;
+    const y = box!.y + box!.height / 2;
+    await expect.poll(() => card.evaluate((element, point) =>
+      element.contains(document.elementFromPoint(point.x, point.y)), { x, y },
+    )).toBe(true);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let step = 1; step <= 8; step += 1) {
+      await page.mouse.move(x - step * 20, y);
+      // Framer Motion processes pointer movement on animation frames.
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+    }
+    await page.mouse.up();
+  };
+
+  const individual = page.getByTestId('carousel-card-custom-booking');
+  await swipeLeft(individual);
+  const completion = page.getByTestId('carousel-completion-card');
+  const next = page.getByRole('button', { name: /Следующий день/ });
+  await expect(next).toBeVisible();
+  await swipeLeft(completion);
+
+  await expect(chips.last()).toHaveAttribute('aria-pressed', 'true');
+  await expect(chips.last()).toBeInViewport({ ratio: 0.9 });
+  await expect(next).toHaveCount(0);
 });

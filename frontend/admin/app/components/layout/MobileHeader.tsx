@@ -3,7 +3,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Menu, type LucideIcon } from 'lucide-react';
+import { LogOut, Menu, type LucideIcon } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { getMenuItems, getSectionTitle, PHOTO_ITEM, AUDIT_ITEM, NOTIFICATIONS_ITEM } from './Menubar';
 import { Drawer } from '../shared/drawer/Drawer';
@@ -65,7 +65,7 @@ function DrawerLink({
 
 export function MobileHeader({ action }: MobileHeaderProps) {
   const pathname = usePathname();
-  const { user, card } = useAuth();
+  const { user, card, logout } = useAuth();
   // Plate in the drawer = the desktop UserMenu plate (#845): avatar or initial,
   // first + last name; «Аноним» only when the account has no card.
   const fullName = card ? `${card.first_name} ${card.last_name}`.trim() : '';
@@ -133,29 +133,6 @@ export function MobileHeader({ action }: MobileHeaderProps) {
           still untouched by construction: the only trigger (hamburger) lives
           in this `md:hidden` header, so the drawer can never open at md+. */}
       <Drawer open={drawerOpen} onClose={closeDrawer} ariaLabel="Навигация">
-        {/* User plate — the same identity as the desktop UserMenu (#845). */}
-        <div data-testid="mobile-user-plate" className="flex items-center gap-3 px-4 pt-4 pb-3 border-b border-white/10">
-          {plateAvatar ? (
-            <Image
-              data-testid="mobile-user-avatar"
-              src={toAvatarSrc(plateAvatar)}
-              alt=""
-              width={36}
-              height={36}
-              className="w-9 h-9 rounded-full object-cover flex-shrink-0"
-            />
-          ) : (
-            <div
-              data-testid="mobile-user-avatar"
-              className="w-9 h-9 rounded-full bg-brand-light flex items-center justify-center text-sm text-white font-medium flex-shrink-0"
-            >
-              {plateName.charAt(0).toUpperCase()}
-            </div>
-          )}
-          <span data-testid="mobile-user-name" className="text-sm text-white/90 truncate">
-            {plateName}
-          </span>
-        </div>
         <nav aria-label="Разделы" className="px-3 py-3">
           {nav.map((item) => (
             <DrawerLink
@@ -218,14 +195,45 @@ export function MobileHeader({ action }: MobileHeaderProps) {
         )}
 
         <div className="border-t border-white/10 mx-3" />
-        <div className="px-3 py-3">
+        <div data-testid="mobile-user-plate" className="flex items-center gap-2 px-3 py-3">
           <button
             type="button"
             data-testid="mobile-mydata-btn"
+            aria-label={`Мои данные: ${plateName}`}
             onClick={openMyData}
-            className="w-full text-left px-3 py-2 text-sm rounded-lg text-white/90 hover:bg-white/5 transition-colors"
+            className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-1 text-left hover:bg-white/5"
           >
-            Мои данные
+            {plateAvatar ? (
+              <Image
+                data-testid="mobile-user-avatar"
+                src={toAvatarSrc(plateAvatar)}
+                alt=""
+                width={36}
+                height={36}
+                className="w-9 h-9 rounded-full object-cover flex-shrink-0"
+              />
+            ) : (
+              <div
+                data-testid="mobile-user-avatar"
+                className="w-9 h-9 rounded-full bg-brand-light flex items-center justify-center text-sm text-white font-medium flex-shrink-0"
+              >
+                {plateName.charAt(0).toUpperCase()}
+              </div>
+            )}
+            <span data-testid="mobile-user-name" className="text-sm text-white/90 truncate">
+              {plateName}
+            </span>
+          </button>
+          <button
+            type="button"
+            aria-label="Выйти"
+            onClick={() => {
+              closeDrawer();
+              void logout();
+            }}
+            className="grid size-11 shrink-0 place-items-center rounded-lg text-white/90 hover:bg-white/5"
+          >
+            <LogOut size={18} aria-hidden="true" />
           </button>
         </div>
 

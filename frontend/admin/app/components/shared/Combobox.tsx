@@ -93,8 +93,7 @@ export function Combobox({ value, options, onChange, clearLabel, className = '',
   const openDropdown = () => {
     setIsOpen(true);
     setQuery('');
-    // Highlight the first REAL option (clear option excluded)
-    setHighlightedIndex(visible.length > 1 ? 1 : 0);
+    setHighlightedIndex(Math.max(0, visible.findIndex(option => option.value === value)));
   };
 
   const select = (v: string) => {
@@ -104,7 +103,10 @@ export function Combobox({ value, options, onChange, clearLabel, className = '',
 
   const handleQueryChange = (v: string) => {
     setQuery(v);
-    setHighlightedIndex(1);
+    const q = v.trim().toLowerCase();
+    setHighlightedIndex(q
+      ? Number(options.some(option => (option.searchText ?? option.label).toLowerCase().includes(q)))
+      : options.findIndex(option => option.value === value) + 1);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -218,7 +220,7 @@ export function Combobox({ value, options, onChange, clearLabel, className = '',
                 onClick={() => select(o.value)}
                 className={`w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-gray-50 text-left ${
                   o.value === value ? 'bg-gray-100' : ''
-                } ${i === highlightedIndex ? 'bg-gray-100' : ''}`}
+                } ${i === highlightedIndex && o.value !== value ? 'ring-2 ring-inset ring-gray-400' : ''}`}
               >
                 {o.color && (
                   <span

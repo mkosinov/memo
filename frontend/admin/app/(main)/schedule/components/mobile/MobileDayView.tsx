@@ -162,17 +162,23 @@ export function MobileDayView() {
         .map((m) => ({ id: m.id, label: m.name, headerTitle: undefined as string | undefined }));
     }
     const order = getColumnOrder('locations');
+    const occupiedIds = new Set(dayActivities.map(activity => activity.locationId));
+    const visibleLocations = isMaster
+      ? locations.filter(location => occupiedIds.has(location.id))
+      : locations;
     const ids =
       filterLocationIds.length === 0
-        ? order.length > 0
-          ? order
-          : locations.map((l) => l.id)
+        ? isMaster
+          ? mergeFilterOrder(visibleLocations.map(l => l.id), order)
+          : order.length > 0
+            ? order
+            : locations.map(l => l.id)
         : mergeFilterOrder(filterLocationIds, order);
     return ids
-      .map((id) => locations.find((l) => l.id === id))
+      .map((id) => visibleLocations.find((l) => l.id === id))
       .filter((l): l is Location => Boolean(l))
       .map((l) => ({ id: l.id, label: l.shortTitle || l.title, headerTitle: l.title }));
-  }, [filterLocationIds, filterMasterIds, getColumnOrder, isMastersMode, locations, masters]);
+  }, [filterLocationIds, filterMasterIds, getColumnOrder, isMastersMode, locations, masters, isMaster, dayActivities]);
 
   // Group activities per column entity — activities of entities outside the
   // visible columns (e.g. filtered out) simply don't render, like desktop.
@@ -279,7 +285,9 @@ export function MobileDayView() {
     [cancelLongPress],
   );
 
-  const hasFilters = filterMasterIds.length > 0 || filterLocationIds.length > 0;
+  const hasFilters = isMaster
+    ? filterLocationIds.length > 0 && filterLocationIds.length < locations.length
+    : filterMasterIds.length > 0 || filterLocationIds.length > 0;
 
   if (loading) {
     return (

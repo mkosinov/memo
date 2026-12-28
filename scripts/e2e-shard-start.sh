@@ -435,6 +435,8 @@ ENV_FILE=.env.test DATABASE_URL="$DATABASE_URL" PYTHONPATH=src \
 BACKEND_PID=$!
 echo "[shard-$SHARD_ID] Backend PID: $BACKEND_PID"
 
+E2E_TSCONFIG=""
+
 # Cleanup on exit
 cleanup() {
   echo "[shard-$SHARD_ID] Shutting down (backend PID: $BACKEND_PID)..."
@@ -452,6 +454,9 @@ cleanup() {
   [ -n "$WORKER_PID" ] && wait "$WORKER_PID" 2>/dev/null || true
   [ -n "$RELAY_PID" ] && wait "$RELAY_PID" 2>/dev/null || true
   [ -n "$REDIS_PID" ] && wait "$REDIS_PID" 2>/dev/null || true
+  if [ -n "$E2E_TSCONFIG" ]; then
+    rm -f "$ADMIN_DIR/$E2E_TSCONFIG"
+  fi
   remove_own_lease
 }
 trap cleanup EXIT INT TERM
@@ -561,8 +566,20 @@ fi
 
 # ── Start Next.js frontend ────────────────────────────────────────────────
 cd "$ADMIN_DIR"
+# Next appends the active build's type path to its config. Tagged shards
+# use separate configs so they never rewrite the shared tsconfig.
+if [ -n "$SHARD_RUN_TAG" ]; then
+  E2E_TSCONFIG="tsconfig.e2e-$SHARD_ID-$SHARD_RUN_TAG.json"
+  cat > "$E2E_TSCONFIG" <<EOF
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "plugins": [{ "name": "next" }] },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", "$NEXT_DIST_DIR/types/**/*.ts"]
+}
+EOF
+fi
 echo "[shard-$SHARD_ID] Starting frontend on :$SHARD_PORT..."
-pnpm exec next dev -p "$SHARD_PORT" &
+NEXT_E2E_TSCONFIG="$E2E_TSCONFIG" pnpm exec next dev -p "$SHARD_PORT" &
 FRONTEND_PID=$!
 echo "[shard-$SHARD_ID] Frontend PID: $FRONTEND_PID"
 
@@ -597,6 +614,9 @@ _orig_cleanup() {
   _sweep_masked STACK_FRONTEND_PORTS "next dev -p $SHARD_PORT" "next dev -p $SHARD_PORT" "next-server (v"
   _sweep_masked STACK_FRONTEND_PORTS "next-server" "next dev -p $SHARD_PORT" "next-server (v"
   _sweep_masked STACK_BACKEND_PORTS "uvicorn" "uvicorn"
+  if [ -n "$E2E_TSCONFIG" ]; then
+    rm -f "$ADMIN_DIR/$E2E_TSCONFIG"
+  fi
   remove_own_lease
 }
 # Signal-aware teardown (#448 Task 3): INT/TERM run the cleanup and exit

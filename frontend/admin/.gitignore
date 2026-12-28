@@ -24,6 +24,7 @@
 # next.js
 /.next/
 /.next-shard-*/
+/tsconfig.e2e-*.json
 /.next-e2e*/
 /.next-tester*/
 /out/

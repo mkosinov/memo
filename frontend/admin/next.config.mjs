@@ -69,6 +69,7 @@ const nextConfig = {
   // Шардовые e2e-сборки (scripts/e2e-shard-start.sh) изолируются через NEXT_DIST_DIR.
   // ВАЖНО: не включать --turbo шарду — Turbopack кладёт кэш вне distDir, изоляция сломается.
   distDir: process.env.NEXT_DIST_DIR || '.next',
+  typescript: { tsconfigPath: process.env.NEXT_E2E_TSCONFIG || 'tsconfig.json' },
   images: isRelativeApiBase()
     ? { unoptimized: true }
     : { remotePatterns: avatarRemotePatterns() },

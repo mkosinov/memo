@@ -585,9 +585,9 @@ test.describe('ActivityDetailsModal — Real User Scenarios', () => {
     // Channel select should be visible
     await expect(page.locator('[data-testid="select-channel"]')).toBeVisible();
 
-    // Checkbox should be unchecked by default
+    // Checkbox should be checked by default
     const checkbox = page.locator('[data-testid="checkbox-notifications"]');
-    await expect(checkbox).not.toBeChecked();
+    await expect(checkbox).toBeChecked();
   });
 
   // ── Scenario 12: Private toggle works ─────────────────────────────────

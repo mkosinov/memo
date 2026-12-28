@@ -437,9 +437,10 @@ describe('NewRecordTab', () => {
     expect(screen.getByText(/Добавить посетителя/)).toBeInTheDocument();
   });
 
-  it('renders notifications checkbox', () => {
+  it('shows the preferred messenger and enables notifications by default', () => {
     render(<NewRecordTab {...defaultProps} />);
-    expect(screen.getByText(/отправить оповещение/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Предпочитаемый мессенджер")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "отправить оповещение" })).toBeChecked();
   });
 });
 

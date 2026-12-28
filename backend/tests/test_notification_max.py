@@ -45,10 +45,21 @@ async def test_client_channel_order(monkeypatch, status, first):
 
 
 @pytest.mark.asyncio
+async def test_explicit_max_precedes_automatic_routing(monkeypatch):
+    monkeypatch.setattr(settings, "NOTIFICATION_CHANNEL_PRIORITY", "telegram,max,mock2")
+    probe = AsyncMock(return_value=False)
+    monkeypatch.setattr(TelegramChannel, "prefer_max", probe)
+    assert await channel_order("+79990001122", is_client=True, prefer_max=True) == [
+        "max", "telegram", "mock2",
+    ]
+    probe.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_stage_routes_other_numbers_to_mock(monkeypatch):
     monkeypatch.setattr(settings, "NOTIFICATION_CHANNEL_PRIORITY", "telegram,max,mock")
     monkeypatch.setattr(settings, "NOTIFICATION_REAL_SEND_ALLOWLIST", "+79990001123")
-    assert await channel_order("+79990001122", is_client=True) == ["mock"]
+    assert await channel_order("+79990001122", is_client=True, prefer_max=True) == ["mock"]
 
 
 @pytest.mark.asyncio

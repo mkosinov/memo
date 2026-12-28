@@ -439,7 +439,7 @@ describe('NewRecordTab', () => {
 
   it('renders notifications checkbox', () => {
     render(<NewRecordTab {...defaultProps} />);
-    expect(screen.getByText(/отправлять оповещения/)).toBeInTheDocument();
+    expect(screen.getByText(/отправить оповещение/)).toBeInTheDocument();
   });
 });
 

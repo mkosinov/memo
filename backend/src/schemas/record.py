@@ -81,6 +81,7 @@ class RecordCreate(BaseModel):
     comment: str | None = None
     custom_price: int | None = None
     notify: bool = False
+    notification_channel: Literal["max"] | None = None
     visits: list[VisitItem]  # seats = len(visits)
 
 

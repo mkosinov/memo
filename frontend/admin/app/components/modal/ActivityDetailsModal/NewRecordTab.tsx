@@ -392,11 +392,20 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
             checked={notify}
             onChange={(e) => setNotify(e.target.checked)}
             className="rounded max-md:h-6 max-md:w-6"
+            aria-describedby={notify ? "record-notifications-channel" : undefined}
             data-testid="checkbox-notifications"
           />
-          отправлять оповещения
+          отправить оповещение
         </label>
       </div>
+
+      {notify && (
+        <p id="record-notifications-channel" className="text-xs text-ink-mid">
+          {channel === 'max'
+            ? 'Сначала отправим в MAX. При подтверждённом отказе попробуем другой канал.'
+            : 'Канал отправки Memo выбирает автоматически.'}
+        </p>
+      )}
 
       {/* Submit */}
       <button

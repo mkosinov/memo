@@ -912,9 +912,10 @@ export const RecordCreateSchema = z.object({
   client_id: z.string().optional(),
   comment: z.string().nullable().optional(),
   custom_price: z.number().nullable().optional(),
-  /** GH #482: «отправлять оповещения» — optional mirror of the backend's
+  /** GH #482: «отправить оповещение» — optional mirror of the backend's
    * `notify: bool = False`; fixed at creation, read by the dispatcher. */
   notify: z.boolean().optional(),
+  notification_channel: z.literal("max").optional(),
   visits: z.array(VisitItemSchema),
 }).strict();
 

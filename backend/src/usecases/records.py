@@ -278,9 +278,10 @@ async def add_record(
     from src.domain_events.journal import mark_domain_event
     from src.usecases.record_snapshots import build_new_record_snapshot
 
-    mark_domain_event(
-        "new_record", await build_new_record_snapshot(db_session, record)
-    )
+    snapshot = await build_new_record_snapshot(db_session, record)
+    if notify_flag and source == RecordSource.STAFF and data.notification_channel is not None:
+        snapshot["notification_channel"] = data.notification_channel
+    mark_domain_event("new_record", snapshot)
     return record
 
 

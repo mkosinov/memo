@@ -510,7 +510,9 @@ async def handle_new_record(
     for task in pending:
         if task.status == "queued":
             task.channel_order = await channel_order(
-                task.address or "", is_client=task.recipient_type == NotificationRecipient.CLIENT,
+                task.address or "",
+                is_client=task.recipient_type == NotificationRecipient.CLIENT,
+                prefer_max=snapshot.get("notification_channel") == "max",
             )
             task.channel = task.channel_order[0]
             key = (task.scenario, task.channel)
@@ -597,7 +599,9 @@ async def _new_queued_task(
         address = user.phone
 
     priority = await channel_order(
-        address, is_client=recipient == NotificationRecipient.CLIENT,
+        address,
+        is_client=recipient == NotificationRecipient.CLIENT,
+        prefer_max=event.snapshot.get("notification_channel") == "max",
     )
     channel_name = priority[0]
     template = await find_template(session, source.scenario, channel_name)

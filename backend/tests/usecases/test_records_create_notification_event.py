@@ -79,6 +79,7 @@ class TestNotifyFlagActorGate:
                     activity_id=activity.id,
                     phone="+79995551111",
                     notify=True,
+                    notification_channel="max",
                     visits=[VisitItem(name="Мария", price=1000)],
                 ),
             )
@@ -86,6 +87,7 @@ class TestNotifyFlagActorGate:
             audit.reset_actor(token)
 
         assert _notify_column(record.id) == 1
+        assert json.loads(_domain_event_rows()[0]["snapshot"])["notification_channel"] == "max"
 
     async def test_no_actor_forces_flag_false(
         self, db_session, create_activity
@@ -101,11 +103,13 @@ class TestNotifyFlagActorGate:
                 activity_id=activity.id,
                 phone="+79995551112",
                 notify=True,  # hostile/anonymous true must not survive
+                notification_channel="max",
                 visits=[VisitItem(name="Аноним", price=1000)],
             ),
         )
 
         assert _notify_column(record.id) == 0
+        assert "notification_channel" not in json.loads(_domain_event_rows()[0]["snapshot"])
 
 
 class TestNewRecordDomainEvent:

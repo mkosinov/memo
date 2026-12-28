@@ -198,6 +198,23 @@ test.describe('#634 — визуальные эталоны состояний �
     const activity = await createTomorrowActivity({ capacity: 0 });
     let bodyError: unknown = null;
     try {
+      // Pin the alternative session so the screenshot does not depend on the seed calendar.
+      await page.route('**/api/v1/public/activities?*', async (route) => {
+        const response = await route.fetch();
+        const data = await response.json();
+        const opened = data.items.find((item: { id: string }) => item.id === activity.id);
+        if (!opened) return route.fulfill({ response });
+        const alternative = {
+          ...opened,
+          id: 'visual-sold-out-alternative',
+          start: `${opened.start.slice(0, 10)}T16:00:00`,
+          capacity: 8,
+          occupied: 0,
+        };
+        const items = data.items.filter((item: { id: string; service_id: string }) =>
+          item.id === opened.id || item.service_id !== opened.service_id);
+        return route.fulfill({ response, json: { ...data, items: [...items, alternative] } });
+      });
       const card = await openTomorrowCard(page, activity.id);
       const detail = await openDetailOverlay(card);
 
@@ -206,6 +223,7 @@ test.describe('#634 — визуальные эталоны состояний �
       // (no contact field anywhere).
       await expect(detail.getByRole('button', { name: 'Участвовать' })).toBeDisabled();
       await expect(detail).toContainText('Мест нет');
+      await expect(detail.getByRole('button', { name: 'Завтра в 16:00' })).toBeVisible();
       await expect(page.locator('#contact-name')).toHaveCount(0);
 
       // TOMORROW'S DATE lives in the detail window — masked (white on the

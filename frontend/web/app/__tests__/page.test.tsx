@@ -507,17 +507,33 @@ describe("Home (HomeView)", () => {
     });
 
     it("renders NO materials block for a service without materials (block-omission guard)", () => {
-      mocks.getByDate.mockReturnValue([
-        {
-          ...mockSchedules[0],
-          material: "",
-          materialDetails: undefined,
-        },
-      ]);
+      const schedules = [{ ...mockSchedules[0], material: "", materialDetails: undefined }];
+      mocks.getByDate.mockReturnValue(schedules);
+      mocks.useSchedule.mockReturnValue({
+        schedules, getByDate: mocks.getByDate, isLoading: false, error: null,
+      });
       renderHome();
       tapCardTrigger();
       expect(screen.queryByTestId("material-block")).not.toBeInTheDocument();
       expect(screen.queryByText("Материал", { exact: true })).not.toBeInTheDocument();
+    });
+
+    it("offers a session tomorrow even when the carousel only shows today (#675)", () => {
+      vi.setSystemTime(new Date("2026-05-20T12:00:00Z"));
+      try {
+        const current = { ...mockSchedules[0], date: "2026-05-20", time: "17:30" };
+        const tomorrow = { ...current, id: "tomorrow", date: "2026-05-21", time: "20:30" };
+        mocks.getByDate.mockReturnValue([current]);
+        mocks.useSchedule.mockReturnValue({
+          schedules: [current, tomorrow], getByDate: mocks.getByDate, isLoading: false, error: null,
+        });
+        renderHome();
+        tapCardTrigger();
+        expect(screen.getByRole("button", { name: "Завтра в 20:30" })).toBeVisible();
+        expect(screen.queryByRole("button", { name: "Сегодня в 17:30" })).not.toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("closes ActivityDetail when close button is clicked", () => {

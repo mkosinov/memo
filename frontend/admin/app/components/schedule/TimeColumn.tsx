@@ -38,6 +38,9 @@ export function TimeColumn({ cellHeight = 60, gridFrequency = 30, gridStartMinut
           </div>
         );
       })}
+      <span className="absolute bottom-0 right-2 text-xs text-ink-light">
+        {formatTime(gridEndMinutes)}
+      </span>
     </div>
   );
 }

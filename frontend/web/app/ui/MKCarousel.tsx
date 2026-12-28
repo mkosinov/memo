@@ -14,6 +14,7 @@ export interface MKCarouselProps {
   onSwipe?: (card: MKCardData, direction: "left" | "right") => void;
   onShowAgain?: () => void;
   onNextDay?: () => void;
+  onPreviousDay?: () => void;
   dateSwipeProgress?: MotionValue<number>;
   dateLabel?: string;
 }
@@ -54,6 +55,7 @@ export function MKCarousel({
   onSwipe,
   onShowAgain,
   onNextDay,
+  onPreviousDay,
   dateSwipeProgress,
   dateLabel,
 }: MKCarouselProps) {
@@ -123,59 +125,61 @@ export function MKCarousel({
     [topCard, onSwipe],
   );
 
-  // ── Drag handler (replaces all manual pointer events) ──
-  const handleDragEnd = useCallback(
-    (event: unknown, info: { offset: { x: number }; velocity: { x: number } }) => {
-      const absOffset = Math.abs(info.offset.x);
-      const absVelocity = Math.abs(info.velocity.x);
+  const onNextDate = topCard?.id === "empty-background-card" ? onNextDay : undefined;
+  const onPreviousDate = index === 0 ? onPreviousDay : undefined;
+  const reduceMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const handleDateDrag = (_: unknown, info: { offset: { x: number } }) => {
+    if (!dateSwipeProgress || reduceMotion()) return;
+    dateAnimation.current?.stop();
+    const progress = -info.offset.x / (SWIPE_THRESHOLD * 2);
+    dateSwipeProgress.set(Math.max(onPreviousDate ? -1 : 0, Math.min(onNextDate ? 1 : 0, progress)));
+  };
 
-      const cancelled = event instanceof Event && event.type === "pointercancel";
-      const released = !cancelled && (absOffset >= SWIPE_THRESHOLD || absVelocity >= SWIPE_VELOCITY);
-      const dir = info.offset.x > 0 ? "right" : "left";
+  const handleDragEnd = (event: unknown, info: { offset: { x: number }; velocity: { x: number } }) => {
+    const cancelled = event instanceof Event && event.type === "pointercancel";
+    const released = !cancelled && (
+      Math.abs(info.offset.x) >= SWIPE_THRESHOLD || Math.abs(info.velocity.x) >= SWIPE_VELOCITY
+    );
+    const dir = info.offset.x > 0 ? "right" : "left";
+    const changeDate = released ? (dir === "left" ? onNextDate : onPreviousDate) : undefined;
+    if (dateSwipeProgress && (changeDate || dateSwipeProgress.get() !== 0) && !reduceMotion()) {
+      dateAnimation.current?.stop();
+      if (changeDate) setFlyingDir(dir);
+      dateAnimation.current = animate(dateSwipeProgress, changeDate ? (dir === "left" ? 1 : -1) : 0, {
+        ...(changeDate ? FLY_TRANSITION : {
+          ...STACK_SPRING,
+          velocity: Math.max(-4, Math.min(4, -info.velocity.x / (SWIPE_THRESHOLD * 2))),
+        }),
+        onComplete: changeDate,
+      });
+      if (changeDate) return;
+    }
+    if (changeDate) {
+      changeDate();
+      return;
+    }
 
-      if (topCard?.id === "empty-background-card") {
-        const advance = released && dir === "left" && onNextDay;
-        if (dateSwipeProgress && onNextDay) {
-          dateAnimation.current?.stop();
-          const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-          if (!reduceMotion) {
-            if (advance) setFlyingDir("left");
-            dateAnimation.current = animate(dateSwipeProgress, advance ? 1 : 0, {
-              ...(advance ? FLY_TRANSITION : {
-                ...STACK_SPRING,
-                velocity: Math.max(-4, Math.min(4, -info.velocity.x / (SWIPE_THRESHOLD * 2))),
-              }),
-              onComplete: advance ? onNextDay : undefined,
-            });
-            if (advance) return;
-          }
-        }
-        if (advance) onNextDay();
-        else if (released && dir === "right") commitSwipe("right");
-        return;
-      }
+    if (!released || (dir === "right" && index === 0)) return;
+    if (topCard?.id === "empty-background-card") {
+      if (dir === "right") commitSwipe("right");
+      return;
+    }
 
-      if (!released) return;
+    lastSwipeDir.current = dir;
 
-      // Ignore swipe right at the first card — nowhere to go back
-      if (dir === "right" && index === 0) return;
-      lastSwipeDir.current = dir;
+    if (dir === "right") {
+      // Go back immediately — card returns to stack without flying off-screen
+      commitSwipe("right");
+      return;
+    }
 
-      if (dir === "right") {
-        // Go back immediately — card returns to stack without flying off-screen
-        commitSwipe("right");
-        return;
-      }
-
-      // Forward: fly card left, then commit
-      setFlyingDir("left");
-      flyTimer.current = setTimeout(() => {
-        commitSwipe("left");
-        setFlyingDir(null);
-      }, FLY_DURATION_MS);
-    },
-    [commitSwipe, dateSwipeProgress, index, onNextDay, topCard],
-  );
+    // Forward: fly card left, then commit
+    setFlyingDir("left");
+    flyTimer.current = setTimeout(() => {
+      commitSwipe("left");
+      setFlyingDir(null);
+    }, FLY_DURATION_MS);
+  };
 
   // ── Tap handler ──
   const handleTap = useCallback(() => {
@@ -219,7 +223,7 @@ export function MKCarousel({
                       opacity: 0,
                     }}
                     animate={{
-                      x: isFlying ? -FLY_DISTANCE : cfg.x,
+                      x: isFlying ? (flyingDir === "right" ? FLY_DISTANCE : -FLY_DISTANCE) : cfg.x,
                       scale: cfg.scale,
                       top: cfg.top,
                       opacity: isFlying ? 0 : 1,
@@ -242,12 +246,7 @@ export function MKCarousel({
                     drag={canInteract ? "x" : false}
                     dragSnapToOrigin
                     onDragStart={canInteract ? () => { wasDragged.current = true; } : undefined}
-                    onDrag={canInteract && onNextDay && dateSwipeProgress ? (_, info) => {
-                      dateAnimation.current?.stop();
-                      if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-                        dateSwipeProgress.set(Math.max(0, Math.min(1, -info.offset.x / (SWIPE_THRESHOLD * 2))));
-                      }
-                    } : undefined}
+                    onDrag={canInteract && (onNextDate || onPreviousDate) ? handleDateDrag : undefined}
                     onDragEnd={canInteract ? handleDragEnd : undefined}
                     onPointerDown={canInteract ? () => { wasDragged.current = false; } : undefined}
                     onClickCapture={event => {
@@ -317,6 +316,7 @@ export function MKCarousel({
                   drag={canInteract ? "x" : false}
                   dragSnapToOrigin
                   onDragStart={canInteract ? () => { wasDragged.current = true; } : undefined}
+                  onDrag={canInteract && onPreviousDate ? handleDateDrag : undefined}
                   onDragEnd={canInteract ? handleDragEnd : undefined}
                   onPointerDown={canInteract ? () => { wasDragged.current = false; } : undefined}
                   onClick={canInteract ? () => {

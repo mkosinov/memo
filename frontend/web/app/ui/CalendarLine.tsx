@@ -70,15 +70,18 @@ export function CalendarLine({
 
   useEffect(() => {
     if (!emblaApi || !swipeProgress || numberedIndex < 0) return;
-    let moving = false;
+    let direction = 0;
     return swipeProgress.on("change", progress => {
-      if (progress > 0 && !moving) {
+      const current = numberedIndex + 2;
+      const nextDirection = Math.sign(progress);
+      if (nextDirection && nextDirection !== direction) {
+        const adjacent = current + nextDirection;
         const visible = emblaApi.slidesInView();
-        if (!visible.includes(numberedIndex + 2) || !visible.includes(numberedIndex + 3)) {
-          emblaApi.scrollTo(numberedIndex + 2);
+        if (!visible.includes(current) || !visible.includes(adjacent)) {
+          emblaApi.scrollTo(Math.min(current, adjacent));
         }
       }
-      moving = progress > 0;
+      direction = nextDirection;
     });
   }, [emblaApi, numberedIndex, swipeProgress]);
 

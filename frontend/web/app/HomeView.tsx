@@ -438,16 +438,19 @@ export function HomeView({
     // Reset carousel to show cards again — handled by MKCarousel.resetToStack()
   }, []);
 
-  const nextDate = selectedDate ? addDays(selectedDate, 1) : null;
-  const canAdvance = nextDate !== null && days.some(
-    day => day.date !== null && isSameCalendarDate(day.date, nextDate),
-  );
+  const adjacentDate = (offset: number) => {
+    if (!selectedDate) return null;
+    const target = addDays(selectedDate, offset);
+    return days.find(day => day.date && isSameCalendarDate(day.date, target))?.date ?? null;
+  };
+  const nextDate = adjacentDate(1);
+  const previousDate = adjacentDate(-1);
   const dateSwipeProgress = useMotionValue(0);
   const advancingFrom = useRef<string | null>(null);
-  const handleNextDay = () => {
-    if (!canAdvance || !nextDate || advancingFrom.current === selectedDateStr) return;
+  const changeCarouselDate = (date: Date) => {
+    if (advancingFrom.current === selectedDateStr) return;
     advancingFrom.current = selectedDateStr;
-    selectDate(nextDate);
+    selectDate(date);
   };
   useEffect(() => {
     advancingFrom.current = null;
@@ -518,7 +521,8 @@ export function HomeView({
             onSelectCard={handleSelectCard}
             onTapLastCard={handleTapLastCard}
             onShowAgain={handleShowAgain}
-            onNextDay={canAdvance ? handleNextDay : undefined}
+            onNextDay={nextDate ? () => changeCarouselDate(nextDate) : undefined}
+            onPreviousDay={previousDate ? () => changeCarouselDate(previousDate) : undefined}
             dateSwipeProgress={dateSwipeProgress}
             dateLabel={carouselDateLabel}
           />

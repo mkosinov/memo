@@ -235,7 +235,7 @@ test.describe('#634 — визуальные эталоны состояний �
       await assertMaskTargets(dateMask);
       await waitForVisualSettled(page);
       await expect(detail).toHaveScreenshot('detail-sold-out.png', {
-        maxDiffPixels: 0,
+        maxDiffPixels: MAX_DIFF_PIXELS,
         mask: [dateMask],
         maskColor: '#ffffff',
       });

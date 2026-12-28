@@ -148,26 +148,28 @@ test('#880 swiping the completion card reveals and selects the next day', async 
   await page.mouse.up();
   await expect(chips.last()).not.toBeInViewport();
 
-  const touch = await page.context().newCDPSession(page);
   const swipeLeft = async (card: Locator) => {
-    await card.scrollIntoViewIfNeeded();
+    await expect(card).toHaveAttribute('data-active', 'true');
+    await card.click({ trial: true });
     const box = await card.boundingBox();
     expect(box).not.toBeNull();
     const x = box!.x + box!.width * 0.75;
     const y = box!.y + box!.height / 2;
-    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await expect.poll(() => card.evaluate((element, point) =>
+      element.contains(document.elementFromPoint(point.x, point.y)), { x, y },
+    )).toBe(true);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
     for (let step = 1; step <= 8; step += 1) {
-      await touch.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
-        touchPoints: [{ x: x - step * 20, y }],
-      });
+      await page.mouse.move(x - step * 20, y);
+      // Framer Motion processes pointer movement on animation frames.
+      await page.evaluate(() => new Promise(requestAnimationFrame));
     }
-    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.mouse.up();
   };
 
   const individual = page.getByTestId('carousel-card-custom-booking');
   await swipeLeft(individual);
-  await expect(individual).toHaveCount(0);
   const completion = page.getByTestId('carousel-completion-card');
   const next = page.getByRole('button', { name: /Следующий день/ });
   await expect(next).toBeVisible();

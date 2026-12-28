@@ -69,6 +69,7 @@ export const LOCATION_FIELDS: LocationFieldConfig[] = [
   // GH #854: payment-terms text for notification templates (location.payment);
   // admin-only — never shown on the public site.
   { type: 'textarea', key: 'payment', label: 'Оплата', rows: 3, placeholder: 'Наличными или картой в студии', testId: 'location-payment-input' },
+  { type: 'text', key: 'payment_redirect_url', label: 'Ссылка платежного провайдера', placeholder: 'https://...' },
   { type: 'textarea', key: 'description', label: 'Описание', rows: 3, placeholder: 'Описание локации...' },
   // GH #551 rev.3: 0–99 mirrors the server bounds (0 = «вместимость не
   // задана»); «Минимум/Максимум» messages derive from this config (LocationModal).

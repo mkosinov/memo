@@ -11,7 +11,6 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import RedirectResponse
-from pydantic import HttpUrl
 
 from src.db import SessionDep
 from src.domain.errors import BareListLimitExceededError
@@ -20,7 +19,7 @@ from src.schemas.activity import (
     PublicActivityListParams,
 )
 from src.schemas.common import PaginatedResponse
-from src.schemas.location import LocationPublicResponse
+from src.schemas.location import LocationPublicResponse, validate_payment_redirect_url
 from src.schemas.master import MasterPublicResponse
 from src.schemas.photo import PhotoPublicResponse, PublicPhotoListParams
 from src.schemas.service import (
@@ -47,14 +46,12 @@ async def redirect_to_location_payment(
 ) -> RedirectResponse:
     headers = {"Cache-Control": "no-store"}
     target = await get_location_payment_url(session, location)
-    if target:
-        try:
-            url = HttpUrl(target)
-        except ValueError:
-            pass
-        else:
-            if url.scheme == "https" and url.username is None and url.password is None:
-                return RedirectResponse(str(url), status_code=302, headers=headers)
+    try:
+        url = validate_payment_redirect_url(target)
+    except ValueError:
+        url = None
+    if url is not None:
+        return RedirectResponse(url, status_code=302, headers=headers)
     raise HTTPException(status_code=404, detail="Payment link not found", headers=headers)
 
 

@@ -63,7 +63,7 @@ class TestVisitList:
 
     def test_list_visits_excludes_deleted(self, api_client, create_record) -> None:
         """Soft-deleted visits should not appear in list."""
-        record = create_record()
+        record = create_record(visits=[{"price": 100}, {"price": 200}])
         visit_id = record["visits"][0]["id"]
         # Delete the visit (deferred-delete commit, #324)
         api_client.request(
@@ -258,7 +258,7 @@ class TestVisitDelete:
 
     def test_delete_visit_returns_204(self, api_client, create_record) -> None:
         """Scenario 12: DELETE /api/v1/visits/{id} soft-deletes and returns 204."""
-        record = create_record()
+        record = create_record(visits=[{"price": 100}, {"price": 200}])
         visit = record["visits"][0]
         response = api_client.request(
             "DELETE", f"/api/v1/visits/{visit['id']}", json={"expected": {}}
@@ -267,7 +267,7 @@ class TestVisitDelete:
 
     def test_delete_visit_cascades_seats(self, api_client, create_record) -> None:
         """Scenario 17: DELETE visit decrements record.seats."""
-        record = create_record()
+        record = create_record(visits=[{"price": 100}, {"price": 200}])
         initial_seats = record["seats"]
         visit = record["visits"][0]
         api_client.request(
@@ -285,7 +285,7 @@ class TestVisitDelete:
 
     def test_delete_visit_hard_deletes_row(self, api_client, create_record) -> None:
         """After DELETE, row is absent from DB."""
-        record = create_record()
+        record = create_record(visits=[{"price": 100}, {"price": 200}])
         visit_id = record["visits"][0]["id"]
         api_client.request(
             "DELETE", f"/api/v1/visits/{visit_id}", json={"expected": {}}
@@ -337,13 +337,9 @@ class TestVisitDeleteFamilyShortSet:
         assert resp.status_code == 404, resp.text
         assert resp.json()["detail"]["code"] == "VISIT_NOT_FOUND"
 
-    def test_commit_recomputes_parent_status_not_only_seats(
+    def test_commit_rejects_last_visit_without_changing_parent(
         self, api_client, create_record,
     ) -> None:
-        """§4: the leaf's per-entity extra — the commit keeps the FULL
-        recompute. Deleting the only VISITED visit flips the record
-        status back to ``waiting`` (0 visits → waiting, the pure
-        domain rule), while the smoke test pinned only seats."""
         record = create_record(visits=[{"name": "Гость", "price": 100, "status": "visited"}])
         visit_id = record["visits"][0]["id"]
         assert api_client.get(f"/api/v1/records/{record['id']}").json()["status"] == "visited"
@@ -352,17 +348,33 @@ class TestVisitDeleteFamilyShortSet:
             "DELETE", f"/api/v1/visits/{visit_id}", json={"expected": {}},
         )
 
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == "RECORD_LAST_VISIT"
+        updated = api_client.get(f"/api/v1/records/{record['id']}").json()
+        assert updated["seats"] == 1
+        assert updated["status"] == "visited"
+        assert [visit["id"] for visit in updated["visits"]] == [visit_id]
+
+    def test_commit_recomputes_parent_status_not_only_seats(self, api_client, create_record):
+        record = create_record(visits=[
+            {"price": 100, "status": "visited"},
+            {"price": 200, "status": "waiting"},
+        ])
+        visited = next(visit for visit in record["visits"] if visit["status"] == "visited")
+        resp = api_client.request(
+            "DELETE", f"/api/v1/visits/{visited['id']}", json={"expected": {}},
+        )
         assert resp.status_code == 204, resp.text
         updated = api_client.get(f"/api/v1/records/{record['id']}").json()
-        assert updated["seats"] == 0
-        assert updated["status"] == "waiting"  # 0 visits → waiting
+        assert updated["seats"] == 1
+        assert updated["status"] == "waiting"
 
     def test_commit_with_extra_body_keys_silently_ignored(
         self, api_client, create_record,
     ) -> None:
         """§16: unknown body keys ignored — a leaf commit carrying
         ``resolutions`` (no deps to resolve) still executes → 204."""
-        record = create_record()
+        record = create_record(visits=[{"price": 100}, {"price": 200}])
         visit_id = record["visits"][0]["id"]
 
         resp = api_client.request(

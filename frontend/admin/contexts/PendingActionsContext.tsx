@@ -106,7 +106,12 @@ export function PendingActionsProvider({ children }: { children: React.ReactNode
           // the deletion outcome is UNKNOWN, so the honest toast must not
           // claim «Изменение отменено».
           if (err instanceof ApiError) {
-            showToast('Не удалось удалить. Изменение отменено', 'error');
+            showToast(
+              err.code === 'RECORD_LAST_VISIT'
+                ? err.message
+                : 'Не удалось удалить. Изменение отменено',
+              'error',
+            );
           } else {
             showToast('Не удалось подтвердить удаление', 'error');
           }

@@ -16,6 +16,9 @@ import { cleanup, createTestLocation } from './fixtures/factories';
  * Requires: dev server + backend (standalone recipe in e2e/lib/backend-url.ts).
  */
 
+const PROVIDER_URL = 'https://yookassa.ru/my/i/example/l';
+const PROVIDER_LABEL = 'Ссылка платежного провайдера';
+
 const PAYMENT_TEXT = 'Оплата производится в студии наличными или картой.';
 
 /** Save the open edit modal and assert the canonical PUT carries `expected`
@@ -28,6 +31,7 @@ async function saveAndAssertPayment(
   page: Page,
   locationId: string,
   expectedWireValue: string,
+  expectedProviderUrl: string | null,
 ): Promise<void> {
   const dialog = page.getByRole('dialog');
   const put = page.waitForResponse(
@@ -39,9 +43,10 @@ async function saveAndAssertPayment(
   await dialog.getByRole('button', { name: 'Сохранить' }).click();
   const putResp = await put;
   expect(putResp.status()).toBe(200);
-  expect(
-    (putResp.request().postDataJSON() as Record<string, unknown>).payment,
-  ).toBe(expectedWireValue);
+  expect(putResp.request().postDataJSON()).toMatchObject({
+    payment: expectedWireValue,
+    payment_redirect_url: expectedProviderUrl,
+  });
   await expect(dialog).toBeHidden();
 }
 
@@ -62,10 +67,12 @@ test.describe('GH #854 — location «Оплата» field', () => {
       await expect(dialog.getByText('Редактирование локации')).toBeVisible();
       const payment = dialog.getByTestId('location-payment-input');
       await expect(payment).toHaveValue('');
+      await expect(dialog.getByLabel(PROVIDER_LABEL)).toHaveValue('');
 
       // 2. Fill «Оплата», save.
       await payment.fill(PAYMENT_TEXT);
-      await saveAndAssertPayment(page, location.id, PAYMENT_TEXT);
+      await dialog.getByLabel(PROVIDER_LABEL).fill(PROVIDER_URL);
+      await saveAndAssertPayment(page, location.id, PAYMENT_TEXT, PROVIDER_URL);
 
       // 3. Reopen the same location — the textarea shows the saved value.
       await waitForLocationsReady(page);
@@ -75,6 +82,7 @@ test.describe('GH #854 — location «Оплата» field', () => {
           .getByRole('dialog')
           .getByTestId('location-payment-input'),
       ).toHaveValue(PAYMENT_TEXT);
+      await expect(dialog.getByLabel(PROVIDER_LABEL)).toHaveValue(PROVIDER_URL);
 
       // 4. Clear the field, save, reopen — empty again.
       await waitForLocationsReady(page);
@@ -83,7 +91,8 @@ test.describe('GH #854 — location «Оплата» field', () => {
         .getByRole('dialog')
         .getByTestId('location-payment-input')
         .fill('');
-      await saveAndAssertPayment(page, location.id, '');
+      await dialog.getByLabel(PROVIDER_LABEL).fill('');
+      await saveAndAssertPayment(page, location.id, '', null);
       await waitForLocationsReady(page);
       await row.click();
       await expect(
@@ -91,6 +100,7 @@ test.describe('GH #854 — location «Оплата» field', () => {
           .getByRole('dialog')
           .getByTestId('location-payment-input'),
       ).toHaveValue('');
+      await expect(dialog.getByLabel(PROVIDER_LABEL)).toHaveValue('');
     } finally {
       await cleanup(request, `/api/v1/locations/${location.id}`);
     }

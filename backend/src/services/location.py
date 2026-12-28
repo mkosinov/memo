@@ -171,6 +171,9 @@ class LocationService(ArchiveService[LocationCreate, LocationUpdate, LocationRes
         )
         if data.short_title:
             await self._ensure_short_title_free(db_session, data.short_title, exclude_id=id)
+        # Older PUT clients omit this field. An explicit null still clears it.
+        if "payment_redirect_url" not in data.model_fields_set:
+            data = data.model_copy(update={"payment_redirect_url": current.payment_redirect_url})
         try:
             orm = await self._repository.update(db_session, self._model, id, data)
         except IntegrityError as exc:

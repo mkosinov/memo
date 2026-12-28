@@ -89,13 +89,11 @@ export WEB_PORT BACKEND_PORT TEST_DB_PATH BACKEND_URL NEXT_PUBLIC_API_URL SHARD_
 # #317/#448 canon; definitions-only at source time).
 source "$ROOT_DIR/scripts/lib/shard-helpers.sh"
 
-# Isolated build dir (GH #264 pattern): web's next.config.mjs reads
-# NEXT_DIST_DIR. STABLE name (no tag suffix — the admin tsconfig
-# precedent): the web project runs ONE stack per run (the stable default
-# tag's lease guard rejects a parallel same-tag run), so one e2e build
-# dir is exact; a stable name also keeps Next's auto-appended
-# `dist-e2e/types/**` tsconfig include stable across runs.
-export NEXT_DIST_DIR="dist-e2e"
+# Keep Next's chunks and webpack cache scoped to the run, including the
+# backend URL baked into the browser bundle. Untagged manual runs retain
+# the legacy directory and config.
+export NEXT_DIST_DIR="dist-e2e${SHARD_RUN_TAG:+-$SHARD_RUN_TAG}"
+E2E_TSCONFIG=""
 
 # Resolve TEST_DB_PATH to an absolute path for the seed script.
 ABS_DB_PATH="$TEST_DB_PATH"
@@ -180,6 +178,9 @@ cleanup() {
   _sweep_masked STACK_FRONTEND_PORTS "next dev -p $WEB_PORT" "next dev -p $WEB_PORT" "next-server (v"
   _sweep_masked STACK_FRONTEND_PORTS "next-server" "next dev -p $WEB_PORT" "next-server (v"
   _sweep_masked STACK_BACKEND_PORTS "uvicorn" "uvicorn"
+  if [ -n "$E2E_TSCONFIG" ]; then
+    rm -f "$WEB_DIR/$E2E_TSCONFIG"
+  fi
   remove_own_lease
 }
 trap cleanup EXIT
@@ -227,8 +228,21 @@ echo "[web-e2e] Seed canon snapshotted."
 
 # ── Start the Next.js web dev server ──────────────────────────────────────
 cd "$WEB_DIR"
+# Next appends the active build's type path to its config. Give tagged
+# stacks private configs so this does not rewrite the shared tsconfig.
+if [ -n "$SHARD_RUN_TAG" ]; then
+  E2E_TSCONFIG="tsconfig.e2e-$SHARD_RUN_TAG.json"
+  cat > "$E2E_TSCONFIG" <<EOF
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "plugins": [{ "name": "next" }] },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", "$NEXT_DIST_DIR/types/**/*.ts"]
+}
+EOF
+fi
 echo "[web-e2e] Starting web dev server on :$WEB_PORT..."
 # GH #727: the stand's calendar zone is UTC (see the header).
+NEXT_E2E_TSCONFIG="$E2E_TSCONFIG" \
 NEXT_PUBLIC_API_URL="$NEXT_PUBLIC_API_URL" \
 NEXT_PUBLIC_BUSINESS_TIMEZONE=UTC \
   pnpm exec next dev -p "$WEB_PORT" &

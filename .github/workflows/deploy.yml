@@ -343,6 +343,9 @@ jobs:
       TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
       TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
       TELEGRAM_ADMIN_PHONE: ${{ secrets.TELEGRAM_ADMIN_PHONE }}
+      GREEN_API_URL: ${{ secrets.GREEN_API_URL || secrets.GREEN_API_API_URL || secrets.GREEN_API_BASE_URL }}
+      GREEN_API_ID_INSTANCE: ${{ secrets.GREEN_API_ID_INSTANCE || secrets.GREEN_API_INSTANCE_ID }}
+      GREEN_API_TOKEN_INSTANCE: ${{ secrets.GREEN_API_TOKEN_INSTANCE || secrets.GREEN_API_API_TOKEN_INSTANCE || secrets.GREEN_API_TOKEN }}
       # The VPS firewall (`ufw limit 22/tcp`) rejects the 6th NEW connection from
       # one IP within 30 s: this job must open at most 2 (keyscan + the master);
       # every later ssh/scp reuses the master via ControlMaster/ControlPersist.
@@ -481,6 +484,12 @@ jobs:
             emit TELEGRAM_API_HASH "${TELEGRAM_API_HASH}"
             emit TELEGRAM_SESSION "${TELEGRAM_SESSION}"
             emit TELEGRAM_ADMIN_PHONE "${TELEGRAM_ADMIN_PHONE}"
+            if [[ -n "$GREEN_API_URL" && -n "$GREEN_API_ID_INSTANCE" && -n "$GREEN_API_TOKEN_INSTANCE" ]]; then
+              printf '%s=%s\n' 'NOTIFICATION_CHANNEL_PRIORITY' 'telegram,max'
+              emit GREEN_API_URL "$GREEN_API_URL"
+              emit GREEN_API_ID_INSTANCE "$GREEN_API_ID_INSTANCE"
+              emit GREEN_API_TOKEN_INSTANCE "$GREEN_API_TOKEN_INSTANCE"
+            fi
           )"
           printf '%s' "$ENV_PAYLOAD" | ssh $SSH_OPTS \
             "$SSH_USER@$SSH_HOST" \

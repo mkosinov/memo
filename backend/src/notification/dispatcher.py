@@ -107,7 +107,9 @@ from src.db.database import DBManager
 from src.domain_events.models import DomainEvent
 from src.domain_events.subscribe import ClaimedEvent, Subscriber
 from src.domain_events.types import stream_key
+from src.notification.channels.base import ChannelError
 from src.notification.channels.limits import RedisCapStore
+from src.notification.channels.max import MaxChannel
 from src.notification.channels.registry import parse_channel_priority
 from src.notification.models import (
     NotificationEventAttempt,
@@ -478,7 +480,7 @@ async def _chain_reaction(session: AsyncSession, task: NotificationTask) -> Noti
     root = await _chain_root(session, task)
     if root.send_outcome is not None:
         return None
-    priority = parse_channel_priority(settings.NOTIFICATION_CHANNEL_PRIORITY)
+    priority = root.channel_order or parse_channel_priority(settings.NOTIFICATION_CHANNEL_PRIORITY)
     chain = (
         await session.execute(
             select(NotificationTask.channel, NotificationTask.status).where(
@@ -569,6 +571,10 @@ async def apply_status_event(
     stage = item["stage"]
     if stage not in ("sending", "submitted", "sent", "failed", "uncertain"):
         raise ValueError(f"unknown status stage {stage!r}")
+    if task.channel == "max" and (
+        task.status in {"sent", "failed"} or (task.status == "submitted" and stage == "sending")
+    ):
+        return None
     if item.get("version") != 2 or not await session.scalar(
         select(NotificationTaskAttempt.id).where(
             NotificationTaskAttempt.task_id == task_id,
@@ -742,6 +748,66 @@ async def statuses_once(
                 # re-enqueue cycle as the last resort.
                 await asyncio.to_thread(queue.enqueue_task, spawned)
             await asyncio.to_thread(queue.ack_status, item)
+
+
+async def reconcile_max_submissions(
+    session_factory: async_sessionmaker[AsyncSession], queue: NotificationQueue,
+) -> None:
+    channel = MaxChannel()
+    if not await channel.is_available():
+        return
+    async with session_factory() as session:
+        submissions = (await session.scalars(select(NotificationTask).where(
+            NotificationTask.channel == "max", NotificationTask.status == "submitted",
+        ))).all()
+        pending = {task.provider_operation_ref: task.id for task in submissions}
+    if not pending:
+        return
+
+    try:
+        messages = await channel.outgoing()
+    except ChannelError as exc:
+        logger.warning("notification dispatcher: %s", exc)
+        return
+    for message in messages:
+        message_id = message.get("idMessage")
+        task_id = pending.get(f"{channel.account}:{message_id}")
+        status = message.get("statusMessage")
+        if not task_id or status not in (
+            "sent", "delivered", "read", "failed", "suspended",
+            "noAccount", "notAuthorized", "quotaExceeded",
+        ):
+            continue
+        event: StatusEvent = {
+            "version": 2, "kind": "task_stage", "task_id": task_id, "channel": "max",
+            "terminal": True, "occurred_at": _utc_now_iso_z(),
+        }
+        if status in ("sent", "delivered", "read"):
+            peer = message.get("chatId")
+            if not isinstance(peer, str) or not peer:
+                continue
+            event.update(
+                stage="sent", outcome="sent", accounting_deferred=True,
+                provider_reference={
+                    "account": channel.account, "peer": peer, "message_id": message_id,
+                },
+            )
+        else:
+            error = {
+                "failed": "MAX: GREEN-API подтвердил отказ отправки",
+                "suspended": "MAX: ограничение GREEN-API на исходящие сообщения",
+                "noAccount": "MAX: номер получателя недоступен",
+                "notAuthorized": "MAX: потеряна авторизация GREEN-API",
+                "quotaExceeded": "MAX: исчерпан лимит GREEN-API",
+            }[status]
+            event.update(
+                stage="failed", outcome="app_error", certainty="definite_rejection", error=error,
+            )
+        async with session_factory() as session:
+            continuation = await apply_status_event(session, event)
+        if continuation is not None:
+            await asyncio.to_thread(queue.enqueue_task, continuation)
+        pending.pop(f"{channel.account}:{message_id}")
 
 
 async def repair_limit_accounting(
@@ -994,6 +1060,7 @@ async def run_dispatcher(
 
     async def receipts_iteration() -> None:
         await schedule_receipt_checks(session_factory, queue)
+        await reconcile_max_submissions(session_factory, queue)
         async with session_factory() as session:
             await prune_pending_facts(session)
             await session.commit()

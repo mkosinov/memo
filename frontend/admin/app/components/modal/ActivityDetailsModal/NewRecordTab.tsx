@@ -58,7 +58,7 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
   // create path as a silent phone-less client.
   const [phoneNoCountry, setPhoneNoCountry] = useState(false);
   const [name, setName] = useState('');
-  const [notify, setNotify] = useState(false);
+  const [notify, setNotify] = useState(true);
   // #480 §3.4: typed against the contract union; the option list below stays
   // EXPLICIT (UI order telegram/max/whatsapp ≠ ChannelSchema declaration).
   const [channel, setChannel] = useState<Channel>('telegram');
@@ -364,7 +364,7 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
       {/* Channel — always visible */}
       <div>
         <label className="text-xs font-medium text-ink-mid block mb-1" htmlFor="record-channel">
-          Канал связи
+          Предпочитаемый мессенджер
         </label>
         <select
           id="record-channel"
@@ -392,11 +392,20 @@ export function NewRecordTab({ serviceTariffs, onSubmit, showToast }: NewRecordT
             checked={notify}
             onChange={(e) => setNotify(e.target.checked)}
             className="rounded max-md:h-6 max-md:w-6"
+            aria-describedby={notify ? "record-notifications-channel" : undefined}
             data-testid="checkbox-notifications"
           />
-          отправлять оповещения
+          отправить оповещение
         </label>
       </div>
+
+      {notify && (
+        <p id="record-notifications-channel" className="text-xs text-ink-mid">
+          {channel === 'max'
+            ? 'Сначала отправим в MAX. При подтверждённом отказе попробуем другой канал.'
+            : 'Канал отправки Memo выбирает автоматически.'}
+        </p>
+      )}
 
       {/* Submit */}
       <button

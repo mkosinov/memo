@@ -2342,3 +2342,36 @@ class TestTransportFailureDoesNotKillCycles:
         await dispatcher.run_loop("statuses", stop, 0.001, dead_transport)
 
         assert len(ticks) == 3  # every failed tick was followed by a retry
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("provider_status", "task_status"), [
+    ("sent", "sent"), ("suspended", "failed"), ("", "submitted"),
+])
+async def test_max_submission_reconciles_using_frozen_order(
+    db_engine, db_session, monkeypatch, provider_status, task_status,
+):
+    from unittest.mock import AsyncMock
+
+    from src.notification.channels.max import MaxChannel
+
+    await _seed_channel_template(db_session, "telegram")
+    root = await _stage_chain_task(db_session, channel="max")
+    root.status = "submitted"
+    root.provider_operation_ref = "123:abc"
+    root.channel_order = ["max", "telegram"]
+    await db_session.commit()
+    monkeypatch.setattr(settings, "NOTIFICATION_CHANNEL_PRIORITY", "telegram,max")
+    monkeypatch.setattr(settings, "GREEN_API_ID_INSTANCE", "123")
+    monkeypatch.setattr(MaxChannel, "is_available", AsyncMock(return_value=True))
+    monkeypatch.setattr(MaxChannel, "outgoing", AsyncMock(return_value=[
+        {"idMessage": "different", "statusMessage": "sent", "chatId": "1234"},
+        {"idMessage": "abc", "statusMessage": provider_status, "chatId": "1234"},
+    ]))
+    queue = FakeQueue()
+    await dispatcher.reconcile_max_submissions(_session_factory(db_engine), queue)
+
+    assert _task_row(root.id, "status")["status"] == task_status
+    assert [task["channel"] for task in queue.tasks] == (
+        ["telegram"] if task_status == "failed" else []
+    )

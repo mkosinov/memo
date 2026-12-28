@@ -27,6 +27,7 @@ module registration line + settings, the core never changes.
 """
 
 from src.notification.channels import (
+    max,  # noqa: F401 — the registration import
     mock,  # noqa: F401 — the registration import
     mock2,  # noqa: F401 — the registration import
     telegram,  # noqa: F401 — the registration import

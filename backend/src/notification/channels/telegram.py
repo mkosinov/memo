@@ -54,7 +54,7 @@ import hashlib
 import logging
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
 from telethon import TelegramClient
@@ -64,7 +64,14 @@ from telethon.extensions import html as telethon_html
 from telethon.sessions import StringSession
 from telethon.tl.functions.contacts import ImportContactsRequest
 from telethon.tl.functions.messages import SendMessageRequest
-from telethon.tl.types import InputPhoneContact, UpdateMessageID, UpdateShortSentMessage
+from telethon.tl.types import (
+    InputPhoneContact,
+    UpdateMessageID,
+    UpdateShortSentMessage,
+    UserStatusLastMonth,
+    UserStatusLastWeek,
+    UserStatusOffline,
+)
 
 from src.core.config import settings
 from src.notification.channels.base import (
@@ -76,6 +83,7 @@ from src.notification.channels.base import (
     SendResult,
 )
 from src.notification.channels.registry import CHANNELS
+from src.notification.routing_guard import real_send_allowed
 
 if TYPE_CHECKING:
     from src.notification.assembly import EscapeMode
@@ -215,6 +223,8 @@ class TelegramClientLike(Protocol):
 
     async def connect(self) -> Any: ...
 
+    async def disconnect(self) -> Any: ...
+
     def is_connected(self) -> bool: ...
 
     async def is_user_authorized(self) -> bool: ...
@@ -296,6 +306,33 @@ class TelegramChannel:
         send path's §6.4 mapping)."""
         return _settings_triple_configured()
 
+    async def prefer_max(self, address: str) -> bool:
+        if not await self.is_available():
+            return False
+        try:
+            phone = normalize_phone(address)
+            async with asyncio.timeout(5):
+                client = self._ensure_client()
+                try:
+                    if not client.is_connected():
+                        await client.connect()
+                    if not await client.is_user_authorized():
+                        return True
+                    user = await self._resolve(client, phone)
+                finally:
+                    await client.disconnect()
+        except ChannelAppError:
+            return True
+        except (TimeoutError, OSError, telethon_errors.RPCError):
+            return False
+        status = getattr(user, "status", None)
+        if isinstance(status, UserStatusOffline):
+            was_online = status.was_online
+            return isinstance(was_online, datetime) and (
+                datetime.now(UTC) - was_online > timedelta(hours=48)
+            )
+        return isinstance(status, (UserStatusLastWeek, UserStatusLastMonth))
+
     async def send(
         self, address: str, text: str, *, template_channel: str | None = None,
         operation_id: str | None = None,
@@ -310,6 +347,8 @@ class TelegramChannel:
         anything unmapped escapes as a channel bug for the worker's
         §3.2 unclassified path.
         """
+        if not real_send_allowed(address):
+            raise ChannelAppError("Telegram: номер вне списка приёмки stage")
         phone = normalize_phone(address)
         random_id = telegram_random_id(operation_id or str(uuid.uuid4()))
         client = self._ensure_client()

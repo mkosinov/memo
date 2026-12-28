@@ -248,10 +248,11 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
       await createRecord({
         activity_id: activityId,
         client_id: clientId,
-        // GH #482 (§3.3): the «отправлять оповещения» checkbox state
+        // GH #482 (§3.3): the «отправить оповещение» checkbox state
         // must reach the backend — before, the flag died here (spec §5);
         // RecordCreate declares it, so it belongs in the body verbatim.
         notify: input.notify,
+        ...(input.notify && input.channel === 'max' ? { notification_channel: 'max' as const } : {}),
         // #834: the creation-form note — same normalization as the edit
         // path (saveRecord): a trimmed string or null, never ''.
         comment: input.comment?.trim() || null,

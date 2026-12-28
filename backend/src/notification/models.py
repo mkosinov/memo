@@ -82,6 +82,7 @@ class NotificationTask(AbstractModel):
     # The ONE channel of this task (registry name, e.g. telegram).
     # NULL only on skipped tasks — they never reach a channel.
     channel: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    channel_order: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     # WHO the task delivers to (#817): client | master | admin. Frozen at
     # creation; legacy rows backfilled to 'client' by the migration
     # (server default + CHECK ck_notification_tasks_recipient_type).

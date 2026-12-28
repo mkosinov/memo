@@ -71,6 +71,11 @@ class Settings(BaseSettings):
     NOTIFICATION_POLL_INTERVAL: int = 1
     # CSV without spaces, case-insensitive; order = channel priority.
     NOTIFICATION_CHANNEL_PRIORITY: str = "telegram"
+    # Canonical +7 numbers, CSV. Empty blocks all real sends on stage.
+    NOTIFICATION_REAL_SEND_ALLOWLIST: str | None = None
+    GREEN_API_URL: str = ""
+    GREEN_API_ID_INSTANCE: str = ""
+    GREEN_API_TOKEN_INSTANCE: SecretStr = SecretStr("")
     # Seconds; a queued task older than this is re-enqueued (spec §3.8).
     NOTIFICATION_REENQUEUE_AFTER: int = 120
     #: Max send attempts per channel in the delivery worker — transport

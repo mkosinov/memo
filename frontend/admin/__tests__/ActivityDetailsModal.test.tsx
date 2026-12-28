@@ -437,9 +437,10 @@ describe('NewRecordTab', () => {
     expect(screen.getByText(/Добавить посетителя/)).toBeInTheDocument();
   });
 
-  it('renders notifications checkbox', () => {
+  it('shows the preferred messenger and enables notifications by default', () => {
     render(<NewRecordTab {...defaultProps} />);
-    expect(screen.getByText(/отправлять оповещения/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Предпочитаемый мессенджер")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "отправить оповещение" })).toBeChecked();
   });
 });
 
@@ -1378,7 +1379,7 @@ describe('NewRecordTab — picked client (GH #221)', () => {
       kind: 'picked',
       client_id: 'c1',
       visitors: [],
-      notify: false,
+      notify: true,
       channel: 'telegram',
       seats: 1,
       comment: '',
@@ -1401,7 +1402,7 @@ describe('NewRecordTab — picked client (GH #221)', () => {
       name: 'Новый клиент',
       client_id: null,
       visitors: [],
-      notify: false,
+      notify: true,
       channel: 'telegram',
       seats: 1,
       comment: '',

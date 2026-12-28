@@ -21,8 +21,8 @@
 # are a PERMANENT part of this stack — they start unconditionally on every
 # deploy. Whether anything is SENT is gated by the admin-console pause flag
 # (notification_settings.sending_paused, default true), not by container
-# presence; stage sends NOTHING real by construction — mock channel
-# priority and no TELEGRAM_* secrets (spec §3.7). The segment lives in its
+# presence; real notifications on stage are restricted
+# to acceptance numbers (GH #887). The segment lives in its
 # own network stage-notify-net, NOT memo-stage-net — the PROD edge sits in
 # memo-stage-net and must have no network path to stage Redis (spec §3.1).
 # Runbook: docs/ops/notifications-runbook.md.
@@ -194,7 +194,7 @@ services:
     env_file: /opt/memo-stage/env/stage.env
     # NO DB bind mount — ON PURPOSE: the worker is DB-less (ADR 009), it
     # only consumes the Redis stream and talks to the channel transport
-    # (mock on stage); results reach the DB through the dispatcher.
+    # through configured channels; results reach the DB through the dispatcher.
     networks:
       - stage-notify-net
     depends_on:

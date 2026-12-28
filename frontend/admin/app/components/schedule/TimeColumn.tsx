@@ -16,10 +16,11 @@ export function TimeColumn({ cellHeight = 60, gridFrequency = 30, gridStartMinut
   const slotHeight = useMemo(() => cellHeight * (gridFrequency / 30), [cellHeight, gridFrequency]);
   const slots = useMemo(() => generateTimeSlots(gridFrequency, gridStartMinutes, gridEndMinutes), [gridFrequency, gridStartMinutes, gridEndMinutes]);
 
+  // Match the timetable canvas so the closing label scrolls with the last slot.
   return (
     <div
-      className="sticky left-0 z-[var(--z-grid-panel)] bg-white"
-      style={{ width: 64, minWidth: 64 }}
+      className="sticky left-0 self-start z-[var(--z-grid-panel)] bg-white"
+      style={{ width: 64, minWidth: 64, height: ((gridEndMinutes - gridStartMinutes) * cellHeight) / 30 }}
     >
       {slots.map((minutes, i) => {
         const isHour = minutes % 60 === 0;
@@ -38,6 +39,9 @@ export function TimeColumn({ cellHeight = 60, gridFrequency = 30, gridStartMinut
           </div>
         );
       })}
+      <span data-testid="schedule-grid-end-time" className="absolute bottom-0 right-2 text-xs text-ink-light">
+        {formatTime(gridEndMinutes)}
+      </span>
     </div>
   );
 }

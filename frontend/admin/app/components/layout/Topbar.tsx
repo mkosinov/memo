@@ -170,7 +170,9 @@ export function Topbar() {
   // The active option of the single view selector: in week view it is
   // «Неделя», in day view the current column mode.
   const activeViewOption = viewMode === 'week' ? 'week' : columnMode;
-  const activeViewLabel = VIEW_OPTIONS.find(({ kind }) => kind === activeViewOption)?.label;
+  const viewOptions = VIEW_OPTIONS.filter(({ kind }) => !isMaster || kind !== 'masters')
+    .map(option => isMaster && option.kind === 'locations' ? { ...option, label: 'День' } : option);
+  const activeViewLabel = viewOptions.find(({ kind }) => kind === activeViewOption)?.label;
 
   return (
     <div
@@ -319,7 +321,7 @@ export function Topbar() {
               role="menu"
               data-testid="view-mode-menu"
             >
-              {VIEW_OPTIONS.filter(({ kind }) => !isMaster || kind !== 'masters').map(({ kind, label }) => {
+              {viewOptions.map(({ kind, label }) => {
                 const active = activeViewOption === kind;
                 return (
                   <button

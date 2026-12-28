@@ -64,6 +64,7 @@ export function ServerEventsProvider({ children }: { children: React.ReactNode }
     if (status === 'loading') return;
 
     let es: EventSource;
+    let suspended = false;
     let hadError = false;
     let hasOpened = false;
     let startupRetry: ReturnType<typeof setTimeout> | null = null;
@@ -108,8 +109,9 @@ export function ServerEventsProvider({ children }: { children: React.ReactNode }
     };
 
     const retry = () => {
+      if (suspended || document.hidden) return;
       checkSession();
-      es.close();
+      disconnect();
       connect();
       if (lostId) restartCountdown(lostId);
     };
@@ -119,6 +121,7 @@ export function ServerEventsProvider({ children }: { children: React.ReactNode }
 
     const showLost = () => {
       clearLostTimer();
+      if (suspended || document.hidden) return;
       hideRestored();
       // showToast(message, kind, undo, countdownMs, action, persistent)
       lostId = showToast(
@@ -156,6 +159,7 @@ export function ServerEventsProvider({ children }: { children: React.ReactNode }
     };
 
     const onError = () => {
+      if (suspended || document.hidden) return;
       clearStableTimer();
       // A guest's closed channel is the expected 401, not a network loss.
       if (es.readyState === EventSource.CLOSED && !branch) {
@@ -219,22 +223,59 @@ export function ServerEventsProvider({ children }: { children: React.ReactNode }
       });
     }
 
-    connect();
+    function disconnect() {
+      if (!es) return;
+      es.onopen = null;
+      es.onerror = null;
+      es.close();
+    }
 
-    return () => {
-      if (toastTimer.current) {
-        clearTimeout(toastTimer.current);
-        toastTimer.current = null;
-      }
+    const suspend = () => {
+      if (suspended) return;
+      suspended = true;
       if (startupRetry) clearTimeout(startupRetry);
       clearLostTimer();
       clearStableTimer();
       hideLost();
       hideRestored();
-      es.close();
+      disconnect();
     };
-    // The UIContext callbacks are stable; the channel is re-created only when
-    // session restoration completes or the active session changes.
+
+    const resume = () => {
+      if (!suspended || document.hidden) return;
+      suspended = false;
+      hadError = true;
+      // Give a fresh stream the full foreground grace period. A stopped
+      // mobile tab can resume with already-expired timers and a stale stream.
+      connect();
+      if (!branch) return;
+      lostTimer = setTimeout(showLost, LOST_DEBOUNCE_MS);
+      startupRetry = setTimeout(() => {
+        if (es.readyState === EventSource.CLOSED) retry();
+      }, STARTUP_RETRY_MS);
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) suspend();
+      else resume();
+    };
+
+    if (document.hidden) suspend();
+    else connect();
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', suspend);
+    window.addEventListener('pageshow', resume);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', suspend);
+      window.removeEventListener('pageshow', resume);
+      if (toastTimer.current) {
+        clearTimeout(toastTimer.current);
+        toastTimer.current = null;
+      }
+      suspend();
+    };
   }, [qc, branch, status, showToast, hideToast, restartCountdown]);
 
   return <>{children}</>;

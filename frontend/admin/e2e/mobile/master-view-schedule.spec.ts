@@ -58,7 +58,7 @@ test.describe('GH #809 scenario 1 — master schedule (mobile)', () => {
 
   test('master links open location day view with only occupied columns', async ({ page }) => {
     await page.goto(`/schedule?view=day&date=${SEED_WEEK_MONDAY}&col=masters`);
-    await expect(page.getByTestId('view-selector')).toHaveText('День локаций');
+    await expect(page.getByTestId('view-selector')).toHaveText('День');
     await page.getByTestId('view-selector').click();
     await expect(page.getByTestId('view-masters')).toHaveCount(0);
     await expect(page.getByTestId('view-week')).toBeVisible();

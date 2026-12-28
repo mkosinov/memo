@@ -148,34 +148,58 @@ test('#880 swiping the completion card reveals and selects the next day', async 
   await page.mouse.up();
   await expect(chips.last()).not.toBeInViewport();
 
-  const swipeLeft = async (card: Locator) => {
+  const swipe = async (card: Locator, steps = 8, checkHeld?: () => Promise<void>, direction = -1) => {
     await expect(card).toHaveAttribute('data-active', 'true');
     await card.click({ trial: true });
     const box = await card.boundingBox();
     expect(box).not.toBeNull();
-    const x = box!.x + box!.width * 0.75;
+    const x = box!.x + box!.width * (direction < 0 ? 0.75 : 0.25);
     const y = box!.y + box!.height / 2;
     await expect.poll(() => card.evaluate((element, point) =>
       element.contains(document.elementFromPoint(point.x, point.y)), { x, y },
     )).toBe(true);
     await page.mouse.move(x, y);
     await page.mouse.down();
-    for (let step = 1; step <= 8; step += 1) {
-      await page.mouse.move(x - step * 20, y);
+    for (let step = 1; step <= steps; step += 1) {
+      await page.mouse.move(x + direction * step * 20, y);
       // Framer Motion processes pointer movement on animation frames.
       await page.evaluate(() => new Promise(requestAnimationFrame));
     }
+    await checkHeld?.();
     await page.mouse.up();
   };
 
   const individual = page.getByTestId('carousel-card-custom-booking');
-  await swipeLeft(individual);
+  await swipe(individual);
   const completion = page.getByTestId('carousel-completion-card');
   const next = page.getByRole('button', { name: /Следующий день/ });
   await expect(next).toBeVisible();
-  await swipeLeft(completion);
+  const frame = page.getByTestId('calendar-date-frame');
+  const current = chips.nth(12);
+  const frameOffset = () => frame.evaluate(element =>
+    element.getBoundingClientRect().left - element.parentElement!.getBoundingClientRect().left,
+  );
+  const checkFrameMoves = async () => {
+    await expect.poll(frameOffset).toBeGreaterThan(4);
+    await expect(current).toHaveAttribute('aria-pressed', 'true');
+  };
+  await swipe(completion, 2, async () => {
+    await checkFrameMoves();
+    // Hold the short drag before release so it cannot count as a flick.
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 200)));
+  });
+  await expect.poll(async () => Math.abs(await frameOffset())).toBeLessThan(1);
+  await expect(current).toHaveAttribute('aria-pressed', 'true');
 
+  await swipe(completion, 7, checkFrameMoves);
   await expect(chips.last()).toHaveAttribute('aria-pressed', 'true');
   await expect(chips.last()).toBeInViewport({ ratio: 0.9 });
   await expect(next).toHaveCount(0);
+
+  await swipe(individual, 7, async () => {
+    await expect.poll(frameOffset).toBeLessThan(-4);
+    await expect(chips.last()).toHaveAttribute('aria-pressed', 'true');
+  }, 1);
+  await expect(current).toHaveAttribute('aria-pressed', 'true');
+  await expect(next).toBeVisible();
 });

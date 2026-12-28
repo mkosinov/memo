@@ -90,6 +90,8 @@ PUBLIC_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # key), archived and non-public (is_public = false)
         # rows excluded server-side.
         ("GET", "/api/v1/public/locations"),
+        ("GET", "/api/v1/public/pay"),
+        ("HEAD", "/api/v1/public/pay"),
         # GH #606: the anonymous masters dictionary — minimal 5-field
         # audience schema, only acting masters (masters.is_active, the
         # staff-list filter; masters have no is_public flag).

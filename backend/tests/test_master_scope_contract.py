@@ -191,6 +191,8 @@ ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/public/masters"): "public dictionary (ADR-015/#606): acting masters only (masters.is_active), minimal schema, unscoped by design",
     ("GET", "/api/v1/public/services"): "public dictionary (ADR-015/#606): active + is_public services only, minimal schema, unscoped by design",
     ("GET", "/api/v1/public/individual-booking-options"): "public dictionary (ADR-015/#761): services eligible for the site individual booking + schedule rules, minimal schema, unscoped by design",
+    ("GET", "/api/v1/public/pay"): "anonymous redirect to the configured location payment page",
+    ("HEAD", "/api/v1/public/pay"): "headers of the anonymous location payment redirect",
     # ── System / transport ──
     ("GET", "/api/v1/health"): "system probe, anonymous",
     ("GET", "/api/v1/events"): "SSE transport, require_session — not entity data",

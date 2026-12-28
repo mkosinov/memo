@@ -254,6 +254,8 @@ class TestPublicRoutes:
             # audience schema, archived + non-public rows excluded
             # server-side.
             ("GET", "/api/v1/public/locations"),
+            ("GET", "/api/v1/public/pay"),
+            ("HEAD", "/api/v1/public/pay"),
             # GH #606: the anonymous masters dictionary — minimal
             # audience schema, only acting masters (masters.is_active)
             # leave the server; the bare GET /masters entry left the

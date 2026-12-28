@@ -24,8 +24,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import query_db_params
 from src.schemas.location import LocationPublicResponse
+from tests.conftest import query_db_params
 
 pytestmark = pytest.mark.api
 

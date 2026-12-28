@@ -374,7 +374,7 @@ export function MobileWeekView() {
                   </span>
                 );
               })}
-              <span className="absolute bottom-0 right-1 text-[9px] leading-none" style={{ color: 'var(--ink-light)' }}>
+              <span data-testid="schedule-grid-end-time" className="absolute bottom-0 right-1 text-[9px] leading-none" style={{ color: 'var(--ink-light)' }}>
                 {formatTime(gridEndMinutes)}
               </span>
               {nowTop != null && (

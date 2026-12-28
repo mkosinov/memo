@@ -1,6 +1,7 @@
 import { SEED_WEEK_MONDAY, addDaysIso } from './fixtures/seed-week';
 import { test, expect } from './fixtures/test';
 import { waitForScheduleReady } from './fixtures/helpers';
+import { createTestActivity } from './fixtures/factories';
 import type { Page } from '@playwright/test';
 
 /**
@@ -79,6 +80,24 @@ test.describe('Schedule — WeekView ↔ DayView', () => {
     await selectView(page, 'view-locations');
 
     await expect(page.locator('[data-testid="view-selector"]')).toHaveText('День локаций');
+  });
+
+  test('closing-hour marker follows the grid and the last event capacity stays inside it', async ({ page, request }) => {
+    const activity = await createTestActivity(request, {
+      start: `${SEED_WEEK_MONDAY}T19:00:00`,
+      duration: 120,
+    });
+    await page.goto(`/schedule?view=day&date=${SEED_WEEK_MONDAY}&col=locations`);
+    const grid = page.getByTestId('schedule-grid-scroll');
+    const end = grid.getByTestId('schedule-grid-end-time');
+    const capacity = grid.getByTestId(`activity-${activity.id}`).getByTestId('btn-quick-add');
+    await expect(end).toHaveText('21:00');
+    await expect(capacity).toBeAttached();
+    await grid.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    await expect(end).toBeInViewport({ ratio: 1 });
+    await expect(capacity).toBeInViewport({ ratio: 1 });
+    const [endBox, capacityBox] = await Promise.all([end.boundingBox(), capacity.boundingBox()]);
+    expect(capacityBox!.y + capacityBox!.height).toBeLessThanOrEqual(endBox!.y + endBox!.height);
   });
 
   test('day view shows correct date label in topbar', async ({ page }) => {

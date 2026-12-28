@@ -476,3 +476,18 @@ test.describe('#808 acceptance 16.12 — день по мастерам и до�
     await expect(page.getByTestId('activity-details-modal')).toHaveCount(0);
   });
 });
+
+test('mobile day and week keep the final hour fully visible after scrolling to the bottom', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 660 });
+  for (const view of ['week', 'day'] as const) {
+    await page.goto(`/schedule?view=${view}&date=${SEED_DAY}&col=locations`);
+    const scroller = page.getByTestId(`mobile-${view}-scroll`);
+    const ruler = page.getByTestId(`mobile-${view}-time-ruler`);
+    const end = ruler.getByTestId('schedule-grid-end-time');
+    await expect(end).toHaveText('21:00');
+    await scroller.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    await expect(end).toBeInViewport({ ratio: 1 });
+    await expect(ruler.getByText('20:00', { exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(scroller).toBeInViewport({ ratio: 1 });
+  }
+});

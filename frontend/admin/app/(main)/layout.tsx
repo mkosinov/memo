@@ -13,8 +13,10 @@ import { AuthGate } from './AuthGate';
 function MainShell({ children }: { children: React.ReactNode }) {
   const { sidebarCollapsed } = useUI();
 
+  // On phones, the last row of nested scrollers must stay above the browser
+  // chrome and home indicator, including when the browser toolbar expands.
   return (
-    <div className="flex h-screen overflow-hidden">
+    <div className="flex h-screen overflow-hidden max-md:pb-[env(safe-area-inset-bottom,0px)] supports-[height:100dvh]:max-md:h-[100dvh]">
       <Menubar />
       <div
         data-testid="center-content"

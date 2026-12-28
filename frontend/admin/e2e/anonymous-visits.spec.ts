@@ -33,7 +33,7 @@ const BACKEND = resolveBackendUrl();
  * Anonymous seats are REAL visits (visitor_id = null): a booking's unfilled
  * tail saves as anonymous rows (US1/US2), an «Аноним» row converts inline
  * even at full capacity (US3), its money is editable and recalculates the
- * summary (US4), deleting it runs the 5s undo window and frees the seat on
+ * summary (US4), deleting the final seat runs the undo window and is rejected on
  * commit (US5), and anonymous visits fully participate in the record status
  * rule + the cancel cascade (US6).
  *
@@ -413,16 +413,13 @@ test.describe('Anonymous visits — unified visitors model (#257)', () => {
     }
   });
 
-  // ── US5: delete an anonymous row — optimistic remove, undo window, commit ─
-  test('US5: deleting an anonymous row — undo restores it, auto-commit frees the seat', async ({
+  // ── US5: delete the final anonymous row — undo and server rejection ─
+  test('US5: deleting the final anonymous row is rejected and restores the row', async ({
     page,
     request,
   }) => {
     const setup = await setupAnonymousRecord(request, { capacity: 1 });
-    const { record, activity, visitId, cleanupAll } = setup;
-    // A second client to claim the freed seat after the commit.
-    const extraClient = (await createTestClient(request)) as IdRef;
-    let extraRecordId = '';
+    const { record, visitId, cleanupAll } = setup;
 
     try {
       await page.goto(`/schedule?date=${SEED_WEEK_MONDAY}`);
@@ -459,34 +456,14 @@ test.describe('Anonymous visits — unified visitors model (#257)', () => {
       );
       await row.locator(`[data-testid="visit-row-${visitId}-delete"]`).click();
       const commitResp = await deleteCommitted;
-      expect([200, 204]).toContain(commitResp.status());
-      // The undo window is over — the toast is gone.
-      await expect(toast).toBeHidden({ timeout: 10_000 });
-
-      // Fresh data: after a reload the row stays deleted («Мест: 0»).
-      await page.reload();
-      await waitForScheduleReady(page);
-      await openRecordTab(page, record.id);
-      await expect(page.locator(`[data-testid="visit-row-${visitId}"]`)).toHaveCount(0);
-      await expect(page.locator('[data-testid="record-summary"]')).toContainText('Мест: 0');
-      const recordAfterCommit = await fetchRecord(request, record.id);
-      expect(recordAfterCommit.visits).toHaveLength(0);
-
-      // The freed seat accepts a new record on the same capacity-1 activity.
-      const createResp = await request.post(`${BACKEND}/api/v1/records`, {
-        data: {
-          activity_id: activity.id,
-          client_id: extraClient.id,
-          visits: [{ price: 3500 }],
-        },
-      });
-      expect(createResp.status()).toBe(201);
-      const created = (await createResp.json()) as { id: string };
-      extraRecordId = created.id;
+      expect(commitResp.status()).toBe(409);
+      const errorToast = page.getByTestId('toast-error');
+      await expect(errorToast).toContainText('Нельзя удалить последнее место');
+      await expect(row).toBeVisible();
+      await expect(summary).toContainText('Мест: 1');
+      expect((await fetchRecord(request, record.id)).visits.map((v) => v.id)).toEqual([visitId]);
     } finally {
       await cleanupAll();
-      if (extraRecordId) await cleanupRecord(request, extraRecordId);
-      await cleanup(request, `/api/v1/clients/${extraClient.id}`);
     }
   });
 

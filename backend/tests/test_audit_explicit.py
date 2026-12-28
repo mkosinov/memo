@@ -589,6 +589,9 @@ class TestVisitServiceAudit:
         visit = await get_visit_service().create(
             db_session, VisitCreate(record_id=record_id, price=3500),
         )
+        await get_visit_service().create(
+            db_session, VisitCreate(record_id=record_id, price=3500),
+        )
         before = len(audit_rows())
         ok = await get_visit_service().delete(db_session, visit.id)
         assert ok is True

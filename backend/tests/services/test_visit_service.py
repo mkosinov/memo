@@ -79,11 +79,12 @@ async def test_visit_service_update_full_replace(db_session, sample_visit):
 
 
 @pytest.mark.asyncio
-async def test_visit_service_delete_hard_deletes_and_cascades(db_session, sample_visit):
+async def test_visit_service_delete_hard_deletes_and_cascades(db_session, sample_visits):
     """delete hard-deletes the row and cascades to record."""
     from src.repositories.generic import get_base_repository
     from src.services.visit import VisitService
 
+    sample_visit = sample_visits[0]
     service = VisitService(get_base_repository())
     result = await service.delete(db_session=db_session, visit_id=sample_visit.id)
     assert result is True

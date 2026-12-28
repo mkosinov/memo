@@ -270,7 +270,8 @@ async def delete_visit(
     * Body ``{expected}`` (leaf: ``{}``) — the deferred-delete commit:
       scope probe → ``VisitService.delete`` (NOT the generic
       ``resolve_delete`` — the single-visit path keeps its
-      parent-record status/seats recompute, spec §4) → 204; missing or
+      parent-record status/seats recompute, spec §4) → 204; last seat →
+      409 ``RECORD_LAST_VISIT``; missing or
       foreign id → 404 (the probe runs FIRST in both branches).
 
     Check order (security pin, §4.1-4.2): form → probe → fork.

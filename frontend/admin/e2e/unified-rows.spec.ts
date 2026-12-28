@@ -1165,7 +1165,9 @@ test.describe('addendum-2: cache sync, tariffs, undo', () => {
     // 1. SETUP — own factory data (per-test seed reset convention)
     const client = await createTestClient(request);
     const activity = await createTestActivity(request);
-    const record = await createTestRecord(request, activity.id, client.id);
+    const record = await createTestRecord(request, activity.id, client.id, {
+      visits: [{ price: 3500 }, { price: 3500 }],
+    });
 
     try {
       await page.goto(`/schedule?date=${SEED_WEEK_MONDAY}`);

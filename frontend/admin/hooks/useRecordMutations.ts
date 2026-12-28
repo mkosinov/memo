@@ -681,9 +681,7 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
           }
         },
         // Commit: call the real API and reconcile (canonical + lists).
-        // The optimistic remove already removed it from caches; if the API
-        // fails, the row is gone from cache but also from the server — the
-        // remaining inconsistency is acceptable for a delete.
+        // The provider restores the optimistically removed visit on rejection.
         // #324 family contract: the DELETE carries the mandatory {expected}
         // body; visits are leaves → the clean snapshot {expected: {}}.
         commit: async () => {

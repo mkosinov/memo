@@ -116,3 +116,50 @@ def test_migrated_certificate_constraints_and_downgrade_guard(tmp_path):
         assert db.execute("SELECT version_num FROM alembic_version").fetchone() == (REVISION,)
         assert db.execute("SELECT balance FROM certificates WHERE id = 'c1'").fetchone() == (400,)
         assert db.execute("SELECT count(*) FROM certificate_operations").fetchone() == (2,)
+
+
+@pytest.mark.parametrize("fractional_debit", [False, True])
+def test_convert_existing_certificate_amounts(tmp_path, fractional_debit):
+    path = tmp_path / "kopecks.db"
+    config = _cfg(path)
+    previous = "a6fb073d9929"
+    rubles = "a6b9412c8e70"
+    command.upgrade(config, previous)
+    with sqlite3.connect(path) as db:
+        db.execute(ISSUE.replace("500, 500", "500000, 500000"))
+        db.execute(CREDIT.replace("500, 500", "500000, 500000"))
+        db.execute(DEBIT.replace(
+            "-100, 400", "-150001, 349999" if fractional_debit else "-150000, 350000",
+        ))
+        db.execute("UPDATE certificates SET balance = 350000 WHERE id = 'c1'")
+        db.commit()
+
+        queries = [
+            "SELECT id, number, sale_id, manual_request_id, inscription, issued_at, expires_at "
+            "FROM certificates",
+            "SELECT id, certificate_id, kind, operation_at, request_id, channel, target_kind, "
+            "target_id, actor_id FROM certificate_operations ORDER BY id",
+            "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' "
+            "AND name LIKE 'certificate%' ORDER BY name",
+        ]
+        before = [db.execute(query).fetchall() for query in queries]
+        if fractional_debit:
+            with pytest.raises(RuntimeError, match="certificate_operations row 2"):
+                command.upgrade(config, rubles)
+            assert db.execute("SELECT version_num FROM alembic_version").fetchone() == (previous,)
+            assert db.execute("SELECT nominal, balance FROM certificates").fetchone() == (
+                500000, 350000,
+            )
+        else:
+            command.upgrade(config, rubles)
+            assert db.execute("SELECT version_num FROM alembic_version").fetchone() == (rubles,)
+            assert db.execute("SELECT nominal, balance FROM certificates").fetchone() == (5000, 3500)
+            assert db.execute(
+                "SELECT amount, balance_after FROM certificate_operations ORDER BY id",
+            ).fetchall() == [(5000, 5000), (-1500, 3500)]
+            command.downgrade(config, previous)
+            assert db.execute(
+                "SELECT amount, balance_after FROM certificate_operations ORDER BY id",
+            ).fetchall() == [(500000, 500000), (-150000, 350000)]
+
+        assert [db.execute(query).fetchall() for query in queries] == before

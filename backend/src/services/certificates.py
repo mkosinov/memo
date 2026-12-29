@@ -1,4 +1,4 @@
-"""Transactional internal certificate operations (#920)."""
+"""Transactional certificate operations with amounts in whole rubles."""
 
 import asyncio
 import re
@@ -79,7 +79,7 @@ class DebitResult:
     balance_after: int
 
 
-def _validate_amount(amount: int) -> None:
+def _validate_ruble_amount(amount: int) -> None:
     if type(amount) is not int or not 0 < amount <= 2**63 - 1:
         raise CertificateError(CertificateErrorCode.INVALID_AMOUNT)
 
@@ -185,7 +185,7 @@ async def _issue(
     session: AsyncSession, *, sale_id: str | None, manual_request_id: str | None,
     number: str | None, nominal: int, inscription: str, expires_at: datetime, actor_id: str | None,
 ) -> Certificate:
-    _validate_amount(nominal)
+    _validate_ruble_amount(nominal)
     expiry = _normalize_expiry(expires_at)
     source = (
         Certificate.sale_id == sale_id if sale_id is not None
@@ -272,7 +272,7 @@ async def debit_certificate(
     session: AsyncSession, *, certificate_id: str, amount: int,
     request_id: UUID, context: DebitContext,
 ) -> DebitResult:
-    _validate_amount(amount)
+    _validate_ruble_amount(amount)
     key = str(request_id)
     async with _ledger_write(session):
         replay = await _replay_debit(session, certificate_id, key, amount, context)

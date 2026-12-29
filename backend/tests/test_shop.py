@@ -153,7 +153,9 @@ async def test_checkout_snapshot_and_idempotency(shop):
         assert order.total_rub == sum(row.price_rub for row in positions)
         assert [row.details for row in positions] == [row["details"] for row in result["items"]]
         assert order.request_digest == sha256(payload["request_id"].encode()).hexdigest()
-        assert await session.get(Certificate, "old") is not None
+        certificate = await session.get(Certificate, "old")
+        assert certificate is not None
+        assert (certificate.nominal, certificate.balance) == (5, 5)
         for model, count in (
             (Payment, 0),
             (CashboxOperation, 0),
@@ -212,6 +214,7 @@ async def test_checkout_validation_and_origin(shop):
         ("nominal_rub", 1),
         ("expected_validity_days", True),
         ("expected_nominal_rub", "2500"),
+        ("expected_nominal_rub", 2500.5),
     ):
         invalid = deepcopy(payload)
         invalid["items"][0]["details"][key] = value

@@ -106,6 +106,8 @@ export interface PhoneFieldProps {
   submitted?: boolean;
   /** Test anchor of the error line (the cabinet passes «cabinet-phone-error»). */
   errorTestId?: string;
+  /** Owner validation message, announced by the field’s existing alert. */
+  validationError?: string | null;
   /** Reports strict completeness outward on mount and on every transition
    *  (the booking forms gate the submit button with it, как сегодня). */
   onValidityChange?: (valid: boolean) => void;
@@ -133,6 +135,7 @@ export function PhoneField({
   inputTestId = 'phone-input',
   submitted = false,
   errorTestId,
+  validationError,
   onValidityChange,
   slot,
 }: PhoneFieldProps) {
@@ -253,8 +256,8 @@ export function PhoneField({
   // The unified error line (spec Директива 1): filled (non-empty and
   // invalid) or the submit attempt made — otherwise silent. It lives until
   // a valid input arrives (once submitted, the owner never resets it).
-  const showError = !complete && (filled || submitted);
-  const errorText = filled ? phoneErrorText(value, lastCountryRef.current) : PHONE_EMPTY_ERROR;
+  const showError = Boolean(validationError) || (!complete && (filled || submitted));
+  const errorText = validationError || (filled ? phoneErrorText(value, lastCountryRef.current) : PHONE_EMPTY_ERROR);
 
   // Validity outward — on mount and on every transition only (no
   // per-keystroke spam; the callback identity is not a trigger).

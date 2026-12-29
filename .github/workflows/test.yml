@@ -126,38 +126,7 @@ jobs:
       # tests were collected or every one of them was skipped — a green
       # run with zero executions is not evidence about the transport.
       - name: Empty-green guard
-        run: |
-          python3 - <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-
-          try:
-              root = ET.parse("test-results.xml").getroot()
-          except FileNotFoundError:
-              print("GUARD FAILED: backend/test-results.xml not found — the pytest run produced no results.")
-              sys.exit(1)
-
-          ts = root if root.tag == "testsuite" else root.find("testsuite")
-          if ts is None:
-              print("GUARD FAILED: no <testsuite> element in test-results.xml.")
-              sys.exit(1)
-
-          total = int(ts.get("tests", "0"))
-          skipped = int(ts.get("skipped", "0"))
-          failures = int(ts.get("failures", "0"))
-          errors = int(ts.get("errors", "0"))
-          executed = total - skipped
-
-          print(f"Marked run: total={total} executed={executed} skipped={skipped} failures={failures} errors={errors}")
-
-          if total == 0:
-              print("GUARD FAILED: 0 tests collected for `pytest -m redis` — the marker contour is empty (marker name regression in pyproject.toml / test files renamed?).")
-              sys.exit(1)
-          if executed < 1:
-              print("GUARD FAILED: every marked test was SKIPPED — the job is green but proves nothing. Likely cause: REDIS_URL missing/unreachable (service container did not start, wrong URL/port) or the skipif guard tripped.")
-              sys.exit(1)
-          print("Guard OK: at least one marked test EXECUTED against real Redis.")
-          PY
+        run: python3 ../scripts/check-pytest-executed.py test-results.xml
 
       # ── E2E layer: enabled stack + S1 (gated, spec §7 fallback) ────────
       # CI guard (as in e2e-tests): fail EARLY if the S1 spec resolves 0
@@ -332,10 +301,14 @@ jobs:
       # stack DB (REDIS_URL comes from the job env — the service container).
       - name: Marked S1 queue check (stream ↔ stack DB)
         if: env.NOTIFICATION_TESTS_E2E_ENABLED == '1'
-        run: uv run pytest tests/test_notification_redis_s1_queue.py -v --tb=short
+        run: uv run pytest tests/test_notification_redis_s1_queue.py -v --tb=short --junitxml=s1-queue-results.xml
         env:
           NOTIFICATION_CHANNEL_PRIORITY: mock
           TEST_DB_PATH: ${{ github.workspace }}/backend/test_memo_notification_e2e.db
+
+      - name: S1 queue empty-green guard
+        if: env.NOTIFICATION_TESTS_E2E_ENABLED == '1'
+        run: python3 ../scripts/check-pytest-executed.py s1-queue-results.xml
 
       - name: Upload Playwright report (notification S1)
         if: failure()

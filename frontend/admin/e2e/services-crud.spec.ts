@@ -104,16 +104,29 @@ test.describe('Services — Create Modal', () => {
     await expect(dialog).toBeVisible();
   });
 
-  test('adds and removes tariffs in nested list', async ({ page }) => {
-    await waitForServicesReady(page);
-    await page.click('text=+ Добавить услугу');
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
-    await dialog.getByText('+ Добавить тариф').click();
-    await expect(dialog.getByText('Тариф 1')).toBeVisible();
-    await dialog.getByLabel('Удалить Тариф').click();
-    await expect(dialog.getByText('Нет тарифов')).toBeVisible();
-  });
+  for (const viewport of ['desktop', 'mobile'] as const) {
+    test(`adds and removes tariffs in the service editor on ${viewport}`, async ({ page }) => {
+      if (viewport === 'mobile') await page.setViewportSize({ width: 390, height: 844 });
+      await waitForServicesReady(page);
+      await page.click('text=+ Добавить услугу');
+      const dialog = page.getByRole('dialog');
+      const mainPanel = dialog.getByRole('tabpanel', { name: 'Основное' });
+      await expect(mainPanel).toBeVisible();
+      await mainPanel.getByPlaceholder('Мастер-класс').fill('Тест');
+
+      await dialog.getByRole('tab', { name: 'Тарифы' }).click();
+      const tariffsPanel = dialog.getByRole('tabpanel', { name: 'Тарифы' });
+      await expect(tariffsPanel).toBeVisible();
+      await expect(mainPanel).not.toBeVisible();
+      await tariffsPanel.getByText('+ Добавить тариф').click();
+      await expect(tariffsPanel.getByText('Тариф 1')).toBeVisible();
+      await tariffsPanel.getByLabel('Удалить Тариф').click();
+      await expect(tariffsPanel.getByText('Нет тарифов')).toBeVisible();
+
+      await dialog.getByRole('tab', { name: 'Основное' }).click();
+      await expect(mainPanel.getByPlaceholder('Мастер-класс')).toHaveValue('Тест');
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -266,6 +279,7 @@ test.describe('Services — Tariff diff by id (GH #357 US-1..US-4)', () => {
     const visitsBefore = (await fetchRecordVisits(request, R2)).map(visitLink);
 
     const dialog = await openServiceEditor(page, 'Ручная лепка');
+    await dialog.getByRole('tab', { name: 'Тарифы' }).click();
     const adult = tariffCard(dialog, 1); // t5a «Взрослый» — first in list
     await expect(adult.getByLabel('Название')).toHaveValue('Взрослый');
     await adult.getByLabel('Название').fill('Взрослый+');
@@ -289,6 +303,7 @@ test.describe('Services — Tariff diff by id (GH #357 US-1..US-4)', () => {
 
     // UI — reopening the form shows the new values (spec US-1).
     const dialog2 = await openServiceEditor(page, 'Ручная лепка');
+    await dialog2.getByRole('tab', { name: 'Тарифы' }).click();
     await expect(tariffCard(dialog2, 1).getByLabel('Название')).toHaveValue('Взрослый+');
     await expect(tariffCard(dialog2, 1).getByLabel('Цена')).toHaveValue('2500');
 
@@ -303,6 +318,7 @@ test.describe('Services — Tariff diff by id (GH #357 US-1..US-4)', () => {
   }) => {
     test.setTimeout(120_000);
     const dialog = await openServiceEditor(page, 'Ручная лепка');
+    await dialog.getByRole('tab', { name: 'Тарифы' }).click();
     // Three seed rows; the t5c «Детский» row is second in the list. Row
     // numbers renumber after removal, so the post-state is asserted by
     // row COUNT and by VALUE, never by the «Тариф N» label.
@@ -342,6 +358,7 @@ test.describe('Services — Tariff diff by id (GH #357 US-1..US-4)', () => {
     expect(before.tariffs.map((t) => t.id).sort()).toEqual([T7A, T7C, T7I].sort());
 
     const dialog = await openServiceEditor(page, 'Морской пейзаж');
+    await dialog.getByRole('tab', { name: 'Тарифы' }).click();
     await dialog.getByText('+ Добавить тариф').click();
     const fresh = tariffCard(dialog, 4); // 3 seed rows + the new one
     await fresh.getByLabel('Название').fill('Групповой');

@@ -5,6 +5,7 @@ import {
   SERVICE_FIELDS,
   type ServiceFieldConfig,
 } from './serviceFields';
+import { Tabs } from '@/app/components/shared/Tabs';
 import { Modal } from '@/app/components/shared/modal/Modal';
 import RemoteSearchSelect from '@/app/components/shared/RemoteSearchSelect';
 import { useErrorReveal } from '@/app/components/shared/errorReveal';
@@ -12,6 +13,13 @@ import { useMaterialsRaw } from '@/hooks/useMaterials';
 import { useSpecialtiesRaw } from '@/hooks/useSpecialties';
 import { getTags } from '@memo/api-client';
 import type { ServiceMaterialLink } from '@memo/api-client';
+
+const SERVICE_TABS = [
+  { id: 'main', label: 'Основное' },
+  { id: 'tariffs', label: 'Тарифы' },
+] as const;
+
+type ServiceTab = (typeof SERVICE_TABS)[number]['id'];
 
 export interface ServiceModalProps {
   service: Record<string, unknown> | null;
@@ -634,6 +642,8 @@ export function ServiceModal({
   title,
   subtitle,
 }: ServiceModalProps) {
+  const [activeTab, setActiveTab] = useState<ServiceTab>('main');
+  const tabPrefix = useId();
   const [formData, setFormData] = useState<Record<string, unknown>>(() => {
     // GH #203: max_age is the one optional number — null means «без
     // ограничения», so it inits EMPTY, not 0. The empty-init list is fixed
@@ -693,7 +703,7 @@ export function ServiceModal({
   const [isDirty, setIsDirty] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   // GH #839: failed save → scroll to the first errored field + shake it.
-  const { ref: dialogRef, revealAfterSubmit } = useErrorReveal();
+  const { ref: activePanelRef, revealAfterSubmit } = useErrorReveal();
 
   const updateField = useCallback((key: string, update: (previous: unknown) => unknown) => {
     setFormData(prev => ({ ...prev, [key]: update(prev[key]) }));
@@ -741,7 +751,7 @@ export function ServiceModal({
     [errors],
   );
 
-  const validate = useCallback((): boolean => {
+  const validate = useCallback(() => {
     const newErrors: Record<string, string> = {};
 
     /** «Заполнено»: 0 is a VALID value — no truthy checks (GH #203). */
@@ -797,11 +807,14 @@ export function ServiceModal({
       else if (onlineTitle.length > 200) newErrors.online_title = 'Не больше 200 символов';
     }
     setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+    return newErrors;
   }, [formData]);
 
   const handleSubmit = async () => {
-    if (!validate()) {
+    const validationErrors = Object.keys(validate());
+    if (validationErrors.length > 0) {
+      const tariffPrefix = `${NESTED_LIST_FIELD?.key}.`;
+      setActiveTab(validationErrors.every((key) => key.startsWith(tariffPrefix)) ? 'tariffs' : 'main');
       revealAfterSubmit();
       return;
     }
@@ -844,7 +857,7 @@ export function ServiceModal({
   }, [handleClose]);
 
   return (
-    <div ref={dialogRef} className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center" role="dialog" aria-modal="true">
       <div
         className="absolute inset-0 bg-black/30 backdrop-blur-sm"
         onClick={handleClose}
@@ -873,51 +886,76 @@ export function ServiceModal({
           </div>
         }
       >
-        {/* Scrollable body */}
-        <div className="flex-1 overflow-y-auto px-6 pb-4 space-y-4">
-          {SERVICE_FIELDS.map((field) => {
-            if (field.type === 'nested-list') {
+        <div className="flex flex-col flex-1 min-w-0 min-h-0">
+          <Tabs
+            tabs={SERVICE_TABS}
+            active={activeTab}
+            onChange={setActiveTab}
+            ariaLabel="Разделы настроек услуги"
+            idPrefix={tabPrefix}
+            className="grid grid-cols-2 shrink-0 border-b px-2"
+          />
+          <div
+            ref={activeTab === 'main' ? activePanelRef : undefined}
+            id={`${tabPrefix}-panel-main`}
+            role="tabpanel"
+            aria-labelledby={`${tabPrefix}-tab-main`}
+            tabIndex={activeTab === 'main' ? 0 : -1}
+            hidden={activeTab !== 'main'}
+            className="flex-1 overflow-y-auto px-6 py-4 space-y-4"
+          >
+            {SERVICE_FIELDS.map((field) => {
+              if (field.type === 'nested-list') return null;
+              if (field.type === 'materials') {
+                return (
+                  <MaterialsField
+                    key={field.key}
+                    field={field}
+                    value={(formData[field.key] as MaterialLinkState[]) ?? []}
+                    onChange={handleMaterialsChange}
+                  />
+                );
+              }
+              if (field.type === 'specialty') {
+                return (
+                  <SpecialtyField
+                    key={field.key}
+                    field={field}
+                    value={(formData[field.key] as string) ?? ''}
+                    onChange={handleSpecialtyChange}
+                    error={errors[field.key]}
+                  />
+                );
+              }
               return (
-                <NestedList
+                <FieldRenderer
                   key={field.key}
                   field={field}
-                  items={(formData[field.key] as Record<string, unknown>[]) ?? []}
-                  onChange={handleTariffsChange}
-                  itemErrors={tariffsItemErrors}
-                />
-              );
-            }
-            if (field.type === 'materials') {
-              return (
-                <MaterialsField
-                  key={field.key}
-                  field={field}
-                  value={(formData[field.key] as MaterialLinkState[]) ?? []}
-                  onChange={handleMaterialsChange}
-                />
-              );
-            }
-            if (field.type === 'specialty') {
-              return (
-                <SpecialtyField
-                  key={field.key}
-                  field={field}
-                  value={(formData[field.key] as string) ?? ''}
-                  onChange={handleSpecialtyChange}
+                  value={formData[field.key]}
+                  onChange={handleChange}
                   error={errors[field.key]}
                 />
               );
-            }
-            return (
-              <FieldRenderer
-                key={field.key}
-                field={field}
-                value={formData[field.key]}
-                onChange={handleChange}
-                error={errors[field.key]}
+            })}
+          </div>
+          <div
+            ref={activeTab === 'tariffs' ? activePanelRef : undefined}
+            id={`${tabPrefix}-panel-tariffs`}
+            role="tabpanel"
+            aria-labelledby={`${tabPrefix}-tab-tariffs`}
+            tabIndex={activeTab === 'tariffs' ? 0 : -1}
+            hidden={activeTab !== 'tariffs'}
+            className="flex-1 overflow-y-auto px-6 py-4"
+          >
+            {NESTED_LIST_FIELD && (
+              <NestedList
+                field={NESTED_LIST_FIELD}
+                items={(formData[NESTED_LIST_FIELD.key] as Record<string, unknown>[]) ?? []}
+                onChange={handleTariffsChange}
+                itemErrors={tariffsItemErrors}
               />
-            );
-          })}
+            )}
+          </div>
         </div>
       </Modal>
     </div>

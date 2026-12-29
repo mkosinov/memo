@@ -74,6 +74,12 @@ def refresh_db(prod_db, stage_db):
             deterministic=True,
         )
         check = dst.execute("PRAGMA integrity_check").fetchall()
+        # Older cashbox index entries can reflect SQLite's ASCII-only lower.
+        # Repair only this derived index on the temporary stage copy.
+        if any(row[0].endswith(" index ux_cashboxes_active_lower_name") for row in check):
+            dst.execute("REINDEX ux_cashboxes_active_lower_name")
+            dst.commit()
+            check = dst.execute("PRAGMA integrity_check").fetchall()
         if any(r[0] != "ok" for r in check):
             die(2, f"integrity_check снимка: {check[:3]}")
         fk = dst.execute("PRAGMA foreign_key_check").fetchall()

@@ -83,3 +83,22 @@ def test_quick_record_rejects_bad_payment(api_client, quick_record_payload, prob
     response = api_client.post("/api/v1/records/quick", json=quick_record_payload)
     assert response.status_code == 422, response.text
     assert not query_db("SELECT id FROM records")
+
+
+def test_quick_record_is_scoped_to_the_activity_owner(make_master, create_activity):
+    master = make_master()
+    foreign_activity = create_activity()
+    own_activity = create_activity(master_id=master["staff_id"])
+    payload = {"tariffs": [{"quantity": 1}]}
+
+    response = master["client"].post(
+        "/api/v1/records/quick", json={**payload, "activity_id": foreign_activity["id"]},
+    )
+    assert response.status_code == 404, response.text
+    assert not query_db("SELECT id FROM records")
+
+    response = master["client"].post(
+        "/api/v1/records/quick", json={**payload, "activity_id": own_activity["id"]},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["activity_id"] == own_activity["id"]

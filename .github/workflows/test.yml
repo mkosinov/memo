@@ -112,10 +112,6 @@ jobs:
         run: pnpm install --frozen-lockfile
         working-directory: frontend/admin
 
-      - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium
-        working-directory: frontend/admin
-
       # ── Unit layer: marked tests against the service container ────────
       # #484 §3.3/§3.8: NOTIFICATION_CHANNEL_PRIORITY=mock — until part 4 the
       # part-3 channel registry knows only the mock channel; the default
@@ -201,6 +197,11 @@ jobs:
           BACKEND_URL: http://127.0.0.1:8005
           NEXT_PUBLIC_API_URL: http://127.0.0.1:8005
           TEST_DB_PATH: ${{ github.workspace }}/backend/test_memo_notification_e2e.db
+
+      - name: Install Playwright browsers
+        if: env.NOTIFICATION_TESTS_E2E_ENABLED == '1'
+        run: npx playwright install --with-deps chromium
+        working-directory: frontend/admin
 
       - name: Start notification e2e stack (enabled contour)
         if: env.NOTIFICATION_TESTS_E2E_ENABLED == '1'

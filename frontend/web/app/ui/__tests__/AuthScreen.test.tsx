@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import type { Mock } from "vitest";
 
 // ── Mock the client-branch API (#593/#651): registry, callcheck, OTP ────────
@@ -120,7 +120,7 @@ describe("AuthScreen — форма записи (initialMethod null): пике�
     fireEvent.click(await screen.findByTestId("contact-toggle"));
     const panel = await screen.findByTestId("contact-channels");
     expect(panel).toBeInTheDocument();
-    expect(panel.querySelectorAll("a")).toHaveLength(4);
+    expect(within(panel).getAllByRole("link")).toHaveLength(4);
   });
 
   it("empty registry → «Вход временно недоступен» + «Связаться с нами», no method buttons", async () => {

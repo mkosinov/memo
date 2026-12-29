@@ -152,7 +152,7 @@ class TestVisitDeleteContract:
         assert resp.json()["detail"]["code"] == "VISIT_NOT_FOUND"
 
     def test_commit_expected_empty_204_recomputes_parent(self, api_client, create_record) -> None:
-        record = create_record()
+        record = create_record(visits=[{"price": 100}, {"price": 200}])
         visit_id = record["visits"][0]["id"]
         resp = _commit(api_client, f"/api/v1/visits/{visit_id}", json={"expected": {}})
         assert resp.status_code == 204, resp.text

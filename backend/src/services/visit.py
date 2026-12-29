@@ -9,6 +9,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
+from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from src.domain.record_visits import (
@@ -16,6 +17,7 @@ from src.domain.record_visits import (
     recompute_record_seats,
     recompute_record_status,
 )
+from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
 from src.events.emitter import mark_changed
 from src.models.activity import Activity
 from src.models.record import Record
@@ -335,6 +337,7 @@ class VisitService:
         if not visit:
             return False
         record_id = visit.record_id
+        await db_session.get(Record, record_id, with_for_update=True)
         # GH #344: snapshot staged before the row mutation/deletion (§4.2).
         from src.events.audit import mark_audit, snapshot_pairs_before
 
@@ -347,8 +350,14 @@ class VisitService:
         await db_session.delete(visit)
         await db_session.flush()
         # Cascade via domain functions
+        record = await recompute_record_seats(db_session, record_id)
+        if record is not None and record.seats == 0:
+            code = ErrorCode.RECORD_LAST_VISIT
+            raise HTTPException(
+                status_code=409,
+                detail=ErrorDetail(code=code, message=ERROR_MESSAGES[code]).model_dump(),
+            )
         await recompute_record_status(db_session, record_id)
-        await recompute_record_seats(db_session, record_id)
         await db_session.flush()
         # GH #239 §3.3: the parent record is rewritten by the recompute hooks
         mark_changed("records")

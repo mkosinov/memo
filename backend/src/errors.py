@@ -18,6 +18,7 @@ class ErrorCode(str, Enum):
     ACTIVITY_AT_CAPACITY = "ACTIVITY_AT_CAPACITY"
     ART_POINT_SCHEDULE_INVALID = "ART_POINT_SCHEDULE_INVALID"
     ART_POINT_ONLINE_BOOKING_DISABLED = "ART_POINT_ONLINE_BOOKING_DISABLED"
+    RECORD_LAST_VISIT = "RECORD_LAST_VISIT"
     CLIENT_DUPLICATE_PHONE = "CLIENT_DUPLICATE_PHONE"
 
     # 409 — the site individual booking conflicts (GH #761)
@@ -157,6 +158,7 @@ class ErrorDetail(BaseModel):
 # err.message from backend is empty. The frontend parseApiError has its own
 # copy; this is the source of truth for the API itself.
 ERROR_MESSAGES: dict[ErrorCode, str] = {
+    ErrorCode.RECORD_LAST_VISIT: "Нельзя удалить последнее место. Отмените запись целиком.",
     ErrorCode.ACTIVITY_AT_CAPACITY: "Недостаточно мест",
     ErrorCode.ART_POINT_SCHEDULE_INVALID: "Смена арт-поинта должна длиться больше 120 минут",
     ErrorCode.ART_POINT_ONLINE_BOOKING_DISABLED: "Запись на арт-поинт оформляет сотрудник",

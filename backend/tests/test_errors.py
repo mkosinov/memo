@@ -23,13 +23,14 @@ class TestErrorCodeEnum:
 
     def test_total_code_count(self):
         """The registry includes the four #592 codes and the #832 code."""
-        assert len(ErrorCode) == 76
+        assert len(ErrorCode) == 77
 
     def test_expected_codes_exist(self):
         """Every code from spec §5 (plus auth/staff additions) exists."""
         expected = {
             # 409
             "ACTIVITY_AT_CAPACITY",
+            "RECORD_LAST_VISIT",
             "CLIENT_DUPLICATE_PHONE",
             # 403 — GH #247 auth
             "AUTH_FORBIDDEN",
@@ -190,7 +191,7 @@ class TestErrorMessages:
 
     def test_total_count_matches(self):
         """ERROR_MESSAGES has exactly one entry per registered code."""
-        assert len(ERROR_MESSAGES) == 76
+        assert len(ERROR_MESSAGES) == 77
 
     def test_all_values_are_strings(self):
         """Every message is a non-empty string."""

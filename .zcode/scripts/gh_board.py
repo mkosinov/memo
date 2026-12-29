@@ -5,7 +5,7 @@ Usage (from repo root):
   python3 .zcode/scripts/gh_board.py pick-next [host]           — token for auto-impl watcher: NONE | <issue>; per-host budget HOST_BUDGETS
   python3 .zcode/scripts/gh_board.py host N                     — read the card's host field (watcher tiebreak token)
   python3 .zcode/scripts/gh_board.py host N <label>|-           — set/clear the host label; on a Ready card a host label is the sticky progress marker (crash-released session lives on that machine, other hosts skip it, cleared only by the user accepting the progress loss)
-  python3 .zcode/scripts/gh_board.py reconcile [host] [--dry-run] — watcher-side stale-card sweep: closed issue in In IMPL/PR (G7) → In-main/Not planned; dead In IMPL run on this host → Ready to IMPL + BLOCKED auto-log entry (host label preserved — sticky progress, user-release only); PR (G7) with a dead owner → wake-first, then gate=blocked; mirror sweep: an open issue without a card → card (Backlog; containers — issues with sub-issues — get Hold, never Backlog), an open issue's card without a Status value → Backlog/Hold by the same rule
+  python3 .zcode/scripts/gh_board.py reconcile [host] [--dry-run] — watcher-side stale-card sweep: closed issue in any non-terminal status (not In-main/deployed/Not planned) → In-main/Not planned; dead In IMPL run on this host → Ready to IMPL + BLOCKED auto-log entry (host label preserved — sticky progress, user-release only); PR (G7) with a dead owner → wake-first, then gate=blocked; mirror sweep: an open issue without a card → card (Backlog; containers — issues with sub-issues — get Hold, never Backlog), an open issue's card without a Status value → Backlog/Hold by the same rule
   python3 .zcode/scripts/gh_board.py orphans [host]             — token for auto-impl watcher: "impl N"/"pr N" lines (nudge-due orphan cards) | NONE
   python3 .zcode/scripts/gh_board.py pick-next-design            — token for design kickoff: <issue> | NONE (reason)
   python3 .zcode/scripts/gh_board.py auto-log N "BLOCKED ..."    — append an entry to the issue's auto-impl log comment
@@ -812,11 +812,13 @@ def cmd_reconcile(host_arg: str | None = None, dry_run: bool = False):
     """Watcher-side sweep of stale cards (top of every auto_impl_watch.sh
     loop). Three repairs. Repairs 1–2 come from the 2026-09-22 incident
     class — a closed or dead card left sitting in In IMPL:
-      1. issue CLOSED while the card still sits in In IMPL / PR (G7) — the
-         finishing flip was lost (e.g. a network flake at the very end of a
-         marathon run): flip to In-main (stateReason COMPLETED) or
-         "Not planned", and record the "Recently merged" line when the
-         closing PR is found. Host-independent — issue state is global truth.
+      1. issue CLOSED while the card sits in any non-terminal status
+         (2026-12-28 widening: originally In IMPL / PR (G7) only, but the
+         v1.3 wave closed a dozen Backlog / In Design / Ready to IMPL cards
+         in one batch and the finishing flip was lost again) — flip to
+         In-main (stateReason COMPLETED) or "Not planned", and record the
+         "Recently merged" line when the closing PR is found.
+         Host-independent — issue state is global truth.
       2. issue OPEN, status In IMPL, host = this machine (or empty), and the
          run's sessions (opencode.db) silent for over SESSION_IDLE_LIMIT_S or
          never started — the dispatch died or wedged without a BLOCKED report
@@ -854,10 +856,10 @@ def cmd_reconcile(host_arg: str | None = None, dry_run: bool = False):
     _mirror_sweep(items, dry_run)
     for it in items:
         status = (it["status"] or "").lower()
-        if not (status.startswith("in impl") or status.startswith("pr")):
-            continue
         n = it["number"]
         if it["state"] == "CLOSED":
+            if status in ("in-main", "deployed", "not planned"):
+                continue
             target = "In-main"
             r = subprocess.run(
                 ["gh", "issue", "view", str(n), "--json", "stateReason",
@@ -893,10 +895,13 @@ def cmd_reconcile(host_arg: str | None = None, dry_run: bool = False):
                     print(f"warn: #{n} merged line skipped: {e}", file=sys.stderr)
             print(desc)
             continue
-        # OPEN card: stuck-run handling, own machine only (the session store
+        # OPEN card: stuck-run handling stays scoped to In IMPL / PR (G7),
+        # own machine only (the session store
         # is local — a foreign host's sessions are invisible here and would
         # look dead). PR (G7) + OPEN is "legitimately on CI" only while the
         # owner is alive; a dead owner = orphaned PR (2026-09-27, #324).
+        if not (status.startswith("in impl") or status.startswith("pr")):
+            continue
         if it["host"] and host and it["host"] != host:
             continue
         fresh, idle_min = _run_session_fresh(n)

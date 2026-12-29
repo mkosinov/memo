@@ -252,7 +252,7 @@ describe('ServiceModal — create with empty max_age (GH #203 §4.4)', () => {
     // The tariff went through untouched (+ GH #284: audience defaults to "all";
     // #676: tariff_type defaults to "group").
     expect(payload.tariffs).toEqual([
-      { title: 'Базовый', price: 0, description: '', audience: 'all', tariff_type: 'group' },
+      { title: 'Базовый', price: 0, description: '', audience: 'all', tariff_type: 'group', show_in_web: true },
     ]);
   });
 
@@ -372,8 +372,21 @@ describe('ServiceModal — tariff audience select (GH #284)', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     const payload = onSubmit.mock.calls[0][0] as Record<string, unknown>;
     expect(payload.tariffs).toEqual([
-      { title: 'Базовый', price: 0, description: '', audience: 'kid', tariff_type: 'group' },
+      { title: 'Базовый', price: 0, description: '', audience: 'kid', tariff_type: 'group', show_in_web: true },
     ]);
+  });
+
+  it('can hide a new tariff from client web', async () => {
+    const { onSubmit } = renderCreateWithTariff();
+
+    const toggle = screen.getByRole('switch', { name: 'Показывать в клиентском web' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    clickSave();
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0].tariffs).toMatchObject([{ show_in_web: false }]);
   });
 
   it('label tracks the tariff title live (renaming retargets the programmatic label)', () => {
@@ -478,7 +491,7 @@ describe('ServiceModal — tariff type select (#676)', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     const payload = onSubmit.mock.calls[0][0] as Record<string, unknown>;
     expect(payload.tariffs).toEqual([
-      { title: 'Базовый', price: 0, description: '', audience: 'all', tariff_type: 'individual' },
+      { title: 'Базовый', price: 0, description: '', audience: 'all', tariff_type: 'individual', show_in_web: true },
     ]);
   });
 

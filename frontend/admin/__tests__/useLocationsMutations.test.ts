@@ -145,7 +145,6 @@ describe('useLocationsMutations', () => {
           image_url: '',
           location_hint: '',
           is_public: true,
-          tag_ids: [],
         },
       };
 
@@ -176,7 +175,6 @@ describe('useLocationsMutations', () => {
         image_url: '',
         location_hint: '',
         is_public: true,
-        tag_ids: [],
       };
 
       await act(async () => {

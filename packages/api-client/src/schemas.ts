@@ -1338,7 +1338,7 @@ export type LocationCreate = z.input<typeof LocationCreateSchema>;
 
 // is_active is NOT accepted (#207): archive/restore is via POST endpoints.
 // .strict() mirrors backend extra="forbid" — a stray is_active is rejected (422).
-export const LocationUpdateSchema = LocationCreateSchema.strict();
+export const LocationUpdateSchema = LocationCreateSchema.omit({ tag_ids: true }).strict();
 export type LocationUpdate = z.input<typeof LocationUpdateSchema>;
 
 // ─── MaterialResponse ───────────────────────────────────────────────────

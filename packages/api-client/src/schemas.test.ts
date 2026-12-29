@@ -2550,7 +2550,6 @@ describe('Type exports', () => {
       location_hint: '',
       // GH #601: the canonical PUT always carries the current flag value.
       is_public: true,
-      tag_ids: [],
     };
     expect(l.title).toBe('Обновлённая студия');
   });
@@ -2934,6 +2933,12 @@ describe('LocationUpdateSchema', () => {
   it('rejects a stray is_active (backend 422 parity, extra="forbid")', () => {
     expect(() =>
       LocationUpdateSchema.parse({ title: 'Обновлённое', capacity: 20, is_active: true }),
+    ).toThrow();
+  });
+
+  it('rejects legacy tag_ids (backend PUT parity)', () => {
+    expect(() =>
+      LocationUpdateSchema.parse({ title: 'Обновлённое', capacity: 20, tag_ids: [] }),
     ).toThrow();
   });
 

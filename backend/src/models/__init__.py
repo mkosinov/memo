@@ -19,6 +19,7 @@ from src.models.activity import Activity
 from src.models.audit_log import AuditLog
 from src.models.cashbox import Cashbox
 from src.models.cashbox_operation import CashboxOperation
+from src.models.certificate import Certificate, CertificateOperation
 from src.models.client import Client
 from src.models.enums import (
     ArchiveStatus,
@@ -75,6 +76,8 @@ __all__ = [
     "CashboxOperation",
     "CashboxOperationSlot",
     "CashboxOperationType",
+    "Certificate",
+    "CertificateOperation",
     "Channel",
     "Client",
     "Location",

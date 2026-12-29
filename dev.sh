@@ -49,6 +49,11 @@ for arg in "$@"; do
     esac
 done
 
+# PIDs of children started by this run.
+BACKEND_PID=""
+WEB_PID=""
+ADMIN_PID=""
+
 # Notification child PIDs (--notification section below); empty when the flag is off
 REDIS_PID=""
 DISPATCHER_PID=""
@@ -74,12 +79,11 @@ fi
 
 cleanup() {
     echo -e "\n${YELLOW}Shutting down...${NC}"
-    [ -n "$BACKEND_PID" ] && kill "$BACKEND_PID" 2>/dev/null
-    [ -n "$WEB_PID" ] && kill "$WEB_PID" 2>/dev/null
-    [ -n "$ADMIN_PID" ] && kill "$ADMIN_PID" 2>/dev/null
-    # `|| true`: a child may already be dead (e.g. a failed dispatcher) —
-    # its `kill` would return 1 and, under set -e, abort cleanup BEFORE
-    # the remaining children get killed (orphaned redis/worker).
+    # A child may have already exited. Continue stopping the remaining
+    # children even when its kill fails under set -e.
+    [ -n "$BACKEND_PID" ] && kill "$BACKEND_PID" 2>/dev/null || true
+    [ -n "$WEB_PID" ] && kill "$WEB_PID" 2>/dev/null || true
+    [ -n "$ADMIN_PID" ] && kill "$ADMIN_PID" 2>/dev/null || true
     [ -n "$DISPATCHER_PID" ] && kill "$DISPATCHER_PID" 2>/dev/null || true
     [ -n "$WORKER_PID" ] && kill "$WORKER_PID" 2>/dev/null || true
     [ -n "$RELAY_PID" ] && kill "$RELAY_PID" 2>/dev/null || true

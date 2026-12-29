@@ -141,7 +141,7 @@ def find_playwright_skips(path: Path) -> list[SkipHit]:
     text = path.read_text(encoding="utf-8")
     hits: list[SkipHit] = []
     for m in PLAYWRIGHT_UNCONDITIONAL_SKIP_RE.finditer(text):
-        line = text.count("\n", 0, m.start()) + 1
+        line = text.count("\n", 0, m.start("indent")) + 1
         args = m.group("args")
         kind = m.group("kind")
         # Проверить: это условный (без аргументов) или безусловный (с `true`)?

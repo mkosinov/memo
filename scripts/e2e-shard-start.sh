@@ -566,18 +566,16 @@ fi
 
 # ── Start Next.js frontend ────────────────────────────────────────────────
 cd "$ADMIN_DIR"
-# Next appends the active build's type path to its config. Tagged shards
-# use separate configs so they never rewrite the shared tsconfig.
-if [ -n "$SHARD_RUN_TAG" ]; then
-  E2E_TSCONFIG="tsconfig.e2e-$SHARD_ID-$SHARD_RUN_TAG.json"
-  cat > "$E2E_TSCONFIG" <<EOF
+# Next appends the active build's type path to its config. Every shard
+# gets a separate config so it never rewrites the shared tsconfig.
+E2E_TSCONFIG="tsconfig.e2e-$SHARD_ID${SHARD_RUN_TAG:+-$SHARD_RUN_TAG}.json"
+cat > "$E2E_TSCONFIG" <<EOF
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "plugins": [{ "name": "next" }] },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", "$NEXT_DIST_DIR/types/**/*.ts"]
 }
 EOF
-fi
 echo "[shard-$SHARD_ID] Starting frontend on :$SHARD_PORT..."
 NEXT_E2E_TSCONFIG="$E2E_TSCONFIG" pnpm exec next dev -p "$SHARD_PORT" &
 FRONTEND_PID=$!

@@ -420,6 +420,9 @@ case "$*" in
       "${SHARD_RUN_TAG-UNSET}" "$PPID" \
       "${FILES_DIR:-unset}" "${TEST_FILES_DIR:-unset}" \
       >> "${SHARD_DRYRUN_JOURNAL:-/dev/null}"
+    if [ -n "${NEXT_E2E_TSCONFIG:-}" ] && [ -f "$NEXT_E2E_TSCONFIG" ]; then
+      printf 'NEXT_E2E_TSCONFIG=[%s]\n' "$NEXT_E2E_TSCONFIG" >> "${SHARD_DRYRUN_JOURNAL:-/dev/null}"
+    fi
     if [ -n "${SHARD_DRYRUN_FRONTEND_DIE_S:-}" ]; then
       sleep "$SHARD_DRYRUN_FRONTEND_DIE_S"
       echo "PNPM-PIN: frontend pin final words (die-branch)"
@@ -930,6 +933,13 @@ assert_storage_exports "$CASE4_DIR/journal" 2 "" "Case 4 (#317)" || FAIL=1
 assert_tag_export "$CASE4_DIR/journal" "" "Case 4 (#317)" || FAIL=1
 assert_no_default_next_rm "$CASE4_DIR/journal" "Case 4 (S5)" || FAIL=1
 assert_fixture_intact "Case 4 (S5)" || FAIL=1
+if grep -Fxq 'NEXT_E2E_TSCONFIG=[tsconfig.e2e-2.json]' "$CASE4_DIR/journal" &&
+   [ ! -e "$WORK/tree/frontend/admin/tsconfig.e2e-2.json" ]; then
+  echo "PASS Case 4 (#545): untagged shard uses a private tsconfig and removes it on exit"
+else
+  echo "FAIL Case 4 (#545): missing private tsconfig or cleanup"
+  FAIL=1
+fi
 
 # ── Case 5 (S5): NO wipe of default .next, regardless of port state ──────
 # No real listeners here on purpose: lsof is stubbed to "all free", so the

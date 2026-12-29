@@ -29,7 +29,7 @@ NOW = datetime(2026, 12, 29, 10)
 EXPIRY = NOW + timedelta(days=3)
 ADMIN = DebitContext(DebitChannel.ADMIN, DebitTarget.RECORD, "record-1", "admin-1")
 ONLINE = DebitContext(DebitChannel.ONLINE, DebitTarget.SALE, "sale-2")
-NOMINAL = 500_000
+NOMINAL = 5_000
 
 
 @pytest.fixture(scope="module")
@@ -69,7 +69,7 @@ async def _manual(sessions, **overrides):
 
 
 async def _debit(sessions, certificate, **overrides):
-    args = dict(certificate_id=certificate.id, request_id=uuid4(), amount=150_000, context=ADMIN)
+    args = dict(certificate_id=certificate.id, request_id=uuid4(), amount=1_500, context=ADMIN)
     args.update(overrides)
     return await ledger.run_certificate_transaction(
         sessions, lambda session: ledger.debit_certificate(session, **args),
@@ -193,20 +193,20 @@ async def test_certificate_debit_once(sessions):
     first = await _issue(sessions)
     key = uuid4()
     movement = await _debit(sessions, first, request_id=key)
-    assert (movement.amount, movement.balance_after) == (-150_000, 350_000)
-    assert await _debit(sessions, first, amount=350_000) == ledger.DebitResult(
-        movement.operation_id + 1, first.id, -350_000, 0,
+    assert (movement.amount, movement.balance_after) == (-1_500, 3_500)
+    assert await _debit(sessions, first, amount=3_500) == ledger.DebitResult(
+        movement.operation_id + 1, first.id, -3_500, 0,
     )
     assert await _debit(sessions, first, request_id=key) == movement
     for changes in ({"amount": 1}, {"context": replace(ADMIN, actor_id="admin-2")}, {"context": ONLINE}):
         with pytest.raises(CertificateError, match="debit_key_conflict"):
             await _debit(sessions, first, request_id=key, **changes)
-    for amount in (0, -1, True, 2**63):
+    for amount in (0, -1, 1500.5, True, 2**63):
         with pytest.raises(CertificateError, match="invalid_amount"):
             await _debit(sessions, first, amount=amount)
     with pytest.raises(CertificateError, match="certificate_not_found"):
         await _debit(sessions, first, certificate_id="missing")
-    await _assert_ledger(sessions, first, NOMINAL, -150_000, -350_000)
+    await _assert_ledger(sessions, first, NOMINAL, -1_500, -3_500)
 
 
 async def test_debit_insert_failure_rolls_back_balance(sessions):
@@ -219,7 +219,7 @@ async def test_debit_insert_failure_rolls_back_balance(sessions):
     async with sessions.begin() as session:
         with pytest.raises(IntegrityError, match="debit failed"):
             await ledger.debit_certificate(
-                session, certificate_id=certificate.id, amount=150_000,
+                session, certificate_id=certificate.id, amount=1_500,
                 request_id=uuid4(), context=ADMIN,
             )
     await _assert_ledger(sessions, certificate, NOMINAL)
@@ -230,8 +230,8 @@ async def test_certificate_concurrent_debit(sessions, same_key):
     certificate = await _issue(sessions)
     key = uuid4()
     outcomes = await asyncio.gather(
-        _debit(sessions, certificate, amount=300_000, request_id=key),
-        _debit(sessions, certificate, amount=300_000, request_id=key if same_key else uuid4()),
+        _debit(sessions, certificate, amount=3_000, request_id=key),
+        _debit(sessions, certificate, amount=3_000, request_id=key if same_key else uuid4()),
         return_exceptions=True,
     )
     if same_key:
@@ -241,7 +241,7 @@ async def test_certificate_concurrent_debit(sessions, same_key):
         assert [error.code for error in outcomes if isinstance(error, CertificateError)] == [
             CertificateErrorCode.INSUFFICIENT_BALANCE,
         ]
-    await _assert_ledger(sessions, certificate, NOMINAL, -300_000)
+    await _assert_ledger(sessions, certificate, NOMINAL, -3_000)
 
 
 async def test_busy_retries_exhausted_then_same_key_succeeds(sessions):
@@ -251,7 +251,7 @@ async def test_busy_retries_exhausted_then_same_key_succeeds(sessions):
     async def debit_with_short_timeout(session):
         await session.execute(text("PRAGMA busy_timeout=1"))
         return await ledger.debit_certificate(
-            session, certificate_id=certificate.id, amount=150_000, request_id=key, context=ADMIN,
+            session, certificate_id=certificate.id, amount=1_500, request_id=key, context=ADMIN,
         )
 
     async with sessions() as writer:
@@ -259,8 +259,8 @@ async def test_busy_retries_exhausted_then_same_key_succeeds(sessions):
         with pytest.raises(CertificateError, match="certificate_retryable"):
             await ledger.run_certificate_transaction(sessions, debit_with_short_timeout)
 
-    assert (await _debit(sessions, certificate, request_id=key)).balance_after == 350_000
-    await _assert_ledger(sessions, certificate, NOMINAL, -150_000)
+    assert (await _debit(sessions, certificate, request_id=key)).balance_after == 3_500
+    await _assert_ledger(sessions, certificate, NOMINAL, -1_500)
 
 
 async def test_busy_snapshot_replays_in_fresh_transaction_with_new_clock(sessions, monkeypatch):
@@ -280,11 +280,11 @@ async def test_busy_snapshot_replays_in_fresh_transaction_with_new_clock(session
         else:
             clock += timedelta(seconds=1)
         return await ledger.debit_certificate(
-            session, certificate_id=certificate.id, amount=150_000, request_id=key, context=ADMIN,
+            session, certificate_id=certificate.id, amount=1_500, request_id=key, context=ADMIN,
         )
 
     result = await ledger.run_certificate_transaction(sessions, debit_with_stale_snapshot)
-    assert attempts == 2 and result.balance_after == 349_990
+    assert attempts == 2 and result.balance_after == 3_490
     async with sessions() as session:
         history = await ledger.certificate_history(session, certificate.id)
         assert history[-1].operation_at == NOW + timedelta(seconds=1)
@@ -300,7 +300,7 @@ async def test_certificate_debit_for_sale(sessions):
         assert (posted.channel, posted.target_kind, posted.target_id) == ("online", "sale", "sale-2")
     with pytest.raises(CertificateError, match="debit_key_conflict"):
         await _debit(sessions, certificate, request_id=key, context=replace(ONLINE, target_id="s3"))
-    await _assert_ledger(sessions, certificate, NOMINAL, -150_000)
+    await _assert_ledger(sessions, certificate, NOMINAL, -1_500)
 
 
 async def test_certificate_expiry(sessions, monkeypatch):
@@ -314,7 +314,7 @@ async def test_certificate_expiry(sessions, monkeypatch):
             await _debit(sessions, certificate)
         assert await _debit(sessions, certificate, request_id=key) == original
         assert (await _issue(sessions)).id == certificate.id
-        await _assert_ledger(sessions, certificate, NOMINAL, -150_000)
+        await _assert_ledger(sessions, certificate, NOMINAL, -1_500)
     with pytest.raises(CertificateError, match="invalid_expiry"):
         await _issue(sessions, sale_id="expired-new")
     with pytest.raises(CertificateError, match="certificate_number_taken"):

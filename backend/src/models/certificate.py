@@ -1,4 +1,4 @@
-"""Certificates and their signed virtual-balance movements (#920)."""
+"""Certificates and their signed virtual-balance movements in whole rubles."""
 
 from datetime import datetime
 from uuid import uuid4

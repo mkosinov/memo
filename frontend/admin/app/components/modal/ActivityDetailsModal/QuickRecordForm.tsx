@@ -343,7 +343,7 @@ export function QuickRecordForm({
           disabled={!canSave || isSaving}
           className="min-h-11 w-full rounded-lg bg-brand px-3 text-sm font-medium text-white disabled:opacity-50"
         >
-          {isSaving ? 'Сохранение…' : `Сохранить · ${guestCount} гост. · ${money(total)}`}
+          {isSaving ? 'Создаём запись…' : 'Создать запись'}
         </button>
       </fieldset>
     </form>

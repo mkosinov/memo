@@ -45,7 +45,7 @@ describe('Быстрая запись', () => {
     const onCreated = renderForm(['qr']);
     expect(screen.getByLabelText('Касса')).toHaveValue('qr');
     expect(screen.getByLabelText('Посещение')).toHaveDisplayValue('Пришел');
-    fireEvent.click(screen.getByRole('button', { name: /Сохранить/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Создать запись' }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
     expect(createQuickRecord).toHaveBeenCalledWith({
       activity_id: 'activity',
@@ -63,7 +63,7 @@ describe('Быстрая запись', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Детализация оплаты' }));
     fireEvent.change(screen.getByLabelText('Касса 2'), { target: { value: 'qr' } });
     fireEvent.change(screen.getByLabelText('Сумма оплаты 1, ₽'), { target: { value: '3000' } });
-    const save = screen.getByRole('button', { name: /Сохранить/ });
+    const save = screen.getByRole('button', { name: 'Создать запись' });
     expect(save).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Сумма оплаты 2, ₽'), { target: { value: '4800' } });
     fireEvent.click(save);

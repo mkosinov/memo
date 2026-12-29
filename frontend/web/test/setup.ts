@@ -89,12 +89,9 @@ import type { ReactNode } from "react";
 // Mock next/link — renders as a real <a> element
 vi.mock("next/link", () => ({
   default: React.forwardRef<HTMLAnchorElement, { children?: ReactNode; href?: string }>(
-    ({ children, ...props }, ref) =>
-      React.createElement(
-        "a",
-        { ...props, ref },
-        children
-      )
+    function MockLink({ children, ...props }, ref) {
+      return React.createElement("a", { ...props, ref }, children);
+    }
   ),
 }));
 

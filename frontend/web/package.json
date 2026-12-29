@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint 'app/**/*.{ts,tsx}' --max-warnings 999",
+    "lint": "eslint 'app/**/*.{ts,tsx}' 'e2e/**/*.{ts,tsx}' 'test/**/*.{ts,tsx}' '*.config.ts' --max-warnings 49",
     "type-check": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

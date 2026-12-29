@@ -226,7 +226,7 @@ async def create_my_record(
                 ErrorCode.TARIFF_REQUIRED, "Выберите тариф для каждого места"
             )
         tariff = tariffs.get(visit.tariff_id)
-        if tariff is None:
+        if tariff is None or not tariff.show_in_web:
             raise _tariff_error(
                 ErrorCode.TARIFF_NOT_FOUND, "Тариф не найден"
             )

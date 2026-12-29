@@ -427,7 +427,10 @@ class ServiceService(ArchiveService[ServiceCreate, ServiceUpdate, ServiceRespons
                 db_session.add(Tariff(service_id=service_id, **row.model_dump(exclude={"id"})))
             else:
                 tariff = existing[row.id]
-                for key, value in row.model_dump(exclude={"id"}).items():
+                excluded = {"id"}
+                if "show_in_web" not in row.model_fields_set:
+                    excluded.add("show_in_web")
+                for key, value in row.model_dump(exclude=excluded).items():
                     setattr(tariff, key, value)
 
     @transactional
@@ -682,6 +685,8 @@ async def list_public_services_view(
         )
 
     def _public_item(service: Service) -> ServicePublicResponse:
+        active_tariffs = [t for t in service.tariffs if t.is_active]
+        web_tariffs = [t for t in active_tariffs if t.show_in_web]
         return ServicePublicResponse(
             id=service.id,
             title=service.online_title if service.use_online_title and service.online_title else service.title,
@@ -701,8 +706,12 @@ async def list_public_services_view(
                     # to the enum explicitly; garbage fails loudly here.
                     tariff_type=TariffType(t.tariff_type),
                 )
-                for t in service.tariffs if t.is_active
+                for t in web_tariffs
             ],
+            group_booking_unavailable=(
+                len(web_tariffs) != len(active_tariffs)
+                and not any(t.tariff_type == TariffType.GROUP for t in web_tariffs)
+            ),
             materials=[
                 _public_material(sm)
                 for sm in sorted(
@@ -750,6 +759,7 @@ def _individual_booking_services_stmt() -> Select[tuple[Service]]:
             exists().where(
                 Tariff.service_id == Service.id,
                 Tariff.is_active.is_(True),
+                Tariff.show_in_web.is_(True),
                 Tariff.tariff_type == TariffType.INDIVIDUAL,
             ),
         )
@@ -763,7 +773,7 @@ def cheapest_individual_tariff(tariffs: Sequence[Tariff]) -> Tariff | None:
     individual = [
         t
         for t in tariffs
-        if t.is_active and TariffType(t.tariff_type) is TariffType.INDIVIDUAL
+        if t.is_active and t.show_in_web and TariffType(t.tariff_type) is TariffType.INDIVIDUAL
     ]
     return min(individual, key=lambda t: (t.price, t.id)) if individual else None
 
@@ -776,6 +786,7 @@ def cheapest_group_tariff(tariffs: Sequence[Tariff], audience: TariffAudience) -
         t
         for t in tariffs
         if t.is_active
+        and t.show_in_web
         and TariffType(t.tariff_type) is TariffType.GROUP
         and TariffAudience(t.audience) is audience
     ]

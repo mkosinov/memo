@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, Integer, String, Text
+from sqlalchemy import ForeignKey, Integer, String, Text, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.models.abstract import AbstractModelSoftDelete
@@ -24,5 +24,7 @@ class Tariff(AbstractModelSoftDelete):
     tariff_type: Mapped[str] = mapped_column(
         String(10), nullable=False, server_default="group"
     )
+
+    show_in_web: Mapped[bool] = mapped_column(nullable=False, server_default=true())
 
     service: Mapped["Service"] = relationship("Service", back_populates="tariffs")

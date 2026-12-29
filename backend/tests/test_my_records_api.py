@@ -331,6 +331,24 @@ class TestTariffFreeService:
 
 
 class TestGuards:
+    @pytest.mark.parametrize("with_tariff", [True, False])
+    def test_all_hidden_tariffs_block_public_booking(
+        self, api_client, tariff_activity, with_tariff,
+    ) -> None:
+        _owner(api_client)
+        query_db_params(
+            "UPDATE tariffs SET show_in_web = 0 WHERE service_id = :service",
+            {"service": tariff_activity["service_id"]},
+        )
+        visit = {"tariff_id": tariff_activity["tariff_adult"]} if with_tariff else {}
+        resp = api_client.post(
+            MY_RECORDS_URL, json=_booking_payload(tariff_activity, visits=[visit]),
+        )
+        assert resp.status_code == 422, resp.text
+        code = ErrorCode.TARIFF_NOT_FOUND if with_tariff else ErrorCode.TARIFF_REQUIRED
+        assert resp.json()["detail"]["code"] == code.value
+        assert query_db("SELECT COUNT(*) AS n FROM records")[0]["n"] == 0
+
     def test_no_cookie_401(self, api_client, tariff_activity) -> None:
         api_client.cookies.clear()
         resp = api_client.post(MY_RECORDS_URL, json=_booking_payload(tariff_activity))

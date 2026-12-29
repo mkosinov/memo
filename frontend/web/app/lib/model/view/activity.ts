@@ -43,6 +43,7 @@ export interface ActivityView {
   priceDetails?: string;
   /** Service tariffs for the booking overlay (#499); empty/undefined for tariff-free services. */
   tariffs?: TariffView[];
+  groupBookingUnavailable?: boolean;
   materialDetails?: string;
   locationDetails?: string;
 }

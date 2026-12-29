@@ -86,7 +86,7 @@ export function BookingActivityOverlay({
         price: t.price,
         testId: `tariff-counter-${t.id}`,
       }))
-    : [{ id: SEATS_KEY, label: SEATS_LABEL, price: 0 }];
+    : activity?.groupBookingUnavailable ? [] : [{ id: SEATS_KEY, label: SEATS_LABEL, price: 0 }];
 
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [isFormValid, setIsFormValid] = useState(false);
@@ -434,6 +434,8 @@ export function BookingActivityOverlay({
             </p>
           )}
         </div>
+      ) : activity.groupBookingUnavailable ? (
+        <p className="mb-4 text-sm text-[#555555]">Онлайн-запись недоступна.</p>
       ) : (
         <>
           {/* Выбор мест по тарифам (решения владельца 07.12.2026, стиль

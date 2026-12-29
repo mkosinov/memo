@@ -65,7 +65,7 @@ interface NestedListFieldConfig {
   key: string;
   label: string;
   itemLabel: string;
-  itemFields: (TextFieldConfig | NumberFieldConfig | TextareaFieldConfig | SelectFieldConfig)[];
+  itemFields: (TextFieldConfig | NumberFieldConfig | TextareaFieldConfig | SelectFieldConfig | BooleanFieldConfig)[];
   addButtonText: string;
   emptyText: string;
 }
@@ -279,6 +279,11 @@ export const SERVICE_FIELDS: ServiceFieldConfig[] = [
           value,
           label: TARIFF_TYPE_LABELS[value],
         })),
+      },
+      {
+        type: 'boolean',
+        key: 'show_in_web',
+        label: 'Показывать в клиентском web',
       },
     ],
   },

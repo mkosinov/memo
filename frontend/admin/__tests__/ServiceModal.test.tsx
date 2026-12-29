@@ -131,11 +131,42 @@ function renderCreateWithTariff() {
   changeValue(inputByLabel(/Длительность/), '90');
   // GH #599: the direction select is required — pick the first entry.
   fireEvent.change(screen.getByLabelText(/^Направление/), { target: { value: 'spec-painting' } });
+  fireEvent.click(screen.getByRole('tab', { name: 'Тарифы' }));
   fireEvent.click(screen.getByRole('button', { name: '+ Добавить тариф' }));
   // Tariff fields duplicate the top-level «Название» label — tariff one is [1].
   changeValue(inputByLabel(/^Название/, 2), 'Базовый');
   return rendered;
 }
+
+describe('ServiceModal — service tabs', () => {
+  it('keeps both drafts through tab changes and saves them together', async () => {
+    const { onSubmit } = renderCreateWithTariff();
+    expect(screen.getByRole('tabpanel', { name: 'Тарифы' })).toBeVisible();
+    expect(screen.queryByRole('tabpanel', { name: 'Основное' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Основное' }));
+    changeValue(inputByLabel(/^Название/), 'Холсты');
+    fireEvent.click(screen.getByRole('tab', { name: 'Тарифы' }));
+    expect(inputByLabel(/^Название/, 2)).toHaveValue('Базовый');
+    clickSave();
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      title: 'Холсты',
+      tariffs: [{ title: 'Базовый' }],
+    });
+  });
+
+  it('opens the main tab when saving from tariffs with missing main fields', () => {
+    const { onSubmit } = renderModal({ service: null, title: 'Новая услуга' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Тарифы' }));
+    clickSave();
+
+    expect(screen.getByRole('tabpanel', { name: 'Основное' })).toBeVisible();
+    expect(inputByLabel(/^Название/)).toHaveAttribute('aria-invalid', 'true');
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+});
 
 // ─── §4.3 Edit: service without the upper age bound ────────────────────────
 
@@ -315,9 +346,14 @@ describe('ServiceModal — required numbers and tariff item fields (GH #203 §4.
 
     changeValue(inputByLabel(/^Название/), 'Новая услуга');
     changeValue(inputByLabel(/Длительность/), '90');
+    fireEvent.change(screen.getByLabelText(/^Направление/), { target: { value: 'spec-painting' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Тарифы' }));
     fireEvent.click(screen.getByRole('button', { name: '+ Добавить тариф' }));
-    // Tariff title stays at its '' init.
+    // Tariff title stays at its '' init. Save from the other tab.
+    fireEvent.click(screen.getByRole('tab', { name: 'Основное' }));
     clickSave();
+
+    expect(screen.getByRole('tabpanel', { name: 'Тарифы' })).toBeVisible();
 
     const tariffTitle = inputByLabel(/^Название/, 2);
     expect(errorTextFor(tariffTitle)).toBe('Обязательное поле');

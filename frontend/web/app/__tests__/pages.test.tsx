@@ -27,6 +27,7 @@ vi.mock("@memo/api-client", () => {
 // ── /cabinet redirects an authenticated client to /cabinet/records
 // (#513 Task 7) — the smoke render needs a router.
 vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ replace: vi.fn(), push: vi.fn(), back: vi.fn() }),
 }));
 
@@ -48,7 +49,6 @@ function renderPage(Page: React.ComponentType) {
 describe("Simple placeholder pages", () => {
   const pages = [
     { Component: PleinairPage, title: "Пленэр" },
-    { Component: ShopPage, title: "Магазин" },
   ];
 
   for (const { Component, title } of pages) {
@@ -74,6 +74,17 @@ describe("Simple placeholder pages", () => {
       });
     });
   }
+});
+
+describe("Shop page", () => {
+  it("renders the shop with a link to the certificate catalog", () => {
+    renderPage(ShopPage);
+    expect(screen.getByRole("banner")).toBeInTheDocument();
+    const main = screen.getByRole("main");
+    expect(main).toContainElement(screen.getByRole("heading", { name: "Магазин", level: 1 }));
+    expect(screen.getByRole("link", { name: "Сертификаты" }))
+      .toHaveAttribute("href", "/shop?category=certificates");
+  });
 });
 
 // ── Cabinet page (behavior covered in depth by cabinet.test.tsx) ──

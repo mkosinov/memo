@@ -186,6 +186,8 @@ ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/tags/{id}"): "dictionary read (tags:read)",
     ("GET", "/api/v1/tags/all"): "dictionary read (tags:read)",
     # ── ADR-015 public showcase: anonymous by design ──
+    ("GET", "/api/v1/public/shop/offers"): "public catalog of published offers (#921)",
+    ("POST", "/api/v1/public/shop/orders"): "anonymous checkout with server-validated offers and Origin check (#921)",
     ("GET", "/api/v1/public/photos"): "public showcase (ADR-015): forced is_public=True, minimal schema, unscoped by design",
     ("GET", "/api/v1/public/activities"): "public schedule showcase (ADR-015/#600): is_private IS NOT TRUE, minimal schema, unscoped by design",
     ("GET", "/api/v1/public/locations"): "public dictionary (ADR-015/#601): active + is_public rows only, minimal schema, unscoped by design",

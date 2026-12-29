@@ -138,7 +138,8 @@ class TestModelImports:
             "ArchiveStatus", "Channel", "RecordStatus", "UserRole",
             "Cashbox", "CashboxOperation",  # #850 — directory + ledger
             "CashboxCommissionKind", "CashboxOperationSlot", "CashboxOperationType",
-            "Certificate", "CertificateOperation",
+            "Certificate", "CertificateOperation", "CertificateSettings",
+            "ShopOffer", "ShopOrder", "ShopOrderItem",
             "service_tags", "activity_tags", "photo_tags",
             "master_tags", "location_tags", "client_tags", "visitor_tags", "record_tags",
             "staff_positions",

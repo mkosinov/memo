@@ -348,10 +348,19 @@ const NestedList = memo(function NestedList({ field, items, onChange, itemErrors
   const addItem = () => {
     const newItem: Record<string, unknown> = {};
     field.itemFields.forEach((f) => {
-      // GH #284: select rows init to their defaultValue (audience → "all",
-      // mirroring TariffCreateSchema) — never ''.
-      newItem[f.key] =
-        f.type === 'number' ? 0 : f.type === 'select' ? (f.defaultValue ?? f.options[0]?.value ?? '') : '';
+      switch (f.type) {
+        case 'boolean':
+          newItem[f.key] = true;
+          break;
+        case 'number':
+          newItem[f.key] = 0;
+          break;
+        case 'select':
+          newItem[f.key] = f.defaultValue ?? f.options[0]?.value ?? '';
+          break;
+        default:
+          newItem[f.key] = '';
+      }
     });
     onChange(previous => [...previous, newItem]);
   };
@@ -440,7 +449,7 @@ const TariffRow = memo(function TariffRow({
           <FieldRenderer
             key={itemField.key}
             field={itemField}
-            value={item[itemField.key]}
+            value={item[itemField.key] ?? (itemField.type === 'boolean' ? true : undefined)}
             onChange={changeField}
             error={errors[`${index}.${itemField.key}`]}
             // GH #284: programmatic label keyed by the ROW's tariff title

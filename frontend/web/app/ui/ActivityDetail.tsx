@@ -186,7 +186,7 @@ export function ActivityDetail({
 
   return (
     <Overlay isOpen={isOpen} onClose={onClose} size="dynamic" title={activity.title}
-      footer={onBook && !isArtPoint ? (
+      footer={onBook && !isArtPoint && !activity.groupBookingUnavailable ? (
         isSoldOut ? (
           <div className="flex items-center gap-3">
             <Button variant="primary" size="lg" onClick={onBook} className="flex-1" disabled>
@@ -327,7 +327,7 @@ export function ActivityDetail({
               </div>
             </div>
           )}
-          {!isArtPoint && <div className="text-right ml-auto">
+          {!isArtPoint && !activity.groupBookingUnavailable && <div className="text-right ml-auto">
             <div className="text-[#888888] text-xs">Стоимость</div>
             <div className="relative inline-block mt-0.5">
               <HintText details={activity.priceDetails} align="right" direction="up">

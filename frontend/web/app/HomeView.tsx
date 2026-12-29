@@ -74,6 +74,7 @@ function toActivityView(s: ScheduleView): ActivityView {
     nextTimes: s.nextTimes,
     priceDetails: s.priceHint,
     tariffs: s.tariffs,
+    groupBookingUnavailable: s.groupBookingUnavailable,
     materialDetails: s.materialDetails,
     locationDetails: s.locationHint,
   };

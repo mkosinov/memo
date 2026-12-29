@@ -103,6 +103,24 @@ class TestComposition:
         assert body["services"][0]["tariff"] == {"id": cheap, "price": 8200}
         assert dear != cheap
 
+    def test_hidden_individual_tariffs_do_not_qualify_for_online_booking(
+        self, anon_client, create_service,
+    ) -> None:
+        mixed = create_service(title="Есть открытый тариф", duration=90)
+        visible = _tariff(mixed["id"], 5000)
+        hidden = _tariff(mixed["id"], 1000)
+        staff_only = create_service(title="Только ручная запись", duration=90)
+        staff_tariff = _tariff(staff_only["id"], 3000)
+        query_db_params(
+            "UPDATE tariffs SET show_in_web = 0 WHERE id IN (:hidden, :staff)",
+            {"hidden": hidden, "staff": staff_tariff},
+        )
+
+        body = anon_client.get(URL).json()
+
+        assert _service_ids(body) == [mixed["id"]]
+        assert body["services"][0]["tariff"]["id"] == visible
+
     def test_equal_price_goes_to_the_smaller_id(self, api_client, anon_client, create_service) -> None:
         service = create_service(title="А равные", duration=90)
         first = _tariff(service["id"], 3000, title="Индивидуальный первый")

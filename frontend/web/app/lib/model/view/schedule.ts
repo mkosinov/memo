@@ -31,6 +31,7 @@ export interface ScheduleView {
   priceMax: number;
   /** Service tariffs for the booking overlay (#499); empty/undefined for tariff-free services. */
   tariffs?: TariffView[];
+  groupBookingUnavailable?: boolean;
   masterName: string;
   masterAvatar?: string;
   date: string;

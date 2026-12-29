@@ -21,7 +21,7 @@ export function toCardProps(
     guestsCount: vm.guestsCount,
     free: vm.free,
     capacity: vm.capacity,
-    ...(vm.locationKind !== 'art_point' || vm.hasPrice ? { priceMin: vm.priceMin, priceMax: vm.priceMax } : {}),
+    ...(!vm.groupBookingUnavailable && (vm.locationKind !== 'art_point' || vm.hasPrice) ? { priceMin: vm.priceMin, priceMax: vm.priceMax } : {}),
     // GH #691: the location pill is shown only while the location filter is
     // «Все локации» — with a specific studio selected the pill is omitted.
     ...(includeLocation || vm.locationKind === 'art_point' ? { locationTitle: vm.location.title } : {}),

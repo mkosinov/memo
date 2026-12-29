@@ -35,12 +35,12 @@ pytestmark = pytest.mark.api
 
 URL = "/api/v1/public/services"
 
-#: GH #606 spec §3.2: exactly the 10 showcase fields (form fields +
+#: GH #606 spec §3.2: exactly the showcase fields (form fields +
 #: transport details + ``specialty``) — ``max_age`` is the only
 #: nullable scalar.
 PUBLIC_FIELDS = {
     "id", "title", "description", "image_url", "specialty",
-    "min_age", "max_age", "tariffs", "materials", "tags",
+    "min_age", "max_age", "tariffs", "materials", "tags", "group_booking_unavailable",
 }
 
 #: GH #676/#678: the showcase trio grew a quartet member — ``tariff_type``
@@ -120,10 +120,10 @@ class TestPublicServicesList:
         # the archived row is not (archived ≠ hidden — a distinct rule)
         assert fx["archived"]["id"] not in ids, "archived row leaked"
 
-    def test_items_carry_exactly_the_ten_public_fields(
+    def test_items_carry_exactly_the_public_fields(
         self, anon_client, dictionary_fixture, default_specialty
     ) -> None:
-        """Ключи каждого элемента — ровно 10 публичных полей (staff-only
+        """Ключи каждого элемента — ровно набор публичных полей (staff-only
         ``duration``/``record_info``/``archived``/``is_public`` и
         timestamps не протекают); скаляры проходят как есть."""
         fx = dictionary_fixture
@@ -179,6 +179,36 @@ class TestPublicServicesList:
         assert by_title["B-Canvas"]["note"] == "берите свой"
         assert by_title["A-Brush"]["note"] is None
         assert by_title["A-Brush"]["description"] == "Мягкая кисть"
+
+    def test_hidden_tariff_is_available_to_staff_and_omitted_from_public_list(
+        self, api_client, anon_client, create_service,
+    ) -> None:
+        service = create_service(tariffs=[
+            {"title": "Нестандартный холст", "price": 3700, "show_in_web": False},
+        ])
+        tariff = service["tariffs"][0]
+        assert tariff["show_in_web"] is False
+        url = f"/api/v1/services/{service['id']}"
+
+        response = api_client.patch(url, json={
+            "tariffs": [{"id": tariff["id"], "title": tariff["title"], "price": 3900}],
+        })
+        assert response.status_code == 200, response.text
+        assert response.json()["tariffs"][0]["show_in_web"] is False
+
+        row = next(item for item in anon_client.get(URL).json() if item["id"] == service["id"])
+        assert row["tariffs"] == []
+        assert row["group_booking_unavailable"] is True
+
+        response = api_client.patch(url, json={
+            "tariffs": [
+                {"id": tariff["id"], "title": tariff["title"], "price": 3900, "show_in_web": True},
+            ],
+        })
+        assert response.status_code == 200, response.text
+        row = next(item for item in anon_client.get(URL).json() if item["id"] == service["id"])
+        assert [item["id"] for item in row["tariffs"]] == [tariff["id"]]
+        assert row["group_booking_unavailable"] is False
 
     def test_tariff_payload_carries_tariff_type(
         self, anon_client, api_client, create_service

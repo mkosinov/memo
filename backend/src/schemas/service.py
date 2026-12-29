@@ -84,6 +84,7 @@ class TariffBase(BaseModel):
     price: int
     audience: TariffAudience = TariffAudience.ALL
     tariff_type: TariffType = TariffType.GROUP
+    show_in_web: bool = True
 
 
 class TariffCreate(TariffBase):
@@ -381,6 +382,7 @@ class ServicePublicResponse(BaseModel):
     min_age: int
     max_age: int | None = None
     tariffs: list[ServicePublicTariff] = []
+    group_booking_unavailable: bool = False
     materials: list[ServicePublicMaterial] = []
     tags: list[str] = []
 

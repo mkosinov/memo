@@ -412,6 +412,7 @@ export const TariffResponseSchema = z.object({
   // response fails loudly instead of silently booking individual tariffs
   // into group contexts (price range, group seat counters).
   tariff_type: TariffTypeSchema,
+  show_in_web: z.boolean().optional(),
 });
 
 export type TariffResponse = z.infer<typeof TariffResponseSchema>;
@@ -537,6 +538,7 @@ export const ServicePublicResponseSchema = z.object({
   min_age: z.number(),
   max_age: z.number().nullable(),
   tariffs: z.array(ServicePublicTariffSchema).default([]),
+  group_booking_unavailable: z.boolean().optional(),
   materials: z.array(ServicePublicMaterialSchema).default([]),
   tags: z.array(z.string()).default([]),
 });
@@ -1265,6 +1267,7 @@ export const TariffCreateSchema = z.object({
   // #676: absent → "group" (mirrors backend TariffBase). Same PUT re-create
   // rationale as audience: the explicit canonical value rides on every write.
   tariff_type: TariffTypeSchema.optional().default('group'),
+  show_in_web: z.boolean().optional(),
 });
 
 export type TariffCreate = z.infer<typeof TariffCreateSchema>;

@@ -438,6 +438,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Test skip-tracker
+        run: python3 scripts/test_check_skipped_tests.py
+
       - name: Run skip-tracker
         run: python3 scripts/check_skipped_tests.py
         env:

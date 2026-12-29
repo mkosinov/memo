@@ -260,6 +260,8 @@ function ExistingActivityContent({
   const location = scheduleLocations?.find((item) => item.id === activity.locationId);
   const [recordForm, setRecordForm] = useState<'quick' | 'standard' | null>(null);
   const currentRecordForm = recordForm ?? (location?.kind === 'art_point' ? 'quick' : 'standard');
+  const [recordFormPickerOpen, setRecordFormPickerOpen] = useState(false);
+  const recordFormTrigger = useRef<HTMLButtonElement>(null);
   // GH #809: the master's modal is READ-ONLY — «Настройка», «Записать» (new/
   // quick record), the delete footer and the profile jumps do not render;
   // the content is the master read feed (MasterRecordsFeed, both layouts).
@@ -282,6 +284,7 @@ function ExistingActivityContent({
   const navigateTab = useCallback(
     (tab: string, replace = false) => {
       setActiveTabState(tab);
+      setRecordFormPickerOpen(false);
       const state = { memo: 'activity-modal', activityId: activity.id, mode, tab };
       if (replace) {
         window.history.replaceState(state, '');
@@ -554,18 +557,53 @@ function ExistingActivityContent({
     if (activeTab === 'new-record') {
       return (
         <>
-          <div className="flex flex-wrap gap-2 px-4 pt-4" role="group" aria-label="Форма записи">
-            {(['quick', 'standard'] as const).map((form) => (
+          <div className="px-4 pt-3 text-sm text-ink-mid">
+            Форма{' '}
+            <div
+              className="relative inline-block"
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setRecordFormPickerOpen(false);
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape' || !recordFormPickerOpen) return;
+                event.stopPropagation();
+                setRecordFormPickerOpen(false);
+                recordFormTrigger.current?.focus();
+              }}
+            >
               <button
-                key={form}
+                ref={recordFormTrigger}
                 type="button"
-                aria-pressed={currentRecordForm === form}
-                onClick={() => setRecordForm(form)}
-                className="min-h-11 rounded-lg border px-3 text-sm text-ink-mid aria-pressed:border-brand aria-pressed:bg-brand/5 aria-pressed:text-brand"
+                aria-expanded={recordFormPickerOpen}
+                onClick={() => setRecordFormPickerOpen((open) => !open)}
+                className="text-brand underline decoration-dashed underline-offset-4"
               >
-                {form === 'quick' ? 'Быстрая запись' : 'Стандартная запись'}
+                {currentRecordForm === 'quick' ? 'быстрой записи' : 'стандартной записи'}
               </button>
-            ))}
+              {recordFormPickerOpen && (
+                <div
+                  role="group"
+                  aria-label="Форма записи"
+                  className="absolute left-0 top-full z-[var(--z-popover)] mt-1 min-w-max rounded-lg border border-line bg-white py-1 shadow-lg"
+                >
+                  {(['quick', 'standard'] as const).map((form) => (
+                    <button
+                      key={form}
+                      type="button"
+                      aria-pressed={currentRecordForm === form}
+                      onClick={() => {
+                        setRecordForm(form);
+                        setRecordFormPickerOpen(false);
+                        recordFormTrigger.current?.focus();
+                      }}
+                      className="block w-full px-3 py-2 text-left text-sm hover:bg-surface aria-pressed:bg-surface aria-pressed:font-medium aria-pressed:text-brand max-md:min-h-11"
+                    >
+                      {form === 'quick' ? 'Быстрая запись' : 'Стандартная запись'}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
           {currentRecordForm === 'quick' ? (
             <QuickRecordForm

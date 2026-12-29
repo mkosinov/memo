@@ -1710,16 +1710,19 @@ describe('create mode', () => {
 
 describe('ActivityDetailsModal — форма записи по умолчанию', () => {
   it.each([
-    ['art_point', 'Быстрая запись', 'Стандартная запись'],
-    ['studio', 'Стандартная запись', 'Быстрая запись'],
-  ] as const)('opens the appropriate form for %s and lets the admin switch', (kind, initial, alternative) => {
+    ['art_point', 'быстрой записи', 'Стандартная запись', 'стандартной записи'],
+    ['studio', 'стандартной записи', 'Быстрая запись', 'быстрой записи'],
+  ] as const)('opens the appropriate form for %s and lets the admin switch', (kind, initial, alternative, selected) => {
     mockUseScheduleData.mockReturnValue(createMockScheduleData({
       scheduleLocations: [createMockLocationResponse({ id: mockActivity.locationId, kind })],
     }));
     render(<ActivityDetailsModal isOpen onClose={vi.fn()} activity={mockActivity} mode="quickAdd" />);
-    expect(screen.getByRole('button', { name: initial })).toHaveAttribute('aria-pressed', 'true');
+    const trigger = screen.getByRole('button', { name: initial });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('group', { name: 'Форма записи' })).not.toBeInTheDocument();
+    fireEvent.click(trigger);
     fireEvent.click(screen.getByRole('button', { name: alternative }));
-    expect(screen.getByRole('button', { name: alternative })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: selected })).toHaveAttribute('aria-expanded', 'false');
   });
 });
 

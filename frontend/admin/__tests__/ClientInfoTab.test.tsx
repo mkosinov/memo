@@ -450,9 +450,10 @@ describe('ClientInfoTab', () => {
       const { getRef } = renderClientInfoTabWithRef({ onSave });
       fireEvent.change(screen.getByLabelText('Телефон'), { target: { value: '9991234' } });
       await getRef()!.save();
-      // The formula renders in TWO nodes (PhoneField's built-in alert line +
-      // the card's own error span — same source, same text): match all.
-      expect(screen.getAllByText(INCOMPLETE_MSG).length).toBeGreaterThan(0);
+      const error = screen.getByRole('alert');
+      expect(error).toHaveTextContent(INCOMPLETE_MSG);
+      expect(screen.getByText(INCOMPLETE_MSG)).toBe(error);
+      expect(screen.getByLabelText('Телефон')).toHaveAttribute('aria-describedby', error.id);
       // The «возможно, он введён не полностью» wording is gone (strict
       // semantics — the number IS invalid, not «maybe incomplete»).
       expect(screen.queryByText(LEGACY_INCOMPLETE_MSG)).not.toBeInTheDocument();

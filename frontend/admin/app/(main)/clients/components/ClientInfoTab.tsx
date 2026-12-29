@@ -324,12 +324,9 @@ export const ClientInfoTab = forwardRef<ClientInfoTabHandle, ClientInfoTabProps>
               value={phone}
               onChange={handlePhoneChange}
               inputTestId="client-phone-input"
+              errorTestId="client-phone-error"
+              validationError={phoneError}
             />
-            {phoneError && (
-              <span role="alert" className="text-xs block mt-1" style={{ color: 'var(--danger)' }}>
-                {phoneError}
-              </span>
-            )}
           </div>
         </div>
       </div>

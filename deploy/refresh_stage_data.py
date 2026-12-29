@@ -68,6 +68,11 @@ def refresh_db(prod_db, stage_db):
         dst = sqlite3.connect(snapshot)
         src.backup(dst)
         src.close()
+        # Match the backend's Unicode lower() on expression indexes.
+        dst.create_function(
+            "lower", 1, lambda value: value.lower() if value is not None else None,
+            deterministic=True,
+        )
         check = dst.execute("PRAGMA integrity_check").fetchall()
         if any(r[0] != "ok" for r in check):
             die(2, f"integrity_check снимка: {check[:3]}")

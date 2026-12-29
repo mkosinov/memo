@@ -11,7 +11,7 @@ This skill owns IMPL on the host in its own Codex task. The preceding DESIGN tas
 
 1. Read the root `AGENTS.md` and `$github-board`. Run `git fetch origin && git status -sb`. Do not reset, rebase, or overwrite unrelated work. Prefer the task's isolated Codex worktree; never implement in the user's shared dirty checkout.
 2. Read the GitHub issue, board card, approved spec, and approved plan from `origin/main`. Confirm the issue is open, the card is `Ready to IMPL`, the gate is empty, and each required artifact is committed. If an issue is already `In IMPL`, resume only when this Codex task clearly owns its existing worktree/branch; otherwise stop and report the owner conflict.
-3. Claim the card before implementation: `python3 .zcode/scripts/gh_board.py status N "In IMPL" imac`; read it back with `show N`. Never start or re-enable the OpenCode auto-IMPL watcher from this task.
+3. Claim the card before implementation: `python3 .codex/scripts/gh_board.py status N "In IMPL" imac`; read it back with `show N`. Never start or re-enable the OpenCode auto-IMPL watcher from this task.
 4. Create or reuse a task-owned worktree and a branch prefixed `codex/`. Check `git branch --show-current` before each commit, as required by `AGENTS.md`.
 
 ## Implement

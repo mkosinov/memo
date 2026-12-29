@@ -11,7 +11,7 @@ Produce the approved, self-contained implementation brief. This skill owns DESIG
 
 ## Tools and boundaries
 
-- Use `python3 .zcode/scripts/gh_board.py` for every board read or write. Never issue handwritten GraphQL for the project board.
+- Use `python3 .codex/scripts/gh_board.py` for every board read or write. Never issue handwritten GraphQL for the project board.
 - OpenCode is used only for the free-model review panel. Follow [reviewer-panel.md](references/reviewer-panel.md); if the container or panel runner is unavailable, stop and report it rather than switching reviewer runtimes.
 - DESIGN may write specs, plans, and necessary domain-rule updates. Specs, plans, and domain rules are in Russian; harness files are in English.
 - The STANDARD board flow is `Backlog → In Design → Ready to IMPL`; docs/harness FAST-TRACK goes from `In Design` to `PR (G7)`. Use host `imac` while this Codex task owns DESIGN. One issue occupies one phase at a time.
@@ -21,7 +21,7 @@ Produce the approved, self-contained implementation brief. This skill owns DESIG
 
 1. Run `git fetch origin && git status -sb`. If behind, use `git pull --ff-only`; if diverged, stop and report. Never reset, rebase, or overwrite pre-existing work.
 2. Read the selected issue, open dependencies, and board card. Confirm the issue is open, eligible, and not already `In IMPL`.
-3. Claim it with `python3 .zcode/scripts/gh_board.py status N "In Design" imac`; read it back with `show N`. At a user stop set `gate N concept|spec|plan`; after the user's answer clear it with `gate N none`. Do not change priority.
+3. Claim it with `python3 .codex/scripts/gh_board.py status N "In Design" imac`; read it back with `show N`. At a user stop set `gate N concept|spec|plan`; after the user's answer clear it with `gate N none`. Do not change priority.
 4. Dispatch one read-only Codex `explorer` subagent for pre-design reconnaissance. Request a compact fact sheet with `file:line` evidence, actual consumers, reusable patterns, dependency status, and an actuality verdict: `actual`, `partially stale`, or `stale`. For broad work, split independent areas across no more than three scouts. Keep raw implementation output out of the parent context until the report identifies what needs a spot check.
 
 If the scout says `stale`, independently recheck one or two load-bearing claims. Close as not planned only when every essential claim is contradicted and the gap is verifiably gone; add evidence to the issue and set the board to `Not planned`. If any doubt remains, do not close it. For `partially stale`, correct the premise in an issue comment and carry that correction into the design.

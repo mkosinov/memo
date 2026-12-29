@@ -6,7 +6,7 @@ description: Manage GitHub Project board — check card statuses, pick the next 
 For the active Codex workflow, the host DESIGN and IMPL tasks own their board flips. The legacy OpenCode container manager still owns board updates when its pipeline is explicitly run. Codex does not use or update the container scratchpad.
 
 **Project identity:** comes from `docs/board/board_config.json` (format v1) — generated once by `board_bootstrap.py adopt` and committed as repo content. Never hand-set ids in the script: the script is byte-identical across repos, only the config is per-repo (the script resolves the repo root from its own path, so both copies read the same file).
-**Script:** the canonical command path for Codex is `.zcode/scripts/gh_board.py`. The byte-identical `.opencode/scripts/gh_board.py` copy remains for the legacy container workflow; if the script changes, update both copies together as required by root `AGENTS.md`.
+**Script:** Codex uses `.codex/scripts/gh_board.py`; zcode uses `.zcode/scripts/gh_board.py`; OpenCode uses `.opencode/scripts/gh_board.py`. Each harness invokes only its own copy. Keep the copies behaviorally aligned when changing the CLI.
 **Board shape** (statuses, fields, option order): `docs/board/board-etalon.md` — the declarative definition `board_bootstrap.py` creates boards from. Status/host/gate option ids are read live from the board at write time — the option list is user-managed in the web UI, never hardcode.
 
 ## Model
@@ -40,17 +40,17 @@ Statuses are coarse positions; inside `In Design` the pending design gate is the
 ## Commands
 
 ```bash
-python3 .zcode/scripts/gh_board.py show 176                      # read one card: status, host, gate; `show all` = whole board as a table
-python3 .zcode/scripts/gh_board.py pick-next imac                # legacy watcher token: NONE | <issue>
-python3 .zcode/scripts/gh_board.py pick-next-design              # manual design kickoff: <issue> | NONE (reason)
-python3 .zcode/scripts/gh_board.py status 176 "In IMPL" imac     # move a card and assign it to the host Codex task
-python3 .zcode/scripts/gh_board.py host 176                      # read the card's host field (empty when unset)
-python3 .zcode/scripts/gh_board.py gate 176 spec                 # pending-ask marker: concept|spec|plan|blocked; none clears; idempotent
-python3 .zcode/scripts/gh_board.py auto-log 176 "BLOCKED …"      # legacy watcher/manager channel
-python3 .zcode/scripts/gh_board.py auto-state 176                # last auto-impl log entry (diagnostics)
-python3 .zcode/scripts/gh_board.py reconcile [host] [--dry-run]  # legacy watcher sweep; --dry-run prints the plan, mutates nothing
-python3 .zcode/scripts/gh_board.py issue 176                     # standard issue view: state, labels, body (≤120 lines)
-python3 .zcode/scripts/gh_board.py merged 176 177 "short title"  # legacy container scratchpad command; do not call from Codex
+python3 .codex/scripts/gh_board.py show 176                      # read one card: status, host, gate; `show all` = whole board as a table
+python3 .codex/scripts/gh_board.py pick-next imac                # legacy watcher token: NONE | <issue>
+python3 .codex/scripts/gh_board.py pick-next-design              # manual design kickoff: <issue> | NONE (reason)
+python3 .codex/scripts/gh_board.py status 176 "In IMPL" imac     # move a card and assign it to the host Codex task
+python3 .codex/scripts/gh_board.py host 176                      # read the card's host field (empty when unset)
+python3 .codex/scripts/gh_board.py gate 176 spec                 # pending-ask marker: concept|spec|plan|blocked; none clears; idempotent
+python3 .codex/scripts/gh_board.py auto-log 176 "BLOCKED …"      # legacy watcher/manager channel
+python3 .codex/scripts/gh_board.py auto-state 176                # last auto-impl log entry (diagnostics)
+python3 .codex/scripts/gh_board.py reconcile [host] [--dry-run]  # legacy watcher sweep; --dry-run prints the plan, mutates nothing
+python3 .codex/scripts/gh_board.py issue 176                     # standard issue view: state, labels, body (≤120 lines)
+python3 .codex/scripts/gh_board.py merged 176 177 "short title"  # legacy container scratchpad command; do not call from Codex
 ```
 
 An issue is automatically added to the board on the first set/status call if it wasn't there.

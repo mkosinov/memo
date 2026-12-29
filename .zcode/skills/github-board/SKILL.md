@@ -40,17 +40,17 @@ Statuses are coarse positions; inside `In Design` the pending design gate is the
 ## Commands
 
 ```bash
-python3 .opencode/scripts/gh_board.py show 176                      # read one card: status, host, gate; `show all` = whole board as a table
-python3 .opencode/scripts/gh_board.py pick-next imac                # watcher token: NONE | <issue> (budget, freshness, depends-on honored)
-python3 .opencode/scripts/gh_board.py pick-next-design              # design kickoff token: <issue> | NONE (reason)
-python3 .opencode/scripts/gh_board.py status 176 "In IMPL"          # move a card; optional 3rd arg = host value (imac/macbook/hk/gcp)
-python3 .opencode/scripts/gh_board.py host 176                      # read the card's host field (empty when unset)
-python3 .opencode/scripts/gh_board.py gate 176 spec                 # pending-ask marker: concept|spec|plan|blocked; none clears; idempotent
-python3 .opencode/scripts/gh_board.py auto-log 176 "BLOCKED …"      # append to the issue's auto-impl log comment (watcher/manager channel)
-python3 .opencode/scripts/gh_board.py auto-state 176                # last auto-impl log entry (diagnostics)
-python3 .opencode/scripts/gh_board.py reconcile [host] [--dry-run]  # stale-card sweep (top of every watcher loop); --dry-run prints the plan, mutates nothing
-python3 .opencode/scripts/gh_board.py issue 176                     # standard issue view: state, labels, body (≤120 lines)
-python3 .opencode/scripts/gh_board.py merged 176 177 "short title"  # append the "Recently merged" scratchpad line (container-side — never on the host)
+python3 .zcode/scripts/gh_board.py show 176                      # read one card: status, host, gate; `show all` = whole board as a table
+python3 .zcode/scripts/gh_board.py pick-next imac                # watcher token: NONE | <issue> (budget, freshness, depends-on honored)
+python3 .zcode/scripts/gh_board.py pick-next-design              # design kickoff token: <issue> | NONE (reason)
+python3 .zcode/scripts/gh_board.py status 176 "In IMPL"          # move a card; optional 3rd arg = host value (imac/macbook/hk/gcp)
+python3 .zcode/scripts/gh_board.py host 176                      # read the card's host field (empty when unset)
+python3 .zcode/scripts/gh_board.py gate 176 spec                 # pending-ask marker: concept|spec|plan|blocked; none clears; idempotent
+python3 .zcode/scripts/gh_board.py auto-log 176 "BLOCKED …"      # append to the issue's auto-impl log comment (watcher/manager channel)
+python3 .zcode/scripts/gh_board.py auto-state 176                # last auto-impl log entry (diagnostics)
+python3 .zcode/scripts/gh_board.py reconcile [host] [--dry-run]  # stale-card sweep (top of every watcher loop); --dry-run prints the plan, mutates nothing
+python3 .zcode/scripts/gh_board.py issue 176                     # standard issue view: state, labels, body (≤120 lines)
+python3 .zcode/scripts/gh_board.py merged 176 177 "short title"  # append the "Recently merged" scratchpad line (container-side — never on the host)
 ```
 
 An issue is automatically added to the board on the first set/status call if it wasn't there.

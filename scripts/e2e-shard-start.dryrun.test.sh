@@ -862,7 +862,7 @@ fi
 # ── Case 2: path guard rejects non-test DBs ───────────────────────────────
 CASE2_DIR="$WORK/case2"; mkdir -p "$CASE2_DIR"
 set +e
-SHARD_ID=1 SHARD_PORT=3002 BACKEND_PORT=8001 \
+SHARD_ID=1 SHARD_PORT=3002 BACKEND_PORT=8001 SHARD_RUN_TAG=525bad SHARD_RUNS_DIR="$RUNS_DIR" \
   TEST_DB_PATH="/tmp/memo.db" \
   BACKEND_URL=http://127.0.0.1:8001 \
   NEXT_PUBLIC_API_URL=http://127.0.0.1:8001 \
@@ -881,6 +881,15 @@ if [ "$GUARD_EXIT" -ne 0 ] && grep -q "refusing to delete non-test DB" "$CASE2_D
 else
   echo "FAIL Case 2: expected non-zero exit + 'refusing to delete non-test DB' message"
   echo "  exit code: $GUARD_EXIT"
+  FAIL=1
+fi
+
+if grep -q 'Run lease:' "$CASE2_DIR/guard.log" &&
+    [ ! -e "$RUNS_DIR/525bad.run" ] &&
+    ! grep -q 'unbound variable' "$CASE2_DIR/guard.log"; then
+  echo "PASS Case 2 (#525): early refusal released the lease before backend start"
+else
+  echo "FAIL Case 2 (#525): lease setup or early cleanup failed"
   FAIL=1
 fi
 

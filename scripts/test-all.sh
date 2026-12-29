@@ -354,6 +354,7 @@ bash "$ROOT/scripts/visual-compliance-check.smoke.test.sh" 9>&-
 
 # Track all background PIDs for waiting
 ALL_PIDS=()
+STAGE_LOGS=()
 # #448 Task 4: Playwright stage PIDs only (the stages bound to the shard
 # stacks) — published to the fail-fast watchdog via a pid file after both
 # stages start. Wrappers themselves are NEVER added to ALL_PIDS (§3.2:
@@ -367,11 +368,13 @@ echo "  → backend pytest..."
   cd backend && uv run pytest > "$LOG_DIR/pytest.log" 2>&1
 ) 9>&- &
 ALL_PIDS+=($!)
+STAGE_LOGS+=("pytest.log")
 
 # ── Lint (turbo, cached) ──────────────────────────────────────────────────
 echo "  → lint..."
 pnpm run lint > "$LOG_DIR/lint.log" 2>&1 9>&- &
 ALL_PIDS+=($!)
+STAGE_LOGS+=("lint.log")
 
 # ── Type-check (admin) ─────────────────────────────────────────────────────
 echo "  → type-check..."
@@ -379,6 +382,7 @@ echo "  → type-check..."
   cd frontend/admin && pnpm run type-check > "$LOG_DIR/typecheck.log" 2>&1
 ) 9>&- &
 ALL_PIDS+=($!)
+STAGE_LOGS+=("typecheck.log")
 
 # ── Type-check (api-client) ────────────────────────────────────────────────
 # admin's tsc checks api-client sources transitively (path-mapped imports)
@@ -390,6 +394,7 @@ echo "  → type-check (api-client)..."
   cd packages/api-client && pnpm run type-check > "$LOG_DIR/typecheck-api-client.log" 2>&1
 ) 9>&- &
 ALL_PIDS+=($!)
+STAGE_LOGS+=("typecheck-api-client.log")
 
 # ── Vitest (admin unit tests) ──────────────────────────────────────────────
 echo "  → vitest..."
@@ -397,6 +402,7 @@ echo "  → vitest..."
   cd frontend/admin && pnpm run test > "$LOG_DIR/vitest.log" 2>&1
 ) 9>&- &
 ALL_PIDS+=($!)
+STAGE_LOGS+=("vitest.log")
 
 # ── Vitest (other workspace packages: domain, api-client, web) ─────────────
 # GH #420: the local full suite must cover ALL tests, not just admin's.
@@ -407,6 +413,7 @@ echo "  → vitest (workspace packages)..."
   bash scripts/run-workspace-tests.sh > "$LOG_DIR/vitest-workspace.log" 2>&1
 ) 9>&- &
 ALL_PIDS+=($!)
+STAGE_LOGS+=("vitest-workspace.log")
 
 # ── Playwright shards: per-shard DB + backend + frontend ───────────────────
 # Each shard gets an isolated stack (all names carry the run tag, all ports
@@ -651,6 +658,7 @@ for i in $(seq 0 1); do
       > "$LOG_DIR/pw-shard-${SHARD_NUM}.log" 2>&1
   ) 9>&- &
   ALL_PIDS+=($!)
+  STAGE_LOGS+=("pw-shard-${SHARD_NUM}.log")
   PW_STAGE_PIDS+=($!)
 done
 
@@ -667,9 +675,14 @@ printf '%s\n' ${ALL_PIDS[@]+"${ALL_PIDS[@]}"} > "$RUN_EXIT_STAGES.tmp" \
 
 # ── Wait for all parallel stages ───────────────────────────────────────────
 FAIL=0
-for pid in "${ALL_PIDS[@]}"; do
-  if ! wait "$pid"; then
+for i in "${!ALL_PIDS[@]}"; do
+  pid="${ALL_PIDS[$i]}"
+  if wait "$pid"; then
+    continue
+  else
+    rc=$?
     FAIL=1
+    echo "❌ Stage ${STAGE_LOGS[$i]} failed (pid $pid, exit $rc): $LOG_DIR/${STAGE_LOGS[$i]}"
   fi
 done
 
@@ -690,11 +703,7 @@ fi
 
 if [ $FAIL -ne 0 ]; then
   echo ""
-  echo "❌ One or more test stages failed. Failed PIDs:"
-  # Just list all log files — the exit codes already tell us which failed
-  for log in "$LOG_DIR"/*.log; do
-    echo "  → $(basename "$log")"
-  done
+  echo "❌ Test run failed. Logs: $LOG_DIR"
   exit 1
 fi
 

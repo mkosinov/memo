@@ -39,6 +39,7 @@ from src.models.position import Position, staff_positions
 from src.models.record import Record
 from src.models.service import Service
 from src.models.service_material import ServiceMaterial
+from src.models.shop import CertificateSettings, ShopOffer, ShopOrder, ShopOrderItem
 from src.models.specialty import Specialty, staff_specialties
 from src.models.staff import Staff
 from src.models.tag import (
@@ -78,6 +79,7 @@ __all__ = [
     "CashboxOperationType",
     "Certificate",
     "CertificateOperation",
+    "CertificateSettings",
     "Channel",
     "Client",
     "Location",
@@ -91,6 +93,9 @@ __all__ = [
     "RecordStatus",
     "Service",
     "ServiceMaterial",
+    "ShopOffer",
+    "ShopOrder",
+    "ShopOrderItem",
     "Specialty",
     "Staff",
     "Tag",

@@ -1,0 +1,179 @@
+"""Read the public shop catalog and create atomic checkout snapshots."""
+
+from datetime import UTC, datetime
+from hashlib import sha256
+from sqlite3 import SQLITE_BUSY, SQLITE_CONSTRAINT_UNIQUE
+from typing import Literal, cast
+from uuid import UUID
+
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.models.shop import CertificateSettings, ShopOffer, ShopOrder, ShopOrderItem
+from src.schemas.shop import (
+    CertificateSnapshot,
+    CertificateTerms,
+    ShopCheckout,
+    ShopItemView,
+    ShopOfferView,
+    ShopOrderView,
+    ShopSelection,
+)
+
+
+class CheckoutConflictError(Exception):
+    def __init__(self, code: str, item_index: int | None = None) -> None:
+        super().__init__(code)
+        self.code = code
+        self.item_index = item_index
+
+
+class CheckoutBusyError(Exception):
+    pass
+
+
+async def get_validity_days(session: AsyncSession) -> int | None:
+    settings = await session.get(CertificateSettings, 1)
+    return settings.validity_days if settings else None
+
+
+async def list_shop_offers(session: AsyncSession) -> list[ShopOfferView]:
+    validity_days = await get_validity_days(session)
+    offers = await session.scalars(
+        select(ShopOffer)
+        .where(ShopOffer.published.is_(True), ShopOffer.kind == "certificate")
+        .order_by(ShopOffer.nominal_rub, ShopOffer.id)
+    )
+    return [
+        ShopOfferView(
+            id=UUID(offer.id),
+            price_rub=offer.price_rub,
+            details=CertificateTerms.model_validate(
+                {
+                    "nominal_rub": offer.nominal_rub,
+                    "validity_days": validity_days,
+                }
+            ),
+        )
+        for offer in offers
+    ]
+
+
+def _certificate_snapshot(
+    selection: ShopSelection, offer: ShopOffer, validity_days: int | None, index: int
+) -> CertificateSnapshot:
+    if validity_days is None:
+        raise CheckoutConflictError("certificate_validity_not_configured", index)
+    if (
+        offer.nominal_rub is None
+        or selection.details.expected_nominal_rub != offer.nominal_rub
+        or selection.details.expected_validity_days != validity_days
+    ):
+        raise CheckoutConflictError("offer_changed", index)
+    return CertificateSnapshot(
+        nominal_rub=offer.nominal_rub,
+        validity_days=validity_days,
+        inscription=selection.details.inscription,
+    )
+
+
+_item_handlers = {"certificate": _certificate_snapshot}
+
+
+def _receipt(order: ShopOrder, items: list[ShopOrderItem]) -> ShopOrderView:
+    return ShopOrderView(
+        id=UUID(order.id),
+        currency="RUB",
+        total_rub=order.total_rub,
+        created_at=order.created_at.replace(tzinfo=UTC),
+        status="pending_payment",
+        items=[
+            ShopItemView(
+                id=UUID(item.id),
+                offer_id=UUID(item.offer_id),
+                kind=cast("Literal['certificate']", item.kind),
+                price_rub=item.price_rub,
+                details=CertificateSnapshot.model_validate(item.details),
+            )
+            for item in items
+        ],
+    )
+
+
+async def checkout(session: AsyncSession, request: ShopCheckout) -> tuple[ShopOrderView, bool]:
+    request_digest = sha256(str(request.request_id).encode()).hexdigest()
+    items_json = request.model_dump_json(include={"items"})
+    items_digest = sha256(items_json.encode()).hexdigest()
+
+    for _ in range(3):
+        try:
+            async with session.begin():
+                # SQLite's legacy transaction mode does not start a DB transaction on SELECT.
+                await session.execute(text("BEGIN"))
+                existing = await session.scalar(
+                    select(ShopOrder).where(ShopOrder.request_digest == request_digest)
+                )
+                if existing:
+                    if existing.items_digest != items_digest:
+                        raise CheckoutConflictError("request_conflict")
+                    items = list(
+                        await session.scalars(
+                            select(ShopOrderItem)
+                            .where(ShopOrderItem.order_id == existing.id)
+                            .order_by(ShopOrderItem.position)
+                        )
+                    )
+                    return _receipt(existing, items), False
+
+                validity_days = await get_validity_days(session)
+                items = []
+                for index, selection in enumerate(request.items):
+                    offer = await session.get(ShopOffer, str(selection.offer_id))
+                    if offer is None or not offer.published:
+                        raise CheckoutConflictError("offer_unavailable", index)
+                    if (
+                        selection.kind != offer.kind
+                        or selection.expected_price_rub != offer.price_rub
+                    ):
+                        raise CheckoutConflictError("offer_changed", index)
+                    handler = _item_handlers.get(offer.kind)
+                    if handler is None:
+                        raise CheckoutConflictError("offer_unavailable", index)
+                    snapshot = handler(selection, offer, validity_days, index)
+                    items.append(
+                        ShopOrderItem(
+                            offer_id=offer.id,
+                            position=index,
+                            kind=offer.kind,
+                            price_rub=offer.price_rub,
+                            details=snapshot.model_dump(),
+                        )
+                    )
+
+                order = ShopOrder(
+                    request_digest=request_digest,
+                    items_digest=items_digest,
+                    created_at=datetime.now(UTC).replace(tzinfo=None),
+                    currency="RUB",
+                    total_rub=sum(item.price_rub for item in items),
+                    status="pending_payment",
+                )
+                session.add(order)
+                await session.flush()
+                for item in items:
+                    item.order_id = order.id
+                session.add_all(items)
+                await session.flush()
+                return _receipt(order, items), True
+        except OperationalError as error:
+            if getattr(error.orig, "sqlite_errorcode", 0) & 0xFF != SQLITE_BUSY:
+                raise
+        except IntegrityError as error:
+            if (
+                getattr(error.orig, "sqlite_errorcode", 0) != SQLITE_CONSTRAINT_UNIQUE
+                or str(error.orig) != "UNIQUE constraint failed: shop_orders.request_digest"
+            ):
+                raise
+
+    raise CheckoutBusyError()

@@ -82,6 +82,8 @@ PUBLIC_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # ADR-015: anonymous showcase namespace. The prefix exposes nothing —
         # entries here ARE the exposure (default-deny walk).
         ("GET", "/api/v1/public/photos"),
+        ("GET", "/api/v1/public/shop/offers"),
+        ("POST", "/api/v1/public/shop/orders"),
         # GH #600: the anonymous schedule list — minimal audience schema,
         # private rows excluded server-side (is_private IS NOT TRUE).
         ("GET", "/api/v1/public/activities"),

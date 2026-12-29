@@ -178,12 +178,15 @@ def create_app() -> FastAPI:
         auth 429 lockout, GH #247 §5) are forwarded unchanged.
         """
         detail = exc.detail
+        headers = exc.headers
+        if request.url.path == "/api/v1/public/shop/orders":
+            headers = {**(headers or {}), "Cache-Control": "no-store"}
         if isinstance(detail, dict) and "code" in detail and "message" in detail:
             # New style: already an ErrorDetail dict
             return JSONResponse(
                 status_code=exc.status_code,
                 content={"detail": detail},
-                headers=exc.headers,
+                headers=headers,
             )
         # Legacy / string detail: map status → code
         code = _status_to_code(exc.status_code)
@@ -191,7 +194,7 @@ def create_app() -> FastAPI:
         return JSONResponse(
             status_code=exc.status_code,
             content={"detail": ErrorDetail(code=code, message=message).model_dump()},
-            headers=exc.headers,
+            headers=headers,
         )
 
     @app.exception_handler(RequestValidationError)
@@ -203,6 +206,15 @@ def create_app() -> FastAPI:
         Takes the first error's msg as the message. Real fix is on the
         caller side; toast says "Проверьте правильность заполнения полей".
         """
+        if request.url.path == "/api/v1/public/shop/orders":
+            return JSONResponse(
+                status_code=422,
+                content={"detail": ErrorDetail(
+                    code=ErrorCode.VALIDATION_ERROR.value,
+                    message="Invalid checkout request",
+                ).model_dump()},
+                headers={"Cache-Control": "no-store"},
+            )
         errors = exc.errors()
         first_msg = errors[0]["msg"] if errors else "Validation error"
         # Strip FastAPI's "Value error, " prefix for cleaner messages

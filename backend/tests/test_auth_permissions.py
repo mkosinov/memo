@@ -247,6 +247,8 @@ class TestPublicRoutes:
             # their own (the services showcase below carries tag
             # titles as sorted title strings).
             ("GET", "/api/v1/public/photos"),
+            ("GET", "/api/v1/public/shop/offers"),
+            ("POST", "/api/v1/public/shop/orders"),
             # GH #600: the anonymous schedule list — minimal audience
             # schema, private rows excluded server-side.
             ("GET", "/api/v1/public/activities"),

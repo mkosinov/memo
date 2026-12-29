@@ -21,6 +21,7 @@
 | Record | Данные — результат бронирования | belongs to Activity, Client; has Visits | **High** |
 | Visit | Attendance | belongs to Record, Visitor | Low |
 | Payment | Transaction | belongs to Record | Low |
+| Certificate (#920) | Сертификат и виртуальный остаток | подтверждённая товарная продажа и неизменяемый журнал, см. [certificates.md](certificates.md) | Medium |
 | Notification | Подсистема оповещений — журнал доменных событий, задачи доставок | см. [notification.md](notification.md) | Medium |
 | AuditLog | Append-only журнал действий (кто/что/когда менял); API — только чтение, admin-only | см. [audit_log.md](audit_log.md) | Low |
 

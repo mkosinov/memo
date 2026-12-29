@@ -48,13 +48,7 @@ export function LocationsTable() {
     // null optionals coerce to the Create default (backend does the same).
     // #207: the Update schema carries no archive flag — archive/restore goes
     // through POST /locations/{id}/archive|restore, so PUT never flips it.
-    // GH #601 e2e finding (latent bug): backend LocationUpdate is
-    // extra="forbid" and has NO tag_ids (domain-rules parity gap), so sending
-    // tag_ids 422'd EVERY edit-modal save. The modal has no tags field — the
-    // wire payload mirrors backend LocationBase exactly; the cast bridges the
-    // zod mirror's legacy tag_ids (never serialized: updateLocation
-    // stringifies this object verbatim).
-    const payload: Omit<LocationUpdate, 'tag_ids'> = {
+    const payload: LocationUpdate = {
       title: data.title as string,
       kind: (data.kind as LocationUpdate['kind'] | undefined) ?? 'studio',
       short_title: (data.short_title as string | null | undefined) ?? '',
@@ -79,7 +73,7 @@ export function LocationsTable() {
     try {
       await updateLocation.mutateAsync({
         id: editLocation.id,
-        data: payload as LocationUpdate,
+        data: payload,
       });
       showToast('Локация обновлена');
       setEditLocation(null);

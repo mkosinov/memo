@@ -2937,6 +2937,12 @@ describe('LocationUpdateSchema', () => {
     ).toThrow();
   });
 
+  it('rejects legacy tag_ids (backend PUT parity)', () => {
+    expect(() =>
+      LocationUpdateSchema.parse({ title: 'Обновлённое', capacity: 20, tag_ids: [] }),
+    ).toThrow();
+  });
+
   it('rejects update missing required create fields', () => {
     expect(() => LocationUpdateSchema.parse({})).toThrow();
   });

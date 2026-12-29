@@ -2065,3 +2065,63 @@ export async function createCashboxOperation(
     { method: 'POST', body: JSON.stringify(CashboxOperationCreateSchema.parse(data)) },
   );
 }
+
+const CertificateTermsSchema = z.object({
+  nominal_rub: z.number().int().positive(),
+  validity_days: z.number().int().positive().nullable(),
+});
+
+const ShopOfferSchema = z.object({
+  id: z.string().uuid(),
+  kind: z.literal('certificate'),
+  currency: z.literal('RUB'),
+  price_rub: z.number().int().positive(),
+  details: CertificateTermsSchema,
+});
+
+const ShopOrderSchema = z.object({
+  id: z.string().uuid(),
+  currency: z.literal('RUB'),
+  total_rub: z.number().int().positive(),
+  created_at: z.string(),
+  status: z.literal('pending_payment'),
+  items: z.array(z.object({
+    id: z.string().uuid(),
+    offer_id: z.string().uuid(),
+    kind: z.literal('certificate'),
+    price_rub: z.number().int().positive(),
+    details: CertificateTermsSchema.extend({
+      validity_days: z.number().int().positive(),
+      inscription: z.string(),
+    }),
+  })),
+});
+
+export type ShopOffer = z.infer<typeof ShopOfferSchema>;
+export type ShopOrder = z.infer<typeof ShopOrderSchema>;
+
+export interface ShopCheckout {
+  request_id: string;
+  items: Array<{
+    offer_id: string;
+    kind: ShopOffer['kind'];
+    expected_price_rub: number;
+    details: {
+      expected_nominal_rub: number;
+      expected_validity_days: number | null;
+      inscription: string;
+    };
+  }>;
+}
+
+export function getShopOffers() {
+  return api('/api/v1/public/shop/offers', z.array(ShopOfferSchema), { cache: 'no-store' });
+}
+
+export function createShopOrder(checkout: ShopCheckout) {
+  return api('/api/v1/public/shop/orders', ShopOrderSchema, {
+    method: 'POST',
+    cache: 'no-store',
+    body: JSON.stringify(checkout),
+  });
+}

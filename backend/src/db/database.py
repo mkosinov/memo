@@ -72,7 +72,10 @@ class DBManager:
     """Manages the async engine and provides a FastAPI-compatible session dependency."""
 
     def __init__(self, db_url: str, echo_mode: bool = False) -> None:
-        self.engine = create_async_engine(db_url, echo=echo_mode, future=True)
+        # SQL values can contain customer inscriptions and other private data.
+        self.engine = create_async_engine(
+            db_url, echo=echo_mode, future=True, hide_parameters=True
+        )
         self.async_session = async_sessionmaker(
             self.engine,
             expire_on_commit=False,

@@ -9,9 +9,10 @@ precedent, ``schemas/my.py``).
 
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import RedirectResponse
 
+from src.auth.permissions import verify_origin
 from src.db import SessionDep
 from src.domain.errors import BareListLimitExceededError
 from src.schemas.activity import (
@@ -26,6 +27,7 @@ from src.schemas.service import (
     IndividualBookingOptionsResponse,
     ServicePublicResponse,
 )
+from src.schemas.shop import ShopCheckout, ShopOfferView, ShopOrderView
 from src.services.activity import list_public_activities_view
 from src.services.location import get_location_payment_url, list_public_locations_view
 from src.services.master import list_public_masters_view
@@ -34,8 +36,36 @@ from src.services.service import (
     list_individual_booking_options_view,
     list_public_services_view,
 )
+from src.services.shop import CheckoutBusyError, CheckoutConflictError, checkout, list_shop_offers
 
 router = APIRouter(tags=["public"])
+_SHOP_HEADERS = {"Cache-Control": "no-store"}
+
+
+@router.get("/shop/offers")
+async def shop_offers(session: SessionDep, response: Response) -> list[ShopOfferView]:
+    response.headers.update(_SHOP_HEADERS)
+    return await list_shop_offers(session)
+
+
+@router.post("/shop/orders", dependencies=[Depends(verify_origin)], status_code=201)
+async def shop_order(
+    payload: ShopCheckout, session: SessionDep, response: Response
+) -> ShopOrderView:
+    try:
+        order, created = await checkout(session, payload)
+    except CheckoutConflictError as error:
+        detail: dict[str, str | int] = {"code": error.code, "message": error.code}
+        if error.item_index is not None:
+            detail["item_index"] = error.item_index
+        raise HTTPException(409, detail=detail, headers=_SHOP_HEADERS) from None
+    except CheckoutBusyError:
+        raise HTTPException(
+            503, detail={"code": "shop_busy", "message": "shop_busy"}, headers=_SHOP_HEADERS
+        ) from None
+    response.headers.update(_SHOP_HEADERS)
+    response.status_code = 201 if created else 200
+    return order
 
 
 @router.get("/pay", response_class=RedirectResponse, status_code=302)

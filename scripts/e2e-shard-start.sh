@@ -330,16 +330,6 @@ echo "[shard-$SHARD_ID] Files dir: $ABS_FILES_DIR"
 # tag already exists, and this stack's own 2-port write would clobber it
 # (last-writer-wins) while its exit trap would remove the orchestrator's
 # lease mid-run.
-if [ -n "$SHARD_RUN_TAG" ] && [ -z "$SHARD_MANAGED_STACK" ]; then
-  if ! write_run_lease "$SHARD_RUN_TAG" "$$" "$SHARD_PORT" "$BACKEND_PORT" 0 0; then
-    echo "[shard-$SHARD_ID] ERROR: cannot write run lease ${SHARD_RUNS_DIR}/${SHARD_RUN_TAG}.run — aborting before servers start" >&2
-    exit 1
-  fi
-  echo "[shard-$SHARD_ID] Run lease: ${SHARD_RUNS_DIR}/${SHARD_RUN_TAG}.run (pid $$, ports $SHARD_PORT $BACKEND_PORT 0 0)"
-elif [ -n "$SHARD_RUN_TAG" ]; then
-  echo "[shard-$SHARD_ID] Managed stack (SHARD_MANAGED_STACK set) — lease ${SHARD_RUNS_DIR}/${SHARD_RUN_TAG}.run is the orchestrator's; not writing it"
-fi
-
 # #317: remove THIS run's own lease on exit — idempotent (file-presence
 # guard makes untagged runs, double trap fires and already-removed leases
 # no-ops); foreign leases are never touched. Fix A: a managed stack owns
@@ -352,6 +342,45 @@ remove_own_lease() {
     remove_run_lease "$SHARD_RUN_TAG"
   fi
 }
+
+BACKEND_PID=""
+E2E_TSCONFIG=""
+
+# Cleanup on exit
+cleanup() {
+  echo "[shard-$SHARD_ID] Shutting down (backend PID: $BACKEND_PID)..."
+  # #483/#484: notification children — `|| true` on every kill: a child may
+  # already be dead (a failed dispatcher) and, under set -e, its kill
+  # would abort cleanup BEFORE the remaining children get killed (dev.sh
+  # 9c78076f).
+  [ -n "$DISPATCHER_PID" ] && kill "$DISPATCHER_PID" 2>/dev/null || true
+  [ -n "$WORKER_PID" ] && kill "$WORKER_PID" 2>/dev/null || true
+  [ -n "$RELAY_PID" ] && kill "$RELAY_PID" 2>/dev/null || true
+  [ -n "$REDIS_PID" ] && kill "$REDIS_PID" 2>/dev/null || true
+  [ -n "$BACKEND_PID" ] && kill "$BACKEND_PID" 2>/dev/null || true
+  [ -n "$BACKEND_PID" ] && wait "$BACKEND_PID" 2>/dev/null || true
+  [ -n "$DISPATCHER_PID" ] && wait "$DISPATCHER_PID" 2>/dev/null || true
+  [ -n "$WORKER_PID" ] && wait "$WORKER_PID" 2>/dev/null || true
+  [ -n "$RELAY_PID" ] && wait "$RELAY_PID" 2>/dev/null || true
+  [ -n "$REDIS_PID" ] && wait "$REDIS_PID" 2>/dev/null || true
+  if [ -n "$E2E_TSCONFIG" ]; then
+    rm -f "$ADMIN_DIR/$E2E_TSCONFIG"
+  fi
+  remove_own_lease
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [ -n "$SHARD_RUN_TAG" ] && [ -z "$SHARD_MANAGED_STACK" ]; then
+  if ! write_run_lease "$SHARD_RUN_TAG" "$$" "$SHARD_PORT" "$BACKEND_PORT" 0 0; then
+    echo "[shard-$SHARD_ID] ERROR: cannot write run lease ${SHARD_RUNS_DIR}/${SHARD_RUN_TAG}.run — aborting before servers start" >&2
+    exit 1
+  fi
+  echo "[shard-$SHARD_ID] Run lease: ${SHARD_RUNS_DIR}/${SHARD_RUN_TAG}.run (pid $$, ports $SHARD_PORT $BACKEND_PORT 0 0)"
+elif [ -n "$SHARD_RUN_TAG" ]; then
+  echo "[shard-$SHARD_ID] Managed stack (SHARD_MANAGED_STACK set) — lease ${SHARD_RUNS_DIR}/${SHARD_RUN_TAG}.run is the orchestrator's; not writing it"
+fi
 
 # ── #472: orchestrator readiness marker — stale copy removal ──────────────
 # SHARD_READY_MARKER is set only by test-all.sh (see the marker wait there).
@@ -435,31 +464,6 @@ ENV_FILE=.env.test DATABASE_URL="$DATABASE_URL" PYTHONPATH=src \
 BACKEND_PID=$!
 echo "[shard-$SHARD_ID] Backend PID: $BACKEND_PID"
 
-E2E_TSCONFIG=""
-
-# Cleanup on exit
-cleanup() {
-  echo "[shard-$SHARD_ID] Shutting down (backend PID: $BACKEND_PID)..."
-  # #483/#484: notification children — `|| true` on every kill: a child may
-  # already be dead (a failed dispatcher) and, under set -e, its kill
-  # would abort cleanup BEFORE the remaining children get killed (dev.sh
-  # 9c78076f).
-  [ -n "$DISPATCHER_PID" ] && kill "$DISPATCHER_PID" 2>/dev/null || true
-  [ -n "$WORKER_PID" ] && kill "$WORKER_PID" 2>/dev/null || true
-  [ -n "$RELAY_PID" ] && kill "$RELAY_PID" 2>/dev/null || true
-  [ -n "$REDIS_PID" ] && kill "$REDIS_PID" 2>/dev/null || true
-  kill "$BACKEND_PID" 2>/dev/null || true
-  wait "$BACKEND_PID" 2>/dev/null || true
-  [ -n "$DISPATCHER_PID" ] && wait "$DISPATCHER_PID" 2>/dev/null || true
-  [ -n "$WORKER_PID" ] && wait "$WORKER_PID" 2>/dev/null || true
-  [ -n "$RELAY_PID" ] && wait "$RELAY_PID" 2>/dev/null || true
-  [ -n "$REDIS_PID" ] && wait "$REDIS_PID" 2>/dev/null || true
-  if [ -n "$E2E_TSCONFIG" ]; then
-    rm -f "$ADMIN_DIR/$E2E_TSCONFIG"
-  fi
-  remove_own_lease
-}
-trap cleanup EXIT INT TERM
 
 # ── #448 Task 3: stack log path for the death diagnosis ────────────────────
 # The orchestrator redirects this whole script into $LOG_DIR/shard-stack-N.log

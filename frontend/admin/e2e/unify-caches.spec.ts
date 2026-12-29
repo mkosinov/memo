@@ -287,7 +287,7 @@ test.describe('US-1..US-7: cache unification (GH #127)', () => {
     const client = await createTestClient(request);
     const activity = await createTestActivity(request);
     const record = await createTestRecord(request, activity.id, client.id, {
-      visits: [{ name: 'Уходящий', price: 3000 }],
+      visits: [{ name: 'Уходящий', price: 3000 }, { name: 'Остающийся', price: 3000 }],
     });
 
     // Track DELETE requests

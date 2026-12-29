@@ -74,5 +74,9 @@ export function ContactChannelIcon({ type }: { type: ContactChannelType }) {
           <MailGlyph />
         </span>
       );
+    default: {
+      const unhandled: never = type;
+      throw new Error(`Unsupported contact channel: ${unhandled}`);
+    }
   }
 }

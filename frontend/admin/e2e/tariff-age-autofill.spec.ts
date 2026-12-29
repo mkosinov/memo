@@ -440,11 +440,13 @@ test.describe('Tariff age autofill — service editor (#284 scenario 7)', () => 
       const dialog = page.getByRole('dialog');
       await expect(dialog).toBeVisible({ timeout: 10_000 });
 
+      await dialog.getByRole('tab', { name: 'Тарифы' }).click();
+      const tariffs = dialog.getByRole('tabpanel', { name: 'Тарифы' });
       // ACTION: assign the groups via the per-row audience selects
       // (programmatic label «Возрастная группа: {tariff title}»).
-      await dialog.getByLabel('Возрастная группа: Взрослый').selectOption('adult');
-      await dialog.getByLabel('Возрастная группа: Детский').selectOption('kid');
-      await dialog.getByLabel('Возрастная группа: Индивидуальный').selectOption('all');
+      await tariffs.getByLabel('Возрастная группа: Взрослый').selectOption('adult');
+      await tariffs.getByLabel('Возрастная группа: Детский').selectOption('kid');
+      await tariffs.getByLabel('Возрастная группа: Индивидуальный').selectOption('all');
 
       await dialog.getByText('Сохранить').click();
       await waitForToast(page, /обновл|сохран/i);
@@ -466,9 +468,11 @@ test.describe('Tariff age autofill — service editor (#284 scenario 7)', () => 
       await rowAfter.click();
       const dialog2 = page.getByRole('dialog');
       await expect(dialog2).toBeVisible({ timeout: 10_000 });
-      await expect(dialog2.getByLabel('Возрастная группа: Взрослый')).toHaveValue('adult');
-      await expect(dialog2.getByLabel('Возрастная группа: Детский')).toHaveValue('kid');
-      await expect(dialog2.getByLabel('Возрастная группа: Индивидуальный')).toHaveValue('all');
+      await dialog2.getByRole('tab', { name: 'Тарифы' }).click();
+      const savedTariffs = dialog2.getByRole('tabpanel', { name: 'Тарифы' });
+      await expect(savedTariffs.getByLabel('Возрастная группа: Взрослый')).toHaveValue('adult');
+      await expect(savedTariffs.getByLabel('Возрастная группа: Детский')).toHaveValue('kid');
+      await expect(savedTariffs.getByLabel('Возрастная группа: Индивидуальный')).toHaveValue('all');
       await page.keyboard.press('Escape');
     } finally {
       await cleanup(request, `/api/v1/services/${service.id}`);

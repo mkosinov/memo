@@ -16,6 +16,10 @@ import { createMockLocationResponse } from './helpers/mockData';
  * (a string would 422 the strict PUT schema).
  */
 
+vi.mock('@/hooks/useActiveCashboxes', () => ({
+  useActiveCashboxes: () => ({ data: [{ id: 'reception', name: 'Ресепшен' }] }),
+}));
+
 const PROPS = {
   onSubmit: vi.fn().mockResolvedValue(undefined),
   onClose: vi.fn(),
@@ -167,4 +171,14 @@ describe('LocationModal — short_title link key (GH #708)', () => {
     await waitFor(() => expect(PROPS.onSubmit).toHaveBeenCalled());
     expect(PROPS.onSubmit.mock.calls[0][0].kind).toBe('art_point');
   });
+});
+
+it('saves the cashboxes selected for quick recording', async () => {
+  renderModal(null, 'Новая локация');
+  fillRequired('Арт-поинт');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Ресепшен' }));
+  fireEvent.click(screen.getByText('Сохранить'));
+  await waitFor(() => expect(PROPS.onSubmit).toHaveBeenCalledWith(
+    expect.objectContaining({ quick_record_cashbox_ids: ['reception'] }),
+  ));
 });

@@ -96,6 +96,7 @@ SCOPE_WIRED_ROUTES: dict[str, dict[tuple[str, str], str]] = {
         ("GET", "/api/v1/records/view"): "get_scope → scoped view stmt (T2)",
         ("GET", "/api/v1/records/{id}"): "get_scope + get_scoped (T2)",
         ("POST", "/api/v1/records"): "public booking, get_optional_scope parent gate (T2)",
+        ("POST", "/api/v1/records/quick"): "get_scope + activity owner gate",
     },
     "clients": {
         ("GET", "/api/v1/clients"): "get_scope → EXISTS-scope (T3)",

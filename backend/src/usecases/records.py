@@ -47,6 +47,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from fastapi import HTTPException
+
 from src.domain.deletion import (
     BlockingDepsError,
     InvalidResolutionError,
@@ -62,13 +64,18 @@ from src.domain.record_visits import (
     recompute_record_seats,
     recompute_record_status,
 )
+from src.errors import ErrorCode, ErrorDetail
 from src.events.emitter import mark_changed
 from src.models.enums import RecordSource
-from src.schemas.record import VisitItem
+from src.schemas.payment import PaymentCreate
+from src.schemas.record import RecordCreate, VisitItem
+from src.services.activity import get_activity_service
 from src.services.client import get_client_service
 from src.services.decorators import transactional
+from src.services.location import get_location_service
 from src.services.payment import get_payment_service
 from src.services.record import get_record_service
+from src.services.service import get_service_service
 from src.services.visit import get_visit_service
 from src.services.visitor import get_visitor_service
 
@@ -76,7 +83,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from src.models.record import Record
-    from src.schemas.record import RecordCreate, RecordPatch, RecordUpdate
+    from src.schemas.record import QuickRecordCreate, RecordPatch, RecordUpdate
 
 
 # ─── GH #344 — explicit journal marks for the record scenarios (§4.3) ─────────
@@ -159,6 +166,68 @@ async def create_record(
     the module docstring for the calling convention.
     """
     return await add_record(db_session, data, source=source)
+
+
+def _quick_record_error(code: ErrorCode, message: str, status_code: int = 422) -> HTTPException:
+    return HTTPException(
+        status_code=status_code,
+        detail=ErrorDetail(code=code, message=message).model_dump(),
+    )
+
+
+@transactional
+async def create_quick_record(db_session: AsyncSession, data: QuickRecordCreate) -> Record:
+    """Save anonymous visits and their cashbox postings as a single transaction."""
+    activity = await get_activity_service().get(db_session, data.activity_id)
+    if activity is None:
+        raise _quick_record_error(ErrorCode.ACTIVITY_NOT_FOUND, "Занятие не найдено", 404)
+    service = await get_service_service().get(db_session, activity.service_id)
+    if service is None:
+        raise _quick_record_error(ErrorCode.SERVICE_NOT_FOUND, "Услуга не найдена", 404)
+
+    prices = {tariff.id: tariff.price for tariff in service.tariffs if tariff.is_active}
+    visits: list[VisitItem] = []
+    for row in data.tariffs:
+        if row.tariff_id is None and prices:
+            raise _quick_record_error(ErrorCode.TARIFF_REQUIRED, "Выберите тариф для каждого гостя")
+        if row.tariff_id is not None and row.tariff_id not in prices:
+            raise _quick_record_error(ErrorCode.TARIFF_NOT_FOUND, "Тариф недоступен для этой услуги")
+        price = prices[row.tariff_id] if row.tariff_id is not None else 0
+        visits.extend(
+            VisitItem(tariff_id=row.tariff_id, price=price, status=data.status)
+            for _ in range(row.quantity)
+        )
+
+    if sum(payment.amount for payment in data.payments) != sum(visit.price for visit in visits):
+        raise _quick_record_error(
+            ErrorCode.VALIDATION_ERROR, "Сумма оплат должна равняться стоимости записи",
+        )
+
+    if data.payments:
+        location = await get_location_service().get(db_session, activity.location_id)
+        allowed = location.quick_record_cashbox_ids if location else []
+        if allowed and any(str(payment.cashbox_id) not in allowed for payment in data.payments):
+            raise _quick_record_error(
+                ErrorCode.VALIDATION_ERROR, "Выберите кассу, настроенную для этой локации",
+            )
+
+    record = await add_record(
+        db_session, RecordCreate(activity_id=data.activity_id, visits=visits),
+    )
+    from src.events.audit import derive_row_label, mark_audit, snapshot_pairs_after
+
+    payment_service = get_payment_service()
+    for payment in data.payments:
+        saved = await payment_service.add_payment(
+            db_session,
+            PaymentCreate(record_id=record.id, cashbox_id=payment.cashbox_id, amount=payment.amount),
+        )
+        mark_audit(
+            entity="payments", action="create", entity_id=saved.id,
+            entity_label=derive_row_label("payments", saved),
+            changes=snapshot_pairs_after("payments", saved),
+        )
+    return record
 
 
 async def add_record(

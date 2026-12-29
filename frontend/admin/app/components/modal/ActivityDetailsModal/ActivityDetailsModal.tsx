@@ -18,6 +18,7 @@ import { ClientTab } from './ClientTab';
 import { OnlineBookingIcon } from '@/app/components/shared/icons/OnlineBookingIcon';
 import { ClientLabelById } from './ClientLabelById';
 import { NewRecordTab, type NewRecordSubmitData } from './NewRecordTab';
+import { QuickRecordForm } from './QuickRecordForm';
 import { CreateActivityTab, type CreateDefaults } from './CreateActivityTab';
 import { RecordMobileView } from './RecordMobileView';
 import { Modal } from '@/app/components/shared/modal/Modal';
@@ -254,8 +255,13 @@ function ExistingActivityContent({
    * increment it so the explicit close can unwind every entry. */
   historyDepthRef: React.MutableRefObject<number>;
 }) {
-  const { services, updateActivity, deleteActivityDeferred, setPendingActivityConfirm } = useScheduleData();
+  const { services, scheduleLocations, updateActivity, deleteActivityDeferred, setPendingActivityConfirm } = useScheduleData();
   const { showToast } = useUI();
+  const location = scheduleLocations?.find((item) => item.id === activity.locationId);
+  const [recordForm, setRecordForm] = useState<'quick' | 'standard' | null>(null);
+  const currentRecordForm = recordForm ?? (location?.kind === 'art_point' ? 'quick' : 'standard');
+  const [recordFormPickerOpen, setRecordFormPickerOpen] = useState(false);
+  const recordFormTrigger = useRef<HTMLButtonElement>(null);
   // GH #809: the master's modal is READ-ONLY — «Настройка», «Записать» (new/
   // quick record), the delete footer and the profile jumps do not render;
   // the content is the master read feed (MasterRecordsFeed, both layouts).
@@ -278,6 +284,7 @@ function ExistingActivityContent({
   const navigateTab = useCallback(
     (tab: string, replace = false) => {
       setActiveTabState(tab);
+      setRecordFormPickerOpen(false);
       const state = { memo: 'activity-modal', activityId: activity.id, mode, tab };
       if (replace) {
         window.history.replaceState(state, '');
@@ -549,11 +556,73 @@ function ExistingActivityContent({
 
     if (activeTab === 'new-record') {
       return (
-        <NewRecordTab
-          serviceTariffs={serviceTariffs}
-          onSubmit={handleNewRecordSubmit}
-          showToast={showToast}
-        />
+        <>
+          <div className="px-4 pt-3 text-sm text-ink-mid">
+            Форма{' '}
+            <div
+              className="relative inline-block"
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setRecordFormPickerOpen(false);
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape' || !recordFormPickerOpen) return;
+                event.stopPropagation();
+                setRecordFormPickerOpen(false);
+                recordFormTrigger.current?.focus();
+              }}
+            >
+              <button
+                ref={recordFormTrigger}
+                type="button"
+                aria-expanded={recordFormPickerOpen}
+                onClick={() => setRecordFormPickerOpen((open) => !open)}
+                className="text-brand underline decoration-dashed underline-offset-4"
+              >
+                {currentRecordForm === 'quick' ? 'быстрой записи' : 'стандартной записи'}
+              </button>
+              {recordFormPickerOpen && (
+                <div
+                  role="group"
+                  aria-label="Форма записи"
+                  className="absolute left-0 top-full z-[var(--z-popover)] mt-1 min-w-max rounded-lg border border-line bg-white py-1 shadow-lg"
+                >
+                  {(['quick', 'standard'] as const).map((form) => (
+                    <button
+                      key={form}
+                      type="button"
+                      aria-pressed={currentRecordForm === form}
+                      onClick={() => {
+                        setRecordForm(form);
+                        setRecordFormPickerOpen(false);
+                        recordFormTrigger.current?.focus();
+                      }}
+                      className="block w-full px-3 py-2 text-left text-sm hover:bg-surface aria-pressed:bg-surface aria-pressed:font-medium aria-pressed:text-brand max-md:min-h-11"
+                    >
+                      {form === 'quick' ? 'Быстрая запись' : 'Стандартная запись'}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          {currentRecordForm === 'quick' ? (
+            <QuickRecordForm
+              activityId={activity.id}
+              serviceTariffs={serviceTariffs}
+              cashboxIds={location?.quick_record_cashbox_ids}
+              onCreated={() => {
+                showToast('Запись создана');
+                navigateTab(mobileStrip ? 'records' : 'settings', true);
+              }}
+            />
+          ) : (
+            <NewRecordTab
+              serviceTariffs={serviceTariffs}
+              onSubmit={handleNewRecordSubmit}
+              showToast={showToast}
+            />
+          )}
+        </>
       );
     }
 

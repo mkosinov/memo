@@ -55,7 +55,7 @@ class LocationService(ArchiveService[LocationCreate, LocationUpdate, LocationRes
     """
 
     # GH #601: is_public is NOT NULL — a PATCH null means 'don't change'.
-    NOT_NULL_FIELDS = {"title", "kind", "capacity", "sort_order", "is_public"}
+    NOT_NULL_FIELDS = {"title", "kind", "capacity", "sort_order", "is_public", "quick_record_cashbox_ids"}
 
     # Narrowed model contract (annotation-only; the SpecialtyService
     # idiom): the factory below always injects ``Location`` — the typed
@@ -171,7 +171,9 @@ class LocationService(ArchiveService[LocationCreate, LocationUpdate, LocationRes
         )
         if data.short_title:
             await self._ensure_short_title_free(db_session, data.short_title, exclude_id=id)
-        # Older PUT clients omit this field. An explicit null still clears it.
+        # Preserve these settings when older PUT clients omit them.
+        if "quick_record_cashbox_ids" not in data.model_fields_set:
+            data = data.model_copy(update={"quick_record_cashbox_ids": current.quick_record_cashbox_ids})
         if "payment_redirect_url" not in data.model_fields_set:
             data = data.model_copy(update={"payment_redirect_url": current.payment_redirect_url})
         try:

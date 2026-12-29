@@ -528,7 +528,13 @@ class PaymentService(GenericService[PaymentCreate, PaymentUpdate, PaymentRespons
     async def create(
         self, db_session: AsyncSession, data: PaymentCreate
     ) -> PaymentResponse:
-        """Create a payment and POST its receipt (+commission) (#850).
+        payment = await self.add_payment(db_session, data)
+        return self._response_schema.model_validate(payment)
+
+    async def add_payment(
+        self, db_session: AsyncSession, data: PaymentCreate
+    ) -> Payment:
+        """Stage a payment and its postings in the caller's transaction (#850).
 
         Business rule: if the client does not supply ``created_at``, the
         service sets it to ``utc_now()`` (matching the ORM column
@@ -543,6 +549,7 @@ class PaymentService(GenericService[PaymentCreate, PaymentUpdate, PaymentRespons
         business date and ``posted_at`` = UTC now, all in ONE
         transaction.
         """
+        mark_changed("payments")
         cashbox = await self._resolve_cashbox(
             db_session,
             cashbox_id=str(data.cashbox_id) if data.cashbox_id is not None else None,
@@ -556,18 +563,18 @@ class PaymentService(GenericService[PaymentCreate, PaymentUpdate, PaymentRespons
             cashbox_id=str(cashbox.id),
             created_at=created_at,
         )
-        orm = await self._repository.create(db_session, persist, self._model)
+        orm = await self._repository.create(db_session, persist, Payment)
         await self._stage_posting(
             db_session,
             # The business payment date = the payment's own created_at
             # (client-supplied for backdating; immutable after create).
-            payment_id=str(orm.id),  # type: ignore[attr-defined]
-            payment_at=orm.created_at,  # type: ignore[attr-defined]
+            payment_id=orm.id,
+            payment_at=orm.created_at,
             amount=data.amount,
             cashbox=cashbox,
             snapshot=snapshot,
         )
-        return self._response_schema.model_validate(orm)
+        return orm
 
     @transactional
     async def update(

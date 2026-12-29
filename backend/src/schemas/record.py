@@ -2,6 +2,7 @@
 
 from datetime import date
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -83,6 +84,37 @@ class RecordCreate(BaseModel):
     notify: bool = False
     notification_channel: Literal["max"] | None = None
     visits: list[VisitItem]  # seats = len(visits)
+
+
+class QuickRecordTariff(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tariff_id: str | None = None
+    quantity: int = Field(ge=1, le=99)
+
+
+class QuickRecordPayment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cashbox_id: UUID
+    amount: int = Field(gt=0)
+
+
+class QuickRecordCreate(BaseModel):
+    """Anonymous staff booking with payments recorded against the whole record."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    activity_id: str
+    tariffs: list[QuickRecordTariff] = Field(min_length=1, max_length=99)
+    payments: list[QuickRecordPayment] = Field(default_factory=list, max_length=99)
+    status: Literal[VisitStatus.VISITED, VisitStatus.WAITING] = VisitStatus.VISITED
+
+    @model_validator(mode="after")
+    def validate_seats(self) -> "QuickRecordCreate":
+        if sum(row.quantity for row in self.tariffs) > 99:
+            raise ValueError("Можно записать до 99 гостей")
+        return self
 
 
 class RecordUpdate(BaseModel):

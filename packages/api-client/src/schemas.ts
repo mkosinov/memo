@@ -1808,6 +1808,7 @@ export const MyRecordItemSchema = z.object({
   // FK-enforced join keeps the title always present — plain string.
   service_title: z.string(),
   comment: z.string().nullable(),
+  paid: z.number().int().optional(),
   visits: z.array(MyVisitItemSchema),
 });
 export type MyRecordItem = z.infer<typeof MyRecordItemSchema>;

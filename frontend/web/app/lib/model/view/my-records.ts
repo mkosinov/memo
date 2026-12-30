@@ -15,6 +15,7 @@ export interface MyVisitRowView {
 
 /** One lesson card on «Мои записи» (#513). */
 export interface MyRecordCardView {
+  paidFormatted?: string;
   id: string;
   /** «16 июня» */
   dateFormatted: string;

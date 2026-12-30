@@ -100,6 +100,7 @@ export const DIRECTORY_ITEMS = [
   // Single-source: the desktop sidebar AND the mobile drawer render this list,
   // so `a[href="/cashboxes"]` exists on both surfaces.
   { label: 'Кассы', href: '/cashboxes' },
+  { label: 'Сертификаты', href: '/certificates' },
 ] as const;
 
 /**

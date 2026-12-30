@@ -24,6 +24,12 @@
 export const DICT_STALE_TIME = 60 * 60 * 1000;
 
 export const qk = {
+  certificates: ['certificates'] as const,
+  certificateRegistry: (number: string, page: number) => ['certificates', 'registry', number, page] as const,
+  certificate: (id: string) => ['certificates', 'card', id] as const,
+  certificateOperations: (id: string, page: number) => ['certificates', 'operations', id, page] as const,
+  certificateSettings: ['certificates', 'settings'] as const,
+  recordCertificatePayments: (id: string) => ['payments', 'certificates', id] as const,
   // ── Point keys ──
   client: (id: string) => ['client', id] as const,
   clientRecords: (id: string) => ['records', 'client', id] as const,

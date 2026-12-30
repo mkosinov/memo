@@ -1,6 +1,7 @@
 """Transactional certificate operations with amounts in whole rubles."""
 
 import asyncio
+import logging
 import re
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -21,6 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.models.certificate import Certificate, CertificateOperation
 from src.util.utc import utc_now
 
+logger = logging.getLogger(__name__)
+
 _NUMBER_ALPHABET = ascii_letters + digits
 _NUMBER_PATTERN = re.compile(r"[A-Za-z0-9]{6}")
 _NUMBER_ATTEMPTS = 8
@@ -37,6 +40,9 @@ class CertificateErrorCode(StrEnum):
     INSUFFICIENT_BALANCE = "insufficient_balance"
     ISSUE_SOURCE_CONFLICT = "issue_source_conflict"
     DEBIT_KEY_CONFLICT = "debit_key_conflict"
+    REVERSAL_TARGET_CONFLICT = "certificate_reversal_target_conflict"
+    ALREADY_REVERSED = "certificate_debit_already_reversed"
+    BALANCE_INVARIANT = "certificate_balance_invariant"
     RETRYABLE = "certificate_retryable"
 
 
@@ -316,3 +322,57 @@ async def debit_certificate(
         if operation is None:
             raise CertificateTransactionRetryError()
         return _debit_result(operation)
+
+
+async def reverse_admin_record_debit(
+    session: AsyncSession, *, record_id: str, debit_id: int,
+    request_id: UUID, actor_id: str,
+) -> DebitResult:
+    key = str(request_id)
+    async with _ledger_write(session):
+        debit = await session.get(CertificateOperation, debit_id)
+        if debit is None:
+            raise CertificateError(CertificateErrorCode.NOT_FOUND)
+        if (debit.kind, debit.channel, debit.target_kind, debit.target_id) != (
+            "debit", DebitChannel.ADMIN, DebitTarget.RECORD, record_id,
+        ):
+            raise CertificateError(CertificateErrorCode.REVERSAL_TARGET_CONFLICT)
+
+        replay = await session.scalar(select(CertificateOperation).where(
+            CertificateOperation.certificate_id == debit.certificate_id,
+            CertificateOperation.request_id == key,
+        ))
+        if replay is not None:
+            if replay.reversal_of_id != debit_id or replay.actor_id != actor_id:
+                raise CertificateError(CertificateErrorCode.DEBIT_KEY_CONFLICT)
+            return _debit_result(replay)
+
+        existing = await session.scalar(select(CertificateOperation.id).where(
+            CertificateOperation.reversal_of_id == debit_id,
+        ))
+        if existing is not None:
+            raise CertificateError(CertificateErrorCode.ALREADY_REVERSED)
+
+        amount = -debit.amount
+        balance = await session.scalar(
+            update(Certificate)
+            .where(
+                Certificate.id == debit.certificate_id,
+                Certificate.balance <= Certificate.nominal - amount,
+            )
+            .values(balance=Certificate.balance + amount)
+            .returning(Certificate.balance),
+        )
+        if balance is None:
+            logger.error("Certificate refund exceeds nominal for debit %s", debit_id)
+            raise CertificateError(CertificateErrorCode.BALANCE_INVARIANT)
+
+        refund = CertificateOperation(
+            certificate_id=debit.certificate_id, kind="refund", amount=amount,
+            balance_after=balance, operation_at=utc_now(), request_id=key,
+            channel=DebitChannel.ADMIN, target_kind=DebitTarget.RECORD,
+            target_id=record_id, actor_id=actor_id, reversal_of_id=debit_id,
+        )
+        session.add(refund)
+        await session.flush()
+        return _debit_result(refund)

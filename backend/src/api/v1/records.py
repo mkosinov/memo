@@ -30,6 +30,10 @@ from src.schemas.record import (
     RecordViewResponse,
 )
 from src.services.activity import get_activity_service
+from src.services.certificate_deletion import (
+    ActiveCertificatePaymentError,
+    ensure_no_active_certificate_payments,
+)
 from src.services.record import (
     RecordService,
     get_record_service,
@@ -406,6 +410,12 @@ async def delete_record(
     await _scoped_or_404(service, session, record_id, scope)
 
     if dry_run:
+        try:
+            await ensure_no_active_certificate_payments(session, record_ids=(record_id,))
+        except ActiveCertificatePaymentError as exc:
+            raise HTTPException(
+                409, detail={"code": exc.code, "message": "Сначала отмените списание по сертификату"},
+            ) from exc
         deps = await collect_dependencies(session, Record, record_id)
         if deps:
             return _dependencies_response(deps, detail="has_dependencies")
@@ -424,6 +434,10 @@ async def delete_record(
             resolutions=resolutions,
             expected=expected,
         )
+    except ActiveCertificatePaymentError as exc:
+        raise HTTPException(
+            409, detail={"code": exc.code, "message": "Сначала отмените списание по сертификату"},
+        ) from exc
     except StaleDependenciesError as exc:
         return _dependencies_response(exc.nodes, detail="stale_dependencies")
     except ResolutionError as exc:

@@ -1,5 +1,6 @@
 'use client';
 
+import { certificatePaidAmount, useCertificatePayments } from '@/app/components/shared/record/blocks/CertificatePayments';
 import React, { useState, useCallback, useMemo } from 'react';
 import type { DependencyNode, RecordView } from '@memo/api-client';
 import type { VisitStatus } from '@memo/domain';
@@ -51,6 +52,8 @@ export function ClientTab({
     payments,
     status,
   } = useRecordData(recordId, clientId);
+  const { data: certificatePayments } = useCertificatePayments(recordId);
+  const certificatePaid = certificatePaidAmount(certificatePayments);
 
   // ── Mutations (fine-grained where possible) ──────────────────────────
   const {
@@ -244,7 +247,7 @@ export function ClientTab({
     );
 
   const totalCost = visits.reduce((sum, v) => sum + v.price, 0);
-  const totalPaid = payments.reduce((sum, p) => sum + p.amount, 0);
+  const totalPaid = payments.reduce((sum, p) => sum + p.amount, 0) + certificatePaid;
   const toPay = Math.max(0, totalCost - totalPaid);
 
   return (
@@ -281,6 +284,9 @@ export function ClientTab({
 
         {/* Payments table */}
         <RecordPaymentsTable
+        recordId={recordId}
+        certificatePaid={certificatePaid}
+        certificateDebitDisabled={record?.status === 'cancelled'}
           payments={payments}
           defaultAmount={toPay}
           onAddPayment={addPayment}

@@ -6,3 +6,5 @@ export { api, ApiError, eventsUrl, getTabId, resolveApiUrl, setUnauthorizedHandl
 export { ZodError } from 'zod';
 export * from './endpoints';
 export * from './schemas';
+
+export * from './certificates';

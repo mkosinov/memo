@@ -1,5 +1,6 @@
 'use client';
 
+import { certificatePaidAmount, useCertificatePayments } from '@/app/components/shared/record/blocks/CertificatePayments';
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Combobox, type ComboboxOption } from '@/app/components/shared/Combobox';
@@ -38,6 +39,8 @@ export function ClientRecordTab({ recordId, clientId, client }: ClientRecordTabP
 
   const { record, activity, services, masters, locations, payments, visitorsMap, tariffs, isLoading, recordData } =
     useRecordData(recordId, clientId);
+  const { data: certificatePayments } = useCertificatePayments(recordId);
+  const certificatePaid = certificatePaidAmount(certificatePayments);
 
   // Fine-grained mutations. Note: `saveRecord` is gone — record-level ops
   // (custom_price, comment, date/service) go through `updateRecord` +
@@ -347,6 +350,11 @@ export function ClientRecordTab({ recordId, clientId, client }: ClientRecordTabP
 
       {/* Payments table */}
       <RecordPaymentsTable
+        recordId={recordId}
+        certificatePaid={certificatePaid}
+        certificateDebitDisabled={record.status === 'cancelled'}
+        defaultAmount={Math.max(0, visits.reduce((sum, visit) => sum + visit.price, 0)
+          - payments.reduce((sum, payment) => sum + payment.amount, 0) - certificatePaid)}
         payments={Array.isArray(payments) ? payments : []}
         onAddPayment={addPayment}
         onRefreshPayments={refreshPayments}

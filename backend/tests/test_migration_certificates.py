@@ -163,3 +163,53 @@ def test_convert_existing_certificate_amounts(tmp_path, fractional_debit):
             ).fetchall() == [(500000, 500000), (-150000, 350000)]
 
         assert [db.execute(query).fetchall() for query in queries] == before
+
+
+def test_refund_migration_preserves_existing_history_and_rejects_replacement(tmp_path):
+    path = tmp_path / "refund.db"
+    config = _cfg(path)
+    rubles = "a6b9412c8e70"
+    refunds = "b258ece733c1"
+    command.upgrade(config, rubles)
+    with sqlite3.connect(path) as db:
+        db.execute(ISSUE)
+        db.execute(CREDIT)
+        db.execute(DEBIT.replace("target_id)", "target_id, actor_id)").replace(
+            "'online', 'sale', 's2'", "'admin', 'record', 'r1', 'admin-1'",
+        ))
+        db.execute("UPDATE certificates SET balance = 400 WHERE id = 'c1'")
+        db.commit()
+        before = db.execute("SELECT id, kind, amount FROM certificate_operations ORDER BY id").fetchall()
+
+        command.upgrade(config, refunds)
+        assert db.execute("SELECT id, kind, amount FROM certificate_operations ORDER BY id").fetchall() == before
+        command.downgrade(config, rubles)
+        assert db.execute("SELECT id, kind, amount FROM certificate_operations ORDER BY id").fetchall() == before
+        command.upgrade(config, refunds)
+
+        refund = """
+            INSERT INTO certificate_operations
+            (certificate_id, kind, amount, balance_after, operation_at, request_id,
+             channel, target_kind, target_id, actor_id, reversal_of_id)
+            VALUES ('c1', 'refund', 100, 500, '2026-01-03',
+                    'd17b2d8d-ad65-4122-9dec-1a6a55bada48', 'admin', 'record', 'r1', 'admin-1', 2)
+        """
+        for invalid in (
+            refund.replace("100, 500", "101, 501"),
+            refund.replace("'r1'", "'r2'"),
+            refund.replace("'admin-1', 2", "'admin-1', 1"),
+        ):
+            with pytest.raises(sqlite3.IntegrityError, match="does not match debit"):
+                db.execute(invalid)
+        db.execute(refund)
+        for invalid in (
+            "UPDATE certificate_operations SET balance_after = 10 WHERE id = 1",
+            "DELETE FROM certificate_operations WHERE id = 2",
+            refund.replace("INSERT INTO", "INSERT OR REPLACE INTO").replace("d17b2d8d", "e17b2d8d"),
+        ):
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute(invalid)
+        db.commit()
+        with pytest.raises(RuntimeError, match="contains refunds"):
+            command.downgrade(config, rubles)
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone() == (refunds,)

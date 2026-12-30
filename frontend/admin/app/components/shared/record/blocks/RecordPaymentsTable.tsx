@@ -8,6 +8,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useActiveCashboxes } from '@/hooks/useActiveCashboxes';
 import { parseApiError, isNetworkError } from '@/app/lib/api/parseApiError';
 import { RecordTable, type Column } from '@/app/components/shared/record/RecordTable';
+import { CertificatePayments } from './CertificatePayments';
 import { InlineEditCell } from '../InlineEditCell';
 import { InlineEditRow } from '../InlineEditRow';
 
@@ -123,6 +124,9 @@ const PAYMENT_COLUMNS: Column[] = [
 
 export interface RecordPaymentsTableProps {
   payments: PaymentResponse[];
+  recordId?: string;
+  certificatePaid?: number;
+  certificateDebitDisabled?: boolean;
   isReadOnly?: boolean;
   /** Pre-fill amount when opening the add form (e.g. "К оплате" from RecordSummary) */
   defaultAmount?: number;
@@ -145,6 +149,9 @@ export interface RecordPaymentsTableProps {
 
 export function RecordPaymentsTable({
   payments,
+  recordId,
+  certificatePaid = 0,
+  certificateDebitDisabled,
   isReadOnly,
   defaultAmount = 0,
   onAddPayment,
@@ -431,6 +438,8 @@ export function RecordPaymentsTable({
         <h4 className="text-xs font-medium text-ink-mid">Оплаты</h4>
       </div>
 
+      {recordId && <CertificatePayments recordId={recordId} due={certificateDebitDisabled ? 0 : defaultAmount} readOnly={isReadOnly} />}
+
       {/* Table */}
       <RecordTable testId="record-payments-table-table">
         {displayedRows.length > 0 && <RecordTable.Header columns={PAYMENT_COLUMNS} isReadOnly={isReadOnly} />}
@@ -521,7 +530,7 @@ export function RecordPaymentsTable({
 
         {displayedRows.length === 0 && (
           <RecordTable.EmptyState testId="payment-list-empty">
-            Нет платежей
+            {certificatePaid ? 'Нет денежных платежей' : 'Нет платежей'}
           </RecordTable.EmptyState>
         )}
 
@@ -546,7 +555,7 @@ export function RecordPaymentsTable({
                 </button>
               ),
               cashbox: <span className="text-sm text-ink-mid text-right block">Итого</span>,
-              amount: <span className="text-sm font-semibold text-ink">{totalPaid.toLocaleString('ru-RU')} ₽</span>,
+              amount: <span className="text-sm font-semibold text-ink">{(totalPaid + certificatePaid).toLocaleString('ru-RU')} ₽</span>,
             }}
           />
         )}

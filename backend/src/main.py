@@ -17,6 +17,8 @@ from src.admin.setup import setup_admin
 from src.api.v1.activities import router as activities_router
 from src.api.v1.audit_logs import router as audit_logs_router
 from src.api.v1.cashboxes import router as cashboxes_router
+from src.api.v1.certificate_payments import router as certificate_payments_router
+from src.api.v1.certificates import router as certificates_router
 from src.api.v1.clients import router as clients_router
 from src.api.v1.locations import router as locations_router
 from src.api.v1.masters import router as masters_router
@@ -348,6 +350,8 @@ def create_app() -> FastAPI:
     app.include_router(clients_router, prefix="/api/v1/clients")
     app.include_router(visitors_router, prefix="/api/v1/visitors")
     app.include_router(records_router, prefix="/api/v1/records")
+    app.include_router(certificate_payments_router, prefix="/api/v1/records")
+    app.include_router(certificates_router, prefix="/api/v1/certificates")
     app.include_router(photos_router, prefix="/api/v1/photos")
     app.include_router(public_router, prefix="/api/v1/public")
     app.include_router(visits_router, prefix="/api/v1/visits")

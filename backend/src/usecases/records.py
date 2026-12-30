@@ -70,6 +70,7 @@ from src.models.enums import RecordSource
 from src.schemas.payment import PaymentCreate
 from src.schemas.record import RecordCreate, VisitItem
 from src.services.activity import get_activity_service
+from src.services.certificate_deletion import ensure_no_active_certificate_payments
 from src.services.client import get_client_service
 from src.services.decorators import transactional
 from src.services.location import get_location_service
@@ -605,6 +606,7 @@ async def delete_record(
     record = await get_record_service().get(db_session, id)
     if record is None:
         return None
+    await ensure_no_active_certificate_payments(db_session, record_ids=(id,), deleting=True)
     model = type(record)
 
     # ── Dependency collection (the 409 tree) ─────────────────────────

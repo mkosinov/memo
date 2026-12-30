@@ -34,6 +34,10 @@ from src.services.activity import (
     get_activity_service,
     sum_active_seats_bulk,
 )
+from src.services.certificate_deletion import (
+    ActiveCertificatePaymentError,
+    ensure_no_active_certificate_payments,
+)
 from src.usecases.activities import (
     delete_activity as delete_activity_scenario,
 )
@@ -357,6 +361,13 @@ async def delete_activity(
             ).model_dump(),
         )
 
+    try:
+        await ensure_no_active_certificate_payments(session, activity_id=activity_id)
+    except ActiveCertificatePaymentError as exc:
+        raise HTTPException(
+            409, detail={"code": exc.code, "message": "Сначала отмените списание по сертификату"},
+        ) from exc
+
     if dry_run:
         deps = await collect_dependencies(session, Activity, activity_id)
         if deps:
@@ -374,10 +385,15 @@ async def delete_activity(
     # Match → execution by the usecases scenario (GH #325 Task 4): the
     # records cascade, photo SET NULL, join rows (the
     # ``api/v1/records.py`` precedent).
-    deleted = await delete_activity_scenario(
-        db_session=session,
-        id=activity_id,
-    )
+    try:
+        deleted = await delete_activity_scenario(
+            db_session=session,
+            id=activity_id,
+        )
+    except ActiveCertificatePaymentError as exc:
+        raise HTTPException(
+            409, detail={"code": exc.code, "message": "Сначала отмените списание по сертификату"},
+        ) from exc
     if not deleted:
         raise HTTPException(
             status_code=404,

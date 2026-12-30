@@ -333,6 +333,7 @@ class MyRecordItem(BaseModel):
     # title always present — typed plain ``str`` per the spec table.
     service_title: str
     comment: str | None = None
+    paid: int
     visits: list[MyVisitItem]
 
 

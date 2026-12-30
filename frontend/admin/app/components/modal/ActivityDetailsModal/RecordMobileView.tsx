@@ -1,5 +1,6 @@
 'use client';
 
+import { CertificatePayments, certificatePaidAmount, useCertificatePayments } from '@/app/components/shared/record/blocks/CertificatePayments';
 import { VisitorSuggestions } from '@/app/components/shared/record/VisitorSuggestions';
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import type { DependencyNode, RecordResponse, RecordView } from '@memo/api-client';
@@ -56,6 +57,8 @@ const LEGACY_CASHBOX_LABEL = 'Касса не указана';
  */
 export function RecordMobileView({ recordId, activityId, clientId, onBackToRecords, onOpenProfile, historyDepthRef, onDeleteRecord }: RecordMobileViewProps) {
   const { record, visitorsMap, tariffs, payments } = useRecordData(recordId, clientId);
+  const { data: certificatePayments } = useCertificatePayments(recordId);
+  const certificatePaid = certificatePaidAmount(certificatePayments);
   const { updateRecord, addVisit, patchVisit, addPayment, refreshPayments, deleteVisitDeferred, deletePaymentDeferred, convertAnonymousVisit } =
     useRecordMutations(activityId, recordId);
   const { removeRecord, removeRecordResolved } = useDeleteRecord();
@@ -126,8 +129,8 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
   }, []);
 
   const visits = useMemo(() => record?.visits ?? [], [record]);
-  const totalCost = useMemo(() => visits.reduce((sum, v) => sum + (v.custom_price ?? v.price), 0), [visits]);
-  const totalPaid = useMemo(() => payments.reduce((sum, p) => sum + p.amount, 0), [payments]);
+  const totalCost = useMemo(() => visits.reduce((sum, v) => sum + v.price, 0), [visits]);
+  const totalPaid = useMemo(() => payments.reduce((sum, p) => sum + p.amount, 0), [payments]) + certificatePaid;
   const toPay = Math.max(0, totalCost - totalPaid);
 
   // ── Handlers ─────────────────────────────────────────────────────────
@@ -488,6 +491,7 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
               {totalPaid} ₽ из {totalCost} ₽
             </span>
           </div>
+          <CertificatePayments recordId={recordId} due={record?.status === 'cancelled' ? 0 : toPay} />
           {payments.length > 0 && (
             <div className="flex flex-col gap-1 mb-2">
               {payments.map((p) => (

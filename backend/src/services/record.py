@@ -42,7 +42,6 @@ from src.models.client import Client
 from src.models.enums import RecordSource
 from src.models.location import Location
 from src.models.master import Master
-from src.models.payment import Payment
 from src.models.record import Record
 from src.models.service import Service
 from src.models.staff import Staff
@@ -67,6 +66,7 @@ from src.schemas.record import (
     VisitResponse,
 )
 from src.services.generic import GenericService
+from src.services.record_payment_totals import record_paid_amount
 from src.util.utc import utc_now
 
 if TYPE_CHECKING:
@@ -291,16 +291,8 @@ def record_total_price(visits: Iterable[Visit]) -> int:
     return sum(v.price for v in visits if v.price is not None)
 
 
-def _paid_sum_sq() -> ScalarSelect[Any]:
-    return (
-        select(func.coalesce(func.sum(Payment.amount), 0))
-        .where(Payment.record_id == Record.id)
-        .scalar_subquery()
-    )
-
-
 def _payment_bucket() -> Case[Any]:
-    paid_sum = _paid_sum_sq()
+    paid_sum = record_paid_amount()
     total_price = _total_price_sq()
     return case(
         (paid_sum >= total_price, 0),
@@ -719,12 +711,7 @@ async def list_records_view(
         .correlate(Activity)
         .scalar_subquery()
     )
-    paid = (
-        select(func.coalesce(func.sum(Payment.amount), 0))
-        .where(Payment.record_id == Record.id)
-        .correlate(Record)
-        .scalar_subquery()
-    )
+    paid = record_paid_amount()
     stmt = _build_list_stmt(params, master_key=master_key).add_columns(
         client_name.label("client_name"),
         Activity.start.label("activity_start"),
@@ -814,12 +801,7 @@ def _my_master_display_columns() -> dict[str, Any]:
             .correlate(Activity)
             .scalar_subquery()
         ).label("location_name"),
-        "paid": (
-            select(func.coalesce(func.sum(Payment.amount), 0))
-            .where(Payment.record_id == Record.id)
-            .correlate(Record)
-            .scalar_subquery()
-        ).label("paid"),
+        "paid": record_paid_amount().label("paid"),
     }
 
 

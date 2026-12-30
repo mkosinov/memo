@@ -50,6 +50,7 @@ from src.schemas.my import (
     MyRecordItem,
     MyVisitItem,
 )
+from src.services.record_payment_totals import record_paid_amount
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -107,6 +108,7 @@ async def list_my_records(
         select(
             Record.id.label("record_id"),
             Record.comment,
+            record_paid_amount().label("paid"),
             Activity.start.label("activity_start"),
             Activity.duration,
             service_title.label("service_title"),
@@ -167,6 +169,7 @@ async def list_my_records(
             ).time(),
             service_title=row.service_title,
             comment=row.comment,
+            paid=row.paid,
             visits=visits_by_record.get(row.record_id, []),
         )
         for row in rows

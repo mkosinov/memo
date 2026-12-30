@@ -69,6 +69,7 @@ export function MyRecordCard({ record }: MyRecordCardProps) {
           </li>
         ))}
       </ul>
+      {record.paidFormatted && <p className="mt-2 text-sm text-ink-mid">Оплачено {record.paidFormatted}</p>}
     </li>
   );
 }

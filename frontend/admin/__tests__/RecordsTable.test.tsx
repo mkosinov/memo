@@ -74,6 +74,12 @@ vi.mock('@/contexts/RecordsContext', () => ({
 
 let mockRecordPayments: PaymentResponse[] = [mockPayment];
 
+vi.mock('@/app/components/shared/record/blocks/CertificatePayments', () => ({
+  CertificatePayments: () => null,
+  certificatePaidAmount: () => 0,
+  useCertificatePayments: () => ({ data: [] }),
+}));
+
 vi.mock('@/hooks/useRecordData', () => ({
   useRecordData: () => ({
     recordData: null,

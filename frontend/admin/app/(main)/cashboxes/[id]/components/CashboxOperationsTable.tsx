@@ -104,6 +104,9 @@ function SignedAmount({ kopecks }: { kopecks: number }) {
  *  CashboxOperationPaymentLink contract): /records preserves unmanaged
  *  URL params, so ?record= rides along for the records screen. */
 function PaymentLink({ op }: { op: CashboxOperation }) {
+  if (op.sale_id) {
+    return <span className="text-sm">Товарный заказ {op.sale_id}</span>;
+  }
   if (!op.payment) {
     return <span style={{ color: 'var(--ink-light)' }}>—</span>;
   }

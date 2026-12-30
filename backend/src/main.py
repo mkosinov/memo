@@ -1,5 +1,6 @@
 """Memo backend — FastAPI application factory."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -35,6 +36,7 @@ from src.api.v1.position import router as position_router
 from src.api.v1.public import router as public_router
 from src.api.v1.records import router as records_router
 from src.api.v1.services import router as services_router
+from src.api.v1.shop_payments import router as shop_payments_router
 from src.api.v1.specialties import router as specialties_router
 from src.api.v1.staff import router as staff_router
 from src.api.v1.system import router as system_router
@@ -56,6 +58,7 @@ from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
 from src.events import emitter
 from src.events.hub import hub
 from src.events.router import router as events_router
+from src.services.shop_payments import payment_worker
 
 
 @asynccontextmanager
@@ -67,9 +70,16 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # (StaticFiles 404s cleanly on a missing dir at import time, but the
     # upload path needs the dir anyway; mkdir once here, idempotent).
     (Path(settings.FILES_DIR) / "avatars").mkdir(parents=True, exist_ok=True)
+    shop_worker = (
+        asyncio.create_task(payment_worker())
+        if settings.MODULBANK_MERCHANT and settings.ENV != "testing" else None
+    )
     try:
         yield
     finally:
+        if shop_worker is not None:
+            shop_worker.cancel()
+            await asyncio.gather(shop_worker, return_exceptions=True)
         # GH #239 — drop any SSE queues still alive at shutdown so nothing
         # leaks across app instances (module-singleton hub; spec §3.1).
         hub.drain()
@@ -122,11 +132,13 @@ class EventOriginMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope.get("path", "")
         no_store = (
-            scope["type"] == "http"
-            and scope.get("method") == "POST"
-            and scope.get("path", "").startswith("/api/v1/staff/")
-            and scope.get("path", "").endswith(("/account", "/account/preview"))
+            scope["type"] == "http" and scope.get("method") == "POST"
+            and (
+                (path.startswith("/api/v1/staff/") and path.endswith(("/account", "/account/preview")))
+                or path.startswith("/api/v1/public/shop/")
+            )
         )
         if scope["type"] == "http" and scope.get("method") in _MUTATING_METHODS:
             headers = {
@@ -139,7 +151,7 @@ class EventOriginMiddleware:
         async def send_with_account_headers(message: Message) -> None:
             if no_store and message.get("type") == "http.response.start":
                 message["headers"] = [
-                    *list(message.get("headers", [])),
+                    *((key, value) for key, value in message.get("headers", []) if key.lower() != b"cache-control"),
                     (b"cache-control", b"no-store"),
                 ]
             await send(message)
@@ -354,6 +366,7 @@ def create_app() -> FastAPI:
     app.include_router(certificates_router, prefix="/api/v1/certificates")
     app.include_router(photos_router, prefix="/api/v1/photos")
     app.include_router(public_router, prefix="/api/v1/public")
+    app.include_router(shop_payments_router, prefix="/api/v1/public")
     app.include_router(visits_router, prefix="/api/v1/visits")
     app.include_router(payments_router, prefix="/api/v1/payments")
     # GH #850 — cashboxes directory: admin list + create/patch/archive/

@@ -42,7 +42,6 @@ MISSING_MSG = "subclass detected via __subclasses__() but missing from CONTRACT_
 # FK-поля, которые NOT NULL в модели, но отсутствуют в NOT_NULL_FIELDS сервиса,
 # потому что они не входят в Patch-схему (нельзя переназначить FK через patch).
 KNOWN_MISMATCHES: dict[type, str] = {
-    PaymentService: "record_id is NOT NULL in model but not in NOT_NULL_FIELDS — FK not in PaymentPatch schema",
     VisitorService: "client_id is NOT NULL in model but not in NOT_NULL_FIELDS — FK not in VisitorPatch schema",
     ActivityService: "is_private is NOT NULL in model (default=False) but not in NOT_NULL_FIELDS — has DB default, patching to None would violate constraint",
 }
@@ -424,6 +423,10 @@ def test_not_null_fields_match_model(service_cls, cfg):
         known_extra = model_not_null - service_not_null
 
     expected = model_not_null - known_extra
+    if service_cls is PaymentService:
+        # The target CHECK makes amount mandatory for record payments,
+        # the only payment type exposed by these CRUD methods.
+        expected.add("amount")
     assert service_not_null == expected, (
         f"{service_cls.__name__}: NOT_NULL_FIELDS={service_not_null} "
         f"!= model NOT NULL columns={model_not_null}"

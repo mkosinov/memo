@@ -7,9 +7,12 @@ import {
   ApiError,
   createShopOrder,
   getShopOffers,
+  getShopPayment,
+  startShopPayment,
   type ShopCheckout,
   type ShopOffer,
   type ShopOrder,
+  type ShopPayment,
 } from "@memo/api-client";
 
 type CartItem = { id: string; offer: ShopOffer; inscription: string; unavailable: boolean };
@@ -20,8 +23,21 @@ const formatRubles = new Intl.NumberFormat("ru-RU", {
   maximumFractionDigits: 0,
 });
 
+const formatFractionalRubles = new Intl.NumberFormat('ru-RU', {
+  style: 'currency',
+  currency: 'RUB',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+function formatCartRubles(amount: number) {
+  return (Number.isInteger(amount) ? formatRubles : formatFractionalRubles).format(amount);
+}
+
 export function CertificateShop() {
-  const active = useSearchParams().get("category") === "certificates";
+  const search = useSearchParams();
+  const active = search.get("category") === "certificates";
+  const returnedOrder = search.get("order");
   const [offers, setOffers] = useState<ShopOffer[] | null>(null);
   const [catalogFailed, setCatalogFailed] = useState(false);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -30,6 +46,45 @@ export function CertificateShop() {
   const [message, setMessage] = useState("");
   const [order, setOrder] = useState<ShopOrder | null>(null);
   const request = useRef<ShopCheckout | null>(null);
+  const [payment, setPayment] = useState<ShopPayment | null>(null);
+  const [paymentError, setPaymentError] = useState("");
+  const [receiptContact, setReceiptContact] = useState("");
+  const [paying, setPaying] = useState(false);
+  const paymentOrderId = order?.id ?? returnedOrder;
+
+  const readPayment = useCallback(async (id: string) => {
+    try {
+      const key = sessionStorage.getItem(`memo:shop:checkout:${id}`) ?? "";
+      setPayment(await getShopPayment(id, key));
+      setPaymentError("");
+    } catch (error) {
+      setPaymentError(error instanceof ApiError && error.status === 404
+        ? "Заказ недоступен в этом браузере"
+        : "Не удалось проверить оплату. Попробуйте позже");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (paymentOrderId) void readPayment(paymentOrderId);
+  }, [paymentOrderId, readPayment]);
+
+  async function pay(id: string) {
+    if (paying) return;
+    setPaying(true);
+    setPaymentError("");
+    try {
+      const key = sessionStorage.getItem(`memo:shop:checkout:${id}`) ?? "";
+      const result = await startShopPayment(id, key, receiptContact || undefined);
+      setPayment(result);
+      if (result.payment_url) window.location.assign(result.payment_url);
+    } catch (error) {
+      setPaymentError(error instanceof ApiError && error.code === "invalid_receipt_contact"
+        ? "Укажите email для чека"
+        : "Оплата временно недоступна");
+    } finally {
+      setPaying(false);
+    }
+  }
   const invalidInscription = cart.some(({ inscription }) =>
     Array.from(inscription).some(char => {
       const code = char.codePointAt(0) ?? 0;
@@ -64,6 +119,8 @@ export function CertificateShop() {
   function updateCart(update: (items: CartItem[]) => CartItem[]) {
     request.current = null;
     setOrder(null);
+    setPayment(null);
+    setPaymentError("");
     setCart(update);
   }
 
@@ -87,7 +144,9 @@ export function CertificateShop() {
     };
     request.current = checkout;
     try {
-      setOrder(await createShopOrder(checkout));
+      const created = await createShopOrder(checkout);
+      sessionStorage.setItem(`memo:shop:checkout:${created.id}`, checkout.request_id);
+      setOrder(created);
       setCart([]);
       request.current = null;
     } catch (error) {
@@ -184,7 +243,7 @@ export function CertificateShop() {
               </button>
             </div>
           ))}
-          <p className="font-semibold">Итого {formatRubles.format(cart.reduce((sum, item) => sum + item.offer.price_rub, 0))}</p>
+          <p className="font-semibold">Итого {formatCartRubles(cart.reduce((sum, item) => sum + (item.offer.price_kopecks ?? item.offer.price_rub * 100), 0) / 100)}</p>
           {invalidInscription && <p role="alert">Уберите недопустимые символы из надписи.</p>}
           <button
             type="button"
@@ -197,10 +256,55 @@ export function CertificateShop() {
         </section>
       )}
       {message && <p role="alert">{message}</p>}
-      {order && (
-        <section role="status" className="rounded-xl border p-4">
-          <h2 className="font-semibold">Заказ создан</h2>
-          <p>Ожидает оплаты · {formatRubles.format(order.total_rub)}</p>
+      {paymentOrderId && (
+        <section className="rounded-xl border p-4">
+          {order && <h2 className="font-semibold">Заказ создан</h2>}
+          <p role="status">
+            {payment?.status === "paid" || order?.status === "paid"
+              ? "Заказ оплачен"
+              : payment?.status === "needs_review"
+                ? "Оплата на проверке"
+                : payment?.status === "checking"
+                  ? "Проверяем оплату"
+                  : payment?.status === "failed"
+                    ? "Оплата не прошла"
+                    : "Ожидает оплаты"}
+            {order && order.status !== "paid" && payment?.status !== "paid" && (
+              <> · {formatCartRubles(order.total_kopecks === undefined ? order.total_rub : order.total_kopecks / 100)}</>
+            )}
+          </p>
+          {(payment?.status === "needs_review" || paymentError) && (
+            <p>Номер заказа {paymentOrderId}</p>
+          )}
+          {paymentError && <p role="alert">{paymentError}</p>}
+          {payment?.status === "disabled" && <p>Оплата временно недоступна</p>}
+          {(payment?.status === "available" || payment?.payment_url) && (
+            <form onSubmit={event => {
+              event.preventDefault();
+              void pay(paymentOrderId);
+            }}>
+              {payment.receipt_contact_required && payment.status === "available" && (
+                <label>
+                  Email для чека
+                  <input
+                    type="email"
+                    required
+                    maxLength={64}
+                    value={receiptContact}
+                    onChange={event => setReceiptContact(event.target.value)}
+                  />
+                </label>
+              )}
+              <button type="submit" className="rounded-xl bg-ink px-4 py-3 text-white" disabled={paying}>
+                Оплатить заказ
+              </button>
+            </form>
+          )}
+          {payment?.status !== "paid" && (
+            <button type="button" className="underline" onClick={() => void readPayment(paymentOrderId)}>
+              Проверить оплату
+            </button>
+          )}
         </section>
       )}
     </>

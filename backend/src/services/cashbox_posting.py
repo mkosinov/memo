@@ -125,9 +125,20 @@ def compute_commission_kopecks(
     no commission.
     """
     _require_non_negative_amount(amount_rub)
+    return _commission_for_kopecks(
+        amount_rub * 100, commission_kind=commission_kind,
+        commission_basis_points=commission_basis_points,
+        commission_fixed_kopecks=commission_fixed_kopecks,
+    )
+
+
+def _commission_for_kopecks(
+    amount_kopecks: int, *, commission_kind: str, commission_basis_points: int,
+    commission_fixed_kopecks: int | None,
+) -> int:
     if commission_kind == CashboxCommissionKind.FIXED:
         return commission_fixed_kopecks or 0
-    return (amount_rub * 100 * commission_basis_points + 5000) // 10000
+    return (amount_kopecks * commission_basis_points + 5000) // 10000
 
 
 def compute_net_receipt_kopecks(amount_rub: int, commission_kopecks: int) -> int:
@@ -290,7 +301,8 @@ def build_reversal_rows(
 
 def build_payment_posting(
     *,
-    amount_rub: int,
+    amount_rub: int | None = None,
+    amount_kopecks: int | None = None,
     payment_source_id: str,
     cashbox_id: str,
     cashbox_name: str | None = None,
@@ -311,8 +323,13 @@ def build_payment_posting(
     here on EVERY revision: an amount below the fixed commission
     returns :class:`PostingRefusal` and NO rows.
     """
-    _require_non_negative_amount(amount_rub)
-    amount_kopecks = amount_rub * 100
+    if (amount_rub is None) == (amount_kopecks is None):
+        raise ValueError("Supply exactly one payment amount")
+    if amount_kopecks is None:
+        assert amount_rub is not None
+        amount_kopecks = amount_rub * 100
+    if amount_kopecks < 0:
+        raise ValueError("Payment amount must be non-negative")
     if (
         commission_kind == CashboxCommissionKind.FIXED
         and (commission_fixed_kopecks or 0) > amount_kopecks
@@ -322,15 +339,17 @@ def build_payment_posting(
             amount_kopecks=amount_kopecks,
             fixed_commission_kopecks=commission_fixed_kopecks or 0,
         )
-    commission_kopecks = compute_commission_kopecks(
-        amount_rub,
+    commission_kopecks = _commission_for_kopecks(
+        amount_kopecks,
         commission_kind=commission_kind,
         commission_basis_points=commission_basis_points,
         commission_fixed_kopecks=commission_fixed_kopecks,
     )
     rows = [
-        build_receipt_row(
-            amount_rub=amount_rub,
+        _posting_base(
+            amount_kopecks=amount_kopecks,
+            operation_type=CashboxOperationType.PAYMENT.value,
+            slot=CashboxOperationSlot.RECEIPT.value,
             payment_source_id=payment_source_id,
             cashbox_id=cashbox_id,
             cashbox_name=cashbox_name,

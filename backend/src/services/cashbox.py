@@ -362,7 +362,7 @@ class CashboxService(ArchiveService[CashboxCreate, CashboxPatch, CashboxView]):
 
     @staticmethod
     def _operation_row_to_view(
-        row: Row[tuple[CashboxOperation, int, str | None, str | None]],
+        row: Row[tuple[CashboxOperation, int, str | None, str | None, str | None]],
     ) -> CashboxOperationView:
         """Map a ``(CashboxOperation, balance, payment_id, record_id)`` row.
 
@@ -374,10 +374,12 @@ class CashboxService(ArchiveService[CashboxCreate, CashboxPatch, CashboxView]):
         originating payment still EXISTS (the LEFT JOIN columns are
         NULL after its hard delete) — the row itself always survives.
         """
-        operation, balance, payment_id, record_id = row
+        operation, balance, payment_id, record_id, sale_id = row
         update: dict[str, Any] = {"balance_after_kopecks": balance}
-        if payment_id is not None:
+        if payment_id is not None and record_id is not None:
             update["payment"] = CashboxOperationPaymentLink(id=payment_id, record_id=record_id)
+        if sale_id is not None:
+            update["sale_id"] = sale_id
         return CashboxOperationView.model_validate(operation).model_copy(update=update)
 
     async def list_operations(

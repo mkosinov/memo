@@ -18,6 +18,7 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import InstrumentedAttribute
 
 from src.models.certificate import Certificate, CertificateOperation
 from src.util.utc import utc_now
@@ -170,7 +171,16 @@ async def issue_sale_certificate(
     session: AsyncSession, *, sale_id: str, nominal: int, inscription: str, expires_at: datetime,
 ) -> Certificate:
     return await _issue(
-        session, sale_id=sale_id, manual_request_id=None, number=None,
+        session, source_column=Certificate.legacy_sale_id, source_id=sale_id, number=None,
+        nominal=nominal, inscription=inscription, expires_at=expires_at, actor_id=None,
+    )
+
+
+async def issue_shop_certificate(
+    session: AsyncSession, *, item_id: str, nominal: int, inscription: str, expires_at: datetime,
+) -> Certificate:
+    return await _issue(
+        session, source_column=Certificate.shop_order_item_id, source_id=item_id, number=None,
         nominal=nominal, inscription=inscription, expires_at=expires_at, actor_id=None,
     )
 
@@ -182,21 +192,18 @@ async def issue_manual_certificate(
     if not isinstance(number, str) or not _NUMBER_PATTERN.fullmatch(number):
         raise CertificateError(CertificateErrorCode.INVALID_NUMBER)
     return await _issue(
-        session, sale_id=None, manual_request_id=str(request_id), number=number,
+        session, source_column=Certificate.manual_request_id, source_id=str(request_id), number=number,
         nominal=nominal, inscription=inscription, expires_at=expires_at, actor_id=actor_id,
     )
 
 
 async def _issue(
-    session: AsyncSession, *, sale_id: str | None, manual_request_id: str | None,
+    session: AsyncSession, *, source_column: InstrumentedAttribute[str | None], source_id: str,
     number: str | None, nominal: int, inscription: str, expires_at: datetime, actor_id: str | None,
 ) -> Certificate:
     _validate_ruble_amount(nominal)
     expiry = _normalize_expiry(expires_at)
-    source = (
-        Certificate.sale_id == sale_id if sale_id is not None
-        else Certificate.manual_request_id == manual_request_id
-    )
+    source = source_column == source_id
     async with _ledger_write(session):
         existing = await session.scalar(
             select(Certificate).where(source).execution_options(populate_existing=True),
@@ -206,7 +213,7 @@ async def _issue(
                 nominal, inscription, expiry,
             ):
                 raise CertificateError(CertificateErrorCode.ISSUE_SOURCE_CONFLICT)
-            if manual_request_id is not None:
+            if source_column is Certificate.manual_request_id:
                 issued_by = await session.scalar(
                     select(CertificateOperation.actor_id).where(
                         CertificateOperation.certificate_id == existing.id,
@@ -224,7 +231,7 @@ async def _issue(
             certificate = await session.scalar(
                 insert(Certificate).values(
                     number=number if number is not None else _generate_number(),
-                    sale_id=sale_id, manual_request_id=manual_request_id,
+                    **{source_column.key: source_id},
                     nominal=nominal, balance=nominal, inscription=inscription,
                     issued_at=issued_at, expires_at=expiry,
                 ).on_conflict_do_nothing(index_elements=[Certificate.number]).returning(Certificate),

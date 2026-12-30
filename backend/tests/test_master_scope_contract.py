@@ -155,6 +155,8 @@ ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/certificates"): "administrator-only certificate route (#924)",
     ("POST", "/api/v1/certificates/generate-number"): "administrator-only certificate route (#924)",
     ("POST", "/api/v1/certificates"): "administrator-only certificate route (#924)",
+    ("GET", "/api/v1/certificates/shop-payment-reconciliation"): "administrator-only bank reconciliation (#922)",
+    ("POST", "/api/v1/certificates/shop-payment-reconciliation/{id}"): "administrator-only bank reconciliation mutation (#922)",
     ("GET", "/api/v1/certificates/settings"): "administrator-only certificate route (#924)",
     ("PATCH", "/api/v1/certificates/settings"): "administrator-only certificate route (#924)",
     ("PATCH", "/api/v1/certificates/settings/offers/{id}"): "administrator-only certificate route (#924)",
@@ -202,6 +204,9 @@ ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
     # ── ADR-015 public showcase: anonymous by design ──
     ("GET", "/api/v1/public/shop/offers"): "public catalog of published offers (#921)",
     ("POST", "/api/v1/public/shop/orders"): "anonymous checkout with server-validated offers and Origin check (#921)",
+    ("POST", "/api/v1/public/shop/orders/{id}/pay"): "shop payment route with checkout-key or gateway signature verification (#922)",
+    ("POST", "/api/v1/public/shop/orders/{id}/payment-status"): "shop payment route with checkout-key or gateway signature verification (#922)",
+    ("POST", "/api/v1/public/shop/modulbank/callback"): "shop payment route with checkout-key or gateway signature verification (#922)",
     ("GET", "/api/v1/public/photos"): "public showcase (ADR-015): forced is_public=True, minimal schema, unscoped by design",
     ("GET", "/api/v1/public/activities"): "public schedule showcase (ADR-015/#600): is_private IS NOT TRUE, minimal schema, unscoped by design",
     ("GET", "/api/v1/public/locations"): "public dictionary (ADR-015/#601): active + is_public rows only, minimal schema, unscoped by design",

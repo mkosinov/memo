@@ -86,7 +86,7 @@ test('admin-certificate-manual-issue', async ({ page, request }) => {
 });
 
 test('admin-certificate-settings', async ({ page, request }) => {
-  sqliteExecWithRetry(`sqlite3 "${testDb()}" "INSERT INTO shop_offers (id, kind, price_rub, nominal_rub, published) VALUES ('${randomUUID()}', 'certificate', 3000, 3750, false)"`);
+  sqliteExecWithRetry(`sqlite3 "${testDb()}" "INSERT INTO shop_offers (id, kind, price_kopecks, nominal_rub, published) VALUES ('${randomUUID()}', 'certificate', 300000, 3750, false)"`);
   await page.goto('/certificates');
   await page.getByRole('button', { name: 'Настройки', exact: true }).click();
   await page.getByLabel('Срок по умолчанию, дней').fill('90');

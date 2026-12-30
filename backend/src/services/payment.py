@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 from pydantic import BaseModel
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, select
 
 from src.domain.errors import (
     CashboxNotFoundError,
@@ -45,6 +45,7 @@ from src.services.cashbox_posting import (
 )
 from src.services.decorators import transactional
 from src.services.generic import GenericService
+from src.services.record_payment_totals import record_paid_amount
 from src.util.utc import utc_now
 
 if TYPE_CHECKING:
@@ -825,10 +826,8 @@ async def get_payment_totals(
         if not own_ids:
             return {}
         record_ids = own_ids
-    stmt = (
-        select(Payment.record_id, func.sum(Payment.amount))
-        .where(Payment.record_id.in_(record_ids))
-        .group_by(Payment.record_id)
-    )
+    paid = record_paid_amount()
+    has_money = select(Payment.id).where(Payment.record_id == Record.id).exists()
+    stmt = select(Record.id, paid).where(Record.id.in_(record_ids), (paid != 0) | has_money)
     result = await db_session.execute(stmt)
     return {row[0]: row[1] for row in result.all()}

@@ -538,7 +538,7 @@ echo "[shard-$SHARD_ID] Database seeded."
 # restore of every table except audit_logs/sessions. Generation failure
 # aborts the stack (set -e): a missing canon must fail loudly, and a stale
 # file from a previous stack is removed by the generator itself.
-python3 "$ROOT_DIR/scripts/gen_seed_canon.py" "$ABS_DB_PATH" "$ABS_DB_PATH.canon.sql"
+python3 "$ROOT_DIR/scripts/gen_seed_canon.py" "$ABS_DB_PATH" "$ABS_DB_PATH.canon.sql" --certificate-test-reset
 
 # ── #483/#484: notification dispatcher + worker children (spec §3.5/§3.8) ──
 # Enabled mode ONLY (default mode never spawns them — S2). Same spawn form

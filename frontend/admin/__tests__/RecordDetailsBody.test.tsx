@@ -9,7 +9,7 @@
  *
  * The component is pure (props in, DOM out) — no provider mocks needed.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
 import type { PaymentResponse, RecordView } from '@memo/api-client';
@@ -69,6 +69,12 @@ function renderBody(payments: PaymentResponse[]) {
 }
 
 // ─── Payment-row labels: cashbox_name + legacy fallback (#850) ───────────────
+
+vi.mock('@/app/components/shared/record/blocks/CertificatePayments', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/components/shared/record/blocks/CertificatePayments')>(),
+  CertificatePayments: () => null,
+  useCertificatePayments: () => ({ data: [] }),
+}));
 
 describe('RecordDetailsBody — payment-row labels (#850 Task 9.2)', () => {
   it('a payment with a cashbox shows its real cashbox_name', () => {

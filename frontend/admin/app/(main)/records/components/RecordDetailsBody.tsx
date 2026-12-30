@@ -1,6 +1,8 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
+import { CertificatePayments, certificatePaidAmount, useCertificatePayments } from '@/app/components/shared/record/blocks/CertificatePayments';
 import type { PaymentResponse, RecordView } from '@memo/api-client';
 import { parseLocalISO, formatTime } from '@/lib/datetime';
 import { DiamondIcon } from '@/app/components/shared/DiamondIcon';
@@ -31,7 +33,11 @@ export interface RecordDetailsBodyProps {
  * same body inside the fullscreen Modal. No duplicated markup.
  */
 export function RecordDetailsBody({ record, payments, onClientClick }: RecordDetailsBodyProps) {
-  const total = record.visits.reduce((s, v) => s + v.price, 0);
+  const { data: certificatePayments } = useCertificatePayments(record.id);
+  const total =record.visits.reduce((s, v) => s + v.price, 0);
+
+  const certificatePaid = certificatePaidAmount(certificatePayments);
+  const due = Math.max(0, total - certificatePaid - payments.reduce((sum, payment) => sum + payment.amount, 0));
 
   return (
     <>
@@ -97,6 +103,10 @@ export function RecordDetailsBody({ record, payments, onClientClick }: RecordDet
       {/* Payments */}
       <div className="rounded-lg border p-3" style={{ borderColor: 'var(--line)', backgroundColor: 'var(--white)' }}>
         <div className="text-xs mb-2" style={{ color: 'var(--ink-light)' }}>Оплата</div>
+        <CertificatePayments recordId={record.id} due={record.status === 'cancelled' ? 0 : due} />
+        {certificatePaid > 0 && due > 0 && (
+          <Link className="text-sm underline" href={`/records/${record.id}`}>Внести денежную доплату</Link>
+        )}
         {payments.length > 0 ? (
           <div className="space-y-2">
             {payments.map((payment) => (
@@ -110,7 +120,7 @@ export function RecordDetailsBody({ record, payments, onClientClick }: RecordDet
             ))}
           </div>
         ) : (
-          <div className="text-sm" style={{ color: 'var(--ink-light)' }}>Нет платежей</div>
+          <div className="text-sm" style={{ color: 'var(--ink-light)' }}>{certificatePaid ? 'Нет денежных платежей' : 'Нет платежей'}</div>
         )}
       </div>
 

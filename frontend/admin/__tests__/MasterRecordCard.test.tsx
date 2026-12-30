@@ -16,6 +16,12 @@ import type { MyMasterRecordDetail, MyMasterRecordSummary } from '@memo/api-clie
 
 // ─── Mock battery ────────────────────────────────────────────────────────────
 
+vi.mock('@/app/components/shared/record/blocks/CertificatePayments', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/components/shared/record/blocks/CertificatePayments')>(),
+  CertificatePayments: () => null,
+  useCertificatePayments: () => ({ data: [] }),
+}));
+
 vi.mock('@tanstack/react-query', () => ({
   useQuery: vi.fn(),
 }));

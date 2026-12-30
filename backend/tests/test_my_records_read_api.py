@@ -168,7 +168,7 @@ class TestContract:
         # custom_price, tariff_id, visitor_id, record_id, created/updated.
         assert set(item) == {
             "id", "activity_date", "activity_start", "activity_end",
-            "service_title", "comment", "visits",
+            "service_title", "comment", "visits", "paid",
         }
         assert item["id"] == record["id"]
         assert item["service_title"] == record["service_title"]

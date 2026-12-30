@@ -299,8 +299,13 @@ async def _truncate_all_tables(engine):
         await conn.execute(text("PRAGMA foreign_keys=OFF"))
         for stmt in drop_cashbox_triggers:
             await conn.execute(text(stmt))
+        certificate_delete_guard = (await conn.execute(text(
+            "SELECT sql FROM sqlite_master WHERE name = 'certificate_operations_no_delete'",
+        ))).scalar_one()
+        await conn.execute(text("DROP TRIGGER certificate_operations_no_delete"))
         for table in reversed(Base.metadata.sorted_tables):
             await conn.execute(text(f"DELETE FROM {table.name}"))
+        await conn.execute(text(certificate_delete_guard))
         for stmt in recreate_cashbox_triggers:
             await conn.execute(text(stmt))
         await conn.execute(text("PRAGMA foreign_keys=ON"))

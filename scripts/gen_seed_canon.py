@@ -124,6 +124,26 @@ def has_unlock_marker_table(conn: sqlite3.Connection) -> bool:
     return bool(row and row[0])
 
 
+def prepare_certificate_test_reset(conn: sqlite3.Connection) -> bool:
+    """Let the test fixture reset its isolated certificate ledger atomically."""
+    trigger = "certificate_operations_no_delete"
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE name = ?", (trigger,)).fetchone()
+    if row is None or not has_unlock_marker_table(conn):
+        return False
+
+    marker = "certificate-unlock-seed-reset-marker"
+    if marker not in row[0]:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(f"DROP TRIGGER {trigger}")
+            guard = (
+                "WHEN NOT EXISTS (SELECT 1 FROM cashbox_operations_unlock "
+                f"WHERE id = '{marker}')"
+            )
+            conn.execute(row[0].replace("\nBEGIN", f"\n{guard}\nBEGIN", 1))
+    return True
+
+
 def dump_table(conn: sqlite3.Connection, table: str, out) -> None:
     cols = [r[1] for r in conn.execute(f'PRAGMA table_info("{table}")').fetchall()]
     if not cols:
@@ -135,16 +155,19 @@ def dump_table(conn: sqlite3.Connection, table: str, out) -> None:
 
 
 def main() -> None:
-    if len(sys.argv) != 3:
-        sys.exit(f"usage: {sys.argv[0]} <db-path> <out-path>")
-    db_path, out_path = sys.argv[1], sys.argv[2]
+    if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] != "--certificate-test-reset"):
+        sys.exit(f"usage: {sys.argv[0]} <db-path> <out-path> [--certificate-test-reset]")
+    db_path, out_path = sys.argv[1:3]
 
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    prepare_fixture = len(sys.argv) == 4
+    mode = "rw" if prepare_fixture else "ro"
+    conn = sqlite3.connect(f"file:{db_path}?mode={mode}", uri=True)
     try:
         tables = list_tables(conn)
         if not tables:
             sys.exit(f"[gen_seed_canon] no tables found in {db_path} — was the stack seeded?")
         unlock_marker = has_unlock_marker_table(conn)
+        certificate_reset = prepare_fixture and prepare_certificate_test_reset(conn)
 
         # Remove a stale canon up front: a failed generation must abort the
         # stack (set -e in the shard script), never silently keep the old file.
@@ -179,7 +202,17 @@ def main() -> None:
                     )
                 out.write("BEGIN IMMEDIATE;\n")
                 for t in tables:
+                    if t == "certificate_operations" and certificate_reset:
+                        out.write(
+                            "INSERT INTO cashbox_operations_unlock (id)"
+                            " VALUES ('certificate-unlock-seed-reset-marker');\n"
+                        )
                     out.write(f'DELETE FROM "{t}";\n')
+                    if t == "certificate_operations" and certificate_reset:
+                        out.write(
+                            "DELETE FROM cashbox_operations_unlock"
+                            " WHERE id = 'certificate-unlock-seed-reset-marker';\n"
+                        )
                 for t in tables:
                     dump_table(conn, t, out)
                 out.write("COMMIT;\n")

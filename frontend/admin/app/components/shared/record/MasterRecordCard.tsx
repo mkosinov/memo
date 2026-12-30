@@ -202,6 +202,7 @@ function MasterRecordCompositionBody({ detail }: { detail: MyMasterRecordDetail 
       )}
       <RecordPaymentsTable
         payments={paymentRows}
+        recordId={detail.id}
         isReadOnly
         onAddPayment={READ_ONLY_NEVER}
         onPatchPayment={READ_ONLY_NEVER}

@@ -22,6 +22,12 @@ import { createMockRecordsContext } from './helpers/mockContexts';
 
 // ─── useIsMobile seam — controllable per-test (canon: page.test.tsx) ────────
 
+vi.mock('@/app/components/shared/record/blocks/CertificatePayments', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/components/shared/record/blocks/CertificatePayments')>(),
+  CertificatePayments: () => null,
+  useCertificatePayments: () => ({ data: [] }),
+}));
+
 vi.mock('@/hooks/useIsMobile', () => ({
   useIsMobile: vi.fn(() => ({ isMobile: false, isReady: false })),
 }));

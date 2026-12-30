@@ -17,7 +17,6 @@ from src.events.emitter import mark_changed
 from src.models.activity import Activity
 from src.models.client import Client
 from src.models.enums import ArchiveStatus
-from src.models.payment import Payment
 from src.models.record import Record
 from src.repositories.client import ClientRepository, get_client_repository
 from src.repositories.search import SearchField, ids_in_predicate, search_predicate
@@ -30,6 +29,7 @@ from src.schemas.client import (
 )
 from src.schemas.common import PaginatedResponse
 from src.services.generic import ArchiveService
+from src.services.record_payment_totals import record_paid_amount
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -384,9 +384,8 @@ def _missed_records_sq() -> ScalarSelect[Any]:
 
 def _total_paid_sq() -> ScalarSelect[Any]:
     return (
-        select(func.coalesce(func.sum(Payment.amount), 0))
-        .select_from(Payment)
-        .join(Record, Payment.record_id == Record.id)
+        select(func.coalesce(func.sum(record_paid_amount()), 0))
+        .select_from(Record)
         .where(Record.client_id == Client.id)
         .correlate(Client)
         .scalar_subquery()

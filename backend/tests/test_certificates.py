@@ -319,3 +319,37 @@ async def test_certificate_expiry(sessions, monkeypatch):
         await _issue(sessions, sale_id="expired-new")
     with pytest.raises(CertificateError, match="certificate_number_taken"):
         await _manual(sessions, number=certificate.number, expires_at=EXPIRY + timedelta(days=2))
+
+
+@pytest.mark.parametrize("same_key", [False, True])
+async def test_admin_record_refund_once_even_after_expiry(sessions, monkeypatch, same_key):
+    certificate = await _issue(sessions)
+    debit = await _debit(sessions, certificate)
+    monkeypatch.setattr(ledger, "utc_now", lambda: EXPIRY + timedelta(days=1))
+    first_key = uuid4()
+    second_key = first_key if same_key else uuid4()
+
+    async def reverse(key):
+        return await ledger.run_certificate_transaction(
+            sessions, lambda session: ledger.reverse_admin_record_debit(
+                session, record_id=ADMIN.target_id, debit_id=debit.operation_id,
+                request_id=key, actor_id="admin-1",
+            ),
+        )
+
+    results = await asyncio.gather(reverse(first_key), reverse(second_key), return_exceptions=True)
+    successes = [(key, result) for key, result in zip((first_key, second_key), results, strict=True)
+                 if isinstance(result, ledger.DebitResult)]
+    assert len(successes) == (2 if same_key else 1)
+    key, returned = successes[0]
+    assert returned.amount == 1500
+    assert returned.balance_after == NOMINAL
+    assert await reverse(key) == returned
+    if not same_key:
+        assert any(
+            isinstance(result, CertificateError) and result.code == CertificateErrorCode.ALREADY_REVERSED
+            for result in results
+        )
+    await _assert_ledger(sessions, certificate, NOMINAL, -1500, 1500)
+    with pytest.raises(CertificateError, match="certificate_expired"):
+        await _debit(sessions, certificate)

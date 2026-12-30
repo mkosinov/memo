@@ -62,13 +62,22 @@ class CertificateOperation(Base):
         CheckConstraint(
             "(kind = 'issue' AND amount > 0 AND balance_after = amount "
             "AND request_id IS NULL AND channel IS NULL AND target_kind IS NULL "
-            "AND target_id IS NULL) OR "
+            "AND target_id IS NULL AND reversal_of_id IS NULL) OR "
             "(kind = 'debit' AND amount < 0 AND request_id IS NOT NULL "
             "AND channel IS NOT NULL AND channel IN ('admin', 'online') "
             "AND target_kind IS NOT NULL AND target_kind IN ('record', 'sale') "
-            "AND target_id IS NOT NULL AND (channel = 'online' OR actor_id IS NOT NULL))",
+            "AND target_id IS NOT NULL AND (channel = 'online' OR actor_id IS NOT NULL) "
+            "AND reversal_of_id IS NULL) OR "
+            "(kind = 'refund' AND amount > 0 AND request_id IS NOT NULL "
+            "AND length(request_id) = 36 AND substr(request_id, 9, 1) = '-' "
+            "AND substr(request_id, 14, 1) = '-' AND substr(request_id, 19, 1) = '-' "
+            "AND substr(request_id, 24, 1) = '-' AND length(replace(request_id, '-', '')) = 32 "
+            "AND lower(replace(request_id, '-', '')) NOT GLOB '*[^0-9a-f]*' AND channel IS NOT NULL AND channel = 'admin' "
+            "AND target_kind IS NOT NULL AND target_kind = 'record' "
+            "AND target_id IS NOT NULL AND actor_id IS NOT NULL AND reversal_of_id IS NOT NULL)",
             name="ck_certificate_operation_context",
         ),
+        Index("ix_certificate_operations_target", "target_kind", "target_id", "kind"),
         Index(
             "ux_certificate_operations_issue", "certificate_id",
             unique=True, sqlite_where=text("kind = 'issue'"),
@@ -90,6 +99,7 @@ class CertificateOperation(Base):
     channel: Mapped[str | None]
     target_kind: Mapped[str | None]
     target_id: Mapped[str | None]
+    reversal_of_id: Mapped[int | None] = mapped_column(unique=True)
     actor_id: Mapped[str | None] = mapped_column(String(36))
 
 
@@ -128,8 +138,24 @@ WHEN EXISTS (SELECT 1 FROM certificate_operations WHERE id = NEW.id)
       SELECT 1 FROM certificate_operations
       WHERE certificate_id = NEW.certificate_id AND request_id = NEW.request_id
   ))
+  OR (NEW.reversal_of_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM certificate_operations WHERE reversal_of_id = NEW.reversal_of_id
+  ))
 BEGIN
     SELECT RAISE(ABORT, 'certificate operation already exists');
+END
+"""),
+    (CertificateOperation, """
+CREATE TRIGGER certificate_operations_refund_debit BEFORE INSERT ON certificate_operations
+WHEN NEW.kind = 'refund' AND NOT EXISTS (
+    SELECT 1 FROM certificate_operations AS debit
+    WHERE debit.id = NEW.reversal_of_id AND debit.kind = 'debit'
+      AND debit.channel = 'admin' AND debit.target_kind = 'record'
+      AND debit.certificate_id = NEW.certificate_id AND debit.target_id = NEW.target_id
+      AND debit.amount = -NEW.amount
+)
+BEGIN
+    SELECT RAISE(ABORT, 'certificate refund does not match debit');
 END
 """),
     (CertificateOperation, """

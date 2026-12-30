@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 from src.domain.deletion import collect_dependency_ids
 from src.events.emitter import mark_changed
 from src.services.activity import get_activity_service
+from src.services.certificate_deletion import ensure_no_active_certificate_payments
 from src.services.decorators import transactional
 from src.services.payment import get_payment_service
 from src.services.photo import get_photo_service
@@ -100,6 +101,7 @@ async def delete_activity(db_session: AsyncSession, id: str) -> bool:
     )
     if activity is None:
         return False
+    await ensure_no_active_certificate_payments(db_session, activity_id=id, deleting=True)
     model = type(activity)
 
     # ── Record id-set via the READY collector — the same call the route

@@ -36,6 +36,7 @@ export function toMyRecordCardView(raw: MyRecordItem): MyRecordCardView {
     timeFormatted: `${formatTime(raw.activity_start)}–${formatTime(raw.activity_end)}`,
     serviceTitle: raw.service_title,
     comment: raw.comment,
+    ...(raw.paid ? { paidFormatted: formatPrice(raw.paid) } : {}),
     visits: raw.visits.map(toVisitRowView),
   };
 }

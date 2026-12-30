@@ -208,7 +208,7 @@ def render_print_schedule(
 ) -> bytes:
     _load_fonts()
     output = BytesIO()
-    canvas = Canvas(output, pagesize=A4)
+    canvas = Canvas(output, pagesize=A4, initialFontName=_REGULAR)
     canvas.drawImage(str(_ASSETS / "background.jpg"), 0, 0, _WIDTH, _HEIGHT)
     _logo(canvas, hotel_logo, 177)
     _logo(canvas, studio_logo, 248)

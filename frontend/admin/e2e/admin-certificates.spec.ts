@@ -52,7 +52,7 @@ async function addCash(page: Page) {
 test('admin-certificate-registry', async ({ page }) => {
   const certificate = { id: randomUUID() };
   sqliteExecWithRetry(`sqlite3 "${testDb()}" "INSERT INTO certificates
-    (id, number, sale_id, nominal, balance, inscription, issued_at, expires_at)
+    (id, number, legacy_sale_id, nominal, balance, inscription, issued_at, expires_at)
     VALUES ('${certificate.id}', 'Ab123Z', '${randomUUID()}', 5000, 5000, '',
             '2025-01-01 00:00:00.000000', '2025-01-02 00:00:00.000000');
     INSERT INTO certificate_operations (certificate_id, kind, amount, balance_after, operation_at)

@@ -102,6 +102,7 @@ Location is one of the 5 archive-aware entities. PUT/PATCH no longer accept `is_
 | Relation | Nullable? | Action | User choice? |
 |---|---|---|---|
 | **activities** (location_id) | NOT NULL | **block** | N/A — `allowed_actions: []`. Activity has no `is_active`, cannot be archived; user must remove activities manually OR archive the location. |
+| **shop_paintings** (studio_id) | NOT NULL | **block** | Картины нужно перенести перед физическим удалением (#917). |
 | **location_tags** (join) | NOT NULL PK | **cascade** (auto) | auto — join table rows deleted automatically. |
 | **photos** (location_id) | nullable | **nullify** (auto) | auto — photo survives, becomes owner-less (GH #211). |
 

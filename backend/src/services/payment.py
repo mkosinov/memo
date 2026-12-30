@@ -143,7 +143,7 @@ class PaymentService(GenericService[PaymentCreate, PaymentUpdate, PaymentRespons
         the shared contract) AND conjunctively with the scope — the base
         ``GenericService._list_stmt`` semantics are preserved.
         """
-        stmt = select(Payment)
+        stmt = select(Payment).where(Payment.record_id.is_not(None))
         if master_key is not None:
             stmt = (
                 stmt.join(Record, Payment.record_id == Record.id)
@@ -598,7 +598,7 @@ class PaymentService(GenericService[PaymentCreate, PaymentUpdate, PaymentRespons
         the payment does not exist.
         """
         row = await db_session.get(Payment, id)
-        if row is None:
+        if row is None or row.record_id is None:
             return None
         if data.method is not None:
             cashbox = await self._resolve_cashbox(
@@ -660,7 +660,7 @@ class PaymentService(GenericService[PaymentCreate, PaymentUpdate, PaymentRespons
         """
         payload = self._patch_payload(data)
         row = await db_session.get(Payment, id)
-        if row is None:
+        if row is None or row.record_id is None or row.amount is None:
             return None
         method = payload.pop("method", None)
         cashbox: Cashbox | None = None
@@ -716,7 +716,7 @@ class PaymentService(GenericService[PaymentCreate, PaymentUpdate, PaymentRespons
         those paths stage nothing.
         """
         row = await db_session.get(Payment, id)
-        if row is None:
+        if row is None or row.record_id is None:
             return False
         await self._stage_delete_compensation(
             db_session, payment_id=str(row.id), cashbox_id=row.cashbox_id

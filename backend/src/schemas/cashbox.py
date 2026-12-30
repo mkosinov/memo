@@ -327,4 +327,5 @@ class CashboxOperationView(BaseModel):
     cashbox_name: str | None = None
     reason: str | None = None
     actor_id: str | None = None
+    sale_id: str | None = None
     payment: CashboxOperationPaymentLink | None = None

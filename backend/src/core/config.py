@@ -26,6 +26,21 @@ class Settings(BaseSettings):
     # that compares ENV == "production". Staging deploys set ENV=production.
     ENV: Literal["development", "testing", "production"] = "development"
     PROJECT_NAME: str = "Memo Backend"
+    SHOP_PAYMENTS_ENABLED: bool = False
+    SHOP_PAYMENT_ORIGIN: str = ""
+    SHOP_PAYMENT_CASHBOX_ID: str = ""
+    MODULBANK_MERCHANT: str = ""
+    MODULBANK_SECRET: SecretStr = SecretStr("")
+    MODULBANK_TEST_SECRET: SecretStr = SecretStr("")
+    MODULBANK_TESTING: bool = True
+    MODULBANK_CALLBACK_URL: str = ""
+    MODULBANK_TIMEZONE: str = ""
+    MODULBANK_RECEIPTS: bool = False
+    MODULBANK_RECEIPT_SNO: str = ""
+    MODULBANK_RECEIPT_OBJECT: str = ""
+    MODULBANK_RECEIPT_METHOD: str = ""
+    MODULBANK_RECEIPT_VAT: str = ""
+
     CORS_ORIGINS: Annotated[list[str], NoDecode] = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",

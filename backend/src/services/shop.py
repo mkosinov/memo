@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.config import settings as app_settings
 from src.models.shop import CertificateSettings, ShopOffer, ShopOrder, ShopOrderItem
 from src.schemas.shop import (
     CertificateSnapshot,
@@ -48,7 +49,8 @@ async def list_shop_offers(session: AsyncSession) -> list[ShopOfferView]:
     return [
         ShopOfferView(
             id=UUID(offer.id),
-            price_rub=offer.price_rub,
+            price_rub=offer.price_kopecks // 100,
+            price_kopecks=offer.price_kopecks,
             details=CertificateTerms.model_validate(
                 {
                     "nominal_rub": offer.nominal_rub,
@@ -85,15 +87,18 @@ def _receipt(order: ShopOrder, items: list[ShopOrderItem]) -> ShopOrderView:
     return ShopOrderView(
         id=UUID(order.id),
         currency="RUB",
-        total_rub=order.total_rub,
+        total_rub=order.total_kopecks / 100,
+        total_kopecks=order.total_kopecks,
+        payment_configured=bool(app_settings.SHOP_PAYMENT_ORIGIN),
         created_at=order.created_at.replace(tzinfo=UTC),
-        status="pending_payment",
+        status="paid" if order.status == "paid" else "pending_payment",
         items=[
             ShopItemView(
                 id=UUID(item.id),
                 offer_id=UUID(item.offer_id),
                 kind=cast("Literal['certificate']", item.kind),
-                price_rub=item.price_rub,
+                price_rub=item.price_kopecks / 100,
+                price_kopecks=item.price_kopecks,
                 details=CertificateSnapshot.model_validate(item.details),
             )
             for item in items
@@ -134,7 +139,7 @@ async def checkout(session: AsyncSession, request: ShopCheckout) -> tuple[ShopOr
                         raise CheckoutConflictError("offer_unavailable", index)
                     if (
                         selection.kind != offer.kind
-                        or selection.expected_price_rub != offer.price_rub
+                        or selection.expected_price_rub * 100 != offer.price_kopecks
                     ):
                         raise CheckoutConflictError("offer_changed", index)
                     handler = _item_handlers.get(offer.kind)
@@ -146,7 +151,7 @@ async def checkout(session: AsyncSession, request: ShopCheckout) -> tuple[ShopOr
                             offer_id=offer.id,
                             position=index,
                             kind=offer.kind,
-                            price_rub=offer.price_rub,
+                            price_kopecks=offer.price_kopecks,
                             details=snapshot.model_dump(),
                         )
                     )
@@ -156,7 +161,7 @@ async def checkout(session: AsyncSession, request: ShopCheckout) -> tuple[ShopOr
                     items_digest=items_digest,
                     created_at=datetime.now(UTC).replace(tzinfo=None),
                     currency="RUB",
-                    total_rub=sum(item.price_rub for item in items),
+                    total_kopecks=sum(item.price_kopecks for item in items),
                     status="pending_payment",
                 )
                 session.add(order)

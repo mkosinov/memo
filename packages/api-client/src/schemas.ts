@@ -1191,6 +1191,7 @@ export const CashboxOperationSchema = z.object({
   reason: z.string().nullable(),
   actor_id: z.string().nullable(),
   payment: CashboxOperationPaymentLinkSchema.nullable(),
+  sale_id: z.string().nullable().optional(),
 }).strict();
 export type CashboxOperation = z.infer<typeof CashboxOperationSchema>;
 export const CashboxOperationListResponseSchema = paginatedSchema(CashboxOperationSchema).strict();

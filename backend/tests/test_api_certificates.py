@@ -51,8 +51,8 @@ def test_registry_issue_and_settings(api_client):
 
     offer_id = str(uuid4())
     query_db_params(
-        "INSERT INTO shop_offers (id, kind, price_rub, nominal_rub, published) "
-        "VALUES (:id, 'certificate', 3000, 3750, false)", {"id": offer_id},
+        "INSERT INTO shop_offers (id, kind, price_kopecks, nominal_rub, published) "
+        "VALUES (:id, 'certificate', 300000, 3750, false)", {"id": offer_id},
     )
     settings = _assert_status(api_client.patch(f"{REGISTRY}/settings", json={"validity_days": 90}), 200)
     assert settings["validity_days"] == 90

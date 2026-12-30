@@ -157,3 +157,57 @@ test("shop-empty-catalog", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Магазин" })).toBeVisible();
   await expect(page.getByText("Сейчас нет доступных сертификатов")).toBeVisible();
 });
+
+for (const scenario of [
+  { name: "shop-modulbank-start", status: "available", expected: "" },
+  { name: "shop-modulbank-paid", status: "paid", expected: "Заказ оплачен" },
+  { name: "shop-modulbank-pending", status: "checking", expected: "Проверяем оплату" },
+  { name: "shop-modulbank-retry", status: "failed", expected: "Оплата не прошла" },
+] as const) {
+  test(scenario.name, async ({ page }) => {
+    const orderId = crypto.randomUUID();
+    let key = "";
+    let sent = 0;
+    const bank = "https://pay.modulbank.ru/bill-test";
+    await page.route("**/api/v1/public/shop/offers", route => route.fulfill({ json: [offer] }));
+    await page.route("**/api/v1/public/shop/orders", route => {
+      const checkout = route.request().postDataJSON() as Checkout;
+      key = checkout.request_id;
+      return route.fulfill({
+        status: 201,
+        json: { ...receipt(checkout), id: orderId, total_rub: 2399.50, total_kopecks: 239950 },
+      });
+    });
+    await page.route(`**/shop/orders/${orderId}/payment-status`, route => {
+      expect(route.request().postDataJSON()).toEqual({ key });
+      return route.fulfill({ json: {
+        order_id: orderId,
+        status: scenario.status,
+        ...(scenario.status === "failed" ? { payment_url: bank } : {}),
+      } });
+    });
+    await page.route(`**/shop/orders/${orderId}/pay`, route => {
+      expect(route.request().postDataJSON()).toEqual({ key });
+      sent += 1;
+      return route.fulfill({ json: { order_id: orderId, status: "pending", payment_url: bank } });
+    });
+    await page.route(bank, route => route.fulfill({ body: "Платёжная страница" }));
+    await openCertificates(page);
+    await expect(page.getByText(/Цена 2\s400\s₽/)).toBeVisible();
+    await page.getByRole("button", { name: "Добавить в корзину" }).click();
+    await page.getByRole("button", { name: "Оформить заказ" }).click();
+
+    if (scenario.status === "available" || scenario.status === "failed") {
+      if (scenario.expected) await expect(page.getByText(scenario.expected, { exact: false })).toBeVisible();
+      await expect(page.getByText(/2\s399,50\s₽/)).toBeVisible();
+      await page.getByRole("button", { name: "Оплатить заказ" }).click();
+      await expect(page).toHaveURL(bank);
+      expect(sent).toBe(1);
+    } else {
+      await expect(page.getByRole("heading", { name: "Заказ создан" })).toBeVisible();
+      await page.goto(`/shop?order=${orderId}`);
+      await expect(page.getByText(scenario.expected)).toBeVisible();
+      expect(sent).toBe(0);
+    }
+  });
+}

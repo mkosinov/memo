@@ -249,6 +249,9 @@ class TestPublicRoutes:
             ("GET", "/api/v1/public/photos"),
             ("GET", "/api/v1/public/shop/offers"),
             ("POST", "/api/v1/public/shop/orders"),
+            ("POST", "/api/v1/public/shop/orders/{id}/pay"),
+            ("POST", "/api/v1/public/shop/orders/{id}/payment-status"),
+            ("POST", "/api/v1/public/shop/modulbank/callback"),
             # GH #600: the anonymous schedule list — minimal audience
             # schema, private rows excluded server-side.
             ("GET", "/api/v1/public/activities"),

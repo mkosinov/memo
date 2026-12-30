@@ -1,6 +1,6 @@
 """Payment ORM model."""
 
-from sqlalchemy import ForeignKey, Integer, String
+from sqlalchemy import CheckConstraint, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.models.abstract import AbstractModel
@@ -11,8 +11,20 @@ from src.models.enums import PaymentMethod
 class Payment(AbstractModel):
     __tablename__ = "payments"
 
-    record_id: Mapped[str] = mapped_column(String(36), ForeignKey("records.id"))
-    amount: Mapped[int] = mapped_column(Integer)
+    __table_args__ = (
+        CheckConstraint(
+            "(record_id IS NOT NULL AND sale_id IS NULL AND amount IS NOT NULL "
+            "AND amount_kopecks IS NULL) OR "
+            "(record_id IS NULL AND sale_id IS NOT NULL AND amount IS NULL "
+            "AND typeof(amount_kopecks) = 'integer' AND amount_kopecks > 0)",
+            name="ck_payment_target_amount",
+        ),
+    )
+
+    record_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("records.id"))
+    sale_id: Mapped[str | None] = mapped_column(ForeignKey("shop_orders.id"), unique=True)
+    amount_kopecks: Mapped[int | None]
+    amount: Mapped[int | None] = mapped_column(Integer)
     # #850: the ONE cashbox link — nullable only for legacy payments
     # (backfilled rows keep NULL until manually assigned). The old
     # ``method`` DB column is gone (dropped by the #850 migration); the

@@ -21,6 +21,7 @@ class ShopOfferView(BaseModel):
     kind: Literal["certificate"] = "certificate"
     currency: Literal["RUB"] = "RUB"
     price_rub: int
+    price_kopecks: int
     details: CertificateTerms
 
 
@@ -65,14 +66,17 @@ class ShopItemView(BaseModel):
     id: UUID
     offer_id: UUID
     kind: Literal["certificate"]
-    price_rub: int
+    price_rub: float
+    price_kopecks: int
     details: CertificateSnapshot
 
 
 class ShopOrderView(BaseModel):
     id: UUID
     currency: Literal["RUB"]
-    total_rub: int
+    total_rub: float
+    total_kopecks: int
+    payment_configured: bool
     created_at: datetime
-    status: Literal["pending_payment"]
+    status: Literal["pending_payment", "paid"]
     items: list[ShopItemView]

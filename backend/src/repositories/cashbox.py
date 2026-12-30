@@ -123,7 +123,7 @@ class CashboxRepository(ArchiveRepository):
     # ─── The operations ledger (#850 Task 3) ──────────────────────────
 
     @staticmethod
-    def _operations_stmt(cashbox_id: str) -> Select[tuple[CashboxOperation, int, str | None, str | None]]:
+    def _operations_stmt(cashbox_id: str) -> Select[tuple[CashboxOperation, int, str | None, str | None, str | None]]:
         """Ledger rows of ONE cashbox + running balance + the payment link.
 
         The balance window runs over the FULL ledger in the chronological
@@ -156,6 +156,7 @@ class CashboxRepository(ArchiveRepository):
                 balance.c.balance_after_kopecks,
                 Payment.id,
                 Payment.record_id,
+                Payment.sale_id,
             )
             .outerjoin(Payment, Payment.id == CashboxOperation.payment_source_id)
             .outerjoin(balance, balance.c.operation_id == CashboxOperation.id)
@@ -170,7 +171,7 @@ class CashboxRepository(ArchiveRepository):
         ids: Sequence[UUID] | None = None,
         limit: int | None = None,
         offset: int = 0,
-    ) -> tuple[list[Row[tuple[CashboxOperation, int, str | None, str | None]]], int]:
+    ) -> tuple[list[Row[tuple[CashboxOperation, int, str | None, str | None, str | None]]], int]:
         """One page of the ledger, issued order ``posted_at DESC, id DESC``.
 
         The issued order is the API contract (#850 spec «API и
@@ -225,7 +226,7 @@ class CashboxRepository(ArchiveRepository):
         session: AsyncSession,
         cashbox_id: str,
         operation_id: str,
-    ) -> Row[tuple[CashboxOperation, int, str | None, str | None]] | None:
+    ) -> Row[tuple[CashboxOperation, int, str | None, str | None, str | None]] | None:
         """ONE ledger row with its running balance, or ``None`` if absent.
 
         Same row shape as ``list_operations`` (the

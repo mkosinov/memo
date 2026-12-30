@@ -1,12 +1,12 @@
 """Administrative certificate registry and shop settings."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -22,7 +22,13 @@ from src.auth.permissions import verify_fetch_metadata
 from src.db import SessionDep, db_manager
 from src.models.certificate import Certificate, CertificateOperation
 from src.models.record import Record
-from src.models.shop import CertificateSettings, ShopOffer
+from src.models.shop import (
+    CertificateSettings,
+    ShopOffer,
+    ShopOrderItem,
+    ShopPaymentAttempt,
+    ShopPaymentNotice,
+)
 from src.models.staff import Staff
 from src.schemas.common import PaginatedResponse
 from src.schemas.pagination import MAX_LIST_IDS, PageParams, PaginationParams, _dedup_ids
@@ -32,11 +38,59 @@ from src.services.certificates import (
     issue_manual_certificate,
     run_certificate_transaction,
 )
+from src.services.modulbank import GatewayError
 from src.services.shop import get_validity_days
+from src.services.shop_payments import OrderUnavailableError, resolve_attempt
 from src.util.utc import utc_now
 
 router = APIRouter(tags=["certificates"], dependencies=[Depends(require_certificate_admin)])
 _WRITE = [Depends(verify_fetch_metadata)]
+
+
+class PaymentResolution(BaseModel):
+    action: Literal["bind", "check", "close_unpaid", "record_refund"]
+    evidence: Annotated[str, Field(min_length=8, max_length=500)]
+    bill_id: Annotated[str, Field(min_length=1, max_length=50)] | None = None
+    transaction_id: Annotated[str, Field(min_length=1, max_length=50)] | None = None
+
+
+@router.get("/shop-payment-reconciliation")
+async def shop_payment_report(session: SessionDep) -> list[dict[str, str | None]]:
+    result = []
+    attempts = (await session.scalars(select(ShopPaymentAttempt).where(or_(
+        ShopPaymentAttempt.state.in_(("needs_review", "registration_unknown")),
+        (ShopPaymentAttempt.state.in_(("open", "creating")))
+        & (ShopPaymentAttempt.created_at <= utc_now() - timedelta(days=1)),
+    )).order_by(ShopPaymentAttempt.created_at.desc()).limit(100))).all()
+    for attempt in attempts:
+        result.append({
+            "attempt_id": attempt.id, "order_id": attempt.order_id, "bill_id": attempt.bill_id,
+            "transaction_id": attempt.transaction_id, "reason": attempt.reason or attempt.state,
+        })
+    extra = (await session.execute(select(ShopPaymentAttempt, ShopPaymentNotice).join(
+        ShopPaymentNotice, ShopPaymentNotice.attempt_id == ShopPaymentAttempt.id,
+    ).where(ShopPaymentNotice.result.in_(("additional_payment", "transaction_unmatched")))
+        .order_by(ShopPaymentNotice.observed_at.desc()).limit(100))).all()
+    for attempt, notice in extra:
+        result.append({
+            "attempt_id": attempt.id, "order_id": attempt.order_id, "bill_id": attempt.bill_id,
+            "transaction_id": notice.transaction_id, "reason": notice.result,
+        })
+    return result
+
+
+@router.post("/shop-payment-reconciliation/{attempt_id}", dependencies=_WRITE)
+async def resolve_shop_payment(attempt_id: UUID, payload: PaymentResolution, admin: Admin) -> dict[str, bool]:
+    try:
+        await resolve_attempt(
+            str(attempt_id), action=payload.action, actor_id=admin.id, actor_role=admin.role,
+            evidence=payload.evidence, bill_id=payload.bill_id, transaction_id=payload.transaction_id,
+        )
+    except OrderUnavailableError:
+        raise HTTPException(404, detail="Платёж не найден") from None
+    except GatewayError as error:
+        raise HTTPException(409, detail=str(error)) from None
+    return {"ok": True}
 
 
 class CertificateListParams(PaginationParams):
@@ -171,7 +225,7 @@ async def get_settings(session: SessionDep) -> SettingsCard:
     return SettingsCard(
         validity_days=await get_validity_days(session),
         offers=[CertificateOffer(
-            id=offer.id, nominal_rub=offer.nominal_rub, price_rub=offer.price_rub,
+            id=offer.id, nominal_rub=offer.nominal_rub, price_rub=offer.price_kopecks // 100,
             published=offer.published,
         ) for offer in offers if offer.nominal_rub is not None],
     )
@@ -197,7 +251,7 @@ async def publish_offer(
     if offer is None or offer.nominal_rub is None:
         raise HTTPException(404, detail={"code": "certificate_offer_not_found", "message": "Certificate offer not found"})
     return CertificateOffer(
-        id=offer.id, nominal_rub=offer.nominal_rub, price_rub=offer.price_rub,
+        id=offer.id, nominal_rub=offer.nominal_rub, price_rub=offer.price_kopecks // 100,
         published=offer.published,
     )
 
@@ -217,6 +271,11 @@ async def list_operations(
     certificate = await session.get(Certificate, certificate_id)
     if certificate is None:
         raise HTTPException(404, detail={"code": "certificate_not_found", "message": "Certificate not found"})
+    online_sale_id = None
+    if certificate.shop_order_item_id:
+        online_sale_id = await session.scalar(select(ShopOrderItem.order_id).where(
+            ShopOrderItem.id == certificate.shop_order_item_id,
+        ))
     operation = CertificateOperation
     predicate = operation.certificate_id == certificate_id
     if params.id is not None:
@@ -238,7 +297,7 @@ async def list_operations(
         )).all()
         for row, record_id, first_name, last_name, preceding_count in rows:
             actor_name = " ".join(name for name in (first_name, last_name) if name) or None
-            sale_id = certificate.sale_id if row.kind == "issue" else None
+            sale_id = (online_sale_id or certificate.legacy_sale_id) if row.kind == "issue" else None
             items.append(OperationRow(
                 id=row.id, kind=row.kind, amount_rub=row.amount, balance_after_rub=row.balance_after,
                 operation_at=row.operation_at.replace(tzinfo=UTC), actor_id=row.actor_id,

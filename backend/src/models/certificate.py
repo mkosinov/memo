@@ -22,7 +22,8 @@ class Certificate(Base):
             "AND number NOT GLOB '*[^A-Za-z0-9]*'", name="ck_certificate_number",
         ),
         CheckConstraint(
-            "(sale_id IS NULL) <> (manual_request_id IS NULL)",
+            "(legacy_sale_id IS NOT NULL) + (shop_order_item_id IS NOT NULL) "
+            "+ (manual_request_id IS NOT NULL) = 1",
             name="ck_certificate_source",
         ),
         CheckConstraint(
@@ -43,7 +44,10 @@ class Certificate(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     number: Mapped[str] = mapped_column(String(6, collation="BINARY"))
-    sale_id: Mapped[str | None] = mapped_column(unique=True)
+    legacy_sale_id: Mapped[str | None] = mapped_column(unique=True)
+    shop_order_item_id: Mapped[str | None] = mapped_column(
+        ForeignKey("shop_order_items.id"), unique=True,
+    )
     manual_request_id: Mapped[str | None] = mapped_column(String(36), unique=True)
     nominal: Mapped[int]
     balance: Mapped[int]
@@ -108,7 +112,9 @@ _TRIGGERS = (
     (Certificate, """
 CREATE TRIGGER certificates_immutable_issue BEFORE UPDATE ON certificates
 WHEN NEW.id IS NOT OLD.id OR NEW.number IS NOT OLD.number
-  OR NEW.sale_id IS NOT OLD.sale_id OR NEW.manual_request_id IS NOT OLD.manual_request_id
+  OR NEW.legacy_sale_id IS NOT OLD.legacy_sale_id
+  OR NEW.shop_order_item_id IS NOT OLD.shop_order_item_id
+  OR NEW.manual_request_id IS NOT OLD.manual_request_id
   OR NEW.nominal IS NOT OLD.nominal OR NEW.inscription IS NOT OLD.inscription
   OR NEW.issued_at IS NOT OLD.issued_at OR NEW.expires_at IS NOT OLD.expires_at
 BEGIN

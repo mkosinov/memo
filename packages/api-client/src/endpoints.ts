@@ -2076,20 +2076,24 @@ const ShopOfferSchema = z.object({
   kind: z.literal('certificate'),
   currency: z.literal('RUB'),
   price_rub: z.number().int().positive(),
+  price_kopecks: z.number().int().positive().optional(),
   details: CertificateTermsSchema,
 });
 
 const ShopOrderSchema = z.object({
   id: z.string().uuid(),
   currency: z.literal('RUB'),
-  total_rub: z.number().int().positive(),
+  total_rub: z.number().positive(),
+  total_kopecks: z.number().int().positive().optional(),
+  payment_configured: z.boolean().optional(),
   created_at: z.string(),
-  status: z.literal('pending_payment'),
+  status: z.enum(['pending_payment', 'paid']),
   items: z.array(z.object({
     id: z.string().uuid(),
     offer_id: z.string().uuid(),
     kind: z.literal('certificate'),
-    price_rub: z.number().int().positive(),
+    price_rub: z.number().positive(),
+    price_kopecks: z.number().int().nonnegative().optional(),
     details: CertificateTermsSchema.extend({
       validity_days: z.number().int().positive(),
       inscription: z.string(),
@@ -2123,5 +2127,30 @@ export function createShopOrder(checkout: ShopCheckout) {
     method: 'POST',
     cache: 'no-store',
     body: JSON.stringify(checkout),
+  });
+}
+
+const ShopPaymentSchema = z.object({
+  order_id: z.string().uuid(),
+  status: z.enum(['available', 'disabled', 'checking', 'pending', 'failed', 'needs_review', 'paid']),
+  payment_url: z.string().url().optional(),
+  receipt_contact_required: z.boolean().optional(),
+});
+
+export type ShopPayment = z.infer<typeof ShopPaymentSchema>;
+
+export function getShopPayment(orderId: string, key: string) {
+  return api(`/api/v1/public/shop/orders/${encodeURIComponent(orderId)}/payment-status`, ShopPaymentSchema, {
+    method: 'POST',
+    cache: 'no-store',
+    body: JSON.stringify({ key }),
+  });
+}
+
+export function startShopPayment(orderId: string, key: string, receiptContact?: string) {
+  return api(`/api/v1/public/shop/orders/${encodeURIComponent(orderId)}/pay`, ShopPaymentSchema, {
+    method: 'POST',
+    cache: 'no-store',
+    body: JSON.stringify({ key, receipt_contact: receiptContact }),
   });
 }

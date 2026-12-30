@@ -52,7 +52,7 @@ async function addCash(page: Page) {
 test('admin-certificate-registry', async ({ page }) => {
   const certificate = { id: randomUUID() };
   sqliteExecWithRetry(`sqlite3 "${testDb()}" "INSERT INTO certificates
-    (id, number, sale_id, nominal, balance, inscription, issued_at, expires_at)
+    (id, number, legacy_sale_id, nominal, balance, inscription, issued_at, expires_at)
     VALUES ('${certificate.id}', 'Ab123Z', '${randomUUID()}', 5000, 5000, '',
             '2025-01-01 00:00:00.000000', '2025-01-02 00:00:00.000000');
     INSERT INTO certificate_operations (certificate_id, kind, amount, balance_after, operation_at)
@@ -86,7 +86,7 @@ test('admin-certificate-manual-issue', async ({ page, request }) => {
 });
 
 test('admin-certificate-settings', async ({ page, request }) => {
-  sqliteExecWithRetry(`sqlite3 "${testDb()}" "INSERT INTO shop_offers (id, kind, price_rub, nominal_rub, published) VALUES ('${randomUUID()}', 'certificate', 3000, 3750, false)"`);
+  sqliteExecWithRetry(`sqlite3 "${testDb()}" "INSERT INTO shop_offers (id, kind, price_kopecks, nominal_rub, published) VALUES ('${randomUUID()}', 'certificate', 300000, 3750, false)"`);
   await page.goto('/certificates');
   await page.getByRole('button', { name: 'Настройки', exact: true }).click();
   await page.getByLabel('Срок по умолчанию, дней').fill('90');

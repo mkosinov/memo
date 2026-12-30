@@ -48,6 +48,8 @@ class Location(AbstractModelSoftDelete):
     review_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     record_info: Mapped[str | None] = mapped_column(Text, nullable=True)
     image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    print_hotel_logo_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    print_studio_logo_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
     location_hint: Mapped[str | None] = mapped_column(Text, nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # GH #601: web-visibility flag — true = shown on the client site

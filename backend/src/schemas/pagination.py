@@ -28,7 +28,14 @@ def _dedup_ids(v: list[_T] | None) -> list[_T] | None:
     return list(dict.fromkeys(v))
 
 
-class PaginationParams(BaseModel):
+class PageParams(BaseModel):
+    page: int = Field(default=1, ge=1)
+    # le (not max_length): per_page is a scalar — le works there and maps
+    # to 422; see the id field below for why its list cap differs.
+    per_page: int = Field(default=20, ge=1, le=MAX_LIST_IDS)
+
+
+class PaginationParams(PageParams):
     """page/per_page (+ ``id`` set filter, #232) query params for list endpoints.
 
     The base brick of every ``XListParams`` (#371 §4.1): composed with
@@ -40,10 +47,6 @@ class PaginationParams(BaseModel):
     entry shapes (tests/test_list_id_uniform_guards.py).
     """
 
-    page: int = Field(default=1, ge=1)
-    # le (not max_length): per_page is a scalar — le works there and maps
-    # to 422; see the id field below for why its list cap differs.
-    per_page: int = Field(default=20, ge=1, le=MAX_LIST_IDS)
     # GH #232 §3.1: machine-readable narrowing by id set (``?id=X&id=Y``
     # repeated query keys → list), inherited by every list schema.
     # UUID-only values (garbage → 422 via uuid_parsing); ceiling is the

@@ -86,6 +86,7 @@ def _is_auth_depend(call: Any) -> bool:
     ``verify_fetch_metadata`` is deliberately NOT an auth dependency — it
     only rejects cross-site browser fetches and authenticates nobody.
     """
+    from src.api.v1.certificate_payments import require_certificate_admin
     from src.auth.permissions import (
         require_admin,
         require_admin_branch,
@@ -98,6 +99,7 @@ def _is_auth_depend(call: Any) -> bool:
     if (
         call is require_session
         or call is require_admin
+        or call is require_certificate_admin
         or call is require_client_session
         or call is require_any_session
         or call is require_admin_branch

@@ -321,6 +321,7 @@ test.describe('ActivityDetailsModal — Real User Scenarios', () => {
         await page.locator('[data-testid="btn-add-payment"]').click();
         const amountInput = page.locator('[data-testid="add-payment-amount"]');
         await expect(amountInput).toBeVisible();
+        await page.getByTestId('add-payment-cashbox').selectOption({ label: 'Наличные' });
         await amountInput.fill('1500');
         await amountInput.press('Enter');
         // Wait for save (new-row input disappears after commit)

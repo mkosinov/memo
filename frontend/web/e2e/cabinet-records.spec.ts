@@ -62,7 +62,7 @@ test.describe('#513 С1 — client sees own records', () => {
     await expect(first.locator('[data-testid="my-record-time"]')).toHaveText('15:00–16:00');
     await expect(first.getByText('Анна Иванова', { exact: true })).toBeVisible();
     await expect(first.locator('[data-testid="my-visit-status"]')).toHaveText('Состоялось');
-    await expect(first.getByText('2 000 ₽')).toBeVisible();
+    await expect(first.getByText('2 000 ₽', { exact: true })).toBeVisible();
 
     // Second card: r1 — Морской пейзаж, 15 июня 10:00–12:00, two visitors.
     const second = cards.nth(1);

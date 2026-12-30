@@ -72,6 +72,7 @@ SCOPE_WIRED_ROUTERS: frozenset[str] = frozenset({
     # — narrowed by the router's own master-data scope dependency (ONE
     # session resolve with the guard; see _route_has_scope_dependency).
     "my_master_data",
+    "certificate_payments",
 })
 
 #: The exact scope-narrowed routes per wired router — pinned BOTH ways
@@ -81,6 +82,9 @@ SCOPE_WIRED_ROUTERS: frozenset[str] = frozenset({
 #: ``route.dependencies``), so the only honest contract is enumeration:
 #: these are the routes whose behavior T2–T5 pin per entity.
 SCOPE_WIRED_ROUTES: dict[str, dict[tuple[str, str], str]] = {
+    "certificate_payments": {
+        ("GET", "/api/v1/records/{id}/certificate-payments"): "record ownership and payment read permission",
+    },
     "activities": {
         ("GET", "/api/v1/activities"): (
             "staff-only list since #600 Task 2 (activities:read); "
@@ -146,6 +150,16 @@ SCOPE_WIRED_ROUTES: dict[str, dict[tuple[str, str], str]] = {
 #: Every entry carries a one-line justification; staleness is checked
 #: against the live route table (a removed endpoint must not linger).
 ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
+    ("POST", "/api/v1/records/{id}/certificate-payments"): "administrator-only certificate route (#924)",
+    ("POST", "/api/v1/records/{id}/certificate-payments/{id}/reverse"): "administrator-only certificate route (#924)",
+    ("GET", "/api/v1/certificates"): "administrator-only certificate route (#924)",
+    ("POST", "/api/v1/certificates/generate-number"): "administrator-only certificate route (#924)",
+    ("POST", "/api/v1/certificates"): "administrator-only certificate route (#924)",
+    ("GET", "/api/v1/certificates/settings"): "administrator-only certificate route (#924)",
+    ("PATCH", "/api/v1/certificates/settings"): "administrator-only certificate route (#924)",
+    ("PATCH", "/api/v1/certificates/settings/offers/{id}"): "administrator-only certificate route (#924)",
+    ("GET", "/api/v1/certificates/{id}"): "administrator-only certificate route (#924)",
+    ("GET", "/api/v1/certificates/{id}/operations"): "administrator-only certificate route (#924)",
     # GH #825: staff account attach endpoints are administrator-only writes;
     # the staff module has no master-owned read paths and these routes use the
     # standard write permission guard.

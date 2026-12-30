@@ -40,6 +40,13 @@ def test_registry_issue_and_settings(api_client):
     assert _assert_status(api_client.get(REGISTRY, params={"page": 2}), 200)["items"] == []
     operations = _assert_status(api_client.get(f"{REGISTRY}/{first['id']}/operations"), 200)
     assert [(row["kind"], row["amount_rub"]) for row in operations["items"]] == [("issue", 5000)]
+    operation_id = operations["items"][0]["id"]
+    assert _assert_status(api_client.get(REGISTRY, params={"id": first["id"]}), 200)["items"] == [first]
+    assert _assert_status(api_client.get(REGISTRY, params={"id": str(uuid4())}), 200)["total"] == 0
+    history = f"{REGISTRY}/{first['id']}/operations"
+    assert _assert_status(api_client.get(history, params={"id": operation_id}), 200) == operations
+    assert _assert_status(api_client.get(history, params={"id": operation_id + 1}), 200)["total"] == 0
+    _assert_status(api_client.get(history, params={"id": "invalid"}), 422)
     assert query_db("SELECT count(*) AS total FROM cashbox_operations")[0]["total"] == 0
 
     offer_id = str(uuid4())

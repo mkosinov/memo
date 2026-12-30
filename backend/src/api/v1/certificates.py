@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +25,7 @@ from src.models.record import Record
 from src.models.shop import CertificateSettings, ShopOffer
 from src.models.staff import Staff
 from src.schemas.common import PaginatedResponse
+from src.schemas.pagination import MAX_LIST_IDS, PageParams, PaginationParams, _dedup_ids
 from src.services.certificates import (
     CertificateError,
     generate_certificate_number,
@@ -36,8 +37,16 @@ from src.util.utc import utc_now
 
 router = APIRouter(tags=["certificates"], dependencies=[Depends(require_certificate_admin)])
 _WRITE = [Depends(verify_fetch_metadata)]
-Page = Annotated[int, Query(ge=1)]
-PageSize = Annotated[int, Query(ge=1, le=100)]
+
+
+class CertificateListParams(PaginationParams):
+    number: CertificateNumber | None = None
+
+
+class OperationListParams(PageParams):
+    id: Annotated[list[Annotated[int, Field(gt=0, le=2**63 - 1)]] | None, BeforeValidator(_dedup_ids)] = Field(
+        default=None, max_length=MAX_LIST_IDS,
+    )
 
 
 class CertificateCard(BaseModel):
@@ -110,12 +119,14 @@ def _card(certificate: Certificate, now: datetime) -> CertificateCard:
 
 @router.get("")
 async def list_certificates(
-    session: SessionDep, number: Annotated[CertificateNumber | None, Query()] = None,
-    page: Page = 1, per_page: PageSize = 20,
+    session: SessionDep, params: Annotated[CertificateListParams, Query()],
 ) -> PaginatedResponse[CertificateCard]:
     stmt = select(Certificate)
-    if number is not None:
-        stmt = stmt.where(Certificate.number == number)
+    if params.number is not None:
+        stmt = stmt.where(Certificate.number == params.number)
+    if params.id is not None:
+        stmt = stmt.where(Certificate.id.in_([str(value) for value in params.id]))
+    page, per_page = params.page, params.per_page
     total = await session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     offset = (page - 1) * per_page
     items: list[CertificateCard] = []
@@ -201,13 +212,16 @@ async def get_certificate(session: SessionDep, certificate_id: str) -> Certifica
 
 @router.get("/{certificate_id}/operations")
 async def list_operations(
-    session: SessionDep, certificate_id: str, page: Page = 1, per_page: PageSize = 20,
+    session: SessionDep, certificate_id: str, params: Annotated[OperationListParams, Query()],
 ) -> PaginatedResponse[OperationRow]:
     certificate = await session.get(Certificate, certificate_id)
     if certificate is None:
         raise HTTPException(404, detail={"code": "certificate_not_found", "message": "Certificate not found"})
     operation = CertificateOperation
     predicate = operation.certificate_id == certificate_id
+    if params.id is not None:
+        predicate &= operation.id.in_(params.id)
+    page, per_page = params.page, params.per_page
     total = await session.scalar(select(func.count()).select_from(operation).where(predicate)) or 0
     offset = (page - 1) * per_page
     items: list[OperationRow] = []

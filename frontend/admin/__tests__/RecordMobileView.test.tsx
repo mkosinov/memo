@@ -30,6 +30,12 @@ import { ApiError } from '@memo/api-client';
 
 // ─── Mock battery (file-scoped; repo pattern — hook modules are mocked) ─────
 
+vi.mock('@/app/components/shared/record/blocks/CertificatePayments', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/components/shared/record/blocks/CertificatePayments')>(),
+  CertificatePayments: () => null,
+  useCertificatePayments: () => ({ data: [] }),
+}));
+
 vi.mock('@tanstack/react-query', () => ({
   useQueryClient: vi.fn(() => ({
     invalidateQueries: vi.fn(),

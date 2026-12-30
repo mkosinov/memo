@@ -7,6 +7,12 @@ import { createMockGridSettings } from './helpers/mockContexts';
 
 // #850: RecordPaymentsTable reads the session role for the US-7 empty-list
 // branch — tests run as admin (the clients surfaces are admin-only).
+vi.mock('@/app/components/shared/record/blocks/CertificatePayments', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/components/shared/record/blocks/CertificatePayments')>(),
+  CertificatePayments: () => null,
+  useCertificatePayments: () => ({ data: [] }),
+}));
+
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: { role: 'admin' } }),
 }));

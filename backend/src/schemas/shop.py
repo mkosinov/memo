@@ -76,6 +76,7 @@ class ShopOrderView(BaseModel):
     currency: Literal["RUB"]
     total_rub: float
     total_kopecks: int
+    payment_configured: bool
     created_at: datetime
     status: Literal["pending_payment", "paid"]
     items: list[ShopItemView]

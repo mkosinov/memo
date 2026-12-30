@@ -2085,6 +2085,7 @@ const ShopOrderSchema = z.object({
   currency: z.literal('RUB'),
   total_rub: z.number().positive(),
   total_kopecks: z.number().int().positive().optional(),
+  payment_configured: z.boolean().optional(),
   created_at: z.string(),
   status: z.enum(['pending_payment', 'paid']),
   items: z.array(z.object({

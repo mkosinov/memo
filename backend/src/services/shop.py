@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.config import settings as app_settings
 from src.models.shop import CertificateSettings, ShopOffer, ShopOrder, ShopOrderItem
 from src.schemas.shop import (
     CertificateSnapshot,
@@ -88,6 +89,7 @@ def _receipt(order: ShopOrder, items: list[ShopOrderItem]) -> ShopOrderView:
         currency="RUB",
         total_rub=order.total_kopecks / 100,
         total_kopecks=order.total_kopecks,
+        payment_configured=bool(app_settings.SHOP_PAYMENT_ORIGIN),
         created_at=order.created_at.replace(tzinfo=UTC),
         status="paid" if order.status == "paid" else "pending_payment",
         items=[

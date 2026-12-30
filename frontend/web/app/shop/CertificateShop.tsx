@@ -51,6 +51,7 @@ export function CertificateShop() {
   const [receiptContact, setReceiptContact] = useState("");
   const [paying, setPaying] = useState(false);
   const paymentOrderId = order?.id ?? returnedOrder;
+  const paymentConfigured = order?.payment_configured !== false;
 
   const readPayment = useCallback(async (id: string) => {
     try {
@@ -65,8 +66,8 @@ export function CertificateShop() {
   }, []);
 
   useEffect(() => {
-    if (paymentOrderId) void readPayment(paymentOrderId);
-  }, [paymentOrderId, readPayment]);
+    if (paymentOrderId && paymentConfigured) void readPayment(paymentOrderId);
+  }, [paymentOrderId, paymentConfigured, readPayment]);
 
   async function pay(id: string) {
     if (paying) return;
@@ -277,7 +278,7 @@ export function CertificateShop() {
             <p>Номер заказа {paymentOrderId}</p>
           )}
           {paymentError && <p role="alert">{paymentError}</p>}
-          {payment?.status === "disabled" && <p>Оплата временно недоступна</p>}
+          {(!paymentConfigured || payment?.status === "disabled") && <p>Оплата временно недоступна</p>}
           {(payment?.status === "available" || payment?.payment_url) && (
             <form onSubmit={event => {
               event.preventDefault();
@@ -300,7 +301,7 @@ export function CertificateShop() {
               </button>
             </form>
           )}
-          {payment?.status !== "paid" && (
+          {paymentConfigured && payment?.status !== "paid" && (
             <button type="button" className="underline" onClick={() => void readPayment(paymentOrderId)}>
               Проверить оплату
             </button>

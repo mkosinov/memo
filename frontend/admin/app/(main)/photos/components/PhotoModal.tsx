@@ -11,15 +11,16 @@ import {
   getActivities,
   getTags,
 } from '@memo/api-client';
-import type { PhotoResponse } from '@memo/api-client';
+import { toApiUrl, type MediaLibraryFile, type PhotoResponse } from '@memo/api-client';
 import { useLocationsRaw } from '@/hooks/useLocations';
 import { formatActivityLabel } from '@/lib/utils';
 import { useErrorReveal } from '@/app/components/shared/errorReveal';
+import { MediaLibrary } from '@/app/components/shared/media-library/MediaLibrary';
 
 export interface PhotoModalProps {
   mode: 'create' | 'edit';
   photo: PhotoResponse | null;
-  onSubmit: (data: Record<string, unknown>) => Promise<void>;
+  onSubmit: (data: Record<string, unknown>) => Promise<void | false>;
   onClose: () => void;
   title: string;
   subtitle?: string;
@@ -244,6 +245,13 @@ export function PhotoModal({
     initial.is_public = photo.is_public ?? false;
     return initial;
   });
+  const [manualPath, setManualPath] = useState(Boolean(photo && !photo.image_id));
+  const [libraryMounted, setLibraryMounted] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [selectedFiles, setSelectedFiles] = useState<MediaLibraryFile[]>(() =>
+    photo?.image_id ? [{ id: photo.image_id, name: photo.filename, preview_url: photo.preview_url ?? null }] : [],
+  );
+  const [saveResults, setSaveResults] = useState<Record<string, 'saved' | 'failed'>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isDirty, setIsDirty] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -309,16 +317,17 @@ export function PhotoModal({
   const validate = useCallback((): boolean => {
     const newErrors: Record<string, string> = {};
     PHOTO_FIELDS.forEach((field) => {
-      if (field.required) {
+      if (field.required && (field.key !== 'filename' || manualPath)) {
         const val = formData[field.key];
         if (val === undefined || val === null || val === '') {
           newErrors[field.key] = 'Обязательное поле';
         }
       }
     });
+    if (!manualPath && selectedFiles.length === 0) newErrors.filename = 'Выберите фото';
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
-  }, [formData]);
+  }, [formData, manualPath, selectedFiles.length]);
 
   const handleSubmit = async () => {
     if (!validate()) {
@@ -333,8 +342,24 @@ export function PhotoModal({
       payload[k] = typeof payload[k] === 'string' && payload[k] !== '' ? payload[k] : null;
     });
     try {
-      await onSubmit(payload);
-      onClose();
+      if (manualPath) {
+        if (await onSubmit(payload) !== false) onClose();
+        return;
+      }
+
+      delete payload.filename;
+      const pending = selectedFiles.filter((file) => saveResults[file.id] !== 'saved');
+      const results = { ...saveResults };
+      for (const file of pending) {
+        try {
+          const saved = await onSubmit({ ...payload, image_id: file.id });
+          results[file.id] = saved === false ? 'failed' : 'saved';
+        } catch {
+          results[file.id] = 'failed';
+        }
+        setSaveResults({ ...results });
+      }
+      if (selectedFiles.every((file) => results[file.id] === 'saved')) onClose();
     } catch {
       // Toast handled by caller; modal stays open so the error is actionable
     } finally {
@@ -351,11 +376,11 @@ export function PhotoModal({
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose();
+      if (e.key === 'Escape' && !libraryOpen) handleClose();
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [handleClose]);
+  }, [handleClose, libraryOpen]);
 
   return (
     <div ref={dialogRef} className="fixed inset-0 z-[var(--z-popover)] flex items-center justify-center" role="dialog" aria-modal="true">
@@ -382,7 +407,7 @@ export function PhotoModal({
               className="px-4 py-2 text-sm rounded-lg text-white transition-colors disabled:opacity-50"
               style={{ backgroundColor: 'var(--brand)' }}
             >
-              {isSubmitting ? 'Сохранение...' : 'Сохранить'}
+              {isSubmitting ? 'Сохранение...' : !manualPath && Object.values(saveResults).includes('failed') ? 'Повторить сохранение' : 'Сохранить'}
             </button>
           </div>
         }
@@ -396,7 +421,7 @@ export function PhotoModal({
                   outside the next/image optimizer whitelist. */}
               {/* eslint-disable-next-line @next/next/no-img-element -- произвольные внешние хосты (spec §4.3), вне remotePatterns */}
               <img
-                src={photo.filename}
+                src={photo.preview_url ? toApiUrl(photo.preview_url) : photo.filename}
                 alt={photo.filename}
                 className="max-w-full max-h-[300px] object-contain"
                 onError={(e) => {
@@ -406,7 +431,50 @@ export function PhotoModal({
             </div>
           )}
 
-          {PHOTO_FIELDS.map((field) => (
+          <div className="space-y-2" aria-invalid={!manualPath && errors.filename ? true : undefined}>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                className="rounded-lg border border-line px-3 py-2 text-sm"
+                onClick={() => {
+                  setLibraryMounted(true);
+                  setLibraryOpen(true);
+                }}
+              >
+                Выбрать файл
+              </button>
+              {!manualPath && (
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  className="px-3 py-2 text-sm underline"
+                  onClick={() => {
+                    setManualPath(true);
+                    if (photo?.image_id) handleChange('filename', '');
+                    setIsDirty(true);
+                    setErrors({});
+                  }}
+                >
+                  Указать путь
+                </button>
+              )}
+            </div>
+            {!manualPath && errors.filename && <p role="alert" className="text-sm text-red-700">{errors.filename}</p>}
+            {!manualPath && selectedFiles.length > 0 && (
+              <ul aria-label="Выбранные фото" className="space-y-1">
+                {selectedFiles.map((file) => (
+                  <li key={file.id} className="flex flex-wrap gap-2 text-sm">
+                    <span>{file.name}</span>
+                    {saveResults[file.id] === 'saved' && <span>Сохранено</span>}
+                    {saveResults[file.id] === 'failed' && <span className="text-red-700">Не удалось сохранить</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {PHOTO_FIELDS.filter((field) => field.key !== 'filename' || manualPath).map((field) => (
             <FieldRenderer
               key={field.key}
               field={field}
@@ -442,6 +510,20 @@ export function PhotoModal({
           </div>
         </div>
       </Modal>
+      {libraryMounted && (
+        <MediaLibrary
+          open={libraryOpen}
+          purpose="general"
+          mode={mode === 'create' ? 'multiple' : 'single'}
+          onClose={() => setLibraryOpen(false)}
+          onSelect={(files) => {
+            setSelectedFiles(files);
+            setManualPath(false);
+            setIsDirty(true);
+            setErrors({});
+          }}
+        />
+      )}
     </div>
   );
 }

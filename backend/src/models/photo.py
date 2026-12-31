@@ -33,6 +33,9 @@ class Photo(AbstractModel):
     )
 
     filename: Mapped[str] = mapped_column(Text)
+    image_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("media_images.id"), nullable=True, index=True,
+    )
     client_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("clients.id", ondelete="SET NULL"), nullable=True,
     )

@@ -50,6 +50,7 @@ from src.schemas.my import (
     MyRecordItem,
     MyVisitItem,
 )
+from src.schemas.photo import photo_variant_urls
 from src.services.record_payment_totals import record_paid_amount
 
 if TYPE_CHECKING:
@@ -225,6 +226,7 @@ async def list_my_photos(
             is_public=bool(photo.is_public),
             tags=sorted(tag.title for tag in photo.tags),
             created_at=photo.created_at,
+            **(photo_variant_urls(photo.id, "/api/v1/my/client/photos") if photo.image_id else {}),
         )
         for photo in photos
     ]

@@ -1,4 +1,4 @@
-import type { PhotoPublicResponse } from '@memo/api-client';
+import { toApiUrl, type PhotoPublicResponse } from '@memo/api-client';
 import type { GalleryPhotoView } from '@/app/lib/model/view/gallery';
 
 /** URL allowlist (GH #479, #517): the value is normalized BEFORE the checks —
@@ -19,17 +19,27 @@ export function toAllowedUrl(filename: string): string | null {
   return candidate.length > 0 ? candidate : null;
 }
 
-/** Contract photo → gallery view (GH #479, #493): url = filename (allowlisted),
- * caption = tag strings joined with " · " ('' when no tags).
- * Typed by the #493 public schema (PhotoPublicResponse, ADR-015): tags
- * arrive as plain title strings (server resolves), never tag objects.
- * Returns null when the filename fails the allowlist — the caller drops it. */
+/** Managed variants are relative paths for the exact photo and audience. */
+export function toManagedPhotoUrls(
+  photo: Pick<PhotoPublicResponse, 'id' | 'filename' | 'preview_url' | 'large_url'>,
+  routePrefix: string,
+): { url: string; largeUrl?: string } | null {
+  if (photo.preview_url == null && photo.large_url == null) {
+    const url = toAllowedUrl(photo.filename);
+    return url === null ? null : { url };
+  }
+
+  if (!/^[a-zA-Z0-9_-]+$/.test(photo.id)) return null;
+  const fileRoute = `${routePrefix}/${photo.id}/file`;
+  const previewPath = `${fileRoute}/preview`;
+  const largePath = `${fileRoute}/large`;
+  if (photo.preview_url !== previewPath) return null;
+  const url = toApiUrl(previewPath);
+  return photo.large_url === largePath ? { url, largeUrl: toApiUrl(largePath) } : { url };
+}
+
 export function toGalleryPhotoView(raw: PhotoPublicResponse): GalleryPhotoView | null {
-  const url = toAllowedUrl(raw.filename);
-  if (url === null) return null;
-  return {
-    id: raw.id,
-    url,
-    caption: raw.tags.join(' · '),
-  };
+  const urls = toManagedPhotoUrls(raw, '/api/v1/public/photos');
+  if (urls === null) return null;
+  return { id: raw.id, ...urls, caption: raw.tags.join(' · ') };
 }

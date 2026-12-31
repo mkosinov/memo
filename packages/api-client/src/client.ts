@@ -19,6 +19,11 @@ export function resolveApiUrl(base: string, path: string): string {
   return `${b}${path.startsWith('/') || b === '' ? '' : '/'}${path}`;
 }
 
+/** Resolve an application API path using the configured backend. */
+export function toApiUrl(path: string): string {
+  return resolveApiUrl(API_BASE, path);
+}
+
 /** SSE endpoint (GH #239 spec §4.2) — consumed via EventSource by the admin app. */
 export const eventsUrl = resolveApiUrl(API_BASE, '/api/v1/events');
 

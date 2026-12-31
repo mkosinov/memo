@@ -2,7 +2,7 @@
 
 import re
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
@@ -40,10 +40,32 @@ def _reject_multiple_owners(values: dict[str, Any]) -> dict[str, Any]:
     return values
 
 
-class PhotoCreate(BaseModel):
+class _PhotoSource(BaseModel):
+    filename: FilenameStr | None = None
+    image_id: str | None = Field(default=None, min_length=1, max_length=80)
+
+    @model_validator(mode="after")
+    def require_one_source(self) -> Self:
+        if (self.filename is None) == (self.image_id is None):
+            raise ValueError("provide either filename or image_id")
+        return self
+
+
+def photo_variant_urls(photo_id: str, prefix: str) -> dict[str, str]:
+    return {
+        "preview_url": f"{prefix}/{photo_id}/file/preview",
+        "large_url": f"{prefix}/{photo_id}/file/large",
+    }
+
+
+class PhotoVariantURLs(BaseModel):
+    preview_url: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    large_url: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class PhotoCreate(_PhotoSource):
     """Request schema for creating a photo."""
 
-    filename: FilenameStr
     client_id: str | None = None
     service_id: str | None = None
     activity_id: str | None = None
@@ -53,14 +75,12 @@ class PhotoCreate(BaseModel):
     _owners = model_validator(mode="before")(_reject_multiple_owners)
 
 
-class PhotoUpdate(BaseModel):
+class PhotoUpdate(_PhotoSource):
     """Request schema for updating a photo (full replacement via PUT).
 
-    ``filename`` and ``is_public`` are required because they map to
-    NOT NULL columns in the database.
+    Provide one source and the publicity flag.
     """
 
-    filename: FilenameStr
     client_id: str | None = None
     service_id: str | None = None
     activity_id: str | None = None
@@ -82,12 +102,22 @@ class PhotoPatch(BaseModel):
     """
 
     filename: FilenameStr | None = None
+    image_id: str | None = Field(default=None, min_length=1, max_length=80)
     client_id: str | None = None
     service_id: str | None = None
     activity_id: str | None = None
     location_id: str | None = None
     is_public: bool | None = None
     tag_ids: list[str] | None = None
+
+
+    @model_validator(mode="after")
+    def validate_source(self) -> Self:
+        if self.image_id is not None and "filename" in self.model_fields_set:
+            raise ValueError("provide either filename or image_id")
+        if "image_id" in self.model_fields_set and self.image_id is None:
+            raise ValueError("image_id cannot be null")
+        return self
 
 
 class PhotoTagResponse(BaseModel):
@@ -146,13 +176,14 @@ class PublicPhotoListParams(PaginationParams):
     service_id: str | None = None
 
 
-class PhotoResponse(BaseModel):
+class PhotoResponse(PhotoVariantURLs):
     """Response schema for a photo."""
 
     model_config = ConfigDict(from_attributes=True)
 
     id: str
     filename: str
+    image_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     client_id: str | None = None
     service_id: str | None = None
     activity_id: str | None = None
@@ -164,7 +195,7 @@ class PhotoResponse(BaseModel):
     updated_at: datetime
 
 
-class PhotoPublicResponse(BaseModel):
+class PhotoPublicResponse(PhotoVariantURLs):
     """Public gallery photo — deliberately NOT PhotoResponse (ADR-015).
 
     Audience schema for the anonymous showcase ``GET /api/v1/public/photos``:

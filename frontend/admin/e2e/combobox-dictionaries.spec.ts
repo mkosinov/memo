@@ -279,6 +279,7 @@ test.describe('Combobox dictionary scenarios (US-1…US-6)', () => {
       await expect(dialog).toBeVisible();
 
       // Single owner = location (4-owner model allows exactly one)
+      await dialog.getByRole('button', { name: 'Указать путь' }).click();
       await dialog.getByPlaceholder('photo-001.jpg').fill(filename);
       await searchAndSelect(page, dialog.getByLabel('Локация'), LOCATION_NAME_FRAGMENT, LOCATION_ID);
 

@@ -31,7 +31,11 @@ from src.schemas.shop import ShopCheckout, ShopOfferView, ShopOrderView
 from src.services.activity import list_public_activities_view
 from src.services.location import get_location_payment_url, list_public_locations_view
 from src.services.master import list_public_masters_view
-from src.services.photo import list_public_photos_view
+from src.services.photo import (
+    get_public_photo_for_file,
+    list_public_photos_view,
+    photo_file_response,
+)
 from src.services.service import (
     list_individual_booking_options_view,
     list_public_services_view,
@@ -101,6 +105,12 @@ async def list_public_photos(
     (repo convention: silent result, not 4xx)."""
     items, total = await list_public_photos_view(session, params)
     return PaginatedResponse(items=items, total=total, page=params.page, per_page=params.per_page)
+
+
+@router.get("/photos/{photo_id}/file/{variant}")
+async def read_public_photo_file(session: SessionDep, photo_id: str, variant: str) -> Response:
+    photo = await get_public_photo_for_file(session, photo_id)
+    return await photo_file_response(session, photo, variant)
 
 
 @router.get("/activities", response_model=PaginatedResponse[ActivityPublicResponse])

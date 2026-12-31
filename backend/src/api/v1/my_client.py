@@ -20,7 +20,7 @@ sorting, snapshot visit prices — lives in ``services/my_reads.py``
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
 
 from src.auth.permissions import (
@@ -36,6 +36,7 @@ from src.domain.errors import PhoneInvalidError
 from src.domain.phones import validate_phone
 from src.errors import ErrorCode, ErrorDetail
 from src.models.client import Client
+from src.models.photo import Photo
 from src.schemas.client import ClientPatch
 from src.schemas.common import PaginatedResponse
 from src.schemas.my import (
@@ -57,6 +58,7 @@ from src.services.my_reads import (
     list_my_records,
     session_client_id,
 )
+from src.services.photo import photo_file_response
 from src.usecases.my_booking import (
     create_my_individual_booking as create_individual_booking_scenario,
 )
@@ -245,6 +247,18 @@ async def get_my_photos(
     return await list_my_photos(
         db_session=db_session, client_id=client_id, params=params
     )
+
+
+@router.get("/client/photos/{photo_id}/file/{variant}")
+async def read_client_photo_file(
+    authed: _ClientUser, db_session: SessionDep, photo_id: str, variant: str,
+) -> Response:
+    client_id = await session_client_id(db_session, authed.id)
+    photo = None
+    if client_id is not None:
+        stmt = select(Photo).where(Photo.id == photo_id, Photo.client_id == client_id)
+        photo = (await db_session.execute(stmt)).scalar_one_or_none()
+    return await photo_file_response(db_session, photo, variant)
 
 
 @router.get("/client/payments", response_model=PaginatedResponse[MyPaymentItem])

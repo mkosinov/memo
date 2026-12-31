@@ -1,7 +1,8 @@
 export interface GalleryPhotoView {
   id: string;
-  /** Allowlisted filename — same-origin path or full http(s) URL. */
+  /** Managed preview or allowlisted legacy filename. */
   url: string;
+  largeUrl?: string;
   /** Tag titles joined with " · "; empty when the photo has no tags. */
   caption: string;
 }

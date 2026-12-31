@@ -33,6 +33,7 @@ from src.services.photo import (
     PhotoService,
     get_photo_service,
     list_photos_view,
+    photo_file_response,
 )
 
 router = APIRouter(tags=["photos"])
@@ -168,20 +169,34 @@ async def get_photo(
     return photo
 
 
+@router.get("/{photo_id}/file/{variant}", dependencies=_READ_GUARD)
+async def read_photo_file(
+    photo_id: str,
+    variant: str,
+    service: _ServiceDep,
+    session: SessionDep,
+    scope: ScopeContext = Depends(get_optional_scope),
+) -> Response:
+    photo = await service.get_scoped(session, photo_id, scope.master_key)
+    return await photo_file_response(session, photo, variant)
+
+
 @router.post("", response_model=PhotoResponse, status_code=201,
              dependencies=_WRITE_GUARD)
 async def create_photo(
     data: PhotoCreate,
     service: _ServiceDep,
     session: SessionDep,
-    # GH #263 T5: a master may attach photos only к своей активности —
-    # create с чужим activity_id → 404 (same code as «цель не найдена»).
+    # GH #263 T5: a master may only target their own activities.
+    # A foreign activity_id returns the same 404 as a missing target.
     scope: ScopeContext = Depends(get_scope),
 ) -> PhotoResponse:
     """Create a new photo."""
     if scope.master_key is not None and data.activity_id:
         await _activity_scoped_or_404(service, session, data.activity_id, scope)
-    return await service.create(db_session=session, data=data)
+    return await service.create(
+        db_session=session, data=data, user_id=scope.user_id, master_key=scope.master_key,
+    )
 
 
 @router.put("/{photo_id}", response_model=PhotoResponse, dependencies=_WRITE_GUARD)
@@ -199,7 +214,9 @@ async def update_photo(
     # owner gate above already covered for the stored row).
     if scope.master_key is not None and data.activity_id:
         await _activity_scoped_or_404(service, session, data.activity_id, scope)
-    photo = await service.update(db_session=session, id=photo_id, data=data)
+    photo = await service.update(
+        db_session=session, id=photo_id, data=data, user_id=scope.user_id, master_key=scope.master_key,
+    )
     if not photo:
         raise HTTPException(
             status_code=404,
@@ -228,7 +245,9 @@ async def patch_photo(
     # validated on the stored row).
     if scope.master_key is not None and data.activity_id:
         await _activity_scoped_or_404(service, session, data.activity_id, scope)
-    photo = await service.patch(db_session=session, id=photo_id, data=data)
+    photo = await service.patch(
+        db_session=session, id=photo_id, data=data, user_id=scope.user_id, master_key=scope.master_key,
+    )
     if not photo:
         raise HTTPException(
             status_code=404,

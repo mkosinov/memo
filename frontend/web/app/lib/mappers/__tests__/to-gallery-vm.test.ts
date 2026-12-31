@@ -7,6 +7,24 @@ function publicPhoto(overrides: Partial<PhotoPublicResponse> = {}): PhotoPublicR
 }
 
 describe('toGalleryPhotoView (#493: PhotoPublicResponse → gallery view)', () => {
+  it('uses the managed variants and rejects arbitrary preview URLs', () => {
+    const preview = '/api/v1/public/photos/managed-1/file/preview';
+    const large = '/api/v1/public/photos/managed-1/file/large';
+    const photo = publicPhoto({
+      id: 'managed-1',
+      preview_url: preview,
+      large_url: large,
+    });
+
+    const vm = toGalleryPhotoView(photo);
+    expect(vm?.url.endsWith(preview)).toBe(true);
+    expect(vm?.largeUrl?.endsWith(large)).toBe(true);
+
+    expect(toGalleryPhotoView({ ...photo, preview_url: `https://foreign.test${preview}` })).toBeNull();
+    expect(toGalleryPhotoView({ ...photo, preview_url: preview.replace('managed-1', 'managed-2') })).toBeNull();
+    expect(toGalleryPhotoView({ ...photo, large_url: '//foreign.test/large.jpg' })?.largeUrl).toBeUndefined();
+  });
+
   it('maps url from filename and caption from tag strings joined with " · "', () => {
     const vm = toGalleryPhotoView(
       publicPhoto({

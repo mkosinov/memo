@@ -9,11 +9,7 @@ export interface MyPhotoCardProps {
 const badgeColorClass = (isPublic: boolean): string =>
   isPublic ? "text-[#3e6b58]" : "text-ink-mid";
 
-/** One photo card on «Мои фото» (#513): the image renders by the SAME
- * mechanism as the guest gallery (a plain <img> with the allowlisted
- * filename — static file serving; is_public filters only lists, never
- * bytes), with the publication badge (my-photo-card is pinned by the
- * Visual Compliance Checks). */
+/** Cabinet thumbnail and publication badge (#513). */
 export function MyPhotoCard({ photo }: MyPhotoCardProps) {
   return (
     <li

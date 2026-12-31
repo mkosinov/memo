@@ -71,7 +71,9 @@ export function PhotosTable({ toolbarLead }: { toolbarLead?: React.ReactNode }) 
   const handleEdit = async (data: Record<string, unknown>) => {
     if (!editPhoto) return;
     const payload: Record<string, unknown> = {};
-    if (data.filename !== null && data.filename !== undefined) {
+    if (typeof data.image_id === 'string') {
+      payload.image_id = data.image_id;
+    } else if (data.filename !== null && data.filename !== undefined) {
       payload.filename = String(data.filename);
     }
     // GH #211 4-owner model — each slot travels explicitly (null clears the
@@ -96,6 +98,7 @@ export function PhotosTable({ toolbarLead }: { toolbarLead?: React.ReactNode }) 
       setEditPhoto(null);
     } catch (err) {
       showToast(parseApiError(err).message, 'error');
+      return false as const;
     }
   };
 
@@ -103,7 +106,7 @@ export function PhotosTable({ toolbarLead }: { toolbarLead?: React.ReactNode }) 
     const tags = (data.tag_ids as Array<{ id: string; title: string }>) || [];
     try {
       await createMutation.mutateAsync({
-        filename: String(data.filename ?? ''),
+        ...(typeof data.image_id === 'string' ? { image_id: data.image_id } : { filename: String(data.filename ?? '') }),
         client_id: typeof data.client_id === 'string' ? data.client_id : null,
         service_id: typeof data.service_id === 'string' ? data.service_id : null,
         activity_id: typeof data.activity_id === 'string' ? data.activity_id : null,
@@ -114,6 +117,7 @@ export function PhotosTable({ toolbarLead }: { toolbarLead?: React.ReactNode }) 
       showToast('Фото создано');
     } catch (err) {
       showToast(parseApiError(err).message, 'error');
+      return false as const;
     }
   };
 

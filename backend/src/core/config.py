@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     # GH #262 §3.4 — root of the ONLY file storage (avatars). Cwd-relative
     # like DATABASE_URL; public static serving roots at FILES_DIR/avatars.
     FILES_DIR: str = "./files"
+    PHOTO_LIBRARY_UPLOADS_ENABLED: bool = True
     PUBLIC_WEB_BASE_URL: str = ""
     # Signs the sqladmin session cookie (GH #247 §2.8). API sessions are
     # random opaque tokens — no SECRET_KEY involved there.

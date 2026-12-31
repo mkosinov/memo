@@ -8,3 +8,5 @@ export * from './endpoints';
 export * from './schemas';
 
 export * from './certificates';
+
+export * from './shop-catalog';

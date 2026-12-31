@@ -1,0 +1,170 @@
+'use client';
+
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useState, type FormEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import {
+  ApiError, createAdminShopOffer, getAllLocations, listAdminShopOffers,
+  toApiUrl, updateAdminShopOffer, type AdminShopOffer,
+} from '@memo/api-client';
+import { MediaLibrary } from '@/app/components/shared/media-library/MediaLibrary';
+
+type Kind = AdminShopOffer['kind'];
+const button = 'rounded border px-3 py-2 disabled:opacity-50';
+const input = 'rounded border px-3 py-2';
+
+function OfferForm({ initial, done }: { initial: AdminShopOffer | null; done: () => void }) {
+  const [offer, setOffer] = useState(initial);
+  const [kind, setKind] = useState<Kind>(initial?.kind ?? 'painting');
+  const [photoIds, setPhotoIds] = useState(initial?.photo_ids ?? []);
+  const [picker, setPicker] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [conflict, setConflict] = useState(false);
+  const locations = useQuery({ queryKey: ['shop-studios'], queryFn: () => getAllLocations(), enabled: kind === 'painting' });
+  const studios = locations.data?.filter((location) => location.kind === 'studio' && location.is_public && !location.archived) ?? [];
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value');
+    const price_rub = Number(form.get('price'));
+    let fields: Record<string, unknown> = kind === 'painting' ? {
+      price_rub, title: form.get('title'), materials: form.get('materials'),
+      width_cm: String(form.get('width')).replace(',', '.'),
+      height_cm: String(form.get('height')).replace(',', '.'),
+      studio_id: form.get('studio'),
+      ...(JSON.stringify(photoIds) !== JSON.stringify(initial?.photo_ids) ? { photo_ids: photoIds } : {}),
+    } : { price_rub, nominal_rub: Number(form.get('nominal')) };
+    if (initial && !action) {
+      fields = Object.fromEntries(Object.entries(fields).filter(([field, value]) =>
+        JSON.stringify(value) !== JSON.stringify(initial[field as keyof AdminShopOffer])));
+      if (Object.keys(fields).length === 0) {
+        done();
+        return;
+      }
+    }
+    if (action === 'publication' && offer) fields = { published: !offer.published };
+    if (action === 'sale' && offer) fields = { sold: !offer.sold };
+    setPending(true);
+    setError('');
+    try {
+      if (offer) await updateAdminShopOffer(offer.id, { ...fields, expected_revision: offer.revision });
+      else await createAdminShopOffer({ kind, ...fields });
+      done();
+    } catch (failure) {
+      const stale = failure instanceof ApiError && failure.status === 409;
+      setConflict(stale);
+      const messages: Record<string, string> = {
+        painting_photo_required: 'Добавьте фотографию перед публикацией.',
+        painting_studio_unavailable: 'Выберите действующую публичную студию.',
+        invalid_painting_photos: 'Одна из фотографий недоступна. Обновите список фотографий.',
+      };
+      setError(stale ? 'Товар уже изменён. Загрузите актуальные данные перед повтором.' :
+        failure instanceof ApiError && failure.code ? messages[failure.code] ?? failure.message : 'Не удалось сохранить товар.');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function reload() {
+    if (!offer) return;
+    setPending(true);
+    try {
+      const response = await listAdminShopOffers(1, offer.id);
+      if (!response.items[0]) throw new Error('Товар недоступен');
+      setOffer(response.items[0]);
+      setConflict(false);
+      setError('');
+    } catch {
+      setError('Не удалось загрузить актуальные данные.');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="grid gap-3 max-w-xl rounded border p-4">
+      {!initial && <label>Тип товара <select className={input} value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
+        <option value="painting">Картина</option><option value="certificate">Сертификат</option>
+      </select></label>}
+      <label>Цена, ₽ <input name="price" type="number" min={1} required className={input} defaultValue={initial?.price_rub} /></label>
+      {kind === 'certificate' ? (
+        <label>Номинал, ₽ <input name="nominal" type="number" min={1} required className={input} defaultValue={initial?.nominal_rub ?? undefined} /></label>
+      ) : (
+        <>
+          <label>Название <input name="title" required maxLength={120} className={input} defaultValue={initial?.title ?? ''} /></label>
+          <label>Материалы <textarea name="materials" required maxLength={1000} className={input} defaultValue={initial?.materials ?? ''} /></label>
+          <label>Ширина, см <input name="width" inputMode="decimal" required className={input} defaultValue={initial?.width_cm ?? ''} /></label>
+          <label>Высота, см <input name="height" inputMode="decimal" required className={input} defaultValue={initial?.height_cm ?? ''} /></label>
+          <label>Студия <select name="studio" required className={input} defaultValue={initial?.studio_id ?? ''}>
+            <option value="">Выберите студию</option>
+            {initial?.studio_id && !studios.some((studio) => studio.id === initial.studio_id) &&
+              <option value={initial.studio_id}>{initial.studio_title}</option>}
+            {studios.map((studio) => <option key={studio.id} value={studio.id}>{studio.title}</option>)}
+          </select></label>
+          <div className="flex flex-wrap gap-2">
+            {photoIds.map((id, index) => (
+              <div key={id} className="space-y-1">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img alt={`Фото ${index + 1}`} src={toApiUrl(`/api/v1/shop/painting-photos/${id}/file/preview`)} className="h-20 w-20 object-contain" />
+                <button type="button" className={button} aria-label={`Убрать фото ${index + 1}`} onClick={() => setPhotoIds(photoIds.filter((photo) => photo !== id))}>Убрать</button>
+                {index > 0 && <button type="button" className={button} aria-label={`Поднять фото ${index + 1}`} onClick={() => {
+                  const next = [...photoIds];
+                  [next[index - 1], next[index]] = [next[index], next[index - 1]];
+                  setPhotoIds(next);
+                }}>↑</button>}
+              </div>
+            ))}
+          </div>
+          <button type="button" className={button} onClick={() => setPicker(true)}>Добавить фото</button>
+          {picker && <MediaLibrary open purpose="painting" mode="multiple" onClose={() => setPicker(false)}
+            onSelect={(files) => { setPhotoIds(Array.from(new Set([...photoIds, ...files.map((file) => file.id)]))); setPicker(false); }} />}
+        </>
+      )}
+      {offer?.exclusion_reason && <p role="status">{offer.exclusion_reason === 'painting_photo_required' ? 'На витрине скрыта: нет фото.' : 'На витрине скрыта: студия недоступна.'}</p>}
+      {error && <p role="alert">{error}</p>}
+      <div className="flex flex-wrap gap-2">
+        {conflict && <button type="button" className={button} disabled={pending} onClick={() => void reload()}>Загрузить актуальные данные</button>}
+        <button type="submit" className={button} disabled={pending || conflict}>Сохранить</button>
+        {offer && <button type="submit" value="publication" formNoValidate className={button} disabled={pending || conflict}>{offer.published ? 'Скрыть' : 'Опубликовать'}</button>}
+        {offer?.kind === 'painting' && <button type="submit" value="sale" formNoValidate className={button} disabled={pending || conflict}>{offer.sold ? 'Вернуть в наличие' : 'Отметить проданной'}</button>}
+        <button type="button" className={button} onClick={done}>Закрыть</button>
+      </div>
+    </form>
+  );
+}
+
+function Catalog() {
+  const id = useSearchParams().get('offer') ?? undefined;
+  const [page, setPage] = useState(1);
+  const [editor, setEditor] = useState<AdminShopOffer | null>();
+  const catalog = useQuery({ queryKey: ['admin-catalog', page, id], queryFn: () => listAdminShopOffers(page, id) });
+  return (
+    <main className="space-y-4 p-4">
+      <h1 className="text-xl font-semibold">Витрина</h1>
+      {id && <Link href="/shop" className="underline">Все предложения</Link>}
+      <button type="button" className={button} onClick={() => setEditor(null)}>Создать предложение</button>
+      {editor !== undefined && <OfferForm key={editor?.id ?? 'new'} initial={editor} done={() => { setEditor(undefined); void catalog.refetch(); }} />}
+      {catalog.isPending && <p role="status">Загрузка предложений…</p>}
+      {catalog.isError && <button type="button" className={button} onClick={() => void catalog.refetch()}>Не удалось загрузить предложения. Повторить</button>}
+      {catalog.data?.items.length === 0 && <p>Предложений пока нет</p>}
+      <ul className="grid gap-2">
+        {catalog.data?.items.map((offer) => <li key={offer.id} className="flex flex-wrap items-center gap-3 rounded border p-3">
+          <button type="button" className="underline" onClick={() => setEditor(offer)}>{offer.title ?? `Сертификат ${offer.nominal_rub} ₽`}</button>
+          <span>{offer.price_rub} ₽</span><span>{offer.published ? 'Опубликовано' : 'Скрыто'}</span>
+          {offer.sold && <span>Продано</span>}
+        </li>)}
+      </ul>
+      {catalog.data && <div className="flex gap-2">
+        {page > 1 && <button className={button} onClick={() => setPage(page - 1)}>Назад</button>}
+        {page * catalog.data.per_page < catalog.data.total && <button className={button} onClick={() => setPage(page + 1)}>Далее</button>}
+      </div>}
+    </main>
+  );
+}
+
+export default function ShopAdminPage() {
+  return <Suspense><Catalog /></Suspense>;
+}

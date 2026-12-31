@@ -108,6 +108,7 @@ from src.models.position import Position, staff_positions
 from src.models.record import Record
 from src.models.service import Service
 from src.models.service_material import ServiceMaterial
+from src.models.shop import ShopPainting
 from src.models.specialty import Specialty, staff_specialties
 from src.models.staff import Staff
 from src.models.tag import (
@@ -279,6 +280,15 @@ FK_MATRIX: dict[type[Base], list[FKDependency]] = {
         ),
     ],
     Location: [
+        FKDependency(
+            entity="shop_paintings",
+            relation="Картина",
+            nullable=False,
+            action="block",
+            auto=False,
+            allowed_actions=[],
+            message="Перенесите картины в другую студию.",
+        ),
         FKDependency(
             entity="activities",
             relation="Активность",
@@ -780,6 +790,13 @@ async def _count_l_activities(s: AsyncSession, entity_id: str) -> _CountResult:
     return r.scalar_one(), None
 
 
+async def _count_l_shop_paintings(s: AsyncSession, entity_id: str) -> _CountResult:
+    count = await s.scalar(
+        select(func.count()).select_from(ShopPainting).where(ShopPainting.studio_id == entity_id)
+    )
+    return count or 0, None
+
+
 async def _count_l_location_tags(s: AsyncSession, entity_id: str) -> _CountResult:
     r = await s.execute(
         select(func.count())
@@ -1074,6 +1091,7 @@ _COUNTERS: dict[tuple[type[Base], str], _CounterFn] = {
     (Staff, "staff_positions"): _count_m_staff_positions,
     (Staff, "staff_specialties"): _count_m_staff_specialties,
     (Location, "activities"): _count_l_activities,
+    (Location, "shop_paintings"): _count_l_shop_paintings,
     (Location, "location_tags"): _count_l_location_tags,
     (Location, "photos"): _count_l_photos,
     (Service, "activities"): _count_s_activities,
@@ -1844,6 +1862,12 @@ async def _ids_m_activities(s: AsyncSession, entity_id: str) -> list[str]:
     return list(r.scalars().all())
 
 
+async def _ids_l_shop_paintings(s: AsyncSession, entity_id: str) -> list[str]:
+    return list(await s.scalars(
+        select(ShopPainting.offer_id).where(ShopPainting.studio_id == entity_id)
+    ))
+
+
 async def _ids_l_activities(s: AsyncSession, entity_id: str) -> list[str]:
     r = await s.execute(
         select(Activity.id).where(Activity.location_id == entity_id)
@@ -1898,6 +1922,7 @@ _ID_COLLECTORS: dict[tuple[type[Base], str], _IdsFn] = {
     # caught by the expected-subset check, not fall through as blocked).
     (Staff, "activities"): _ids_m_activities,
     (Location, "activities"): _ids_l_activities,
+    (Location, "shop_paintings"): _ids_l_shop_paintings,
     (Service, "activities"): _ids_s_activities,
     (Client, "records"): _ids_c_records,
     (Client, "visitors"): _ids_c_visitors,

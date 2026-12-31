@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -39,6 +38,7 @@ export function CertificateShop() {
   const active = search.get("category") === "certificates";
   const returnedOrder = search.get("order");
   const [offers, setOffers] = useState<ShopOffer[] | null>(null);
+  const [nominal, setNominal] = useState("");
   const [catalogFailed, setCatalogFailed] = useState(false);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [sending, setSending] = useState(false);
@@ -117,6 +117,10 @@ export function CertificateShop() {
     if (active) void refresh(false);
   }, [active, refresh]);
 
+  useEffect(() => {
+    if (!active) setNominal("");
+  }, [active]);
+
   function updateCart(update: (items: CartItem[]) => CartItem[]) {
     request.current = null;
     setOrder(null);
@@ -173,14 +177,19 @@ export function CertificateShop() {
     }
   }
 
+  const visibleOffers = (offers ?? []).filter((offer) => !nominal || offer.details.nominal_rub === Number(nominal));
+
   return (
     <>
-      {active ? (
-        <Link href="/shop" className="text-sm underline text-ink-mid">Все товары</Link>
-      ) : (
-        <Link href="/shop?category=certificates" className="block rounded-xl border p-4 font-semibold text-ink">
-          Сертификаты
-        </Link>
+      {active && offers && offers.length > 0 && (
+        <label className="flex flex-wrap items-center gap-2 text-sm">Номинал
+          <select className="rounded-full border border-[#E0E0E1] px-3 py-1.5"
+            value={nominal} onChange={(event) => setNominal(event.target.value)}>
+            <option value="">Все номиналы</option>
+            {Array.from(new Set(offers.map((offer) => offer.details.nominal_rub))).map((value) =>
+              <option key={value} value={value}>{formatRubles.format(value)}</option>)}
+          </select>
+        </label>
       )}
       {active && <h2 className="text-xl font-semibold text-ink">Сертификаты</h2>}
       {active && (catalogFailed ? (
@@ -190,11 +199,11 @@ export function CertificateShop() {
         </div>
       ) : offers === null ? (
         <p role="status">Загружаем предложения…</p>
-      ) : offers.length === 0 ? (
+      ) : visibleOffers.length === 0 ? (
         <p>Сейчас нет доступных сертификатов</p>
       ) : (
         <ul className="space-y-3">
-          {offers.map(offer => (
+          {visibleOffers.map(offer => (
             <li key={offer.id} className="rounded-xl border p-4">
               <p className="font-semibold">Номинал {formatRubles.format(offer.details.nominal_rub)}</p>
               <p>Цена {formatRubles.format(offer.price_rub)}</p>

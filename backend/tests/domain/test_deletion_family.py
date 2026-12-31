@@ -311,6 +311,7 @@ class TestFKMatrixFamily:
             "activities",
             "location_tags",
             "photos",
+            "shop_paintings",
         }
         assert {d.entity for d in FK_MATRIX[Service]} == {
             "activities",

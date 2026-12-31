@@ -55,6 +55,10 @@ def _storage() -> Path:
     return Path(settings.FILES_DIR) / "photo-library"
 
 
+def has_preview_file(image_id: str) -> bool:
+    return (_storage() / "images" / image_id / "preview.webp").is_file()
+
+
 def media_variant_response(image: MediaImage | None, variant: str) -> Response:
     """Serve only a ready variant that survived the calling surface's checks."""
     if image is None or image.state != "ready" or variant not in VARIANT_SIZES:

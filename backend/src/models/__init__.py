@@ -45,6 +45,8 @@ from src.models.shop import (
     ShopOffer,
     ShopOrder,
     ShopOrderItem,
+    ShopPainting,
+    ShopPaintingPhoto,
     ShopPaymentAttempt,
     ShopPaymentNotice,
 )
@@ -106,6 +108,8 @@ __all__ = [
     "ShopOffer",
     "ShopOrder",
     "ShopOrderItem",
+    "ShopPainting",
+    "ShopPaintingPhoto",
     "ShopPaymentAttempt",
     "ShopPaymentNotice",
     "Specialty",

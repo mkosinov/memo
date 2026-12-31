@@ -28,6 +28,7 @@ from src.schemas.service import (
     ServicePublicResponse,
 )
 from src.schemas.shop import ShopCheckout, ShopOfferView, ShopOrderView
+from src.schemas.shop_catalog import PaintingView
 from src.services.activity import list_public_activities_view
 from src.services.location import get_location_payment_url, list_public_locations_view
 from src.services.master import list_public_masters_view
@@ -36,11 +37,13 @@ from src.services.photo import (
     list_public_photos_view,
     photo_file_response,
 )
+from src.services.photo_library import media_variant_response
 from src.services.service import (
     list_individual_booking_options_view,
     list_public_services_view,
 )
 from src.services.shop import CheckoutBusyError, CheckoutConflictError, checkout, list_shop_offers
+from src.services.shop_catalog import list_paintings, published_painting_photo
 
 router = APIRouter(tags=["public"])
 _SHOP_HEADERS = {"Cache-Control": "no-store"}
@@ -50,6 +53,22 @@ _SHOP_HEADERS = {"Cache-Control": "no-store"}
 async def shop_offers(session: SessionDep, response: Response) -> list[ShopOfferView]:
     response.headers.update(_SHOP_HEADERS)
     return await list_shop_offers(session)
+
+
+@router.get("/shop/paintings")
+async def shop_paintings(
+    session: SessionDep, response: Response,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=100)] = 24,
+    materials: Annotated[str, Query(max_length=1000)] = "",
+) -> PaginatedResponse[PaintingView]:
+    response.headers.update(_SHOP_HEADERS)
+    return await list_paintings(session, page, per_page, materials)
+
+
+@router.get("/shop/paintings/{offer_id}/photos/{photo_id}/file/{variant}")
+async def shop_painting_file(session: SessionDep, offer_id: str, photo_id: str, variant: str) -> Response:
+    return media_variant_response(await published_painting_photo(session, offer_id, photo_id), variant)
 
 
 @router.post("/shop/orders", dependencies=[Depends(verify_origin)], status_code=201)

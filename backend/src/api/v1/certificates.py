@@ -247,7 +247,7 @@ async def publish_offer(
 ) -> CertificateOffer:
     offer = await session.scalar(update(ShopOffer).where(
         ShopOffer.id == offer_id, ShopOffer.kind == "certificate",
-    ).values(published=data.published).returning(ShopOffer))
+    ).values(published=data.published, revision=ShopOffer.revision + 1).returning(ShopOffer))
     if offer is None or offer.nominal_rub is None:
         raise HTTPException(404, detail={"code": "certificate_offer_not_found", "message": "Certificate offer not found"})
     return CertificateOffer(

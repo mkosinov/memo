@@ -16,7 +16,9 @@ jobs:
   # unit/api/integration/misc/pure_unit остаются локальными селекторами
   # (pytest -m …) — CI их не потребляет. Отказы: verbose-вывод + junit-артефакт.
   backend-tests:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
+    env:
+      UV_PYTHON_PREFERENCE: only-managed
     # Leave time for pytest teardown and diagnostic artifacts after the test deadline.
     timeout-minutes: 45
     defaults:

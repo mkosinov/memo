@@ -5,6 +5,7 @@ import {
   LOCATION_FIELDS,
   type LocationFieldConfig,
 } from './locationFields';
+import { PrintLogoField } from './PrintLogoField';
 import { Modal } from '@/app/components/shared/modal/Modal';
 import { useActiveCashboxes } from '@/hooks/useActiveCashboxes';
 import { useErrorReveal } from '@/app/components/shared/errorReveal';
@@ -356,6 +357,12 @@ export function LocationModal({
               error={errors[field.key]}
             />
           ))}
+          {typeof location?.id === 'string' && location.kind !== 'art_point' && formData.kind === 'studio' && (
+            <div className="space-y-3">
+              <PrintLogoField locationId={location.id} kind="hotel" label="Логотип отеля" present={Boolean(location.print_hotel_logo_key)} />
+              <PrintLogoField locationId={location.id} kind="studio" label="Логотип студии" present={Boolean(location.print_studio_logo_key)} />
+            </div>
+          )}
           <fieldset className="space-y-2 text-sm">
             <legend className="text-xs font-medium text-ink-light">Кассы для быстрой записи</legend>
             {cashboxes?.map((cashbox) => (

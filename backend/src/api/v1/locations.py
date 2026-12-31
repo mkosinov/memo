@@ -1,13 +1,15 @@
 """FastAPI router for location CRUD endpoints."""
 
+import logging
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
-from fastapi.responses import JSONResponse
-from sqlalchemy import asc
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy import asc, select, update
 
-from src.auth.permissions import require_permission, verify_fetch_metadata
+from src.auth.permissions import require_admin, require_permission, verify_fetch_metadata
 from src.db import SessionDep
 from src.domain.deletion import (
     DependencyNode,
@@ -35,6 +37,29 @@ from src.schemas.location import (
     ReorderRequest,
 )
 from src.services.location import LocationService, get_location_service
+from src.services.print_logos import (
+    MAX_LOGO_BYTES,
+    InvalidPrintLogoError,
+    LogoKind,
+    PrintLogoTooLargeError,
+    delete_print_logo,
+    logo_path,
+    save_print_logo,
+)
+from src.services.print_schedule import (
+    PrintScheduleParams,
+    get_printable_events,
+    get_printable_studio,
+    studio_booking_link,
+)
+from src.services.print_schedule_render import (
+    PrintFontsUnavailableError,
+    PrintLogoUnavailableError,
+    PrintScheduleOverflowError,
+    render_print_schedule,
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["locations"])
 
@@ -200,6 +225,59 @@ async def reorder_locations(
 ) -> list[LocationResponse]:
     """Reorder locations by assigning sort_order from the provided ID list."""
     return await service.reorder(db_session=session, ids=data.ids)
+
+
+@router.get("/print-schedule", dependencies=[Depends(require_admin)])
+async def export_print_schedule(
+    params: Annotated[PrintScheduleParams, Query()], session: SessionDep,
+) -> Response:
+    location = await get_printable_studio(session, params.location_id)
+    if location is None:
+        raise _print_error(404, ErrorCode.LOCATION_NOT_FOUND, "Студия не найдена")
+    short_title = (location.short_title or "").strip()
+    if not short_title:
+        raise _print_error(409, ErrorCode.PRINT_STUDIO_LINK_MISSING, "Укажите короткое название студии")
+    try:
+        booking_url = studio_booking_link(short_title)
+    except ValueError as exc:
+        raise _print_error(
+            503, ErrorCode.PRINT_SCHEDULE_UNAVAILABLE, "Публичный адрес сайта не настроен",
+        ) from exc
+    events = await get_printable_events(session, params)
+    jpeg = params.format == "jpg"
+    try:
+        content = await run_in_threadpool(
+            render_print_schedule,
+            title=location.title,
+            hint=location.location_hint,
+            hotel_logo=location.print_hotel_logo_key,
+            studio_logo=location.print_studio_logo_key,
+            booking_url=booking_url,
+            events=events,
+            period=params.mode == "period",
+            jpeg=jpeg,
+        )
+    except PrintScheduleOverflowError as exc:
+        raise _print_error(
+            422, ErrorCode.PRINT_SCHEDULE_OVERFLOW, "Текст не помещается на афише",
+        ) from exc
+    except PrintFontsUnavailableError as exc:
+        raise _print_error(
+            503, ErrorCode.PRINT_SCHEDULE_UNAVAILABLE, "Шрифты печатного макета не установлены",
+        ) from exc
+    except PrintLogoUnavailableError as exc:
+        raise _print_error(
+            503, ErrorCode.PRINT_LOGO_UNAVAILABLE, "Логотип недоступен. Загрузите его заново.",  # noqa: RUF001
+        ) from exc
+    except Exception as exc:
+        logger.exception("Could not render print schedule for location %s", location.id)
+        raise _print_error(500, ErrorCode.PRINT_RENDER_FAILED, "Не удалось создать афишу") from exc  # noqa: RUF001
+    filename = f"schedule-{short_title}-{params.start.isoformat()}.{params.format}"
+    return Response(
+        content,
+        media_type="image/jpeg" if jpeg else "application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
+    )
 
 
 @router.get("/{location_id}", response_model=LocationResponse,
@@ -506,3 +584,86 @@ async def _refetch_or_404(
             ).model_dump(),
         )
     return location
+
+
+_LOGO_COLUMNS = {
+    "hotel": Location.print_hotel_logo_key,
+    "studio": Location.print_studio_logo_key,
+}
+
+
+def _print_error(status: int, code: ErrorCode, message: str) -> HTTPException:
+    return HTTPException(status, detail=ErrorDetail(code=code, message=message).model_dump())
+
+
+async def _get_print_logo_key(session: SessionDep, location_id: str, kind: LogoKind) -> str | None:
+    column = _LOGO_COLUMNS[kind]
+    result = await session.execute(
+        select(column).where(Location.id == location_id, Location.kind == "studio")
+    )
+    row = result.one_or_none()
+    if row is None:
+        raise _print_error(404, ErrorCode.LOCATION_NOT_FOUND, "Студия не найдена")
+    (key,) = row._tuple()
+    return key
+
+
+async def _replace_print_logo(
+    session: SessionDep, location_id: str, kind: LogoKind, old: str | None, new: str | None,
+) -> None:
+    column = _LOGO_COLUMNS[kind]
+    statement = (
+        update(Location)
+        .where(Location.id == location_id, Location.kind == "studio", column == old)
+        .values({column: new})
+        .returning(Location.id)
+    )
+    try:
+        if (await session.execute(statement)).scalar_one_or_none() is None:
+            raise _print_error(409, ErrorCode.VALIDATION_ERROR, "Логотип изменился. Повторите операцию.")
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        await run_in_threadpool(delete_print_logo, new)
+        raise
+    await run_in_threadpool(delete_print_logo, old)
+
+
+@router.get("/{location_id}/print-logos/{kind}", dependencies=_READ_GUARD)
+async def read_print_logo(location_id: str, kind: LogoKind, session: SessionDep) -> FileResponse:
+    key = await _get_print_logo_key(session, location_id, kind)
+    try:
+        if key is not None:
+            path = logo_path(key)
+            if path.is_file():
+                return FileResponse(path, headers={"Cache-Control": "no-store"})
+    except OSError:
+        pass
+    raise HTTPException(404, "Логотип не найден")
+
+
+@router.put("/{location_id}/print-logos/{kind}", status_code=204, dependencies=_WRITE_GUARD)
+async def upload_print_logo(
+    location_id: str, kind: LogoKind, file: UploadFile, session: SessionDep,
+) -> Response:
+    old = await _get_print_logo_key(session, location_id, kind)
+    await session.rollback()
+    try:
+        raw = await file.read(MAX_LOGO_BYTES + 1)
+        key = await run_in_threadpool(save_print_logo, raw, location_id, kind)
+    except PrintLogoTooLargeError as exc:
+        raise _print_error(413, ErrorCode.FILE_TOO_LARGE, "Размер логотипа превышает 5 МБ") from exc
+    except InvalidPrintLogoError as exc:
+        raise _print_error(
+            422, ErrorCode.FILE_INVALID_TYPE, "Загрузите PNG или JPEG размером до 2048 × 2048 пикселей",  # noqa: RUF001
+        ) from exc
+    await _replace_print_logo(session, location_id, kind, old, key)
+    return Response(status_code=204)
+
+
+@router.delete("/{location_id}/print-logos/{kind}", status_code=204, dependencies=_WRITE_GUARD)
+async def remove_print_logo(location_id: str, kind: LogoKind, session: SessionDep) -> Response:
+    old = await _get_print_logo_key(session, location_id, kind)
+    await session.rollback()
+    await _replace_print_logo(session, location_id, kind, old, None)
+    return Response(status_code=204)

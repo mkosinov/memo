@@ -13,6 +13,7 @@ import { useUserSettings } from '@/contexts/UserSettingsContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useUI } from '@/contexts/UIContext';
 import { CELL_HEIGHT_OPTIONS, GRID_FREQUENCY_OPTIONS, formatWeekRange, formatDayLabel } from '@/lib/utils';
+import { PrintScheduleDialog } from '../schedule/PrintScheduleDialog';
 import { Users, MapPin } from 'lucide-react';
 import { MultiSelect } from '../shared/MultiSelect';
 import { CalendarPopover } from '../shared/CalendarPopover';
@@ -52,6 +53,7 @@ export function Topbar() {
   // switch, the columns follow the landed mobile mechanics).
   const { user } = useAuth();
   const isMaster = user?.role === 'master';
+  const [printOpen, setPrintOpen] = useState(false);
   // View state: consumed straight from the URL hook — the single writer of
   // /schedule?view=&date=&col= (#138 Task 3). Day-anchor logic lives there.
   const {
@@ -238,6 +240,17 @@ export function Topbar() {
           </button>
         )}
       </div>
+
+      {user?.role === 'admin' && (
+        <button type="button" className="rounded border px-2 py-1 text-xs"
+          onClick={() => setPrintOpen(true)}>
+          Печать расписания
+        </button>
+      )}
+      {printOpen && user?.role === 'admin' && (
+        <PrintScheduleDialog selectedDay={selectedDay} filterLocationIds={filterLocationIds}
+          onClose={() => setPrintOpen(false)} />
+      )}
 
       <TopbarArea label="Фильтры" data-testid="topbar-filters-area" className="max-md:contents">
         {!isMaster && <MultiSelect<Master>

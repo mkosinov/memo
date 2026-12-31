@@ -94,6 +94,11 @@ class ErrorCode(str, Enum):
     LOCATION_SHORT_TITLE_TAKEN = "LOCATION_SHORT_TITLE_TAKEN"  # 409 — ключ ссылки занят
 
     # 413 / 415 — avatar uploads (GH #262 Task 2, spec §3.4)
+    PRINT_SCHEDULE_UNAVAILABLE = "PRINT_SCHEDULE_UNAVAILABLE"
+    PRINT_STUDIO_LINK_MISSING = "PRINT_STUDIO_LINK_MISSING"
+    PRINT_SCHEDULE_OVERFLOW = "PRINT_SCHEDULE_OVERFLOW"
+    PRINT_LOGO_UNAVAILABLE = "PRINT_LOGO_UNAVAILABLE"
+    PRINT_RENDER_FAILED = "PRINT_RENDER_FAILED"
     FILE_TOO_LARGE = "FILE_TOO_LARGE"  # 413 — over the 5 MB limit
     FILE_INVALID_TYPE = "FILE_INVALID_TYPE"  # 415 — not JPEG/PNG/WebP
 
@@ -206,6 +211,11 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.SPECIALTY_NOT_FOUND: "Направление не найдено",
     ErrorCode.SPECIALTY_TITLE_TAKEN: "Направление с таким названием уже существует",  # noqa: RUF001
     ErrorCode.LOCATION_SHORT_TITLE_TAKEN: "Студия с таким коротким названием уже есть",  # noqa: RUF001
+    ErrorCode.PRINT_SCHEDULE_UNAVAILABLE: "Печать расписания временно недоступна",
+    ErrorCode.PRINT_STUDIO_LINK_MISSING: "Укажите короткое название студии",
+    ErrorCode.PRINT_SCHEDULE_OVERFLOW: "Текст не помещается на афише",
+    ErrorCode.PRINT_LOGO_UNAVAILABLE: "Логотип недоступен",
+    ErrorCode.PRINT_RENDER_FAILED: "Ошибка формирования афиши",
     ErrorCode.FILE_TOO_LARGE: "Файл больше 5 МБ",
     ErrorCode.FILE_INVALID_TYPE: "Поддерживаются только JPEG, PNG и WebP",
     ErrorCode.COPY_WEEK_START_NOT_MONDAY: "Неделя должна начинаться с понедельника",  # noqa: RUF001

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
@@ -27,7 +28,9 @@ const PROPS = {
 
 function renderModal(location: Record<string, unknown> | null, title: string) {
   return render(
-    <LocationModal location={location} onSubmit={PROPS.onSubmit} onClose={PROPS.onClose} title={title} />,
+    <QueryClientProvider client={new QueryClient()}>
+      <LocationModal location={location} onSubmit={PROPS.onSubmit} onClose={PROPS.onClose} title={title} />
+    </QueryClientProvider>,
   );
 }
 

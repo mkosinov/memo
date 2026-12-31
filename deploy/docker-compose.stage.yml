@@ -45,6 +45,7 @@ services:
     # value and the memo-stage-net ipv4_address on prod edge.
     environment:
       FORWARDED_ALLOW_IPS: "172.20.0.10"
+      PUBLIC_WEB_BASE_URL: "${PUBLIC_WEB_BASE_URL:-https://stage.colourmountains.ru}"
     # NO ports: the prod edge proxies stage /api here by compose DNS name
     # (stage-backend:8000 on memo-stage-net). The healthcheck probes
     # 127.0.0.1:8000 INSIDE the container; deploy-stage.sh re-uses the same

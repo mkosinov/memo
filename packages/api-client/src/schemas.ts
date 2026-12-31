@@ -307,6 +307,8 @@ export type SpecialtyPatch = z.input<typeof SpecialtyPatchSchema>;
 // ─── LocationResponse ──────────────────────────────────────────────────────
 
 export const LocationResponseSchema = z.object({
+  print_hotel_logo_key: z.string().nullish(),
+  print_studio_logo_key: z.string().nullish(),
   id: z.string(),
   title: z.string(),
   kind: z.enum(['studio', 'art_point']).optional(),

@@ -17,7 +17,8 @@ jobs:
   # (pytest -m …) — CI их не потребляет. Отказы: verbose-вывод + junit-артефакт.
   backend-tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Leave time for pytest teardown and diagnostic artifacts after the test deadline.
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: backend
@@ -35,14 +36,21 @@ jobs:
         run: uv sync --extra dev
 
       - name: Run tests (full suite, coverage threshold 80%)
-        run: uv run pytest --cov=src --cov-report=xml --cov-fail-under=80 -n auto -v --tb=short --junitxml=test-results.xml
+        shell: bash
+        run: |
+          timeout --signal=INT --kill-after=90s 38m uv run pytest \
+            --cov=src --cov-report=xml --cov-fail-under=80 -n auto \
+            -o faulthandler_timeout=90 -v --tb=short --junitxml=test-results.xml \
+            2>&1 | tee backend-test-output.log
 
-      - name: Upload junit results
+      - name: Upload backend test diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: backend-junit
-          path: backend/test-results.xml
+          path: |
+            backend/test-results.xml
+            backend/backend-test-output.log
           if-no-files-found: warn
           retention-days: 7
 

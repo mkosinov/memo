@@ -50,7 +50,11 @@ def test_independent_logos_survive_location_edits(api_client, create_location):
 
 @pytest.mark.parametrize(
     ("payload", "status"),
-    [(b"fake PNG", 422), (_png((2049, 1)), 422), (b"x" * (MAX_LOGO_BYTES + 1), 413)],
+    [
+        pytest.param(b"fake PNG", 422, id="invalid-image"),
+        pytest.param(_png((2049, 1)), 422, id="dimension-limit"),
+        pytest.param(b"x" * (MAX_LOGO_BYTES + 1), 413, id="byte-limit"),
+    ],
 )
 def test_rejecting_upload_preserves_old_logo(api_client, create_location, payload, status):
     base = f"/api/v1/locations/{create_location()['id']}"

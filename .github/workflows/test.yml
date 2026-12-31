@@ -16,11 +16,8 @@ jobs:
   # unit/api/integration/misc/pure_unit остаются локальными селекторами
   # (pytest -m …) — CI их не потребляет. Отказы: verbose-вывод + junit-артефакт.
   backend-tests:
-    runs-on: ubuntu-22.04
-    env:
-      UV_PYTHON_PREFERENCE: only-managed
-    # Leave time for pytest teardown and diagnostic artifacts after the test deadline.
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: backend
@@ -38,21 +35,14 @@ jobs:
         run: uv sync --extra dev
 
       - name: Run tests (full suite, coverage threshold 80%)
-        shell: bash
-        run: |
-          timeout --signal=INT --kill-after=90s 38m uv run pytest \
-            --cov=src --cov-report=xml --cov-fail-under=80 -n auto \
-            -o faulthandler_timeout=90 -v --tb=short --junitxml=test-results.xml \
-            2>&1 | tee backend-test-output.log
+        run: uv run pytest --cov=src --cov-report=xml --cov-fail-under=80 -n auto -v --tb=short --junitxml=test-results.xml
 
-      - name: Upload backend test diagnostics
+      - name: Upload junit results
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: backend-junit
-          path: |
-            backend/test-results.xml
-            backend/backend-test-output.log
+          path: backend/test-results.xml
           if-no-files-found: warn
           retention-days: 7
 

@@ -16,7 +16,16 @@ sale_id ссылается на заказ,
 > кассы, комиссии и историю операций. Ниже описано текущее поведение до IMPL;
 > после реализации правила `PaymentMethod` будут заменены ссылкой на кассу.
 
-## Проектируемый контракт #850
+## Проектируемый контракт #913 (замена касс #850 на счета и методы оплаты)
+
+Спека `docs/specs/2027-01-01-accounts-payment-methods-913-design.md`, правила в
+`docs/domain-rules/accounts.md`. После IMPL #913 `PaymentCreate/Update/Patch/Response`
+принимают `payment_method_id` (поле `cashbox_id` удаляется), ответ содержит
+`payment_method_id/payment_method_name/account_id/account_name`; адаптер `method`
+остаётся. Сервер проверяет доступность метода в локации записи.
+Администратору доступен общий журнал `GET /api/v1/payments/journal` (только чтение).
+
+## Контракт #850 (действует до IMPL #913)
 
 После IMPL `PaymentCreate/Update/Patch/Response` добавляют `cashbox_id`,
 ответ также содержит `cashbox_name`. Новая оплата требует активную кассу;

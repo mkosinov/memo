@@ -1,14 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { test, expect } from './fixtures/test';
 import { createTestLocation } from './fixtures/factories';
 import { resolveBackendUrl } from './lib/backend-url';
 
 const backend = resolveBackendUrl();
 const offers = `${backend}/api/v1/shop/offers`;
-const png = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==',
-  'base64',
-);
 
 test('painting_publish and painting_move_and_hide', async ({ page, request }) => {
   const studio = await createTestLocation(request, { kind: 'studio', is_public: true });
@@ -17,7 +15,7 @@ test('painting_publish and painting_move_and_hide', async ({ page, request }) =>
   const folder = await (await request.get(`${library}?purpose=painting`)).json();
   const upload = await request.post(`${library}/upload`, { multipart: {
     purpose: 'painting', folder_id: folder.folder_id, operation_id: randomUUID(),
-    file: { name: 'Картина.png', mimeType: 'image/png', buffer: png },
+    file: { name: 'Картина.jpg', mimeType: 'image/jpeg', buffer: readFileSync(path.resolve(__dirname, '../public/images/card-watercolor.jpg')) },
   } });
   expect(upload.status(), await upload.text()).toBe(201);
 
@@ -30,7 +28,7 @@ test('painting_publish and painting_move_and_hide', async ({ page, request }) =>
   await page.getByLabel('Высота, см').fill('30');
   await page.getByLabel('Студия').selectOption(studio.id);
   await page.getByRole('button', { name: 'Добавить фото' }).click();
-  await page.getByRole('checkbox', { name: 'Картина.png' }).check();
+  await page.getByRole('checkbox', { name: 'Картина.jpg' }).check();
   await page.getByRole('button', { name: 'Выбрать (1)', exact: true }).click();
   const create = page.waitForResponse((response) =>
     response.url() === offers && response.request().method() === 'POST');
@@ -89,7 +87,7 @@ test('certificate_offer_edit and catalog_conflict', async ({ page, request }) =>
   });
   expect(remote.ok(), await remote.text()).toBeTruthy();
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('Товар уже изменён');
+  await expect(page.getByRole('alert').filter({ hasText: 'Товар уже изменён' })).toBeVisible();
   await expect(page.getByLabel('Цена, ₽')).toHaveValue('2700');
   await page.getByRole('button', { name: 'Загрузить актуальные данные' }).click();
   await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toBeEnabled();

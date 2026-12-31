@@ -164,8 +164,8 @@ async def _seed_activity(db_session) -> tuple[Staff, Service, Location, Activity
 
 
 class TestArchivableCollectorWiring:
-    def test_id_collectors_have_exactly_five_new_keys(self) -> None:
-        """Spec §4.3: exactly the 5 keys for the archivable family — the
+    def test_id_collectors_cover_blocking_and_resolvable_dependencies(self) -> None:
+        """Spec §4.3: ID collectors for the archivable family — the
         auto deps of Staff/Client (users/masters/joins/photos) stay
         unwired (their rows resolve themselves, nothing to confirm)."""
         wired = {
@@ -175,6 +175,7 @@ class TestArchivableCollectorWiring:
         assert wired == {
             (Staff, "activities"),
             (Location, "activities"),
+            (Location, "shop_paintings"),
             (Service, "activities"),
             (Client, "records"),
             (Client, "visitors"),

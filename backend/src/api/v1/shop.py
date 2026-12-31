@@ -11,7 +11,13 @@ from src.models.location import Location
 from src.models.photo_library import MediaImage
 from src.models.shop import ShopOffer, ShopPainting, ShopPaintingPhoto
 from src.schemas.common import PaginatedResponse
-from src.schemas.shop_catalog import AdminOfferView, CertificateCreate, OfferCreate, OfferPatch
+from src.schemas.shop_catalog import (
+    AdminOfferView,
+    CertificateCreate,
+    OfferCreate,
+    OfferPatch,
+    ShopOfferListParams,
+)
 from src.services.shop_catalog import eligible_studio, painting_images, usable_image
 
 router = APIRouter(tags=["shop"], dependencies=[Depends(require_admin)])
@@ -74,12 +80,12 @@ async def admin_view(session: SessionDep, offer: ShopOffer) -> AdminOfferView:
 
 @router.get("/offers")
 async def list_offers(
-    session: SessionDep, page: Annotated[int, Query(ge=1)] = 1,
-    per_page: Annotated[int, Query(ge=1, le=100)] = 24, id: UUID | None = None,
+    session: SessionDep, params: Annotated[ShopOfferListParams, Query()],
 ) -> PaginatedResponse[AdminOfferView]:
     query = select(ShopOffer).where(ShopOffer.kind.in_(("painting", "certificate")))
-    if id is not None:
-        query = query.where(ShopOffer.id == str(id))
+    if params.id is not None:
+        query = query.where(ShopOffer.id.in_([str(value) for value in params.id]))
+    page, per_page = params.page, params.per_page
     total = await session.scalar(select(func.count()).select_from(query.subquery()))
     offers = await session.scalars(
         query.order_by(ShopOffer.kind, ShopOffer.id).offset((page - 1) * per_page).limit(per_page)

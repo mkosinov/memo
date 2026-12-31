@@ -28,7 +28,7 @@ from src.schemas.service import (
     ServicePublicResponse,
 )
 from src.schemas.shop import ShopCheckout, ShopOfferView, ShopOrderView
-from src.schemas.shop_catalog import PaintingView
+from src.schemas.shop_catalog import PaintingListParams, PaintingView
 from src.services.activity import list_public_activities_view
 from src.services.location import get_location_payment_url, list_public_locations_view
 from src.services.master import list_public_masters_view
@@ -58,12 +58,11 @@ async def shop_offers(session: SessionDep, response: Response) -> list[ShopOffer
 @router.get("/shop/paintings")
 async def shop_paintings(
     session: SessionDep, response: Response,
-    page: Annotated[int, Query(ge=1)] = 1,
-    per_page: Annotated[int, Query(ge=1, le=100)] = 24,
-    materials: Annotated[str, Query(max_length=1000)] = "",
+    params: Annotated[PaintingListParams, Query()],
 ) -> PaginatedResponse[PaintingView]:
     response.headers.update(_SHOP_HEADERS)
-    return await list_paintings(session, page, per_page, materials)
+    return await list_paintings(session, params)
+
 
 
 @router.get("/shop/paintings/{offer_id}/photos/{photo_id}/file/{variant}")

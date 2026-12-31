@@ -9,7 +9,7 @@ from src.models.location import Location
 from src.models.photo_library import MediaImage
 from src.models.shop import ShopOffer, ShopPainting, ShopPaintingPhoto
 from src.schemas.common import PaginatedResponse
-from src.schemas.shop_catalog import PaintingDetails, PaintingView, StudioView
+from src.schemas.shop_catalog import PaintingDetails, PaintingListParams, PaintingView, StudioView
 from src.services.photo_library import has_preview_file
 
 
@@ -46,11 +46,14 @@ def photo_url(offer_id: str, image_id: str) -> str:
 
 
 async def list_paintings(
-    session: AsyncSession, page: int, per_page: int, materials: str,
+    session: AsyncSession, params: PaintingListParams,
 ) -> PaginatedResponse[PaintingView]:
     query = published_paintings()
+    if params.id is not None:
+        query = query.where(ShopOffer.id.in_([str(value) for value in params.id]))
+    page, per_page = params.page, params.per_page
     candidates = (await session.execute(query)).all()
-    needle = materials.strip().casefold()
+    needle = params.materials.strip().casefold()
     rows = [row for row in candidates if needle in row[1].materials.casefold()]
     available: dict[str, list[str]] = defaultdict(list)
     links = await session.execute(

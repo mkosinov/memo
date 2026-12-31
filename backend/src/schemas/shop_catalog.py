@@ -6,6 +6,16 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
+from src.schemas.pagination import MAX_LIST_IDS, PaginationParams
+
+
+class ShopOfferListParams(PaginationParams):
+    per_page: int = Field(default=24, ge=1, le=MAX_LIST_IDS)
+
+
+class PaintingListParams(ShopOfferListParams):
+    materials: str = Field(default="", max_length=1000)
+
 
 def validate_title(value: str) -> str:
     if any(category(char) == "Cc" for char in value):

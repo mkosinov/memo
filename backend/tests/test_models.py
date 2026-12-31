@@ -139,7 +139,7 @@ class TestModelImports:
             "Cashbox", "CashboxOperation",  # #850 — directory + ledger
             "CashboxCommissionKind", "CashboxOperationSlot", "CashboxOperationType",
             "Certificate", "CertificateOperation", "CertificateSettings",
-            "ShopOffer", "ShopOrder", "ShopOrderItem",
+            "ShopOffer", "ShopOrder", "ShopOrderItem", "ShopPainting", "ShopPaintingPhoto",
             "ShopPaymentAttempt", "ShopPaymentNotice",
             "service_tags", "activity_tags", "photo_tags",
             "master_tags", "location_tags", "client_tags", "visitor_tags", "record_tags",

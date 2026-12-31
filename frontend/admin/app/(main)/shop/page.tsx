@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState, type FormEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ApiError, createAdminShopOffer, getAllLocations, listAdminShopOffers,
   toApiUrl, updateAdminShopOffer, type AdminShopOffer,
@@ -14,7 +14,7 @@ type Kind = AdminShopOffer['kind'];
 const button = 'rounded border px-3 py-2 disabled:opacity-50';
 const input = 'rounded border px-3 py-2';
 
-function OfferForm({ initial, done }: { initial: AdminShopOffer | null; done: () => void }) {
+function OfferForm({ initial, done }: { initial: AdminShopOffer | null; done: (saved?: AdminShopOffer) => void }) {
   const [offer, setOffer] = useState(initial);
   const [kind, setKind] = useState<Kind>(initial?.kind ?? 'painting');
   const [photoIds, setPhotoIds] = useState(initial?.photo_ids ?? []);
@@ -50,9 +50,10 @@ function OfferForm({ initial, done }: { initial: AdminShopOffer | null; done: ()
     setPending(true);
     setError('');
     try {
-      if (offer) await updateAdminShopOffer(offer.id, { ...fields, expected_revision: offer.revision });
-      else await createAdminShopOffer({ kind, ...fields });
-      done();
+      const saved = offer
+        ? await updateAdminShopOffer(offer.id, { ...fields, expected_revision: offer.revision })
+        : await createAdminShopOffer({ kind, ...fields });
+      done(saved);
     } catch (failure) {
       const stale = failure instanceof ApiError && failure.status === 409;
       setConflict(stale);
@@ -130,7 +131,7 @@ function OfferForm({ initial, done }: { initial: AdminShopOffer | null; done: ()
         <button type="submit" className={button} disabled={pending || conflict}>Сохранить</button>
         {offer && <button type="submit" value="publication" formNoValidate className={button} disabled={pending || conflict}>{offer.published ? 'Скрыть' : 'Опубликовать'}</button>}
         {offer?.kind === 'painting' && <button type="submit" value="sale" formNoValidate className={button} disabled={pending || conflict}>{offer.sold ? 'Вернуть в наличие' : 'Отметить проданной'}</button>}
-        <button type="button" className={button} onClick={done}>Закрыть</button>
+        <button type="button" className={button} onClick={() => done()}>Закрыть</button>
       </div>
     </form>
   );
@@ -140,13 +141,25 @@ function Catalog() {
   const id = useSearchParams().get('offer') ?? undefined;
   const [page, setPage] = useState(1);
   const [editor, setEditor] = useState<AdminShopOffer | null>();
-  const catalog = useQuery({ queryKey: ['admin-catalog', page, id], queryFn: () => listAdminShopOffers(page, id) });
+  const queryClient = useQueryClient();
+  const key = ['admin-catalog', page, id];
+  const catalog = useQuery({ queryKey: key, queryFn: () => listAdminShopOffers(page, id) });
+  function closeEditor(saved?: AdminShopOffer) {
+    if (saved && catalog.data) {
+      queryClient.setQueryData(key, {
+        ...catalog.data,
+        items: catalog.data.items.map((item) => item.id === saved.id ? saved : item),
+      });
+    }
+    setEditor(undefined);
+    if (saved) void queryClient.invalidateQueries({ queryKey: ['admin-catalog'] });
+  }
   return (
     <main className="space-y-4 p-4">
       <h1 className="text-xl font-semibold">Витрина</h1>
       {id && <Link href="/shop" className="underline">Все предложения</Link>}
       <button type="button" className={button} onClick={() => setEditor(null)}>Создать предложение</button>
-      {editor !== undefined && <OfferForm key={editor?.id ?? 'new'} initial={editor} done={() => { setEditor(undefined); void catalog.refetch(); }} />}
+      {editor !== undefined && <OfferForm key={editor?.id ?? 'new'} initial={editor} done={closeEditor} />}
       {catalog.isPending && <p role="status">Загрузка предложений…</p>}
       {catalog.isError && <button type="button" className={button} onClick={() => void catalog.refetch()}>Не удалось загрузить предложения. Повторить</button>}
       {catalog.data?.items.length === 0 && <p>Предложений пока нет</p>}

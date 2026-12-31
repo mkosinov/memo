@@ -799,24 +799,24 @@ test.describe('addendum-2: cache sync, tariffs, undo', () => {
   // ── Scenario 16: No F5 after delete visitor ──────────────────────────────
 
   test('scenario 16: no F5 after delete visitor (close+reopen)', async ({ page, request }) => {
-    // 1. SETUP — create activity + record with a visitor
+    // 1. SETUP — create a booking with two seats so one can be removed
     const client = await createTestClient(request);
     const activity = await createTestActivity(request);
-    const record = await createTestRecord(request, activity.id, client.id);
+    const record = await createTestRecord(request, activity.id, client.id, {
+      visits: [{ name: 'Удаляемый посетитель', price: 3500 }, { name: 'Оставшийся посетитель', price: 3500 }],
+    });
 
     try {
       await page.goto(`/schedule?date=${SEED_WEEK_MONDAY}`);
       await waitForScheduleReady(page);
       await openClientRecordTab(page, { recordId: record.id });
 
-      // Verify the visit row exists
-      const visitRow = page.locator('[data-testid^="visit-row-"]:not([data-testid="visit-row-new"])').first();
+      const [removedVisit, retainedVisit] = record.visits;
+      const visitId = removedVisit.id;
+      const visitRow = page.getByTestId(`visit-row-${visitId}`);
+      const retainedRow = page.getByTestId(`visit-row-${retainedVisit.id}`);
       await expect(visitRow).toBeVisible({ timeout: 5_000 });
-
-      // Get the visit ID from the testId
-      const testId = await visitRow.getAttribute('data-testid');
-      expect(testId).toBeTruthy();
-      const visitId = testId!.replace('visit-row-', '');
+      await expect(retainedRow).toBeVisible();
 
       // 2. ACTION — delete visitor (× button); the undo window runs under
       //    the paused page clock (#417): the wrapper's instant rewind
@@ -846,7 +846,7 @@ test.describe('addendum-2: cache sync, tariffs, undo', () => {
 
       // 3. Positive sync (#417 step 5): the rewound commit DELETE has
       //    landed server-side before the modal reopen refetch below.
-      await commitWait;
+      expect((await commitWait).status()).toBe(204);
 
       // 4. Close the modal
       await page.locator('[data-testid="modal-close-btn"]').click();
@@ -858,6 +858,7 @@ test.describe('addendum-2: cache sync, tariffs, undo', () => {
       // 6. ASSERT — visitor is still gone (does not reappear from stale cache)
       const deletedRow = page.locator(`[data-testid="visit-row-${visitId}"]`);
       await expect(deletedRow).not.toBeVisible({ timeout: 3_000 });
+      await expect(retainedRow).toBeVisible();
     } finally {
       await cleanupRecord(request, record.id);
       await cleanup(request, `/api/v1/clients/${client.id}`);

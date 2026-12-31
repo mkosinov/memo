@@ -1,0 +1,238 @@
+"""One A4 layout for both printable schedule formats."""
+
+import re
+from collections.abc import Iterator, Sequence
+from functools import lru_cache
+from io import BytesIO
+from itertools import groupby
+from pathlib import Path
+from threading import Lock
+
+import pypdfium2  # type: ignore[import-untyped]
+import qrcode  # type: ignore[import-untyped]
+from PIL import Image
+from reportlab.lib.pagesizes import A4  # type: ignore[import-untyped]
+from reportlab.lib.utils import ImageReader  # type: ignore[import-untyped]
+from reportlab.pdfbase import pdfmetrics  # type: ignore[import-untyped]
+from reportlab.pdfbase.ttfonts import TTFont  # type: ignore[import-untyped]
+from reportlab.pdfgen.canvas import Canvas  # type: ignore[import-untyped]
+
+from src.core.config import settings
+from src.services.print_logos import logo_path
+from src.services.print_schedule import PrintEvent
+
+_PDFIUM_LOCK = Lock()
+_ASSETS = Path(__file__).with_name("print_schedule_assets")
+_WIDTH, _HEIGHT = A4
+_REGULAR = "ScheduleRegular"
+_ITALIC = "ScheduleItalic"
+_DAYS = ("ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС")  # noqa: RUF001
+_MONTHS = (
+    "янв.",
+    "февр.",
+    "мар.",
+    "апр.",
+    "мая",
+    "июня",
+    "июля",
+    "авг.",
+    "сент.",
+    "окт.",
+    "нояб.",
+    "дек.",
+)
+_AGE = re.compile(r"\s*(\([^()]*\d[^()]*\b(?:лет|года?|годов)\b[^()]*\))\s*$", re.I)
+
+
+class PrintScheduleOverflowError(ValueError):
+    """Fixed-size text does not fit its allocated area."""
+
+
+class PrintLogoUnavailableError(OSError):
+    """A managed print logo cannot be read."""
+
+
+class PrintFontsUnavailableError(OSError):
+    """The original typefaces have not been provisioned."""
+
+
+@lru_cache(maxsize=1)
+def _load_fonts() -> None:
+    directory = Path(settings.FILES_DIR) / "print-fonts"
+    try:
+        regular = TTFont(_REGULAR, str(directory / "Noah-Regular.ttf"))
+        italic = TTFont(_ITALIC, str(directory / "Athelas-Italic.ttf"))
+        if regular.face.name != b"Noah-Regular" or italic.face.name != b"Athelas-Italic":
+            raise ValueError("Unexpected print typeface")
+    except Exception as exc:
+        raise PrintFontsUnavailableError from exc
+    pdfmetrics.registerFont(regular)
+    pdfmetrics.registerFont(italic)
+
+
+def _text(
+    canvas: Canvas,
+    value: str,
+    x: float,
+    y: float,
+    size: float,
+    font: str = _REGULAR,
+) -> None:
+    canvas.setFillColorRGB(0.13, 0.13, 0.13)
+    canvas.setFont(font, size)
+    canvas.drawString(x, _HEIGHT - y, value)
+
+
+def _wrap(
+    words: Sequence[tuple[str, str, float]],
+    width: float,
+) -> Iterator[list[tuple[str, str, float]]]:
+    line: list[tuple[str, str, float]] = []
+    used = 0.0
+    for word, font, size in words:
+        length = pdfmetrics.stringWidth(word, font, size)
+        space = pdfmetrics.stringWidth(" ", font, size)
+        if length > width:
+            raise PrintScheduleOverflowError
+        if line and used + space + length > width:
+            yield line
+            line, used = [], 0.0
+        used += length + (space if line else 0)
+        line.append((word, font, size))
+    if line:
+        yield line
+
+
+def _centered(
+    canvas: Canvas,
+    value: str,
+    center: float,
+    baseline: float,
+    width: float,
+    size: float,
+) -> None:
+    lines = list(_wrap([(word, _REGULAR, size) for word in value.split()], width))
+    if len(lines) > 2:
+        raise PrintScheduleOverflowError
+    for index, line in enumerate(lines):
+        text = " ".join(word for word, _, _ in line)
+        x = center - pdfmetrics.stringWidth(text, _REGULAR, size) / 2
+        _text(canvas, text, x, baseline + index * (size + 2), size)
+
+
+def _logo(canvas: Canvas, key: str | None, x: float) -> None:
+    if key is None:
+        return
+    try:
+        with Image.open(logo_path(key), formats=("PNG", "JPEG")) as image:
+            image.load()
+            canvas.drawImage(
+                ImageReader(image),
+                x,
+                _HEIGHT - 233,
+                width=64,
+                height=47,
+                preserveAspectRatio=True,
+                mask="auto",
+            )
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise PrintLogoUnavailableError from exc
+
+
+def _qr(canvas: Canvas, booking_url: str) -> None:
+    qr = qrcode.QRCode(border=4)
+    qr.add_data(booking_url)
+    matrix = qr.get_matrix()
+    size = 94 / len(matrix)
+    canvas.setFillColorRGB(0.08, 0.08, 0.08)
+    path = canvas.beginPath()
+    for row, modules in enumerate(matrix):
+        for column, dark in enumerate(modules):
+            if dark:
+                path.rect(322 + column * size, _HEIGHT - 160 - (row + 1) * size, size, size)
+    canvas.drawPath(path, fill=1, stroke=0)
+
+
+def _event_words(event: PrintEvent) -> list[tuple[str, str, float]]:
+    title = event.title
+    explicit = _AGE.search(title)
+    if explicit:
+        title, age = title[: explicit.start()], explicit[1]
+    elif event.max_age is not None:
+        age = f"({event.min_age}–{event.max_age} лет)"  # noqa: RUF001
+    elif event.min_age > 0:
+        age = f"(от {event.min_age} лет)"
+    else:
+        age = ""
+    return [(word, _REGULAR, 11.7) for word in title.split()] + [
+        (word, _ITALIC, 9.0) for word in age.split()
+    ]
+
+
+def _schedule(canvas: Canvas, events: Sequence[PrintEvent], period: bool) -> None:
+    if not events:
+        _centered(canvas, "Мастер-классы не запланированы", 335, 337, 395, 11.7)
+        return
+    y = 337.0
+    for day, group in groupby(events, key=lambda event: event.start.date()):
+        day_start = y
+        _text(canvas, _DAYS[day.weekday()], 150, y, 11.7)
+        if period:
+            label = f"{day.day} {_MONTHS[day.month - 1]}"
+            _text(canvas, label, 166 - pdfmetrics.stringWidth(label, _REGULAR, 11.7), y + 14, 11.7)
+        for event in group:
+            _text(canvas, event.start.strftime("%H:%M"), 200.7, y, 11.7)
+            for line in _wrap(_event_words(event), 283):
+                if y > 547:
+                    raise PrintScheduleOverflowError
+                x = 257.0
+                for word, font, size in line:
+                    _text(canvas, word, x, y, size, font)
+                    x += pdfmetrics.stringWidth(word + " ", font, size)
+                y += 14.05
+        y = max(y, day_start + (28.1 if period else 14.05)) + 14.05
+        if period and day_start + 14 > 547:
+            raise PrintScheduleOverflowError
+
+
+def render_print_schedule(
+    *,
+    title: str,
+    hint: str | None,
+    hotel_logo: str | None,
+    studio_logo: str | None,
+    booking_url: str,
+    events: Sequence[PrintEvent],
+    period: bool,
+    jpeg: bool,
+) -> bytes:
+    _load_fonts()
+    output = BytesIO()
+    canvas = Canvas(output, pagesize=A4, initialFontName=_REGULAR)
+    canvas.drawImage(str(_ASSETS / "background.jpg"), 0, 0, _WIDTH, _HEIGHT)
+    _logo(canvas, hotel_logo, 177)
+    _logo(canvas, studio_logo, 248)
+    _qr(canvas, booking_url)
+    _centered(canvas, title, 349, 280, 390, 16)
+    if hint:
+        _centered(canvas, f"Как найти: {hint}", 389, 629, 290, 13.12)
+    _schedule(canvas, events, period)
+    canvas.showPage()
+    canvas.save()
+    if not jpeg:
+        return output.getvalue()
+
+    with _PDFIUM_LOCK, pypdfium2.PdfDocument(output.getvalue()) as pdf:
+        page = pdf[0]
+        bitmap = page.render(scale=300 / 72)
+        try:
+            with bitmap.to_pil() as image:
+                size = tuple(round(dimension * 300 / 72) for dimension in A4)
+                jpeg_output = BytesIO()
+                image.convert("RGB").crop((0, 0, *size)).save(
+                    jpeg_output, "JPEG", quality=95, dpi=(300, 300)
+                )
+                return jpeg_output.getvalue()
+        finally:
+            bitmap.close()
+            page.close()

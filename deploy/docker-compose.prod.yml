@@ -116,6 +116,7 @@ services:
     # (deploy.sh/docs describe the value, they do not set it).
     environment:
       FORWARDED_ALLOW_IPS: "172.16.0.10"
+      PUBLIC_WEB_BASE_URL: "${PUBLIC_WEB_BASE_URL:-https://colourmountains.ru}"
     # NO ports: edge proxies /api here by compose DNS name (backend:8000).
     # The healthcheck below still probes 127.0.0.1:8000 INSIDE this
     # container — that stays correct without any published port.

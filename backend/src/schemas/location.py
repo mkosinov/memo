@@ -220,6 +220,8 @@ class LocationResponse(LocationBase):
 
     model_config = ConfigDict(from_attributes=True)
 
+    print_hotel_logo_key: str | None = None
+    print_studio_logo_key: str | None = None
     id: str
     created_at: datetime
     updated_at: datetime

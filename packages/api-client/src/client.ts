@@ -76,7 +76,7 @@ function isWhoamiProbe(path: string, method: string | undefined): boolean {
 const REQUEST_TIMEOUT_MS = 30_000;
 const UPLOAD_TIMEOUT_MS = 120_000;
 
-async function api<T>(path: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>, options?: RequestInit): Promise<T> {
+export async function apiResponse(path: string, options?: RequestInit): Promise<Response> {
   const method = options?.method;
   const headers: Record<string, string> = {
     // FormData bodies (GH #262 portrait upload) must NOT carry a hand-set
@@ -160,6 +160,11 @@ async function api<T>(path: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>,
     throw new ApiError(res.status, message, code, dependencies);
   }
 
+  return res;
+}
+
+async function api<T>(path: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>, options?: RequestInit): Promise<T> {
+  const res = await apiResponse(path, options);
   // Handle 204 No Content (e.g. DELETE responses)
   if (res.status === 204) {
     return undefined as T;

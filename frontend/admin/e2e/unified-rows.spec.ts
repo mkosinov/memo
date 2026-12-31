@@ -459,6 +459,9 @@ test.describe('Unified inline-editable rows', () => {
       await waitForScheduleReady(page);
       await openClientRecordTab(page, { recordId: record.id });
 
+      // Wait until the record query supplies the balance used to seed the draft.
+      await expect(page.getByTestId('record-summary')).toContainText(/К оплате:\s*3\s*500\s*₽/);
+
       // Click "+ Добавить" — amount is prefilled from "К оплате" (outstanding balance)
       await page.locator('[data-testid="btn-add-payment"]').click();
       const newRow = page.locator('[data-testid="payment-new"]');

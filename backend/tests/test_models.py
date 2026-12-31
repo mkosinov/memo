@@ -131,7 +131,7 @@ class TestModelImports:
             "Staff", "Master", "Position", "User", "UserProfile", "Location",
             "Service", "ServiceMaterial", "Tariff", "Tag",
             "Activity", "Client", "Visitor", "Photo", "Record", "Visit", "Payment",
-            "Material", "UserSettings", "AuditLog",
+            "Material", "UserSettings", "AuditLog", "MediaFolder", "MediaImage",
             "Specialty",  # GH #599 — the specialties dictionary
             "OtpCode",  # #499 §4.1 — re-exported from src.auth.otp
             "AuthCall", "AuthCallAttempt",  # #593 §Хранение — re-exported from src.auth.callcheck

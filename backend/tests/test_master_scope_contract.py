@@ -67,6 +67,7 @@ SCOPE_WIRED_ROUTERS: frozenset[str] = frozenset({
     # permission-guarded (factual classification, not a new permission
     # decision).
     "cashboxes",
+    "photo_library",
     "photos",      # T5: EXISTS-scope + get_scoped
     # GH #809: the master DATA contract (/my/master/activities, /records)
     # — narrowed by the router's own master-data scope dependency (ONE
@@ -124,6 +125,13 @@ SCOPE_WIRED_ROUTES: dict[str, dict[tuple[str, str], str]] = {
     "photos": {
         ("GET", "/api/v1/photos"): "get_optional_scope → EXISTS-scope (T5)",
         ("GET", "/api/v1/photos/{id}"): "get_scope + get_scoped (T5)",
+        ("GET", "/api/v1/photos/{id}/file/{id}"): "Photo ownership scope before file delivery",
+    },
+    "photo_library": {
+        ("GET", "/api/v1/photo-library"): "purpose and master visibility before pagination",
+        ("POST", "/api/v1/photo-library/upload"): "purpose, staff author and current scope",
+        ("GET", "/api/v1/photo-library/files/{id}/preview"): "same scope as directory listing",
+        ("GET", "/api/v1/photo-library/legacy/{id}/preview"): "legacy Photo ownership scope",
     },
     # GH #809 — the master data contract: scope rides the router's
     # ``_master_data_key`` dependency (``resolve_scope`` on the guard's
@@ -207,6 +215,8 @@ ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/public/shop/orders/{id}/pay"): "shop payment route with checkout-key or gateway signature verification (#922)",
     ("POST", "/api/v1/public/shop/orders/{id}/payment-status"): "shop payment route with checkout-key or gateway signature verification (#922)",
     ("POST", "/api/v1/public/shop/modulbank/callback"): "shop payment route with checkout-key or gateway signature verification (#922)",
+    ("GET", "/api/v1/public/photos/{id}/file/{id}"): "public gallery publication predicate",
+    ("GET", "/api/v1/my/client/photos/{id}/file/{id}"): "client session and Photo ownership",
     ("GET", "/api/v1/public/photos"): "public showcase (ADR-015): forced is_public=True, minimal schema, unscoped by design",
     ("GET", "/api/v1/public/activities"): "public schedule showcase (ADR-015/#600): is_private IS NOT TRUE, minimal schema, unscoped by design",
     ("GET", "/api/v1/public/locations"): "public dictionary (ADR-015/#601): active + is_public rows only, minimal schema, unscoped by design",
@@ -405,6 +415,10 @@ UNSCOPED_ALLOWED_WITHIN_WIRED_ROUTERS: dict[str, dict[tuple[str, str], str]] = {
         ("POST", "/api/v1/cashboxes/{id}/archive"): "cashboxes:write admin-only archive",
         ("POST", "/api/v1/cashboxes/{id}/restore"): "cashboxes:write admin-only restore",
         ("POST", "/api/v1/cashboxes/{id}/operations"): "cashboxes:write admin-only manual operation",
+    },
+    "photo_library": {
+        ("POST", "/api/v1/photo-library/folders"): "administrator only, purpose validated",
+        ("GET", "/api/v1/shop/painting-photos/{id}/file/{id}"): "administrator-only painting media",
     },
     "photos": {
         ("POST", "/api/v1/photos"): "photos:write + scope gates (T5)",

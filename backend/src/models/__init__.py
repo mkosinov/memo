@@ -35,6 +35,7 @@ from src.models.master import Master
 from src.models.material import Material
 from src.models.payment import Payment
 from src.models.photo import Photo, photo_tags
+from src.models.photo_library import MediaFolder, MediaImage
 from src.models.position import Position, staff_positions
 from src.models.record import Record
 from src.models.service import Service
@@ -92,6 +93,8 @@ __all__ = [
     "Location",
     "Master",
     "Material",
+    "MediaFolder",
+    "MediaImage",
     "OtpCode",
     "Payment",
     "Photo",

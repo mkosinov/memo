@@ -1766,6 +1766,15 @@ describe('PhotoPublicResponseSchema (#493: ADR-015 audience schema)', () => {
     expect(parsed.tags).toEqual(['масло', 'акварель']);
   });
 
+  it('preserves managed public variant URLs', () => {
+    const variants = {
+      preview_url: '/api/v1/public/photos/p1/file/preview',
+      large_url: '/api/v1/public/photos/p1/file/large',
+    };
+    expect(PhotoPublicResponseSchema.parse({ id: 'p1', filename: 'p1.jpg', ...variants }))
+      .toMatchObject(variants);
+  });
+
   it('defaults tags to [] and strips owner keys (zod non-strict)', () => {
     const parsed = PhotoPublicResponseSchema.parse({ id: 'p2', filename: 'f.jpg' });
     expect(parsed.tags).toEqual([]);
@@ -3674,6 +3683,14 @@ describe('MyPhotoItemSchema (GH #513 — GET /my/client/photos items)', () => {
     const parsed = MyPhotoItemSchema.parse(validItem);
     expect(parsed.tags).toEqual(['весна', 'песок']);
     expect(parsed.is_public).toBe(true);
+  });
+
+  it('preserves managed owner-scoped variant URLs', () => {
+    const variants = {
+      preview_url: '/api/v1/my/client/photos/p-1/file/preview',
+      large_url: '/api/v1/my/client/photos/p-1/file/large',
+    };
+    expect(MyPhotoItemSchema.parse({ ...validItem, ...variants })).toMatchObject(variants);
   });
 
   it('an untagged photo parses with tags: []', () => {

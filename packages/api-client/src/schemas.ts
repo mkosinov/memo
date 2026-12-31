@@ -356,6 +356,9 @@ export type LocationPublicResponse = z.infer<typeof LocationPublicResponseSchema
 export const PhotoResponseSchema = z.object({
   id: z.string(),
   filename: z.string(),
+  image_id: z.string().nullish(),
+  preview_url: z.string().nullish(),
+  large_url: z.string().nullish(),
   client_id: z.string().nullable(), // GH #211: replaces visitor_id
   service_id: z.string().nullable(),
   activity_id: z.string().nullable(),
@@ -374,6 +377,8 @@ export type PhotoResponse = z.infer<typeof PhotoResponseSchema>;
 export const PhotoPublicResponseSchema = z.object({
   id: z.string(),
   filename: z.string(),
+  preview_url: z.string().nullish(),
+  large_url: z.string().nullish(),
   tags: z.array(z.string()).default([]),
 });
 export type PhotoPublicResponse = z.infer<typeof PhotoPublicResponseSchema>;
@@ -382,7 +387,8 @@ export type PhotoPublicResponse = z.infer<typeof PhotoPublicResponseSchema>;
 // GH #211: 4-owner model — at most ONE of client_id/service_id/activity_id/
 // location_id may be non-null (server 422s on ≥2; visitor_id is gone).
 export const PhotoCreateSchema = z.object({
-  filename: z.string().min(1),
+  filename: z.string().min(1).optional(),
+  image_id: z.string().min(1).optional(),
   client_id: z.string().nullable().optional(),
   service_id: z.string().nullable().optional(),
   activity_id: z.string().nullable().optional(),
@@ -394,6 +400,28 @@ export type PhotoCreate = z.infer<typeof PhotoCreateSchema>;
 
 export const PhotoUpdateSchema = PhotoCreateSchema.partial();
 export type PhotoUpdate = z.infer<typeof PhotoUpdateSchema>;
+
+export const MediaLibraryFolderSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+});
+
+export const MediaLibraryFileSchema = MediaLibraryFolderSchema.extend({
+  preview_url: z.string().nullable(),
+});
+
+export const MediaLibraryPageSchema = z.object({
+  folder_id: z.string(),
+  breadcrumbs: z.array(MediaLibraryFolderSchema),
+  folders: z.array(MediaLibraryFolderSchema),
+  files: z.array(MediaLibraryFileSchema),
+  has_more: z.boolean(),
+  writable: z.boolean().optional(),
+  can_create_folder: z.boolean().optional(),
+});
+
+export type MediaLibraryFile = z.infer<typeof MediaLibraryFileSchema>;
+export type MediaLibraryPage = z.infer<typeof MediaLibraryPageSchema>;
 
 // ─── TariffResponse (nested in ServiceResponse) ────────────────────────────
 
@@ -1823,6 +1851,8 @@ export type MyRecordItem = z.infer<typeof MyRecordItemSchema>;
 export const MyPhotoItemSchema = z.object({
   id: z.string(),
   filename: z.string(), // same identifier the public gallery renders by
+  preview_url: z.string().nullish(),
+  large_url: z.string().nullish(),
   is_public: z.boolean(),
   tags: z.array(z.string()),
   created_at: z.string(), // datetime

@@ -247,6 +247,7 @@ class TestPublicRoutes:
             # their own (the services showcase below carries tag
             # titles as sorted title strings).
             ("GET", "/api/v1/public/photos"),
+            ("GET", "/api/v1/public/photos/{photo_id}/file/{variant}"),
             ("GET", "/api/v1/public/shop/offers"),
             ("POST", "/api/v1/public/shop/orders"),
             ("POST", "/api/v1/public/shop/orders/{id}/pay"),

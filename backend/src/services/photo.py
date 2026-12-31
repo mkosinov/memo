@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any, overload
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, and_, case, delete, exists, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.domain.sorting import SortExpr, SortKeyMap, SortKeySpec, apply_sort
@@ -34,6 +33,7 @@ from src.schemas.photo import (
     PhotoResponse,
     PhotoUpdate,
     PublicPhotoListParams,
+    photo_variant_urls,
 )
 from src.services.decorators import transactional
 from src.services.generic import GenericService
@@ -42,6 +42,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from pydantic import BaseModel
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from starlette.responses import Response
 
 # Sort whitelist (GH #211 §6.8): filename | is_public | created_at.
 # FK columns and the denormalized client_name are NOT sortable.
@@ -177,6 +179,73 @@ def _owner_service_visibility_predicate() -> ColumnElement[bool]:
     )
 
 
+def _admin_photo_response(photo: Photo) -> PhotoResponse:
+    result = PhotoResponse.model_validate(photo)
+    if photo.image_id:
+        urls = photo_variant_urls(photo.id, "/api/v1/photos")
+        result.preview_url = urls["preview_url"]
+        result.large_url = urls["large_url"]
+    return result
+
+
+async def _resolve_photo_source(
+    session: AsyncSession,
+    fields: dict[str, Any],
+    *,
+    user_id: str | None,
+    master_key: str | None,
+    activity_id: str | None,
+) -> None:
+    image_id = fields.get("image_id")
+    if image_id is None:
+        if fields.get("filename") is not None:
+            fields["image_id"] = None
+        return
+
+    from src.services.photo_library import get_visible_image, get_visible_legacy_photo
+
+    if user_id is None:
+        raise HTTPException(status_code=404, detail="Photo library image not found")
+    if master_key is not None and not activity_id:
+        raise HTTPException(status_code=422, detail="An activity is required for a master")
+    if image_id.startswith("legacy:"):
+        legacy = await get_visible_legacy_photo(
+            session, image_id.removeprefix("legacy:"), master_key=master_key,
+        )
+        if legacy is not None:
+            fields.update(filename=legacy.filename, image_id=None)
+            return
+    else:
+        image = await get_visible_image(
+            session, image_id, "general", user_id=user_id, master_key=master_key,
+        )
+        if image is not None:
+            fields["filename"] = image.name
+            return
+    raise HTTPException(status_code=404, detail="Photo library image not found")
+
+
+async def photo_file_response(
+    session: AsyncSession, photo: Photo | None, variant: str,
+) -> Response:
+    from src.services.photo_library import get_ready_image, media_variant_response
+
+    if photo is not None and photo.image_id is not None:
+        image = await get_ready_image(session, photo.image_id, "general")
+        if image is not None:
+            return media_variant_response(image, variant)
+    raise HTTPException(
+        status_code=404, detail="Photo not found", headers={"Cache-Control": "no-store"},
+    )
+
+
+async def get_public_photo_for_file(session: AsyncSession, photo_id: str) -> Photo | None:
+    stmt = select(Photo).where(
+        Photo.id == photo_id, Photo.is_public.is_(True), _owner_service_visibility_predicate(),
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
 class PhotoService(GenericService[PhotoCreate, PhotoUpdate, PhotoResponse]):
     """Photo point-CRUD service: get / scoped gets / create / update / patch.
 
@@ -186,7 +255,7 @@ class PhotoService(GenericService[PhotoCreate, PhotoUpdate, PhotoResponse]):
     ``get_activity_scoped`` stay here (the router's owner gates).
     """
 
-    NOT_NULL_FIELDS = {"filename", "is_public"}
+    NOT_NULL_FIELDS: set[str] = {"filename", "is_public"}  # noqa: RUF012
 
     async def get(
         self, db_session: AsyncSession, id: str
@@ -201,7 +270,7 @@ class PhotoService(GenericService[PhotoCreate, PhotoUpdate, PhotoResponse]):
         orm = result.scalar_one_or_none()
         if orm is None:
             return None
-        return self._response_schema.model_validate(orm)
+        return _admin_photo_response(orm)
 
     async def get_scoped(
         self, db_session: AsyncSession, id: str, master_key: str | None
@@ -238,7 +307,8 @@ class PhotoService(GenericService[PhotoCreate, PhotoUpdate, PhotoResponse]):
 
     @transactional
     async def create(
-        self, db_session: AsyncSession, data: PhotoCreate
+        self, db_session: AsyncSession, data: PhotoCreate, *,
+        user_id: str | None = None, master_key: str | None = None,
     ) -> PhotoResponse:
         """Create a new photo with tag links.
 
@@ -255,14 +325,11 @@ class PhotoService(GenericService[PhotoCreate, PhotoUpdate, PhotoResponse]):
 
         # Create ORM instance directly (the generic repository create expects
         # BaseModel but PhotoCreate includes tag_ids which Photo doesn't have)
-        orm = Photo(
-            filename=data.filename,
-            client_id=data.client_id,
-            service_id=data.service_id,
-            activity_id=data.activity_id,
-            location_id=data.location_id,
-            is_public=data.is_public,
+        fields = data.model_dump(exclude={"tag_ids"})
+        await _resolve_photo_source(
+            db_session, fields, user_id=user_id, master_key=master_key, activity_id=data.activity_id,
         )
+        orm = Photo(**fields)
         db_session.add(orm)
         await db_session.flush()
         await db_session.refresh(orm)
@@ -286,7 +353,8 @@ class PhotoService(GenericService[PhotoCreate, PhotoUpdate, PhotoResponse]):
 
     @transactional
     async def update(
-        self, db_session: AsyncSession, id: str, data: PhotoUpdate
+        self, db_session: AsyncSession, id: str, data: PhotoUpdate, *,
+        user_id: str | None = None, master_key: str | None = None,
     ) -> PhotoResponse | None:
         """Full-update: replace scalar fields and tag links.
 
@@ -310,6 +378,11 @@ class PhotoService(GenericService[PhotoCreate, PhotoUpdate, PhotoResponse]):
                 status_code=422,
                 detail=f"photo may have at most one owner; got: {conflict}",
             )
+
+        await _resolve_photo_source(
+            db_session, update_data, user_id=user_id, master_key=master_key,
+            activity_id=update_data.get("activity_id", orm.activity_id),
+        )
 
         # GH #344 (§4.2): the "before" half of the diff is fixed BEFORE
         # the first in-session mutation.
@@ -336,7 +409,8 @@ class PhotoService(GenericService[PhotoCreate, PhotoUpdate, PhotoResponse]):
 
     @transactional
     async def patch(
-        self, db_session: AsyncSession, id: str, data: BaseModel
+        self, db_session: AsyncSession, id: str, data: BaseModel, *,
+        user_id: str | None = None, master_key: str | None = None,
     ) -> PhotoResponse | None:
         """Partial-update a photo — only sent fields are changed.
 
@@ -373,6 +447,11 @@ class PhotoService(GenericService[PhotoCreate, PhotoUpdate, PhotoResponse]):
                 status_code=422,
                 detail=f"photo may have at most one owner; got: {conflict}",
             )
+
+        await _resolve_photo_source(
+            db_session, data_dict, user_id=user_id, master_key=master_key,
+            activity_id=data_dict.get("activity_id", orm.activity_id),
+        )
 
         # GH #344 (§4.2): "before" half fixed before the first mutation;
         # an empty PATCH (nothing sent) is a no-op — no journal row.
@@ -568,7 +647,7 @@ async def list_photos_view(
     items = []
     for photo, name in rows:
         if item_mapper is None:
-            resp = PhotoResponse.model_validate(photo)
+            resp = _admin_photo_response(photo)
             resp.client_name = name
             items.append(resp)
         else:
@@ -626,8 +705,9 @@ async def list_public_photos_view(
     def _public_item(photo: Photo) -> PhotoPublicResponse:
         return PhotoPublicResponse(
             id=photo.id,
-            filename=photo.filename,
+            filename=photo.id if photo.image_id else photo.filename,
             tags=sorted(tag.title for tag in photo.tags),
+            **(photo_variant_urls(photo.id, "/api/v1/public/photos") if photo.image_id else {}),
         )
 
     return await list_photos_view(

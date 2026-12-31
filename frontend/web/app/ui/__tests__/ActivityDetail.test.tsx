@@ -417,6 +417,22 @@ describe("ActivityDetail", () => {
       expect(srcs).toEqual(["/images/activity.jpg", "/img/p1.jpg", "/img/p2.jpg"]);
     });
 
+    it("uses the preview in the strip and the large variant in the main image", () => {
+      const preview = "/api/v1/public/photos/p1/file/preview";
+      const large = "/api/v1/public/photos/p1/file/large";
+      useServicePhotosMock.mockReturnValue({
+        photos: [{ id: "p1", url: preview, largeUrl: large, caption: "" }],
+        isLoading: false,
+        error: null,
+      });
+      render(<ActivityDetail activityId="act-1" activities={[mockActivity]} isOpen onClose={vi.fn()} />);
+      const thumb = screen.getByRole("button", { name: "Фото 1" });
+      expect(thumb.querySelector("img")).toHaveAttribute("src", preview);
+      fireEvent.click(thumb);
+      expect(screen.getByTestId("activity-photo-main")).toHaveAttribute("src", large);
+      expect(thumb).toHaveAttribute("aria-current", "true");
+    });
+
     it("defaults the main image to the cover", () => {
       mockPhotos(stripPhotos);
       renderDetail();

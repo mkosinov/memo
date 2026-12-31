@@ -31,6 +31,8 @@ from src.api.v1.my_master_data import router as my_master_data_router
 from src.api.v1.my_whoami import router as my_whoami_router
 from src.api.v1.notifications import router as notifications_router
 from src.api.v1.payments import router as payments_router
+from src.api.v1.photo_library import painting_files_router
+from src.api.v1.photo_library import router as photo_library_router
 from src.api.v1.photos import router as photos_router
 from src.api.v1.position import router as position_router
 from src.api.v1.public import router as public_router
@@ -58,6 +60,7 @@ from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
 from src.events import emitter
 from src.events.hub import hub
 from src.events.router import router as events_router
+from src.services.photo_library import photo_library_worker
 from src.services.shop_payments import payment_worker
 
 
@@ -74,12 +77,14 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         asyncio.create_task(payment_worker())
         if settings.MODULBANK_MERCHANT and settings.ENV != "testing" else None
     )
+    library_worker = asyncio.create_task(photo_library_worker()) if settings.ENV != "testing" else None
     try:
         yield
     finally:
-        if shop_worker is not None:
-            shop_worker.cancel()
-            await asyncio.gather(shop_worker, return_exceptions=True)
+        workers = [worker for worker in (shop_worker, library_worker) if worker is not None]
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
         # GH #239 — drop any SSE queues still alive at shutdown so nothing
         # leaks across app instances (module-singleton hub; spec §3.1).
         hub.drain()
@@ -140,6 +145,17 @@ class EventOriginMiddleware:
                 or path.startswith("/api/v1/public/shop/")
             )
         )
+        if scope["type"] == "http" and scope.get("method") in {"GET", "HEAD"}:
+            no_store = (
+                path.startswith("/api/v1/photo-library/")
+                or (
+                    "/file/" in path
+                    and path.startswith((
+                        "/api/v1/photos/", "/api/v1/my/client/photos/",
+                        "/api/v1/public/photos/", "/api/v1/shop/painting-photos/",
+                    ))
+                )
+            )
         if scope["type"] == "http" and scope.get("method") in _MUTATING_METHODS:
             headers = {
                 k.decode("latin-1").lower(): v.decode("latin-1")
@@ -365,6 +381,8 @@ def create_app() -> FastAPI:
     app.include_router(certificate_payments_router, prefix="/api/v1/records")
     app.include_router(certificates_router, prefix="/api/v1/certificates")
     app.include_router(photos_router, prefix="/api/v1/photos")
+    app.include_router(photo_library_router, prefix="/api/v1/photo-library")
+    app.include_router(painting_files_router, prefix="/api/v1/shop")
     app.include_router(public_router, prefix="/api/v1/public")
     app.include_router(shop_payments_router, prefix="/api/v1/public")
     app.include_router(visits_router, prefix="/api/v1/visits")

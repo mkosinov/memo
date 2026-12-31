@@ -141,11 +141,14 @@ function renderPhotoModal(overrides: Record<string, unknown> = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(
+  const rendered = render(
     <QueryClientProvider client={queryClient}>
       <PhotoModal {...defaultProps} {...overrides} />
     </QueryClientProvider>,
   );
+  const manual = screen.queryByRole('button', { name: 'Указать путь' });
+  if (manual) fireEvent.click(manual);
+  return rendered;
 }
 
 /** Debounce-driven flow: fake timers only around the 300ms debounce. */

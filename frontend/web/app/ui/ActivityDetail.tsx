@@ -155,14 +155,15 @@ export function ActivityDetail({
   // non-empty — an empty response leaves the photo block as it is today.
   const hasCover = Boolean(activity.imageUrl);
   const hasStrip = photos.length > 0;
-  const defaultMainSrc = hasCover ? activity.imageUrl : photos[0]?.url ?? activity.imageUrl;
+  const defaultMainSrc = hasCover ? activity.imageUrl : photos[0]?.largeUrl ?? photos[0]?.url ?? activity.imageUrl;
   const mainSrc = selectedSrc ?? defaultMainSrc;
 
   const stripItems = [
-    ...(hasCover ? [{ key: "cover", src: activity.imageUrl, label: "Обложка занятия" }] : []),
+    ...(hasCover ? [{ key: "cover", src: activity.imageUrl, mainSrc: activity.imageUrl, label: "Обложка занятия" }] : []),
     ...photos.map((photo, index) => ({
       key: photo.id,
       src: photo.url,
+      mainSrc: photo.largeUrl ?? photo.url,
       label: photo.caption ? `Фото: ${photo.caption}` : `Фото ${index + 1}`,
     })),
   ];
@@ -215,7 +216,7 @@ export function ActivityDetail({
 
         {/* 1b. Thumbnail strip (GH #576, spec §6.5): cover + service photos.
             Keyboard-scrollable group; thumbnails are native buttons swapping
-            the main image via local state — no extra requests. */}
+            the main image via local state. */}
         {hasStrip && (
           <div
             data-testid="activity-photo-strip"
@@ -230,10 +231,10 @@ export function ActivityDetail({
                 type="button"
                 data-testid="activity-photo-thumb"
                 aria-label={item.label}
-                aria-current={mainSrc === item.src ? "true" : undefined}
-                onClick={() => setSelectedSrc(item.src)}
+                aria-current={mainSrc === item.mainSrc ? "true" : undefined}
+                onClick={() => setSelectedSrc(item.mainSrc)}
                 className={`flex-shrink-0 rounded-lg overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004D56] ${
-                  mainSrc === item.src ? "ring-2 ring-[#004D56]" : "ring-1 ring-black/10"
+                  mainSrc === item.mainSrc ? "ring-2 ring-[#004D56]" : "ring-1 ring-black/10"
                 }`}
               >
                 <img

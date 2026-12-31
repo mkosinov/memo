@@ -82,6 +82,7 @@ PUBLIC_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # ADR-015: anonymous showcase namespace. The prefix exposes nothing —
         # entries here ARE the exposure (default-deny walk).
         ("GET", "/api/v1/public/photos"),
+        ("GET", "/api/v1/public/photos/{photo_id}/file/{variant}"),
         ("GET", "/api/v1/public/shop/offers"),
         ("POST", "/api/v1/public/shop/orders"),
         ("POST", "/api/v1/public/shop/orders/{id}/pay"),

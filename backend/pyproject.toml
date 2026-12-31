@@ -35,6 +35,7 @@ dependencies = [
     # GH #650 — the Hawk client (Sentry-compatible error tracking, spec §5):
     # optional feature — HAWK_DSN unset → the SDK is never initialized.
     "sentry-sdk>=3.0.1",
+    "pillow>=11.3,<13",
 ]
 
 [project.optional-dependencies]

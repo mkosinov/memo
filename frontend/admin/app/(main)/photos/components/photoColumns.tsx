@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import type { LocationResponse, PhotoResponse, ServiceResponse } from '@memo/api-client';
+import { toApiUrl, type LocationResponse, type PhotoResponse, type ServiceResponse } from '@memo/api-client';
 import type { ColumnDef, RowAction } from '@/app/components/shared/tableTypes';
 
 /**
@@ -34,14 +34,14 @@ export const photoColumns = ({ servicesMap, locationsMap }: PhotoColumnLookup): 
     width: 'w-[80px]',
     render: (p) => (
       <div className="w-12 h-12 rounded-lg overflow-hidden bg-gray-100 flex items-center justify-center">
-        {p.filename ? (
+        {p.preview_url || p.filename ? (
           // GH #301: stays <img> — arbitrary external hosts (spec §4.3),
           // unreachable by the next/image optimizer whitelist; an unoptimized
           // <Image> would add nothing but the intrinsic-size contract the
           // object-cover cell already enforces.
           // eslint-disable-next-line @next/next/no-img-element -- произвольные внешние хосты (spec §4.3), вне remotePatterns
           <img
-            src={p.filename}
+            src={p.preview_url ? toApiUrl(p.preview_url) : p.filename}
             alt={p.filename}
             className="w-full h-full object-cover"
             onError={(e) => {

@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from src.domain.visit_status import VisitStatus  # noqa: TC001 — runtime pydantic model field
 from src.models.enums import PaymentMethod  # noqa: TC001 — runtime pydantic model field
+from src.schemas.photo import PhotoVariantURLs
 
 
 class MyWhoamiResponse(BaseModel):
@@ -340,7 +341,7 @@ class MyRecordItem(BaseModel):
 # ─── #513 — client cabinet read: GET /api/v1/my/client/photos ──────────────
 
 
-class MyPhotoItem(BaseModel):
+class MyPhotoItem(PhotoVariantURLs):
     """``items[]`` element of ``GET /api/v1/my/client/photos`` (spec §«Контракт API»).
 
     Per-endpoint photo shape — deliberately NOT ``PhotoResponse``: no

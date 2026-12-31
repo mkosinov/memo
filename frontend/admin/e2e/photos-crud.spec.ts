@@ -391,6 +391,7 @@ test.describe('Photos — Create Modal', () => {
       await expect(dialog.getByText('Посетитель')).toHaveCount(0);
 
       // Fill filename + pick the client (single owner) → create succeeds.
+      await dialog.getByRole('button', { name: 'Указать путь' }).click();
       await dialog.getByPlaceholder('photo-001.jpg').fill(filename);
       await dialog.getByRole('textbox', { name: 'Клиент' }).fill(client.name);
       await dialog.getByRole('option', { name: client.name }).click();
@@ -421,6 +422,7 @@ test.describe('Photos — Create Modal', () => {
       await page.click('text=+ Добавить фото');
       const dialog = page.getByRole('dialog');
 
+      await dialog.getByRole('button', { name: 'Указать путь' }).click();
       await dialog.getByPlaceholder('photo-001.jpg').fill(filename);
       await dialog.getByRole('textbox', { name: 'Клиент' }).fill(client.name);
       await dialog.getByRole('option', { name: client.name }).click();
@@ -458,6 +460,7 @@ test.describe('Photos — Create Modal', () => {
       await page.click('text=+ Добавить фото');
       const dialog = page.getByRole('dialog');
 
+      await dialog.getByRole('button', { name: 'Указать путь' }).click();
       await dialog.getByPlaceholder('photo-001.jpg').fill(filename);
       await dialog.getByRole('textbox', { name: 'Клиент' }).fill(client.name);
       await dialog.getByRole('option', { name: client.name }).click();

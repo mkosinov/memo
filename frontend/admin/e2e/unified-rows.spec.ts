@@ -811,14 +811,12 @@ test.describe('addendum-2: cache sync, tariffs, undo', () => {
       await waitForScheduleReady(page);
       await openClientRecordTab(page, { recordId: record.id });
 
-      // Verify the visit row exists
-      const visitRow = page.locator('[data-testid^="visit-row-"]:not([data-testid="visit-row-new"])').first();
+      const [removedVisit, retainedVisit] = record.visits;
+      const visitId = removedVisit.id;
+      const visitRow = page.getByTestId(`visit-row-${visitId}`);
+      const retainedRow = page.getByTestId(`visit-row-${retainedVisit.id}`);
       await expect(visitRow).toBeVisible({ timeout: 5_000 });
-
-      // Get the visit ID from the testId
-      const testId = await visitRow.getAttribute('data-testid');
-      expect(testId).toBeTruthy();
-      const visitId = testId!.replace('visit-row-', '');
+      await expect(retainedRow).toBeVisible();
 
       // 2. ACTION — delete visitor (× button); the undo window runs under
       //    the paused page clock (#417): the wrapper's instant rewind
@@ -860,7 +858,7 @@ test.describe('addendum-2: cache sync, tariffs, undo', () => {
       // 6. ASSERT — visitor is still gone (does not reappear from stale cache)
       const deletedRow = page.locator(`[data-testid="visit-row-${visitId}"]`);
       await expect(deletedRow).not.toBeVisible({ timeout: 3_000 });
-      await expect(page.locator('[data-testid^="visit-row-"]:not([data-testid="visit-row-new"])')).toHaveCount(1);
+      await expect(retainedRow).toBeVisible();
     } finally {
       await cleanupRecord(request, record.id);
       await cleanup(request, `/api/v1/clients/${client.id}`);

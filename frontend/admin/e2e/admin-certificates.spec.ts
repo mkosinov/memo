@@ -86,16 +86,34 @@ test('admin-certificate-manual-issue', async ({ page, request }) => {
 });
 
 test('admin-certificate-settings', async ({ page, request }) => {
-  sqliteExecWithRetry(`sqlite3 "${testDb()}" "INSERT INTO shop_offers (id, kind, price_kopecks, nominal_rub, published) VALUES ('${randomUUID()}', 'certificate', 300000, 3750, false)"`);
+  const offerId = randomUUID();
+  sqliteExecWithRetry(`sqlite3 "${testDb()}" "INSERT INTO shop_offers (id, kind, price_kopecks, nominal_rub, published) VALUES ('${offerId}', 'certificate', 300000, 3750, false)"`);
   await page.goto('/certificates');
   await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+  const offer = page.getByRole('checkbox', { name: /3\s750 ₽/ });
+  await expect(offer).toBeVisible();
+  await expect(offer).not.toBeChecked();
   await page.getByLabel('Срок по умолчанию, дней').fill('90');
+
   const save = page.waitForResponse((response) =>
     response.url().endsWith('/certificates/settings') && response.request().method() === 'PATCH');
+  const reload = page.waitForResponse((response) =>
+    response.url().endsWith('/certificates/settings') && response.request().method() === 'GET');
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
-  expect((await save).ok()).toBeTruthy();
-  await page.getByRole('checkbox', { name: /3\s750 ₽/ }).click();
-  await expect(page.getByRole('checkbox', { name: /3\s750 ₽/ })).toBeChecked();
+  const saved = await save;
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  const reloaded = await reload;
+  expect(reloaded.ok(), await reloaded.text()).toBeTruthy();
+  expect(await reloaded.json()).toMatchObject({ validity_days: 90 });
+
+  const publish = page.waitForResponse((response) =>
+    response.url().endsWith(`/certificates/settings/offers/${offerId}`) &&
+    response.request().method() === 'PATCH');
+  await offer.click();
+  const published = await publish;
+  expect(published.ok(), await published.text()).toBeTruthy();
+  expect(await published.json()).toMatchObject({ id: offerId, published: true });
+  await expect(offer).toBeChecked();
   const offers = await (await request.get(`${backend}/api/v1/public/shop/offers`)).json();
   expect(offers).toEqual(expect.arrayContaining([expect.objectContaining({
     details: expect.objectContaining({ validity_days: 90, nominal_rub: 3750 }),

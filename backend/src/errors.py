@@ -211,6 +211,11 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.SPECIALTY_NOT_FOUND: "Направление не найдено",
     ErrorCode.SPECIALTY_TITLE_TAKEN: "Направление с таким названием уже существует",  # noqa: RUF001
     ErrorCode.LOCATION_SHORT_TITLE_TAKEN: "Студия с таким коротким названием уже есть",  # noqa: RUF001
+    ErrorCode.PRINT_SCHEDULE_UNAVAILABLE: "Печать расписания временно недоступна",
+    ErrorCode.PRINT_STUDIO_LINK_MISSING: "Укажите короткое название студии",
+    ErrorCode.PRINT_SCHEDULE_OVERFLOW: "Текст не помещается на афише",
+    ErrorCode.PRINT_LOGO_UNAVAILABLE: "Логотип недоступен",
+    ErrorCode.PRINT_RENDER_FAILED: "Ошибка формирования афиши",
     ErrorCode.FILE_TOO_LARGE: "Файл больше 5 МБ",
     ErrorCode.FILE_INVALID_TYPE: "Поддерживаются только JPEG, PNG и WebP",
     ErrorCode.COPY_WEEK_START_NOT_MONDAY: "Неделя должна начинаться с понедельника",  # noqa: RUF001

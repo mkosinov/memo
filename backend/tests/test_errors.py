@@ -22,8 +22,8 @@ class TestErrorCodeEnum:
     """Verify the complete error-code registry, including #865."""
 
     def test_total_code_count(self):
-        """The registry includes the four #592 codes and the #832 code."""
-        assert len(ErrorCode) == 77
+        """The registry includes the five print-schedule codes from #919."""
+        assert len(ErrorCode) == 82
 
     def test_expected_codes_exist(self):
         """Every code from spec §5 (plus auth/staff additions) exists."""
@@ -69,6 +69,12 @@ class TestErrorCodeEnum:
             # GH #262 Task 2 — avatar uploads (spec §3.4/§4)
             "FILE_TOO_LARGE",        # 413 — over the 5 MB limit
             "FILE_INVALID_TYPE",     # 415 — not JPEG/PNG/WebP
+            # GH #919 — print schedule
+            "PRINT_SCHEDULE_UNAVAILABLE",
+            "PRINT_STUDIO_LINK_MISSING",
+            "PRINT_SCHEDULE_OVERFLOW",
+            "PRINT_LOGO_UNAVAILABLE",
+            "PRINT_RENDER_FAILED",
             # GH #242 — schedule copy-week (spec §4)
             "COPY_WEEK_START_NOT_MONDAY",  # week_start is not a Monday
             "COPY_WEEK_INVALID_LOCATION",  # unknown location id in the request
@@ -191,7 +197,7 @@ class TestErrorMessages:
 
     def test_total_count_matches(self):
         """ERROR_MESSAGES has exactly one entry per registered code."""
-        assert len(ERROR_MESSAGES) == 77
+        assert len(ERROR_MESSAGES) == len(ErrorCode)
 
     def test_all_values_are_strings(self):
         """Every message is a non-empty string."""

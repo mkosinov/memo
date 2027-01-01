@@ -144,7 +144,12 @@ _PREFIX_TO_SUBJECT: dict[str, type[Base]] = {
 
 # #592 templates use a direct admin-only DELETE. No table references the
 # template row: notification tasks keep their own frozen text and template id.
-_DIRECT_DELETE_ROUTES = {"/api/v1/notifications/templates/{template_id}"}
+# Payroll draft deletion is a revision-checked command. Published versions
+# cannot be deleted and the rule and its history survive.
+_DIRECT_DELETE_ROUTES = {
+    "/api/v1/notifications/templates/{template_id}",
+    "/api/v1/payroll/rules/{rule_id}/draft",
+}
 
 
 def _static_prefix(path: str) -> str:

@@ -192,7 +192,7 @@ export function projectVisitPatch(
       updated_at: response.updated_at, // (б) implicit, always applied
     };
     for (const field of fields) {
-      copyVisitColumn(projected, response, field);
+      copyVisitColumn(projected, response, field === 'reset_price_to_tariff' ? 'price' : field);
     }
     const visits = record.visits.slice();
     visits[idx] = projected;

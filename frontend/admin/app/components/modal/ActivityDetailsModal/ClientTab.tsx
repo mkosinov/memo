@@ -246,7 +246,7 @@ export function ClientTab({
       visits.map((v) => ({ id: v.id, status: safeStatus(v.status) })),
     );
 
-  const totalCost = visits.reduce((sum, v) => sum + v.price, 0);
+  const totalCost = visits.reduce((sum, v) => sum + (v.custom_price ?? v.price), 0);
   const totalPaid = payments.reduce((sum, p) => sum + p.amount, 0) + certificatePaid;
   const toPay = Math.max(0, totalCost - totalPaid);
 

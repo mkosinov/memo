@@ -12,6 +12,7 @@ import {
 } from '@memo/api-client';
 import type { AuthUser, MyStaffProfile, MyWhoami, StaffBranch } from '@memo/api-client';
 import { markForcedNavigation } from '@/lib/forcedNavigation';
+import { adminBrowserPath, currentAdminRoute } from '@/lib/adminNavigation';
 import { clearMasterOfflineStorage } from '@/lib/offlineCache';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'guest';
@@ -179,9 +180,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // GH #809: the persisted master cache must not survive a dead session —
       // the next user of the device never reads the previous master's data.
       clearMasterOfflineStorage();
-      const current = `${window.location.pathname}${window.location.search}`;
+      const current = currentAdminRoute();
       markForcedNavigation();
-      window.location.assign(`/login?returnTo=${encodeURIComponent(current)}`);
+      window.location.assign(adminBrowserPath(`/login?returnTo=${encodeURIComponent(current)}`));
     });
     return () => {
       setUnauthorizedHandler(null);

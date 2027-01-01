@@ -113,8 +113,9 @@ export function wipeAvatarsDir(): void {
  *
  * The applier is the BACKEND's python (scripts/apply_seed_canon.py via
  * `uv run`), not the sqlite3 CLI (GH #850 Task 11): the backend registers
- * a python `lower()` UDF and the cashboxes/specialties tables carry
- * FUNCTIONAL unique indexes — index entries the CLI (builtin `lower`)
+ * a python `lower()` UDF and the accounts/payment_methods/specialties
+ * tables carry FUNCTIONAL unique indexes (#913 renamed the #850 cashboxes
+ * to accounts) — index entries the CLI (builtin `lower`)
  * rewrites poison the backend's subsequent index-maintenance writes with
  * "database disk image is malformed" (reproduced deterministically).
  * Applying through the backend's own python sqlite3 with the same UDF

@@ -29,23 +29,30 @@ class RecordSource(enum.StrEnum):
 
 
 class PaymentMethod(str, enum.Enum):
+    """Legacy payment code (#850 → #913): the permanent ``legacy_code``
+    of the three BUILT-IN payment methods («Наличные», «Карта»,
+    «Перевод») — the API v1 ``method`` adapter source. The code moved
+    from the #850 cashbox to the payment method (#913); the values are
+    unchanged."""
+
     CASH = "cash"
     CARD = "card"
     TRANSFER = "transfer"
 
 
-class CashboxCommissionKind(enum.StrEnum):
-    """Cashbox commission rule (#850): a percent of the payment
-    (``commission_basis_points``) or a fixed kopeck amount
-    (``commission_fixed_kopecks``)."""
+class CommissionKind(enum.StrEnum):
+    """Commission rule kind (#850 → #913, one per commission period):
+    a percent of the payment (``commission_basis_points``) or a fixed
+    kopeck amount (``commission_fixed_kopecks``)."""
 
     PERCENT = "percent"
     FIXED = "fixed"
 
 
-class CashboxOperationType(enum.StrEnum):
-    """Ledger row kind (#850): a payment's receipt/commission posting, a
-    reversal row of any payment mutation, or a manual cashbox movement."""
+class AccountOperationType(enum.StrEnum):
+    """Ledger row kind (#850 → #913): a payment's receipt/commission
+    posting, a reversal row of any payment mutation, or a manual
+    account movement."""
 
     PAYMENT = "payment"
     COMMISSION = "commission"
@@ -54,10 +61,11 @@ class CashboxOperationType(enum.StrEnum):
     ADJUSTMENT = "adjustment"
 
 
-class CashboxOperationSlot(enum.StrEnum):
-    """A row's place within one posting revision (#850): the receipt,
-    its commission, the two reversal counterparts — or ``manual`` for
-    rows outside any payment revision (``posting_revision`` NULL)."""
+class AccountOperationSlot(enum.StrEnum):
+    """A row's place within one posting revision (#850 → #913): the
+    receipt, its commission, the two reversal counterparts — or
+    ``manual`` for rows outside any payment revision
+    (``posting_revision`` NULL)."""
 
     RECEIPT = "receipt"
     COMMISSION = "commission"

@@ -43,6 +43,7 @@ import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 # ruff: noqa: RUF001, RUF002, RUF003  -- Cyrillic text is intentional (Russian language app)
 from sqlalchemy import select, text
@@ -892,66 +893,149 @@ async def _seed_visits(session: AsyncSession, ids: _SeedIds) -> None:
         session.add(visit)
 
 
-# #850: payments link to a cashbox (``payments.method`` column is gone).
-# The three built-in cashboxes enter the migration AND the seed under the
-# same FIXED uuids (deterministic canon — see the #850 migration
-# c8a4e2f6b0d9, «Миграция и совместимость» of the spec).
-_CASHBOX_CASH_ID = "b86e9bfe-1e0b-580b-a7d4-286a2e47f625"  # «Наличные»
-_CASHBOX_CARD_ID = "fee1289b-d6b8-5e88-8761-68a098e0d315"  # «Карта»
-_CASHBOX_TRANSFER_ID = "e061c273-a91e-50ad-8145-d6a7724ad3b1"  # «Перевод»
+# #913: payments link to a PAYMENT METHOD (``payments.payment_method_id``;
+# the #850 ``cashbox_id`` is gone). The former cashboxes are now ACCOUNTS,
+# and every built-in account carries one built-in method under the SAME
+# fixed UUID — the #913 migration convention (method UUID = account UUID
+# = the former cashbox UUID), so the migration AND the seed land on the
+# same deterministic rows (see the #850 migration c8a4e2f6b0d9, «Миграция
+# и совместимость» of the spec).
+_ACCOUNT_CASH_ID = "b86e9bfe-1e0b-580b-a7d4-286a2e47f625"  # «Наличные»
+_ACCOUNT_CARD_ID = "fee1289b-d6b8-5e88-8761-68a098e0d315"  # «Карта»
+_ACCOUNT_TRANSFER_ID = "e061c273-a91e-50ad-8145-d6a7724ad3b1"  # «Перевод»
 
-# (alias, record alias, amount, cashbox id)
-# p7 is a LEGACY payment — no cashbox (NULL cashbox_id), the pre-#850
-# shape the migration backfill leaves for unassigned rows. r6 stays
-# «Частично» (1500 + 500 of 3800), so no seed record flips its badge.
+# Business wall-clock zone — the same rule the #913 migration applies
+# (the ``BUSINESS_TIMEZONE`` env var, src/core/config.py default; the
+# migration's own mirror lives in alembic/versions/e7f2a4c6b8d0): the
+# commission period's ``effective_from`` is the BUSINESS date of the
+# method's earliest payment, computed as a SQLite date modifier so the
+# seed's expression matches the migration's literally.
+_BUSINESS_TIMEZONE = os.environ.get("BUSINESS_TIMEZONE", "Europe/Moscow")
+_date_offset_minutes = int(
+    datetime.now(ZoneInfo(_BUSINESS_TIMEZONE)).utcoffset().total_seconds() // 60
+)
+_DATE_OFFSET = f"+{_date_offset_minutes} minutes"
+
+# (alias, record alias, amount, method id)
+# p7 is a LEGACY payment — no method (NULL payment_method_id), the
+# pre-#913 shape the migration backfill keeps for unassigned rows. r6
+# stays «Частично» (1500 + 500 of 3800), so no seed record flips its
+# badge.
 _PAYMENT_RAW: list[tuple[str, str, int, str | None]] = [
-    ("p1", "r1", 6000, _CASHBOX_CARD_ID),
-    ("p2", "r2", 4000, _CASHBOX_CARD_ID),
-    ("p3", "r3", 4800, _CASHBOX_TRANSFER_ID),
-    ("p4", "r4", 2000, _CASHBOX_CASH_ID),
-    ("p5", "r5", 6600, _CASHBOX_CARD_ID),
-    ("p6", "r6", 1500, _CASHBOX_CASH_ID),
+    ("p1", "r1", 6000, _ACCOUNT_CARD_ID),
+    ("p2", "r2", 4000, _ACCOUNT_CARD_ID),
+    ("p3", "r3", 4800, _ACCOUNT_TRANSFER_ID),
+    ("p4", "r4", 2000, _ACCOUNT_CASH_ID),
+    ("p5", "r5", 6600, _ACCOUNT_CARD_ID),
+    ("p6", "r6", 1500, _ACCOUNT_CASH_ID),
     ("p7", "r6", 500, None),
 ]
 
 
-async def _seed_cashboxes(session: AsyncSession) -> None:
-    """The three built-in cashboxes (#850) — idempotent on BOTH seed paths.
+async def _seed_accounts_and_methods(session: AsyncSession) -> None:
+    """The three built-in accounts + their payment methods (#913) —
+    idempotent on BOTH seed paths.
 
-    An alembic-migrated dev DB already carries these rows (the #850
-    migration inserts them with ``ON CONFLICT DO NOTHING``); a
+    An alembic-migrated dev DB already carries these rows (the #850 →
+    #913 migration chain inserts the built-ins under the same UUIDs); a
     create_all test/E2E DB has only the tables — the seed is the sole
     provider there, and the payments below reference these FIXED uuids.
-    ``INSERT OR IGNORE`` keeps a repeated run a no-op. Mirrors the
-    migration's inserts (zero-commission built-ins) byte-for-byte.
+    ``ON CONFLICT DO NOTHING`` keeps a repeated run a no-op. Mirrors the
+    migration's built-in state: active accounts, active methods with
+    zero commission, ``show_to_client = 1``, no client description.
     """
     await session.execute(
         text(
-            "INSERT INTO cashboxes (name, legacy_code, commission_kind,"
-            " commission_basis_points, commission_fixed_kopecks,"
-            " id, created_at, updated_at, is_active)"
-            " VALUES (:name, :legacy_code, 'percent', 0, NULL,"
-            " :id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1)"
+            "INSERT INTO accounts (name, is_active, id, created_at, updated_at)"
+            " VALUES (:name, 1, :id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
             " ON CONFLICT DO NOTHING"
         ),
         [
-            {"id": _CASHBOX_CASH_ID, "name": "Наличные", "legacy_code": "cash"},
-            {"id": _CASHBOX_CARD_ID, "name": "Карта", "legacy_code": "card"},
-            {"id": _CASHBOX_TRANSFER_ID, "name": "Перевод", "legacy_code": "transfer"},
+            {"id": _ACCOUNT_CASH_ID, "name": "Наличные"},
+            {"id": _ACCOUNT_CARD_ID, "name": "Карта"},
+            {"id": _ACCOUNT_TRANSFER_ID, "name": "Перевод"},
+        ],
+    )
+    await session.execute(
+        text(
+            "INSERT INTO payment_methods (account_id, name, legacy_code,"
+            " show_to_client, client_description, is_active,"
+            " id, created_at, updated_at)"
+            " VALUES (:account_id, :name, :legacy_code, 1, NULL, 1,"
+            " :id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            " ON CONFLICT DO NOTHING"
+        ),
+        [
+            {
+                "id": _ACCOUNT_CASH_ID,
+                "account_id": _ACCOUNT_CASH_ID,
+                "name": "Наличные",
+                "legacy_code": "cash",
+            },
+            {
+                "id": _ACCOUNT_CARD_ID,
+                "account_id": _ACCOUNT_CARD_ID,
+                "name": "Карта",
+                "legacy_code": "card",
+            },
+            {
+                "id": _ACCOUNT_TRANSFER_ID,
+                "account_id": _ACCOUNT_TRANSFER_ID,
+                "name": "Перевод",
+                "legacy_code": "transfer",
+            },
         ],
     )
 
 
 async def _seed_payments(session: AsyncSession, ids: _SeedIds) -> None:
-    for alias, record_alias, amount, cashbox_id in _PAYMENT_RAW:
+    for alias, record_alias, amount, method_id in _PAYMENT_RAW:
         payment = Payment(
             id=_new_id(),
             record_id=ids.get("records", record_alias),
             amount=amount,
-            cashbox_id=cashbox_id,
+            payment_method_id=method_id,
         )
         ids.put("payments", alias, payment.id)
         session.add(payment)
+
+
+async def _seed_commission_periods(session: AsyncSession) -> None:
+    """One zero-commission period per built-in method (#913) — idempotent.
+
+    Mirrors the migration's period transfer: ``effective_from`` = the
+    earliest BUSINESS date among the method's payments (fallback: the
+    seed-run business date), the rate copied from the #850 built-ins
+    (percent, 0 basis points). The ``NOT EXISTS`` guard keeps a repeated
+    run a no-op (an alembic DB already carries the migration's periods).
+    Runs AFTER the payments — the period date reads their ``created_at``
+    (flushed rows, see the flow below), so every seeded methoded payment
+    falls into its method's period by construction.
+    """
+    for method_id in (_ACCOUNT_CASH_ID, _ACCOUNT_CARD_ID, _ACCOUNT_TRANSFER_ID):
+        await session.execute(
+            text(
+                "INSERT INTO payment_method_commissions ("
+                " payment_method_id, effective_from, commission_kind,"
+                " commission_basis_points, commission_fixed_kopecks,"
+                " id, created_at, updated_at)"
+                " SELECT :method_id,"
+                " COALESCE("
+                "  (SELECT date(min(p.created_at), :date_offset)"
+                "   FROM payments p WHERE p.payment_method_id = :method_id),"
+                "  date('now', :date_offset)),"
+                " 'percent', 0, NULL,"
+                " :period_id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP"
+                " WHERE NOT EXISTS ("
+                "  SELECT 1 FROM payment_method_commissions pcm"
+                "  WHERE pcm.payment_method_id = :method_id)"
+            ),
+            {
+                "method_id": method_id,
+                "date_offset": _DATE_OFFSET,
+                "period_id": _new_id(),
+            },
+        )
 
 
 async def _seed_service_tags(session: AsyncSession, ids: _SeedIds) -> None:
@@ -1238,10 +1322,16 @@ async def seed_data(manager: DBManager) -> None:
         await session.flush()
         await _seed_visits(session, ids)
         await session.flush()
-        # #850: the built-ins must exist BEFORE payments reference them
-        # (a create_all DB has no migration inserts — the seed provides).
-        await _seed_cashboxes(session)
+        # #913: the built-in accounts/methods must exist BEFORE payments
+        # reference them (a create_all DB has no migration inserts — the
+        # seed provides).
+        await _seed_accounts_and_methods(session)
         await _seed_payments(session, ids)
+        await session.flush()
+        # The periods read the payments' business dates — AFTER the
+        # payment flush above (the raw INSERT..SELECT below must see
+        # flushed created_at values).
+        await _seed_commission_periods(session)
         await session.flush()
         await _seed_service_tags(session, ids)
         await _seed_activity_tags(session, ids)

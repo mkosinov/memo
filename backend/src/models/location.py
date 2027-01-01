@@ -40,9 +40,13 @@ class Location(AbstractModelSoftDelete):
     # on the public site.
     payment: Mapped[str | None] = mapped_column(Text, nullable=True)
     payment_redirect_url: Mapped[str | None] = mapped_column(Text, nullable=True)
-    quick_record_cashbox_ids: Mapped[list[str]] = mapped_column(
-        sa.JSON, nullable=False, default=list, server_default=sa.text("'[]'"),
-    )
+    # #913 replaces the quick-record cashbox list (#850
+    # ``quick_record_cashbox_ids``) with ONE default payment method for
+    # quick records. Plain column, NO DB-level FK — a reference by
+    # convention (a later archive/unlink of the method must not break
+    # the row); the save-time availability check and the UI fallback to
+    # the first alphabetical available method are service-level (#913).
+    default_payment_method_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     capacity: Mapped[int] = mapped_column(Integer)
     yandex_map_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     review_url: Mapped[str | None] = mapped_column(Text, nullable=True)

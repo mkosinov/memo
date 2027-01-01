@@ -46,6 +46,14 @@ class CertificateSettings(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, default=1)
     validity_days: Mapped[int | None]
+    # #913: the payment method for online certificate orders — chosen in
+    # the admin certificate settings instead of the removed
+    # ``SHOP_PAYMENT_CASHBOX_ID`` env var. Plain column, NO DB-level FK
+    # (a reference by convention, like the location reference fields);
+    # active-method validation and the 409 on archiving a selected
+    # method are service-level (#913). NULL / archived method / method
+    # on an archived account = online payment disabled.
+    online_payment_method_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
 
 class ShopOrder(Base):
@@ -97,7 +105,15 @@ class ShopPaymentAttempt(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     order_id: Mapped[str] = mapped_column(ForeignKey("shop_orders.id"))
-    cashbox_id: Mapped[str] = mapped_column(ForeignKey("cashboxes.id"))
+    # #913: the payment method chosen for this attempt (was the #850
+    # ``cashbox_id`` → ``cashboxes``; the #913 migration carries the
+    # same UUIDs over to ``payment_methods``). New attempts go through
+    # the method's CURRENT account.
+    payment_method_id: Mapped[str] = mapped_column(ForeignKey("payment_methods.id"))
+    # #913: the account SNAPSHOT taken at attempt registration — a plain
+    # string, NO FK. If the method later moves to another account,
+    # registered attempts still post to the account fixed here.
+    account_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     merchant: Mapped[str]
     testing: Mapped[bool]
     total_kopecks: Mapped[int]

@@ -15,17 +15,17 @@ from src.domain_events.models import (  # noqa: F401 — bare registration impor
     DomainEvent,
 )
 from src.models.abstract import AbstractModel, AbstractModelSoftDelete
+from src.models.account import Account
+from src.models.account_operation import AccountOperation
 from src.models.activity import Activity
 from src.models.audit_log import AuditLog
-from src.models.cashbox import Cashbox
-from src.models.cashbox_operation import CashboxOperation
 from src.models.certificate import Certificate, CertificateOperation
 from src.models.client import Client
 from src.models.enums import (
+    AccountOperationSlot,
+    AccountOperationType,
     ArchiveStatus,
-    CashboxCommissionKind,
-    CashboxOperationSlot,
-    CashboxOperationType,
+    CommissionKind,
     Channel,
     RecordStatus,
     UserRole,
@@ -34,6 +34,9 @@ from src.models.location import Location
 from src.models.master import Master
 from src.models.material import Material
 from src.models.payment import Payment
+from src.models.payment_method import PaymentMethod
+from src.models.payment_method_commission import PaymentMethodCommission
+from src.models.payment_method_location import payment_method_locations
 from src.models.photo import Photo, photo_tags
 from src.models.photo_library import MediaFolder, MediaImage
 from src.models.position import Position, staff_positions
@@ -75,21 +78,21 @@ from src.notification.models import (  # noqa: F401 — bare registration import
 __all__ = [
     "AbstractModel",
     "AbstractModelSoftDelete",
+    "Account",
+    "AccountOperation",
+    "AccountOperationSlot",
+    "AccountOperationType",
     "Activity",
     "ArchiveStatus",
     "AuditLog",
     "AuthCall",
     "AuthCallAttempt",
-    "Cashbox",
-    "CashboxCommissionKind",
-    "CashboxOperation",
-    "CashboxOperationSlot",
-    "CashboxOperationType",
     "Certificate",
     "CertificateOperation",
     "CertificateSettings",
     "Channel",
     "Client",
+    "CommissionKind",
     "Location",
     "Master",
     "Material",
@@ -97,6 +100,8 @@ __all__ = [
     "MediaImage",
     "OtpCode",
     "Payment",
+    "PaymentMethod",
+    "PaymentMethodCommission",
     "Photo",
     "Position",
     "Record",
@@ -122,6 +127,7 @@ __all__ = [
     "client_tags",
     "location_tags",
     "master_tags",
+    "payment_method_locations",
     "photo_tags",
     "record_tags",
     "service_tags",

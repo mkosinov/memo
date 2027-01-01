@@ -17,19 +17,21 @@ Output file layout (one statement stream, applied by `sqlite3` CLI):
     COMMIT;
 
 The data block carries the LEDGER UNLOCK MARKER protocol (GH #850
-Task 11): the ledger's immutability triggers (`cashbox_operations_no_*`
+Task 11): the ledger's immutability triggers (`account_operations_no_*`
 — RAISE(ABORT) on UPDATE/DELETE unless the marker row exists — see
-migration c8a4e2f6b0d9) would abort the reset's own DELETE. The
-generator emits two PLAIN DATA statements around the transaction when
-the source schema carries `cashbox_operations_unlock` (an alembic DB —
-on a create_all DB there are no triggers and no marker table, so the
-canon stays exactly as before): `INSERT OR REPLACE` of the marker row
-before `BEGIN IMMEDIATE` lifts the guard, `DELETE` of the same row after
-`COMMIT` restores it. DATA writes from a second process keep the live
-backend's connections healthy — a schema change (DROP/CREATE TRIGGER)
-from outside provably poisons them ("database disk image is malformed"
-on their next write, reproduced deterministically), which is why the
-marker is DATA, never DDL.
+migration c8a4e2f6b0d9; renamed by the #913 migration e7f2a4c6b8d0
+together with the marker value `account-unlock-seed-reset-marker`)
+would abort the reset's own DELETE. The generator emits two PLAIN DATA
+statements around the transaction when the source schema carries
+`account_operations_unlock` (an alembic DB — on a create_all DB there
+are no triggers and no marker table, so the canon stays exactly as
+before): `INSERT OR REPLACE` of the marker row before `BEGIN IMMEDIATE`
+lifts the guard, `DELETE` of the same row after `COMMIT` restores it.
+DATA writes from a second process keep the live backend's connections
+healthy — a schema change (DROP/CREATE TRIGGER) from outside provably
+poisons them ("database disk image is malformed" on their next write,
+reproduced deterministically), which is why the marker is DATA, never
+DDL.
 
 Blacklist (spec rev 4 §Решение п.3; #482 spec §5; #581 rename):
   - audit_logs — append-only journal, never wiped by design;
@@ -113,13 +115,14 @@ def has_unlock_marker_table(conn: sqlite3.Connection) -> bool:
     """Does the source schema carry the ledger unlock marker table?
 
     Migration c8a4e2f6b0d9 creates it together with the ledger
-    immutability triggers; a create_all schema (backend unit tests) has
-    neither — the marker protocol must not emit statements against a
-    missing table there.
+    immutability triggers (as `cashbox_operations_unlock`; the #913
+    migration e7f2a4c6b8d0 renames it to `account_operations_unlock`);
+    a create_all schema (backend unit tests) has neither — the marker
+    protocol must not emit statements against a missing table there.
     """
     row = conn.execute(
         "SELECT COUNT(*) FROM sqlite_master "
-        "WHERE type = 'table' AND name = 'cashbox_operations_unlock'"
+        "WHERE type = 'table' AND name = 'account_operations_unlock'"
     ).fetchone()
     return bool(row and row[0])
 
@@ -137,7 +140,7 @@ def prepare_certificate_test_reset(conn: sqlite3.Connection) -> bool:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(f"DROP TRIGGER {trigger}")
             guard = (
-                "WHEN NOT EXISTS (SELECT 1 FROM cashbox_operations_unlock "
+                "WHEN NOT EXISTS (SELECT 1 FROM account_operations_unlock "
                 f"WHERE id = '{marker}')"
             )
             conn.execute(row[0].replace("\nBEGIN", f"\n{guard}\nBEGIN", 1))
@@ -197,20 +200,20 @@ def main() -> None:
                 # table-coverage check satisfied for the marker table.
                 if unlock_marker:
                     out.write(
-                        "INSERT OR REPLACE INTO cashbox_operations_unlock (id)"
-                        " VALUES ('cashbox-unlock-seed-reset-marker');\n"
+                        "INSERT OR REPLACE INTO account_operations_unlock (id)"
+                        " VALUES ('account-unlock-seed-reset-marker');\n"
                     )
                 out.write("BEGIN IMMEDIATE;\n")
                 for t in tables:
                     if t == "certificate_operations" and certificate_reset:
                         out.write(
-                            "INSERT INTO cashbox_operations_unlock (id)"
+                            "INSERT INTO account_operations_unlock (id)"
                             " VALUES ('certificate-unlock-seed-reset-marker');\n"
                         )
                     out.write(f'DELETE FROM "{t}";\n')
                     if t == "certificate_operations" and certificate_reset:
                         out.write(
-                            "DELETE FROM cashbox_operations_unlock"
+                            "DELETE FROM account_operations_unlock"
                             " WHERE id = 'certificate-unlock-seed-reset-marker';\n"
                         )
                 for t in tables:
@@ -218,7 +221,7 @@ def main() -> None:
                 out.write("COMMIT;\n")
                 if unlock_marker:
                     out.write(
-                        "DELETE FROM cashbox_operations_unlock;\n"
+                        "DELETE FROM account_operations_unlock;\n"
                     )
             os.replace(tmp_path, out_path)
         except BaseException:

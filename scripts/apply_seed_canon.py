@@ -3,9 +3,11 @@
 
 The applier MUST be python — NOT the sqlite3 CLI (GH #850 Task 11). The
 backend registers a python ``lower()`` UDF (GH #212 full-Unicode folding,
-GH #599 the deterministic flag) and the cashboxes table carries a
-FUNCTIONAL partial unique index ``ux_cashboxes_active_lower_name
-(lower(trim(name)))`` (its twin lives on specialties). Index entries that
+GH #599 the deterministic flag) and dictionary tables carry FUNCTIONAL
+partial unique indexes ``lower(trim(name))`` among active rows —
+``ux_accounts_active_lower_name`` and ``ux_payment_methods_active_lower_name``
+(#913: the #850 cashboxes renamed to accounts plus the new methods table)
+and their twin ``ux_specialties_lower_title``. Index entries that
 the sqlite3 CLI (builtin ``lower``) writes for those tables diverge from
 what the backend's UDF-registered connections maintain: their next
 index-maintenance UPDATE dies with "database disk image is malformed"

@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
 from itertools import groupby
@@ -24,6 +25,7 @@ from src.services.print_schedule import PrintEvent
 _PDFIUM_LOCK = Lock()
 _ASSETS = Path(__file__).with_name("print_schedule_assets")
 _WIDTH, _HEIGHT = A4
+_SCHEDULE_BOTTOM = 585
 _REGULAR = "ScheduleRegular"
 _ITALIC = "ScheduleItalic"
 _DAYS = ("ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС")  # noqa: RUF001
@@ -46,6 +48,28 @@ _AGE = re.compile(r"\s*(\([^()]*\d[^()]*\b(?:лет|года?|годов)\b[^()]
 
 class PrintScheduleOverflowError(ValueError):
     """Fixed-size text does not fit its allocated area."""
+
+
+@dataclass
+class PrintLayout:
+    overflow: bool = False
+
+
+@lru_cache(maxsize=1)
+def _background() -> ImageReader:
+    # The source artwork includes a fixed caption. Replace that small area
+    # with the adjacent blank paper before drawing the caption as PDF text.
+    with Image.open(_ASSETS / "background.jpg") as source:
+        image = source.copy()
+    width, height = image.size
+    left, top, right, bottom = (
+        round(width * .24), round(height * .665),
+        round(width * .77), round(height * .695),
+    )
+    blank = image.crop((left, round(height * .705), right, round(height * .705) + bottom - top))
+    image.paste(blank, (left, top))
+    blank.close()
+    return ImageReader(image)
 
 
 class PrintLogoUnavailableError(OSError):
@@ -86,6 +110,7 @@ def _text(
 def _wrap(
     words: Sequence[tuple[str, str, float]],
     width: float,
+    layout: PrintLayout | None = None,
 ) -> Iterator[list[tuple[str, str, float]]]:
     line: list[tuple[str, str, float]] = []
     used = 0.0
@@ -93,7 +118,21 @@ def _wrap(
         length = pdfmetrics.stringWidth(word, font, size)
         space = pdfmetrics.stringWidth(" ", font, size)
         if length > width:
-            raise PrintScheduleOverflowError
+            if layout is None:
+                raise PrintScheduleOverflowError
+            layout.overflow = True
+            if line:
+                yield line
+                line, used = [], 0.0
+            part = ""
+            for char in word:
+                if part and pdfmetrics.stringWidth(part + char, font, size) > width:
+                    yield [(part, font, size)]
+                    part = ""
+                part += char
+            line = [(part, font, size)]
+            used = pdfmetrics.stringWidth(part, font, size)
+            continue
         if line and used + space + length > width:
             yield line
             line, used = [], 0.0
@@ -110,10 +149,13 @@ def _centered(
     baseline: float,
     width: float,
     size: float,
+    layout: PrintLayout | None = None,
 ) -> None:
-    lines = list(_wrap([(word, _REGULAR, size) for word in value.split()], width))
+    lines = list(_wrap([(word, _REGULAR, size) for word in value.split()], width, layout))
     if len(lines) > 2:
-        raise PrintScheduleOverflowError
+        if layout is None:
+            raise PrintScheduleOverflowError
+        layout.overflow = True
     for index, line in enumerate(lines):
         text = " ".join(word for word, _, _ in line)
         x = center - pdfmetrics.stringWidth(text, _REGULAR, size) / 2
@@ -169,30 +211,34 @@ def _event_words(event: PrintEvent) -> list[tuple[str, str, float]]:
     ]
 
 
-def _schedule(canvas: Canvas, events: Sequence[PrintEvent], period: bool) -> None:
+def _schedule(canvas: Canvas, events: Sequence[PrintEvent], period: bool, layout: PrintLayout) -> float:
     if not events:
         _centered(canvas, "Мастер-классы не запланированы", 335, 337, 395, 11.7)
-        return
+        return 337.0
     y = 337.0
+    last_baseline = y
     for day, group in groupby(events, key=lambda event: event.start.date()):
         day_start = y
+        if day_start + (14 if period else 0) > _SCHEDULE_BOTTOM:
+            layout.overflow = True
         _text(canvas, _DAYS[day.weekday()], 150, y, 11.7)
         if period:
             label = f"{day.day} {_MONTHS[day.month - 1]}"
             _text(canvas, label, 166 - pdfmetrics.stringWidth(label, _REGULAR, 11.7), y + 14, 11.7)
+            last_baseline = max(last_baseline, y + 14)
         for event in group:
             _text(canvas, event.start.strftime("%H:%M"), 200.7, y, 11.7)
-            for line in _wrap(_event_words(event), 283):
-                if y > 547:
-                    raise PrintScheduleOverflowError
+            for line in _wrap(_event_words(event), 283, layout):
+                if y > _SCHEDULE_BOTTOM:
+                    layout.overflow = True
+                last_baseline = max(last_baseline, y)
                 x = 257.0
                 for word, font, size in line:
                     _text(canvas, word, x, y, size, font)
                     x += pdfmetrics.stringWidth(word + " ", font, size)
                 y += 14.05
         y = max(y, day_start + (28.1 if period else 14.05)) + 14.05
-        if period and day_start + 14 > 547:
-            raise PrintScheduleOverflowError
+    return last_baseline
 
 
 def render_print_schedule(
@@ -204,21 +250,24 @@ def render_print_schedule(
     events: Sequence[PrintEvent],
     period: bool,
     jpeg: bool,
-) -> bytes:
+) -> tuple[bytes, bool]:
     _load_fonts()
+    layout = PrintLayout()
     output = BytesIO()
     canvas = Canvas(output, pagesize=A4, initialFontName=_REGULAR)
-    canvas.drawImage(str(_ASSETS / "background.jpg"), 0, 0, _WIDTH, _HEIGHT)
+    canvas.drawImage(_background(), 0, 0, _WIDTH, _HEIGHT)
     _logo(canvas, hotel_logo, 177)
     _qr(canvas, booking_url)
-    _centered(canvas, title, 349, 280, 390, 16)
+    _centered(canvas, title, 349, 280, 390, 16, layout)
     if hint:
-        _centered(canvas, f"Как найти: {hint}", 389, 629, 290, 13.12)
-    _schedule(canvas, events, period)
+        _centered(canvas, f"Как найти: {hint}", 389, 629, 290, 13.12, layout)
+    last_baseline = _schedule(canvas, events, period, layout)
+    _centered(canvas, "* В другое удобное для вас время проводим индивидуальные мастер-классы",
+              349, last_baseline + 28.1, 390, 9, layout)
     canvas.showPage()
     canvas.save()
     if not jpeg:
-        return output.getvalue()
+        return output.getvalue(), layout.overflow
 
     with _PDFIUM_LOCK, pypdfium2.PdfDocument(output.getvalue()) as pdf:
         page = pdf[0]
@@ -230,7 +279,7 @@ def render_print_schedule(
                 image.convert("RGB").crop((0, 0, *size)).save(
                     jpeg_output, "JPEG", quality=95, dpi=(300, 300)
                 )
-                return jpeg_output.getvalue()
+                return jpeg_output.getvalue(), layout.overflow
         finally:
             bitmap.close()
             page.close()

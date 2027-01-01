@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutationState } from '@tanstack/react-query';
 import { useScheduleData, SCHEDULE_ACTIVITY_MUTATION_KEY } from '@/contexts/schedule/ScheduleDataContext';
 import { useScheduleView as useScheduleUrlView } from '@/hooks/useScheduleView';
@@ -14,7 +15,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useUI } from '@/contexts/UIContext';
 import { CELL_HEIGHT_OPTIONS, GRID_FREQUENCY_OPTIONS, formatWeekRange, formatDayLabel } from '@/lib/utils';
 import { PrintScheduleDialog } from '../schedule/PrintScheduleDialog';
-import { Users, MapPin } from 'lucide-react';
+import { Users, MapPin, Printer, Search } from 'lucide-react';
+import { ScheduleSearchDialog } from '../schedule/ScheduleSearchDialog';
 import { MultiSelect } from '../shared/MultiSelect';
 import { CalendarPopover } from '../shared/CalendarPopover';
 import type { Master, Location } from '@memo/domain';
@@ -54,6 +56,8 @@ export function Topbar() {
   const { user } = useAuth();
   const isMaster = user?.role === 'master';
   const [printOpen, setPrintOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [mobileActions, setMobileActions] = useState<HTMLElement | null>(null);
   // View state: consumed straight from the URL hook — the single writer of
   // /schedule?view=&date=&col= (#138 Task 3). Day-anchor logic lives there.
   const {
@@ -93,6 +97,9 @@ export function Topbar() {
   // (spec line 51). SSR/first frame (!isReady) renders the desktop topbar.
   const { isMobile, isReady } = useIsMobile();
   const desktopOnly = !(isMobile && isReady);
+  useEffect(() => {
+    setMobileActions(desktopOnly ? null : document.getElementById('mobile-schedule-actions'));
+  }, [desktopOnly]);
 
   // Beforeunload guard while any schedule mutation is in flight (spec §5).
   // The visible «Сохраняем…» indicator moved into the toast stack (see useSavingToast).
@@ -241,16 +248,21 @@ export function Topbar() {
         )}
       </div>
 
-      {user?.role === 'admin' && (
-        <button type="button" className="rounded border px-2 py-1 text-xs"
-          onClick={() => setPrintOpen(true)}>
-          Печать расписания
+      {mobileActions && createPortal(<>
+        {user?.role === 'admin' && <button type="button" aria-label="Печать расписания" title="Печать расписания"
+          className="grid h-11 w-11 place-items-center text-white/90" onClick={() => setPrintOpen(true)}>
+          <Printer size={21} />
+        </button>}
+        <button type="button" aria-label="Поиск по расписанию" title="Поиск по расписанию"
+          className="grid h-11 w-11 place-items-center text-white/90" onClick={() => setSearchOpen(true)}>
+          <Search size={21} />
         </button>
-      )}
+      </>, mobileActions)}
       {printOpen && user?.role === 'admin' && (
         <PrintScheduleDialog selectedDay={selectedDay} filterLocationIds={filterLocationIds}
           onClose={() => setPrintOpen(false)} />
       )}
+      {searchOpen && <ScheduleSearchDialog onClose={() => setSearchOpen(false)} />}
 
       <TopbarArea label="Фильтры" data-testid="topbar-filters-area" className="max-md:contents">
         {!isMaster && <MultiSelect<Master>

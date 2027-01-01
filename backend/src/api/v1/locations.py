@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import asc, select, update
 
 from src.auth.permissions import require_admin, require_permission, verify_fetch_metadata
+from src.auth.scope import ScopeContext, get_scope
 from src.db import SessionDep
 from src.domain.deletion import (
     DependencyNode,
@@ -26,6 +27,7 @@ from src.domain.errors import (
 from src.domain.sorting import SortExpr, SortKeyMap, SortKeySpec, apply_sort
 from src.errors import ErrorCode, ErrorDetail
 from src.models.location import Location
+from src.services import photo_library
 from src.schemas.common import ArchiveStatusParams, PaginatedResponse
 from src.schemas.location import (
     LocationCreate,
@@ -44,6 +46,7 @@ from src.services.print_logos import (
     PrintLogoTooLargeError,
     delete_print_logo,
     logo_path,
+    save_library_print_logo,
     save_print_logo,
 )
 from src.services.print_schedule import (
@@ -246,7 +249,7 @@ async def export_print_schedule(
     events = await get_printable_events(session, params)
     jpeg = params.format == "jpg"
     try:
-        content = await run_in_threadpool(
+        content, overflow = await run_in_threadpool(
             render_print_schedule,
             title=location.title,
             hint=location.location_hint,
@@ -275,7 +278,11 @@ async def export_print_schedule(
     return Response(
         content,
         media_type="image/jpeg" if jpeg else "application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+            "X-Print-Schedule-Overflow": "true" if overflow else "false",
+        },
     )
 
 
@@ -651,10 +658,10 @@ async def upload_print_logo(
         raw = await file.read(MAX_LOGO_BYTES + 1)
         key = await run_in_threadpool(save_print_logo, raw, location_id, kind)
     except PrintLogoTooLargeError as exc:
-        raise _print_error(413, ErrorCode.FILE_TOO_LARGE, "Размер логотипа превышает 5 МБ") from exc
+        raise _print_error(413, ErrorCode.FILE_TOO_LARGE, "Размер логотипа превышает 1 МиБ") from exc
     except InvalidPrintLogoError as exc:
         raise _print_error(
-            422, ErrorCode.FILE_INVALID_TYPE, "Загрузите PNG или JPEG размером до 2048 × 2048 пикселей",  # noqa: RUF001
+            422, ErrorCode.FILE_INVALID_TYPE, "Загрузите PNG или JPEG размером до 800 × 800 пикселей",  # noqa: RUF001
         ) from exc
     await _replace_print_logo(session, location_id, kind, old, key)
     return Response(status_code=204)
@@ -665,4 +672,34 @@ async def remove_print_logo(location_id: str, kind: LogoKind, session: SessionDe
     old = await _get_print_logo_key(session, location_id, kind)
     await session.rollback()
     await _replace_print_logo(session, location_id, kind, old, None)
+    return Response(status_code=204)
+
+
+@router.put(
+    "/{location_id}/print-logo-from-library/{image_id}", status_code=204,
+    dependencies=[*_WRITE_GUARD, Depends(require_permission("photos:read"))],
+)
+async def set_location_logo_from_library(
+    location_id: str, image_id: str, session: SessionDep,
+    scope: Annotated[ScopeContext, Depends(get_scope)],
+) -> Response:
+    old = await _get_print_logo_key(session, location_id, "hotel")
+    image = await photo_library.get_visible_image(
+        session, image_id, "general", user_id=scope.user_id, master_key=scope.master_key,
+    )
+    if image is None:
+        raise HTTPException(404, "Изображение не найдено")
+    await session.rollback()
+    try:
+        raw = await run_in_threadpool(photo_library.read_large_image, image_id)
+        key = await run_in_threadpool(save_library_print_logo, raw, location_id)
+    except PrintLogoTooLargeError as exc:
+        raise _print_error(413, ErrorCode.FILE_TOO_LARGE, "Логотип должен быть не больше 1 МиБ") from exc
+    except InvalidPrintLogoError as exc:
+        raise _print_error(
+            422, ErrorCode.FILE_INVALID_TYPE, "Логотип должен быть не больше 800 × 800 пикселей",  # noqa: RUF001
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(404, "Изображение недоступно") from exc
+    await _replace_print_logo(session, location_id, "hotel", old, key)
     return Response(status_code=204)

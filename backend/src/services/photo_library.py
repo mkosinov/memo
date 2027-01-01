@@ -59,6 +59,11 @@ def has_preview_file(image_id: str) -> bool:
     return (_storage() / "images" / image_id / "preview.webp").is_file()
 
 
+def read_large_image(image_id: str) -> bytes:
+    """Read the prepared image for a validated, ready library record."""
+    return (_storage() / "images" / image_id / "large.webp").read_bytes()
+
+
 def media_variant_response(image: MediaImage | None, variant: str) -> Response:
     """Serve only a ready variant that survived the calling surface's checks."""
     if image is None or image.state != "ready" or variant not in VARIANT_SIZES:

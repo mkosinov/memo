@@ -27,6 +27,7 @@ export function PrintScheduleDialog({ selectedDay, filterLocationIds, onClose }:
   const [days, setDays] = useState('7');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [overflow, setOverflow] = useState(false);
   const duration = mode === 'week' ? 7 : Number(days);
   const validDuration = Number.isInteger(duration) && duration >= 1 && duration <= 31;
   const from = mode === 'week' ? week : start;
@@ -35,10 +36,12 @@ export function PrintScheduleDialog({ selectedDay, filterLocationIds, onClose }:
   async function download(format: 'pdf' | 'jpg') {
     setPending(true);
     setError('');
+    setOverflow(false);
     const params = new URLSearchParams({ location_id: location, mode, start: from, format });
     if (mode === 'period') params.set('days', days);
     try {
       const response = await apiResponse(`/api/v1/locations/print-schedule?${params}`);
+      setOverflow(response.headers.get('X-Print-Schedule-Overflow') === 'true');
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement('a');
       link.href = url;
@@ -111,7 +114,10 @@ export function PrintScheduleDialog({ selectedDay, filterLocationIds, onClose }:
             </>
           )}
           {until && <p>Окончание {formatDateRu(until)}</p>}
-          {error && <p role="alert">{error}</p>}
+          {overflow && <p role="alert" className="text-red-700">
+            Текст не помещается на афише. Файл скачан, часть текста может перекрываться или обрезаться.
+          </p>}
+          {error && <p role="alert" className="text-red-700">{error}</p>}
         </div>
       </Modal>
     </div>

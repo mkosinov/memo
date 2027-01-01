@@ -7,6 +7,8 @@ import { toISODate } from '@/lib/datetime';
 import { useAuth } from '@/contexts/AuthContext';
 import { StampPanel } from '@/app/components/stamp/StampPanel';
 import { CopyLastWeekPopover } from '@/app/components/schedule/CopyLastWeekPopover';
+import { PrintScheduleDialog } from '@/app/components/schedule/PrintScheduleDialog';
+import { Printer } from 'lucide-react';
 
 // ─── Accordion Section ────────────────────────────────────────────────────
 
@@ -54,8 +56,9 @@ export function Toolbar() {
   const { rightPanelCollapsed, toggleRightPanel } = useUI();
   // #138 Task 2: viewed week = week of ?date in the URL (#242 coordination) —
   // the copy anchor follows the URL, not NavigationContext.
-  const { currentWeek } = useScheduleView();
+  const { currentWeek, selectedDay, filterLocationIds } = useScheduleView();
   const [copyPopoverOpen, setCopyPopoverOpen] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
   // GH #809: the stamp panel and «копировать неделю» are CREATION/EDITING
   // tools — the master's schedule renders none of them (the Topbar toggle
   // is hidden too; this guard covers the default-open panel state). AFTER
@@ -130,6 +133,10 @@ export function Toolbar() {
               </svg>
               Копировать прошлую неделю
             </button>
+            {user?.role === 'admin' && <button type="button" onClick={() => setPrintOpen(true)}
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-ink-mid hover:bg-surface">
+              <Printer size={16} aria-hidden="true" /> Печать расписания
+            </button>}
           </div>
         </AccordionSection>
       </div>
@@ -146,6 +153,8 @@ export function Toolbar() {
           onClose={() => setCopyPopoverOpen(false)}
         />
       )}
+      {printOpen && <PrintScheduleDialog selectedDay={selectedDay} filterLocationIds={filterLocationIds}
+        onClose={() => setPrintOpen(false)} />}
     </>
   );
 }

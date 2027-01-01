@@ -9,7 +9,6 @@ import { getMenuItems, getSectionTitle, PHOTO_ITEM, AUDIT_ITEM, NOTIFICATIONS_IT
 import { Drawer } from '../shared/drawer/Drawer';
 import Image from 'next/image';
 import { toAvatarSrc } from '@/lib/avatar';
-import { MobileCreateButton } from '../schedule/MobileCreateButton';
 import { MyDataModal } from '../modal/MyDataModal';
 
 /**
@@ -29,9 +28,8 @@ import { MyDataModal } from '../modal/MyDataModal';
 
 export interface MobileHeaderProps {
   /**
-   * Optional right-side action override. By default the slot self-fills with
-   * the schedule page's record-creation «+» button (GH #808 Task 5) —
-   * MobileCreateButton is route-gated and renders nothing off /schedule.
+   * Optional right-side action override. The schedule fills the slot with
+   * its actions when no override is supplied.
    */
   action?: ReactNode;
 }
@@ -122,10 +120,8 @@ export function MobileHeader({ action }: MobileHeaderProps) {
         {title}
       </div>
 
-      {/* GH #808 Task 5: the slot self-fills with the schedule «+» entry
-          (route-gated inside MobileCreateButton — null off /schedule); an
-          explicit `action` still wins. */}
-      {action ?? <MobileCreateButton />}
+      {/* Schedule actions are rendered here by the schedule topbar. */}
+      {action ?? (pathname === '/schedule' && <div id="mobile-schedule-actions" className="flex items-center" />)}
 
       {/* The Drawer portals itself to document.body when open (modal-tier
           z-index must win from the root stacking context — a page-level

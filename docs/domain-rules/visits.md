@@ -78,3 +78,7 @@ A Visit is the attendance record of a single Visitor within a Record. Each seat 
 | price: ge=0 | price: number | ⚠️ Verify frontend min constraint |
 | status: VisitStatus enum | status: enum (values match) | ✅ |
 | visitor_id / tariff_id: str \| None | nullable FK | ✅ |
+
+## Стоимость тарифа для конкретного визита
+
+Задача #942. Админ может явно переопределить сохранённую цену `price` в форме визита, сохранив `tariff_id`. Для процентного гонорара используется `price`. Сумма клиента определяется как `custom_price ?? price`. Редактирование и сброс `price` сохраняют индивидуальную цену клиента. Выбор другого тарифа устанавливает его цену и сбрасывает индивидуальную цену клиента по действующему правилу формы.

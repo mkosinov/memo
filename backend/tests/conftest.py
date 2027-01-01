@@ -267,37 +267,37 @@ async def _truncate_all_tables(engine):
         Visitor,
     )
 
-    # GH #850: the migration's ``cashbox_operations_no_delete`` BEFORE
+    # GH #913: the migration's ``account_operations_no_delete`` BEFORE
     # DELETE trigger aborts any ledger DELETE — the per-table truncate
     # below would fail on the FIRST test after one that seeds ledger
     # rows. Drop both immutability triggers for the truncate and
     # recreate them (migration-identical DDL) right after: every test
-    # starts from a clean ledger AND keeps live triggers (Task 3's
-    # raw-UPDATE/DELETE immutability contract stays testable).
-    drop_cashbox_triggers = (
-        "DROP TRIGGER IF EXISTS cashbox_operations_no_update",
-        "DROP TRIGGER IF EXISTS cashbox_operations_no_delete",
+    # starts from a clean ledger AND keeps live triggers (the raw-
+    # UPDATE/DELETE immutability contract stays testable).
+    drop_account_triggers = (
+        "DROP TRIGGER IF EXISTS account_operations_no_update",
+        "DROP TRIGGER IF EXISTS account_operations_no_delete",
     )
-    recreate_cashbox_triggers = (
+    recreate_account_triggers = (
         """
-        CREATE TRIGGER cashbox_operations_no_update
-        BEFORE UPDATE ON cashbox_operations
+        CREATE TRIGGER account_operations_no_update
+        BEFORE UPDATE ON account_operations
         BEGIN
-            SELECT RAISE(ABORT, 'cashbox_operations immutable');
+            SELECT RAISE(ABORT, 'account_operations immutable');
         END
         """,
         """
-        CREATE TRIGGER cashbox_operations_no_delete
-        BEFORE DELETE ON cashbox_operations
+        CREATE TRIGGER account_operations_no_delete
+        BEFORE DELETE ON account_operations
         BEGIN
-            SELECT RAISE(ABORT, 'cashbox_operations immutable');
+            SELECT RAISE(ABORT, 'account_operations immutable');
         END
         """,
     )
 
     async with engine.begin() as conn:
         await conn.execute(text("PRAGMA foreign_keys=OFF"))
-        for stmt in drop_cashbox_triggers:
+        for stmt in drop_account_triggers:
             await conn.execute(text(stmt))
         certificate_delete_guard = (await conn.execute(text(
             "SELECT sql FROM sqlite_master WHERE name = 'certificate_operations_no_delete'",
@@ -306,7 +306,7 @@ async def _truncate_all_tables(engine):
         for table in reversed(Base.metadata.sorted_tables):
             await conn.execute(text(f"DELETE FROM {table.name}"))
         await conn.execute(text(certificate_delete_guard))
-        for stmt in recreate_cashbox_triggers:
+        for stmt in recreate_account_triggers:
             await conn.execute(text(stmt))
         await conn.execute(text("PRAGMA foreign_keys=ON"))
 

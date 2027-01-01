@@ -123,17 +123,19 @@ class ErrorCode(str, Enum):
     # 422 — the site group booking inside the lead window (GH #765)
     BOOKING_TOO_LATE = "BOOKING_TOO_LATE"
 
-    # 409/404/422/503 — cashboxes directory + operation ledger (#850)
-    CASHBOX_NAME_CONFLICT = "CASHBOX_NAME_CONFLICT"  # 409 — active-name collision (create/rename/restore)
-    CASHBOX_RATE_LOCKED = "CASHBOX_RATE_LOCKED"  # 409 — commission rule change after the first payment
-    CASHBOX_STALE = "CASHBOX_STALE"  # 409 — balance moved since the manual-op form was opened
-    CASHBOX_OPERATION_CONFLICT = "CASHBOX_OPERATION_CONFLICT"  # 409 — operation_id replay with another payload
+    # 409/404/422/503 — accounts directory + operation ledger (#850 → #913
+    # rename; the #850 rate-lock path is GONE — the commission rule moved
+    # to the payment-methods vertical). The payment-side CASHBOX_* codes
+    # keep their #850 names until the #913 payment task.
+    ACCOUNT_NAME_CONFLICT = "ACCOUNT_NAME_CONFLICT"  # 409 — active-name collision (create/rename/restore)
+    ACCOUNT_STALE = "ACCOUNT_STALE"  # 409 — balance moved since the manual-op form was opened
+    ACCOUNT_OPERATION_CONFLICT = "ACCOUNT_OPERATION_CONFLICT"  # 409 — operation_id replay with another payload
     PAYMENT_SERVICE_UNAVAILABLE = "PAYMENT_SERVICE_UNAVAILABLE"  # 409 — the payment's record lost its service link
-    CASHBOX_NOT_FOUND = "CASHBOX_NOT_FOUND"  # 404 — unknown cashbox id
-    CASHBOX_UNAVAILABLE = "CASHBOX_UNAVAILABLE"  # 422 — archived cashbox for a new payment
-    CASHBOX_REQUIRED = "CASHBOX_REQUIRED"  # 422 — a new payment without cashbox_id/method
-    CASHBOX_BALANCE_NEGATIVE = "CASHBOX_BALANCE_NEGATIVE"  # 422 — manual op would take the balance below zero
-    CASHBOX_NO_CHANGE = "CASHBOX_NO_CHANGE"  # 422 — adjustment target equals the current balance
+    ACCOUNT_NOT_FOUND = "ACCOUNT_NOT_FOUND"  # 404 — unknown account id
+    ACCOUNT_UNAVAILABLE = "ACCOUNT_UNAVAILABLE"  # 422 — archived account for a new payment
+    CASHBOX_REQUIRED = "CASHBOX_REQUIRED"  # 422 — a new payment without cashbox_id/method (→ PAYMENT_METHOD_REQUIRED, #913 payment task)
+    ACCOUNT_BALANCE_NEGATIVE = "ACCOUNT_BALANCE_NEGATIVE"  # 422 — manual op would take the balance below zero
+    ACCOUNT_NO_CHANGE = "ACCOUNT_NO_CHANGE"  # 422 — adjustment target equals the current balance
     DB_BUSY = "DB_BUSY"  # 503 — database is locked (the global OperationalError handler in src/main.py)
 
     # 422 — validation / integrity
@@ -236,17 +238,17 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     # (SITE_BOOKING_LEAD_MINUTES = 120); the refusal always substitutes
     # the dynamic phrase built by domain.site_booking.lead_window_phrase.
     ErrorCode.BOOKING_TOO_LATE: ("До начала занятия осталось менее 2 часов"),
-    # #850 — cashboxes directory + operation ledger
-    ErrorCode.CASHBOX_NAME_CONFLICT: "Касса с таким названием уже существует",  # noqa: RUF001
-    ErrorCode.CASHBOX_RATE_LOCKED: "Нельзя менять правило комиссии: по кассе уже были поступления",
-    ErrorCode.CASHBOX_STALE: "Данные изменились, обновите страницу и повторите",
-    ErrorCode.CASHBOX_OPERATION_CONFLICT: "Операция с таким идентификатором уже проведена с другим содержимым",  # noqa: RUF001
+    # #850 → #913 — accounts directory + operation ledger (texts follow the
+    # renamed entity: «счёт»)
+    ErrorCode.ACCOUNT_NAME_CONFLICT: "Счёт с таким названием уже существует",  # noqa: RUF001
+    ErrorCode.ACCOUNT_STALE: "Данные изменились, обновите страницу и повторите",
+    ErrorCode.ACCOUNT_OPERATION_CONFLICT: "Операция с таким идентификатором уже проведена с другим содержимым",  # noqa: RUF001
     ErrorCode.PAYMENT_SERVICE_UNAVAILABLE: "Услуга записи недоступна — исправьте запись",
-    ErrorCode.CASHBOX_NOT_FOUND: "Касса не найдена",  # noqa: RUF001
-    ErrorCode.CASHBOX_UNAVAILABLE: "Касса недоступна для новых поступлений",  # noqa: RUF001
+    ErrorCode.ACCOUNT_NOT_FOUND: "Счёт не найден",
+    ErrorCode.ACCOUNT_UNAVAILABLE: "Счёт недоступен для новых поступлений",
     ErrorCode.CASHBOX_REQUIRED: "Не указана касса",  # noqa: RUF001
-    ErrorCode.CASHBOX_BALANCE_NEGATIVE: "Недостаточно средств в кассе",
-    ErrorCode.CASHBOX_NO_CHANGE: "Остаток совпадает с целевым — нет изменений",  # noqa: RUF001
+    ErrorCode.ACCOUNT_BALANCE_NEGATIVE: "Недостаточно средств на счёте",
+    ErrorCode.ACCOUNT_NO_CHANGE: "Остаток совпадает с целевым — нет изменений",  # noqa: RUF001
     ErrorCode.DB_BUSY: "База данных занята, попробуйте позже",
     ErrorCode.INTEGRITY_VIOLATION: "Нарушение целостности данных",
     ErrorCode.EXPECTED_STATE_REQUIRED: ("Не указано ожидаемое состояние зависимостей"),

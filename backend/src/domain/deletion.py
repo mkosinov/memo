@@ -97,12 +97,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.session import SessionAudience
 from src.models.activity import Activity
-from src.models.cashbox import Cashbox
 from src.models.client import Client
 from src.models.location import Location
 from src.models.master import Master
 from src.models.material import Material
 from src.models.payment import Payment
+from src.models.payment_method import PaymentMethod
 from src.models.photo import Photo, photo_tags
 from src.models.position import Position, staff_positions
 from src.models.record import Record
@@ -1158,29 +1158,29 @@ async def _items_r_visits(s: AsyncSession, entity_id: str) -> list[DependencyIte
 
 
 async def _items_r_payments(s: AsyncSession, entity_id: str) -> list[DependencyItem]:
-    """Payment label «{amount}, {cashbox name}» (#850 Task 5).
+    """Payment label «{amount}, {payment method name}» (#850 Task 5 → #913).
 
-    The human label reads the assigned cashbox's CURRENT ``name`` —
-    built-in («Наличные»/«Карта»/«Перевод») or custom alike. A legacy
-    payment without a cashbox shows the bare amount (the old text
-    without the method part).
+    The human label reads the assigned payment method's CURRENT ``name``
+    — built-in («Наличные»/«Карта»/«Перевод») or custom alike. A legacy
+    payment without a method shows the bare amount (the old text without
+    the method part).
     """
-    cashbox_name = (
-        select(Cashbox.name)
-        .where(Cashbox.id == Payment.cashbox_id)
+    payment_method_name = (
+        select(PaymentMethod.name)
+        .where(PaymentMethod.id == Payment.payment_method_id)
         .correlate(Payment)
         .scalar_subquery()
-        .label("cashbox_name")
+        .label("payment_method_name")
     )
     r = await s.execute(
-        select(Payment.id, Payment.amount, cashbox_name).where(Payment.record_id == entity_id)
+        select(Payment.id, Payment.amount, payment_method_name).where(Payment.record_id == entity_id)
     )
     return [
         DependencyItem(
             id=row.id,
             label=(
-                f"{row.amount}, {row.cashbox_name}"
-                if row.cashbox_name is not None
+                f"{row.amount}, {row.payment_method_name}"
+                if row.payment_method_name is not None
                 else f"{row.amount}"
             ),
         )

@@ -15,9 +15,9 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.admin.setup import setup_admin
+from src.api.v1.accounts import router as accounts_router
 from src.api.v1.activities import router as activities_router
 from src.api.v1.audit_logs import router as audit_logs_router
-from src.api.v1.cashboxes import router as cashboxes_router
 from src.api.v1.certificate_payments import router as certificate_payments_router
 from src.api.v1.certificates import router as certificates_router
 from src.api.v1.clients import router as clients_router
@@ -54,7 +54,7 @@ from src.api.v1.visits import router as visits_router
 from src.auth.router import router as auth_router
 from src.core.config import settings
 from src.db.migrate import run_alembic_upgrade
-from src.domain.errors import CashboxDomainError, UnknownSortKeyError
+from src.domain.errors import AccountDomainError, UnknownSortKeyError
 from src.error_tracking import init_from_env
 from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
 from src.events import emitter
@@ -316,12 +316,13 @@ def create_app() -> FastAPI:
             ).model_dump()},
         )
 
-    @app.exception_handler(CashboxDomainError)
-    async def cashbox_domain_error_handler(
-        request: Request, exc: CashboxDomainError
+    @app.exception_handler(AccountDomainError)
+    async def account_domain_error_handler(
+        request: Request, exc: AccountDomainError
     ) -> JSONResponse:
-        """Cashbox / operation-ledger domain situation → its contract
-        status + ErrorDetail (#850).
+        """Account / operation-ledger domain situation → its contract
+        status + ErrorDetail (#850, carried into #913; the payment-side
+        classes still ride the same base until the #913 payment task).
 
         Each subclass carries its own ``status_code`` and ``code``; the
         message is the canonical Russian text from ``ERROR_MESSAGES``
@@ -388,9 +389,11 @@ def create_app() -> FastAPI:
     app.include_router(shop_payments_router, prefix="/api/v1/public")
     app.include_router(visits_router, prefix="/api/v1/visits")
     app.include_router(payments_router, prefix="/api/v1/payments")
-    # GH #850 — cashboxes directory: admin list + create/patch/archive/
-    # restore, /active for the payment-form audience (admin + master).
-    app.include_router(cashboxes_router, prefix="/api/v1/cashboxes")
+    # GH #913 — accounts directory (the renamed #850 cashbox): admin
+    # list + create/patch(name-only)/archive/restore + the operations
+    # ledger; NO /active — payment-method selection moved to the
+    # payment-methods vertical.
+    app.include_router(accounts_router, prefix="/api/v1/accounts")
     app.include_router(materials_router, prefix="/api/v1/materials")
     # GH #584 (spec §4.4) — settings under the branches: the former
     # /api/v1/user-settings island re-homes as ONE settings router on

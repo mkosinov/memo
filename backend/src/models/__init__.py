@@ -25,8 +25,8 @@ from src.models.enums import (
     AccountOperationSlot,
     AccountOperationType,
     ArchiveStatus,
-    CommissionKind,
     Channel,
+    CommissionKind,
     RecordStatus,
     UserRole,
 )

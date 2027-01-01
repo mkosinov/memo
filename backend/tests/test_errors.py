@@ -117,17 +117,18 @@ class TestErrorCodeEnum:
             "BOOKING_LOCATION_BUSY",         # 409 — the studio carries an overlapping activity
             # GH #765 — group booking inside the lead window
             "BOOKING_TOO_LATE",              # 422 — group booking closer than SITE_BOOKING_LEAD_MINUTES
-            # #850 — cashboxes directory + operation ledger
-            "CASHBOX_NAME_CONFLICT",         # 409 — active-name collision (create/rename/restore)
-            "CASHBOX_RATE_LOCKED",           # 409 — commission rule change after the first payment
-            "CASHBOX_STALE",                 # 409 — balance moved since the form was opened
-            "CASHBOX_OPERATION_CONFLICT",    # 409 — operation_id replay with another payload
+            # #850 → #913 — accounts directory + operation ledger (the
+            # account-domain codes renamed; the #850 rate-lock code
+            # DELETED — the commission rule moved to payment methods)
+            "ACCOUNT_NAME_CONFLICT",         # 409 — active-name collision (create/rename/restore)
+            "ACCOUNT_STALE",                 # 409 — balance moved since the form was opened
+            "ACCOUNT_OPERATION_CONFLICT",    # 409 — operation_id replay with another payload
             "PAYMENT_SERVICE_UNAVAILABLE",   # 409 — the payment's record lost its service link
-            "CASHBOX_NOT_FOUND",             # 404 — unknown cashbox id
-            "CASHBOX_UNAVAILABLE",           # 422 — archived cashbox for a new payment
-            "CASHBOX_REQUIRED",              # 422 — a new payment without cashbox_id/method
-            "CASHBOX_BALANCE_NEGATIVE",      # 422 — manual op would take the balance below zero
-            "CASHBOX_NO_CHANGE",             # 422 — adjustment target equals the current balance
+            "ACCOUNT_NOT_FOUND",             # 404 — unknown account id
+            "ACCOUNT_UNAVAILABLE",           # 422 — archived account for a new payment
+            "CASHBOX_REQUIRED",              # 422 — a new payment without cashbox_id/method (→ PAYMENT_METHOD_REQUIRED)
+            "ACCOUNT_BALANCE_NEGATIVE",      # 422 — manual op would take the balance below zero
+            "ACCOUNT_NO_CHANGE",             # 422 — adjustment target equals the current balance
             "DB_BUSY",                       # 503 — database is locked
             # #865 — art points
             "ART_POINT_ONLINE_BOOKING_DISABLED",  # online bookings are staff-only

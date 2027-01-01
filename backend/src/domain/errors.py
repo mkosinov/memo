@@ -214,8 +214,9 @@ class UnknownSortKeyError(Exception):
         self.sort_key = sort_key
 
 
-class CashboxDomainError(Exception):
-    """Base for the #850 cashbox / operation-ledger domain situations.
+class AccountDomainError(Exception):
+    """Base for the #850 → #913 account / operation-ledger domain
+    situations.
 
     Every subclass is ONE domain situation and carries its own
     machine-readable ``code`` (``ErrorCode``) plus the contract HTTP
@@ -226,6 +227,11 @@ class CashboxDomainError(Exception):
     500 and leaves the state unchanged (spec «API и безопасность»).
     Routers may still catch a specific subclass for a tailored answer.
 
+    The payment-side classes (``CashboxRequiredError`` — the #913
+    payment task renames it to the ``PAYMENT_METHOD_*`` family — and
+    ``PaymentServiceUnavailableError``) still ride this base until that
+    task splits the family.
+
     ``DB_BUSY`` (#850) has no exception class on purpose: it is raised
     by the global ``OperationalError`` handler as a plain HTTP 503, not
     by a service.
@@ -235,73 +241,56 @@ class CashboxDomainError(Exception):
     status_code: ClassVar[int]
 
 
-class CashboxNameTakenError(CashboxDomainError):
-    """Another ACTIVE cashbox already holds this name (case- and
+class AccountNameTakenError(AccountDomainError):
+    """Another ACTIVE account already holds this name (case- and
     edge-space-insensitive; archived rows do not block) (#850 spec
-    «API и безопасность»).
+    «API и безопасность», carried into #913).
 
     Raised by the UX-fast precheck AND by the authoritative
     ``IntegrityError`` catch around the write (TOCTOU defense), the
     ``SpecialtyTitleTakenError`` idiom; a restore collides the same
-    way. → 409 ``CASHBOX_NAME_CONFLICT``, state unchanged.
+    way. → 409 ``ACCOUNT_NAME_CONFLICT``, state unchanged.
     """
 
-    code = ErrorCode.CASHBOX_NAME_CONFLICT
+    code = ErrorCode.ACCOUNT_NAME_CONFLICT
     status_code = 409
 
     def __init__(self, name: str) -> None:
-        super().__init__(f"Cashbox name {name!r} is already taken")
+        super().__init__(f"Account name {name!r} is already taken")
         self.name = name
 
 
-class CashboxRateLockedError(CashboxDomainError):
-    """Commission rule change after the cashbox's first ``payment``
-    operation (#850 spec «API и безопасность»).
-
-    Even a later-cancelled payment locks the rule (the postings already
-    used it); manual ``withdrawal``/``adjustment`` do NOT lock. Renaming
-    stays allowed. → 409 ``CASHBOX_RATE_LOCKED``.
-    """
-
-    code = ErrorCode.CASHBOX_RATE_LOCKED
-    status_code = 409
-
-    def __init__(self, cashbox_id: str) -> None:
-        super().__init__(f"Cashbox {cashbox_id!r} already has payment operations")
-        self.cashbox_id = cashbox_id
-
-
-class CashboxStaleError(CashboxDomainError):
-    """The cashbox balance moved since the manual-operation form was
+class AccountStaleError(AccountDomainError):
+    """The account balance moved since the manual-operation form was
     opened (#850 spec «API и безопасность» — the ``expected_balance_kopecks``
     guard on ``adjustment``).
 
-    → 409 ``CASHBOX_STALE`` with no operation written; the UI offers a
+    → 409 ``ACCOUNT_STALE`` with no operation written; the UI offers a
     refresh-and-retry.
     """
 
-    code = ErrorCode.CASHBOX_STALE
+    code = ErrorCode.ACCOUNT_STALE
     status_code = 409
 
-    def __init__(self, cashbox_id: str, expected_balance_kopecks: int) -> None:
+    def __init__(self, account_id: str, expected_balance_kopecks: int) -> None:
         super().__init__(
-            f"Cashbox {cashbox_id!r} balance is no longer "
+            f"Account {account_id!r} balance is no longer "
             f"{expected_balance_kopecks} kopecks"
         )
-        self.cashbox_id = cashbox_id
+        self.account_id = account_id
         self.expected_balance_kopecks = expected_balance_kopecks
 
 
-class CashboxOperationConflictError(CashboxDomainError):
+class AccountOperationConflictError(AccountDomainError):
     """A manual operation replay with the same client ``operation_id``
     but a different payload/author (#850 spec «Сбои и восстановление»).
 
     The idempotency key is the operation's primary key: same UUID + same
     body returns the original operation, a divergent body → this error.
-    → 409 ``CASHBOX_OPERATION_CONFLICT``.
+    → 409 ``ACCOUNT_OPERATION_CONFLICT``.
     """
 
-    code = ErrorCode.CASHBOX_OPERATION_CONFLICT
+    code = ErrorCode.ACCOUNT_OPERATION_CONFLICT
     status_code = 409
 
     def __init__(self, operation_id: str) -> None:
@@ -309,9 +298,9 @@ class CashboxOperationConflictError(CashboxDomainError):
         self.operation_id = operation_id
 
 
-class PaymentServiceUnavailableError(CashboxDomainError):
-    """The payment's record lost its service link, so no cashbox
-    operation can be built for it (#850 spec: assigning a cashbox to a
+class PaymentServiceUnavailableError(AccountDomainError):
+    """The payment's record lost its service link, so no account
+    operation can be built for it (#850 spec: assigning an account to a
     legacy payment requires the record → service chain).
 
     → 409 ``PAYMENT_SERVICE_UNAVAILABLE``; the fix is editing the
@@ -322,82 +311,86 @@ class PaymentServiceUnavailableError(CashboxDomainError):
     status_code = 409
 
     def __init__(self, record_id: str) -> None:
-        super().__init__(f"Record {record_id!r} has no service link for a cashbox posting")
+        super().__init__(f"Record {record_id!r} has no service link for an account posting")
         self.record_id = record_id
 
 
-class CashboxNotFoundError(CashboxDomainError):
-    """A request referenced a cashbox id that does not exist (#850).
+class AccountNotFoundError(AccountDomainError):
+    """A request referenced an account id that does not exist (#850,
+    carried into #913).
 
-    → 404 ``CASHBOX_NOT_FOUND``; the UI keeps the previous selection.
+    → 404 ``ACCOUNT_NOT_FOUND``; the UI keeps the previous selection.
     """
 
-    code = ErrorCode.CASHBOX_NOT_FOUND
+    code = ErrorCode.ACCOUNT_NOT_FOUND
     status_code = 404
 
-    def __init__(self, cashbox_id: str) -> None:
-        super().__init__(f"Cashbox {cashbox_id!r} not found")
-        self.cashbox_id = cashbox_id
+    def __init__(self, account_id: str) -> None:
+        super().__init__(f"Account {account_id!r} not found")
+        self.account_id = account_id
 
 
-class CashboxUnavailableError(CashboxDomainError):
-    """An ARCHIVED cashbox was chosen for a NEW payment (#850 spec
-    «API и безопасность»).
+class AccountUnavailableError(AccountDomainError):
+    """An ARCHIVED account was chosen for a NEW payment (#850 spec
+    «API и безопасность»; in #913 the same code guards a payment method
+    bound to an archived account).
 
-    Withdrawals/adjustments on an archived cashbox stay legal — this
-    error is only for new inflows. → 422 ``CASHBOX_UNAVAILABLE``.
+    Withdrawals/adjustments on an archived account stay legal — this
+    error is only for new inflows. → 422 ``ACCOUNT_UNAVAILABLE``.
     """
 
-    code = ErrorCode.CASHBOX_UNAVAILABLE
+    code = ErrorCode.ACCOUNT_UNAVAILABLE
     status_code = 422
 
-    def __init__(self, cashbox_id: str) -> None:
-        super().__init__(f"Cashbox {cashbox_id!r} is archived and takes no new payments")
-        self.cashbox_id = cashbox_id
+    def __init__(self, account_id: str) -> None:
+        super().__init__(f"Account {account_id!r} is archived and takes no new payments")
+        self.account_id = account_id
 
 
-class CashboxRequiredError(CashboxDomainError):
+class CashboxRequiredError(AccountDomainError):
     """A new payment carries neither ``cashbox_id`` nor ``method``
     (#850 spec: exactly one of the two is required on POST).
 
-    → 422 ``CASHBOX_REQUIRED``.
+    → 422 ``CASHBOX_REQUIRED``. PAYMENT-SIDE (#913): the #913 payment
+    task renames this to ``PAYMENT_METHOD_REQUIRED``; until then the
+    #850 name stays.
     """
 
     code = ErrorCode.CASHBOX_REQUIRED
     status_code = 422
 
 
-class CashboxBalanceNegativeError(CashboxDomainError):
+class AccountBalanceNegativeError(AccountDomainError):
     """A manual withdrawal/negative adjustment would take the balance
     below zero (or it is already negative and the op is not a positive
     adjustment) (#850 spec «API и безопасность»).
 
     Payment cancellations MAY push the balance negative on purpose (to
     expose the discrepancy) — this guard is only for MANUAL operations.
-    → 422 ``CASHBOX_BALANCE_NEGATIVE``.
+    → 422 ``ACCOUNT_BALANCE_NEGATIVE``.
     """
 
-    code = ErrorCode.CASHBOX_BALANCE_NEGATIVE
+    code = ErrorCode.ACCOUNT_BALANCE_NEGATIVE
     status_code = 422
 
-    def __init__(self, cashbox_id: str, balance_kopecks: int) -> None:
+    def __init__(self, account_id: str, balance_kopecks: int) -> None:
         super().__init__(
-            f"Cashbox {cashbox_id!r} balance {balance_kopecks} kopecks "
+            f"Account {account_id!r} balance {balance_kopecks} kopecks "
             f"cannot go below zero"
         )
-        self.cashbox_id = cashbox_id
+        self.account_id = account_id
         self.balance_kopecks = balance_kopecks
 
 
-class CashboxNoChangeError(CashboxDomainError):
+class AccountNoChangeError(AccountDomainError):
     """An ``adjustment`` whose ``target_balance_kopecks`` equals the
     current balance — the server posts non-zero differences only
     (#850 spec «API и безопасность»).
 
-    → 422 ``CASHBOX_NO_CHANGE``, no operation written.
+    → 422 ``ACCOUNT_NO_CHANGE``, no operation written.
     """
 
-    code = ErrorCode.CASHBOX_NO_CHANGE
+    code = ErrorCode.ACCOUNT_NO_CHANGE
     status_code = 422
 
     def __init__(self, target_balance_kopecks: int) -> None:

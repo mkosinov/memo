@@ -20,10 +20,10 @@ import src.services.service
 import src.services.staff
 import src.services.tag
 import src.services.visitor  # noqa: F401
+from src.models.account import Account
 
 # Models
 from src.models.activity import Activity
-from src.models.cashbox import Cashbox
 from src.models.client import Client
 from src.models.location import Location
 from src.models.material import Material
@@ -32,13 +32,13 @@ from src.models.service import Service
 from src.models.staff import Staff
 from src.models.tag import Tag
 from src.models.visitor import Visitor
+from src.schemas.account import AccountCreate, AccountPatch, AccountView
 
 # Schemas — Create
 # Schemas — Patch
 # Schemas — Update (PUT full-replace; Tag has no TagUpdate — reuses TagCreate)
 # Schemas — Response (HTTP-level contract: exact-keys + model_validate on bodies)
 from src.schemas.activity import ActivityCreate, ActivityPatch, ActivityResponse, ActivityUpdate
-from src.schemas.cashbox import CashboxCreate, CashboxPatch, CashboxView
 from src.schemas.client import ClientCreate, ClientPatch, ClientResponse, ClientUpdate
 from src.schemas.location import LocationCreate, LocationPatch, LocationResponse, LocationUpdate
 from src.schemas.material import MaterialCreate, MaterialPatch, MaterialResponse, MaterialUpdate
@@ -47,10 +47,10 @@ from src.schemas.service import ServiceCreate, ServicePatch, ServiceResponse, Se
 from src.schemas.staff import StaffCreate, StaffPatch, StaffResponse, StaffUpdate
 from src.schemas.tag import TagCreate, TagPatch, TagResponse
 from src.schemas.visitor import VisitorCreate, VisitorPatch, VisitorResponse, VisitorUpdate
+from src.services.account import AccountService, get_account_service
 
 # Service classes + factories
 from src.services.activity import ActivityService, get_activity_service
-from src.services.cashbox import CashboxService, get_cashbox_service
 from src.services.client import ClientService, get_client_service
 from src.services.generic import ArchiveService, GenericService
 from src.services.location import LocationService, get_location_service
@@ -85,11 +85,11 @@ from src.services.visitor import VisitorService, get_visitor_service
 GENERIC_CONTRACT_EXCEPTIONS: set[type] = {
     ServiceService, PhotoService, RecordService, ArchiveService,
     StaffService, PositionService, SpecialtyService,
-    # #850 Task 2: the cashbox directory is NOT a generic CRUD entity —
-    # archive/restore + the ledger-aggregate reads and the manual
-    # operations ride dedicated suites (tests/test_api_cashboxes.py,
-    # tests/test_api_cashbox_operations.py, tests/services/test_cashbox_posting.py).
-    CashboxService,
+    # #850 Task 2 → #913 rename: the accounts directory is NOT a generic
+    # CRUD entity — archive/restore + the ledger-aggregate reads and the
+    # manual operations ride dedicated suites (tests/test_api_accounts.py;
+    # the payment-side suites are the #913 payment task's scope).
+    AccountService,
 }
 
 
@@ -424,31 +424,33 @@ CONTRACT_CONFIG: dict[type, EntityConfig] = {
     # entities. This config entry seeds the new TestArchiveServiceArchiveRestore
     # contract (via _archive_params); the standard _contract_params() skips
     # it (still excepted), so the CRUD contracts remain unaffected.
-    # #850 Task 2: archive/restore round-trip ONLY — the CRUD contract
-    # skips CashboxService (GENERIC_CONTRACT_EXCEPTIONS above): the
-    # directory has no DELETE route (archive instead) and its writers
-    # carry the #850 directory rules (active-name uniqueness, rate lock)
-    # covered by dedicated suites. The entry seeds the archive contract
+    # #850 Task 2 → #913 rename: archive/restore round-trip ONLY — the
+    # CRUD contract skips AccountService (GENERIC_CONTRACT_EXCEPTIONS
+    # above): the directory has no DELETE route (archive instead) and its
+    # writers carry the directory rules (active-name uniqueness; the
+    # #850 rate lock is GONE in #913) covered by dedicated suites
+    # (tests/test_api_accounts.py). The entry seeds the archive contract
     # the same way ServiceService's does for its overridden CRUD.
-    CashboxService: EntityConfig(
-        service_factory=get_cashbox_service,
-        model=Cashbox,
-        create_schema=CashboxCreate,
-        patch_schema=CashboxPatch,
-        create_data={"name": "К", "commission_kind": "percent",
-                     "commission_basis_points": 250},
+    AccountService: EntityConfig(
+        service_factory=get_account_service,
+        model=Account,
+        create_schema=AccountCreate,
+        patch_schema=AccountPatch,
+        # #913: name is the ONLY payload field (the commission rule moved
+        # to the payment-methods vertical).
+        create_data={"name": "К"},
         fk_map={},
         not_null_field="name",
         not_null_sentinel="К2",
         nullable_field=None,
         nullable_sentinel=None,
         delete_semantics="hard",
-        # No CashboxUpdate exists (no PUT route) — the TagCreate-reuse idiom.
-        update_schema=CashboxCreate,
+        # No AccountUpdate exists (no PUT route) — the TagCreate-reuse idiom.
+        update_schema=AccountCreate,
         update_data={"name": "К2"},
-        router_prefix="/api/v1/cashboxes",
-        not_found_code="CASHBOX_NOT_FOUND",
-        response_schema=CashboxView,
+        router_prefix="/api/v1/accounts",
+        not_found_code="ACCOUNT_NOT_FOUND",
+        response_schema=AccountView,
         unique_row_field="name",
     ),
     ServiceService: EntityConfig(

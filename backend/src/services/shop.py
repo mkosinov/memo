@@ -7,10 +7,13 @@ from typing import Literal, cast
 from uuid import UUID
 
 from sqlalchemy import select, text
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import settings as app_settings
+from src.domain.errors import AccountUnavailableError
+from src.models.payment_method import PaymentMethod
 from src.models.shop import CertificateSettings, ShopOffer, ShopOrder, ShopOrderItem
 from src.schemas.shop import (
     CertificateSnapshot,
@@ -37,6 +40,53 @@ class CheckoutBusyError(Exception):
 async def get_validity_days(session: AsyncSession) -> int | None:
     settings = await session.get(CertificateSettings, 1)
     return settings.validity_days if settings else None
+
+
+async def save_certificate_settings(
+    session: AsyncSession,
+    *,
+    validity_days: int | None,
+    online_payment_method_id: str | None,
+) -> None:
+    """Upsert the singleton settings row (#913 spec «API и
+    безопасность» — the online-order method replaces the
+    ``SHOP_PAYMENT_CASHBOX_ID`` env var).
+
+    The METHOD rule (this dispatch; the account state is deliberately
+    irrelevant at save time per the spec — the method being active is
+    the whole condition): a NON-NULL ``online_payment_method_id`` must
+    reference an ACTIVE payment method; anything else — unknown UUID,
+    malformed string, ARCHIVED method — is ONE 422
+    ``ACCOUNT_UNAVAILABLE`` (the spec's chosen code for this rule),
+    raised BEFORE the upsert so the stored pair (validity days
+    included) stays untouched. ``null`` clears the method (online
+    payment disabled — the client-visible «онлайн-оплата отключена»
+    state).
+
+    The caller owns the transaction (the router's session dependency
+    commits; the settings route has no other write).
+    """
+    if online_payment_method_id is not None:
+        try:
+            UUID(online_payment_method_id)
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise AccountUnavailableError(online_payment_method_id) from exc
+        method = await session.get(PaymentMethod, online_payment_method_id)
+        if method is None or not method.is_active:
+            raise AccountUnavailableError(online_payment_method_id)
+    await session.execute(
+        insert(CertificateSettings).values(
+            id=1,
+            validity_days=validity_days,
+            online_payment_method_id=online_payment_method_id,
+        ).on_conflict_do_update(
+            index_elements=[CertificateSettings.id],
+            set_={
+                "validity_days": validity_days,
+                "online_payment_method_id": online_payment_method_id,
+            },
+        )
+    )
 
 
 async def list_shop_offers(session: AsyncSession) -> list[ShopOfferView]:

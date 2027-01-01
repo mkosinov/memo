@@ -7,7 +7,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field
 from sqlalchemy import func, or_, select, update
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -39,7 +38,7 @@ from src.services.certificates import (
     run_certificate_transaction,
 )
 from src.services.modulbank import GatewayError
-from src.services.shop import get_validity_days
+from src.services.shop import get_validity_days, save_certificate_settings
 from src.services.shop_payments import OrderUnavailableError, resolve_attempt
 from src.util.utc import utc_now
 
@@ -152,6 +151,15 @@ class CertificateOffer(OfferPublication):
 
 class SettingsPatch(BaseModel):
     validity_days: RubleAmount | None
+    # #913 (spec «API и безопасность»): the online-order payment method —
+    # UUID of an ACTIVE method (the account state is irrelevant at save
+    # time) or null = online payment disabled. Anything else — unknown
+    # or malformed id, archived method — is ONE 422
+    # ``ACCOUNT_UNAVAILABLE``, state unchanged (the rule lives in
+    # ``services.shop.save_certificate_settings``; the plain ``str``
+    # keeps the single-code contract — a pydantic format gate would
+    # split malformed input into a different 422 code).
+    online_payment_method_id: str | None = None
 
 
 class SettingsCard(SettingsPatch):
@@ -222,8 +230,12 @@ async def get_settings(session: SessionDep) -> SettingsCard:
     offers = await session.scalars(select(ShopOffer).where(
         ShopOffer.kind == "certificate", ShopOffer.nominal_rub.is_not(None),
     ).order_by(ShopOffer.nominal_rub, ShopOffer.id))
+    settings_row = await session.get(CertificateSettings, 1)
     return SettingsCard(
         validity_days=await get_validity_days(session),
+        online_payment_method_id=(
+            settings_row.online_payment_method_id if settings_row else None
+        ),
         offers=[CertificateOffer(
             id=offer.id, nominal_rub=offer.nominal_rub, price_rub=offer.price_kopecks // 100,
             published=offer.published,
@@ -233,11 +245,15 @@ async def get_settings(session: SessionDep) -> SettingsCard:
 
 @router.patch("/settings", dependencies=_WRITE)
 async def change_settings(session: SessionDep, data: SettingsPatch) -> SettingsCard:
-    await session.execute(insert(CertificateSettings).values(
-        id=1, validity_days=data.validity_days,
-    ).on_conflict_do_update(
-        index_elements=[CertificateSettings.id], set_={"validity_days": data.validity_days},
-    ))
+    # #913: the method rule (active method or null, else 422
+    # ACCOUNT_UNAVAILABLE state unchanged) lives in the shop service —
+    # the upsert itself is the same singleton-row write as before, now
+    # carrying both fields.
+    await save_certificate_settings(
+        session,
+        validity_days=data.validity_days,
+        online_payment_method_id=data.online_payment_method_id,
+    )
     return await get_settings(session)
 
 

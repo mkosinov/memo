@@ -126,7 +126,17 @@ class TestErrorCodeEnum:
             "PAYMENT_SERVICE_UNAVAILABLE",   # 409 — the payment's record lost its service link
             "ACCOUNT_NOT_FOUND",             # 404 — unknown account id
             "ACCOUNT_UNAVAILABLE",           # 422 — archived account for a new payment
-            "CASHBOX_REQUIRED",              # 422 — a new payment without cashbox_id/method (→ PAYMENT_METHOD_REQUIRED)
+            # #913 — payment-methods directory + commission periods + payment assignment
+            "PAYMENT_METHOD_NAME_CONFLICT",  # 409 — active-name collision (create/rename/restore)
+            "PAYMENT_METHOD_NOT_FOUND",      # 404 — unknown payment-method id
+            "COMMISSION_PERIOD_LOCKED",      # 409 — period with a posted payment, or the last remaining one
+            "COMMISSION_PERIOD_DATE_PAST",   # 422 — new/changed effective_from earlier than business today
+            "COMMISSION_PERIOD_CONFLICT",    # 409 — a period with this start date already exists
+            "PAYMENT_METHOD_IN_USE",         # 409 — archiving the method selected for online shop orders
+            "DEFAULT_METHOD_UNAVAILABLE",    # 422 — location default method not available in THIS location
+            "PAYMENT_METHOD_UNAVAILABLE",    # 422 — archived method (or on an archived account) for a new/changed payment
+            "PAYMENT_METHOD_REQUIRED",       # 422 — a new payment without payment_method_id/method
+            "PAYMENT_METHOD_NOT_IN_LOCATION",  # 422 — method not available in the record's location
             "ACCOUNT_BALANCE_NEGATIVE",      # 422 — manual op would take the balance below zero
             "ACCOUNT_NO_CHANGE",             # 422 — adjustment target equals the current balance
             "DB_BUSY",                       # 503 — database is locked

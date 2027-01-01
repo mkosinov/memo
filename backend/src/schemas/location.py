@@ -3,7 +3,6 @@
 import re
 from datetime import datetime
 from typing import Annotated, Literal
-from uuid import UUID
 
 from pydantic import (
     AfterValidator,
@@ -57,9 +56,6 @@ def validate_payment_redirect_url(value: str | None) -> str | None:
 PaymentRedirectUrl = Annotated[str | None, AfterValidator(validate_payment_redirect_url)]
 
 
-QuickRecordCashboxId = Annotated[str, AfterValidator(lambda value: str(UUID(value)))]
-
-
 # Sort whitelist for GET /api/v1/locations (#205 Task 3, spec §4.5; #172:
 # ``name`` → ``title`` — thing-title canon).
 LocationSortBy = Literal[
@@ -101,7 +97,6 @@ class LocationBase(BaseModel):
     # (which does not inherit this base).
     payment: str | None = None
     payment_redirect_url: str | None = None
-    quick_record_cashbox_ids: list[QuickRecordCashboxId] = Field(default_factory=list)
     capacity: int
     yandex_map_url: str | None = None
     review_url: str | None = None
@@ -147,6 +142,17 @@ class LocationUpdate(LocationBase):
     short_title: ShortTitle = None
     payment_redirect_url: PaymentRedirectUrl = None
 
+    # #913 (spec «Быстрая запись»): replaces the removed
+    # ``quick_record_cashbox_ids`` — ONE default payment method for
+    # quick records. Plain string, no format gate: the ONE save-time
+    # rule (available in THIS location) is the service's, and an
+    # unknown/malformed id fails with the SAME 422
+    # ``DEFAULT_METHOD_UNAVAILABLE`` (#913 plan: one code for the whole
+    # rule). ``null`` clears; ABSENT keeps the stored value (the
+    # settings-preserve idiom of ``payment_redirect_url`` below — older
+    # PUT clients must not blank the setting).
+    default_payment_method_id: str | None = None
+
 
 class LocationPatch(BaseModel):
     """Request schema for partial update (PATCH /api/v1/locations/{id}).
@@ -174,7 +180,12 @@ class LocationPatch(BaseModel):
     # empty string (stays "" in the DB, NOT NULL); absent/None = don't
     # change.
     payment: str | None = None
-    quick_record_cashbox_ids: list[QuickRecordCashboxId] | None = None
+    # #913: the default quick-record method — the ``exclude_unset``
+    # patch semantics: ABSENT = don't change, explicit ``null`` CLEARS,
+    # a non-null value is validated by the service (available in THIS
+    # location, else 422 ``DEFAULT_METHOD_UNAVAILABLE`` — unknown id
+    # included). NOT in the NOT NULL set: the column is nullable.
+    default_payment_method_id: str | None = None
     # GH #551: 0-99 when sent; absent key leaves the stored value alone.
     capacity: int | None = Field(default=None, ge=0, le=99)
     yandex_map_url: str | None = None
@@ -222,6 +233,12 @@ class LocationResponse(LocationBase):
 
     print_hotel_logo_key: str | None = None
     print_studio_logo_key: str | None = None
+    # #913 (spec «API и безопасность»): the default quick-record method
+    # — read-back of the plain column; NULL = not set (the UI falls
+    # back to the first alphabetical available method). A STALE value
+    # (the method archived or unlinked after the save) reads back
+    # as-is — the spec keeps it, the UI shows «Недоступен».
+    default_payment_method_id: str | None = None
     id: str
     created_at: datetime
     updated_at: datetime

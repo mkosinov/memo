@@ -30,6 +30,7 @@ from src.api.v1.my_client import router as my_client_router
 from src.api.v1.my_master_data import router as my_master_data_router
 from src.api.v1.my_whoami import router as my_whoami_router
 from src.api.v1.notifications import router as notifications_router
+from src.api.v1.payment_methods import router as payment_methods_router
 from src.api.v1.payments import router as payments_router
 from src.api.v1.photo_library import painting_files_router
 from src.api.v1.photo_library import router as photo_library_router
@@ -54,7 +55,11 @@ from src.api.v1.visits import router as visits_router
 from src.auth.router import router as auth_router
 from src.core.config import settings
 from src.db.migrate import run_alembic_upgrade
-from src.domain.errors import AccountDomainError, UnknownSortKeyError
+from src.domain.errors import (
+    AccountDomainError,
+    PaymentMethodDomainError,
+    UnknownSortKeyError,
+)
 from src.error_tracking import init_from_env
 from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
 from src.events import emitter
@@ -337,6 +342,27 @@ def create_app() -> FastAPI:
             ).model_dump()},
         )
 
+    @app.exception_handler(PaymentMethodDomainError)
+    async def payment_method_domain_error_handler(
+        request: Request, exc: PaymentMethodDomainError
+    ) -> JSONResponse:
+        """Payment-method directory domain situation → its contract
+        status + ErrorDetail (#913 Task 3 — the mirror of the account
+        handler over the method family's own base).
+
+        Each subclass carries its own ``status_code`` and ``code``; the
+        message is the canonical Russian text from ``ERROR_MESSAGES``
+        (the same string the admin's parseApiError falls back to), so a
+        domain failure keeps the common envelope and never a 500.
+        """
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": ErrorDetail(
+                code=exc.code,
+                message=ERROR_MESSAGES[exc.code],
+            ).model_dump()},
+        )
+
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(
         request: Request, exc: Exception
@@ -394,6 +420,11 @@ def create_app() -> FastAPI:
     # ledger; NO /active — payment-method selection moved to the
     # payment-methods vertical.
     app.include_router(accounts_router, prefix="/api/v1/accounts")
+    # GH #913 Task 3 — payment-methods directory: admin CRUD +
+    # archive/restore + the detail (edit-form) read; ``/active`` also
+    # admits the master (the payment-form choice list, the old cashbox
+    # idiom — the ``payments:read`` token both roles hold).
+    app.include_router(payment_methods_router, prefix="/api/v1/payment-methods")
     app.include_router(materials_router, prefix="/api/v1/materials")
     # GH #584 (spec §4.4) — settings under the branches: the former
     # /api/v1/user-settings island re-homes as ONE settings router on

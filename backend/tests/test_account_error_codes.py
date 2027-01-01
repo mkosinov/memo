@@ -10,11 +10,12 @@ names moved. The #850 rate-lock code is DELETED (#913: the commission
 rule moved to the payment-methods vertical) and its absence is pinned
 here.
 
-Two payment-side lifelines still ride the same ``AccountDomainError``
-handler until the #913 payment task renames them (``CASHBOX_REQUIRED`` →
-``PAYMENT_METHOD_REQUIRED``): the ``PAYMENT_SERVICE_UNAVAILABLE`` and
-``CASHBOX_REQUIRED`` contracts keep their #850 names and are pinned
-as-is.
+One payment-side lifeline still rides the same ``AccountDomainError``
+handler: ``PAYMENT_SERVICE_UNAVAILABLE`` keeps its #850 name (the
+record→service link contract). The other payment-side code was renamed
+natively (#913): ``CASHBOX_REQUIRED`` → ``PAYMENT_METHOD_REQUIRED`` now
+lives in the ``PaymentMethodDomainError`` family and is pinned here with
+its renamed contract.
 
 Each trigger route below raises one domain exception and the response is
 asserted against the contract: the common ``ErrorDetail`` envelope
@@ -43,7 +44,7 @@ from src.domain.errors import (
     AccountOperationConflictError,
     AccountStaleError,
     AccountUnavailableError,
-    CashboxRequiredError,
+    PaymentMethodRequiredError,
     PaymentServiceUnavailableError,
 )
 from src.errors import ERROR_MESSAGES, ErrorCode, ErrorDetail
@@ -68,9 +69,9 @@ _CASES: list[tuple[str, object, int, ErrorCode]] = [
     ),
     ("not-found", lambda: AccountNotFoundError("acc-1"), 404, ErrorCode.ACCOUNT_NOT_FOUND),
     ("unavailable", lambda: AccountUnavailableError("acc-1"), 422, ErrorCode.ACCOUNT_UNAVAILABLE),
-    # Payment-side lifeline — becomes PAYMENT_METHOD_REQUIRED in the #913
-    # payment task; the #850 name + contract stay until then.
-    ("required", lambda: CashboxRequiredError(), 422, ErrorCode.CASHBOX_REQUIRED),
+    # Payment-side code renamed natively in #913 (was CASHBOX_REQUIRED);
+    # handled by the common domain-error envelope, same HTTP semantics.
+    ("required", lambda: PaymentMethodRequiredError(), 422, ErrorCode.PAYMENT_METHOD_REQUIRED),
     (
         "balance-negative",
         lambda: AccountBalanceNegativeError("acc-1", 1000),
@@ -87,7 +88,7 @@ _LEDGER_CODES = [
     ErrorCode.PAYMENT_SERVICE_UNAVAILABLE,
     ErrorCode.ACCOUNT_NOT_FOUND,
     ErrorCode.ACCOUNT_UNAVAILABLE,
-    ErrorCode.CASHBOX_REQUIRED,
+    ErrorCode.PAYMENT_METHOD_REQUIRED,
     ErrorCode.ACCOUNT_BALANCE_NEGATIVE,
     ErrorCode.ACCOUNT_NO_CHANGE,
     ErrorCode.DB_BUSY,
@@ -152,7 +153,7 @@ class TestAccountErrorCodeRegistry:
             ErrorCode.PAYMENT_SERVICE_UNAVAILABLE: "Услуга записи недоступна — исправьте запись",
             ErrorCode.ACCOUNT_NOT_FOUND: "Счёт не найден",
             ErrorCode.ACCOUNT_UNAVAILABLE: "Счёт недоступен для новых поступлений",
-            ErrorCode.CASHBOX_REQUIRED: "Не указана касса",
+            ErrorCode.PAYMENT_METHOD_REQUIRED: "Не указан метод оплаты",
             ErrorCode.ACCOUNT_BALANCE_NEGATIVE: "Недостаточно средств на счёте",
             ErrorCode.ACCOUNT_NO_CHANGE: "Остаток совпадает с целевым — нет изменений",
             ErrorCode.DB_BUSY: "База данных занята, попробуйте позже",

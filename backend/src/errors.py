@@ -133,10 +133,21 @@ class ErrorCode(str, Enum):
     PAYMENT_SERVICE_UNAVAILABLE = "PAYMENT_SERVICE_UNAVAILABLE"  # 409 — the payment's record lost its service link
     ACCOUNT_NOT_FOUND = "ACCOUNT_NOT_FOUND"  # 404 — unknown account id
     ACCOUNT_UNAVAILABLE = "ACCOUNT_UNAVAILABLE"  # 422 — archived account for a new payment
-    CASHBOX_REQUIRED = "CASHBOX_REQUIRED"  # 422 — a new payment without cashbox_id/method (→ PAYMENT_METHOD_REQUIRED, #913 payment task)
     ACCOUNT_BALANCE_NEGATIVE = "ACCOUNT_BALANCE_NEGATIVE"  # 422 — manual op would take the balance below zero
     ACCOUNT_NO_CHANGE = "ACCOUNT_NO_CHANGE"  # 422 — adjustment target equals the current balance
     DB_BUSY = "DB_BUSY"  # 503 — database is locked (the global OperationalError handler in src/main.py)
+
+    # 409/404/422 — payment-methods directory + payment assignment (#913 Task 3)
+    PAYMENT_METHOD_NAME_CONFLICT = "PAYMENT_METHOD_NAME_CONFLICT"  # 409 — active-name collision (create/rename/restore)
+    PAYMENT_METHOD_NOT_FOUND = "PAYMENT_METHOD_NOT_FOUND"  # 404 — unknown payment-method id
+    COMMISSION_PERIOD_LOCKED = "COMMISSION_PERIOD_LOCKED"  # 409 — period with a posted payment, or the last remaining one (step 2)
+    COMMISSION_PERIOD_DATE_PAST = "COMMISSION_PERIOD_DATE_PAST"  # 422 — new/changed effective_from earlier than business today
+    COMMISSION_PERIOD_CONFLICT = "COMMISSION_PERIOD_CONFLICT"  # 409 — a period with this start date already exists
+    PAYMENT_METHOD_IN_USE = "PAYMENT_METHOD_IN_USE"  # 409 — archiving the method selected for online shop orders (step 3)
+    DEFAULT_METHOD_UNAVAILABLE = "DEFAULT_METHOD_UNAVAILABLE"  # 422 — location default method not available in THIS location (step 3)
+    PAYMENT_METHOD_UNAVAILABLE = "PAYMENT_METHOD_UNAVAILABLE"  # 422 — archived method, or method on an archived account, for a new/changed payment
+    PAYMENT_METHOD_REQUIRED = "PAYMENT_METHOD_REQUIRED"  # 422 — a new payment without payment_method_id/method (renames #850 CASHBOX_REQUIRED)
+    PAYMENT_METHOD_NOT_IN_LOCATION = "PAYMENT_METHOD_NOT_IN_LOCATION"  # 422 — method not available in the record's location
 
     # 422 — validation / integrity
     VALIDATION_ERROR = "VALIDATION_ERROR"
@@ -246,10 +257,20 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.PAYMENT_SERVICE_UNAVAILABLE: "Услуга записи недоступна — исправьте запись",
     ErrorCode.ACCOUNT_NOT_FOUND: "Счёт не найден",
     ErrorCode.ACCOUNT_UNAVAILABLE: "Счёт недоступен для новых поступлений",
-    ErrorCode.CASHBOX_REQUIRED: "Не указана касса",  # noqa: RUF001
     ErrorCode.ACCOUNT_BALANCE_NEGATIVE: "Недостаточно средств на счёте",
     ErrorCode.ACCOUNT_NO_CHANGE: "Остаток совпадает с целевым — нет изменений",  # noqa: RUF001
     ErrorCode.DB_BUSY: "База данных занята, попробуйте позже",
+    # #913 — payment-methods directory (texts follow the entity: «метод оплаты»)
+    ErrorCode.PAYMENT_METHOD_NAME_CONFLICT: "Метод оплаты с таким названием уже существует",  # noqa: RUF001
+    ErrorCode.PAYMENT_METHOD_NOT_FOUND: "Метод оплаты не найден",
+    ErrorCode.COMMISSION_PERIOD_LOCKED: "Период комиссии используется в платежах либо это последний период",
+    ErrorCode.COMMISSION_PERIOD_DATE_PAST: "Дата начала периода не может быть в прошлом",
+    ErrorCode.COMMISSION_PERIOD_CONFLICT: "Период комиссии с этой датой уже существует",  # noqa: RUF001
+    ErrorCode.PAYMENT_METHOD_IN_USE: "Сначала выберите другой метод онлайн-оплаты магазина",
+    ErrorCode.DEFAULT_METHOD_UNAVAILABLE: "Этот метод оплаты недоступен в данной локации",
+    ErrorCode.PAYMENT_METHOD_UNAVAILABLE: "Метод оплаты недоступен для новых платежей",
+    ErrorCode.PAYMENT_METHOD_REQUIRED: "Не указан метод оплаты",
+    ErrorCode.PAYMENT_METHOD_NOT_IN_LOCATION: "Выбранный метод оплаты недоступен в локации записи",
     ErrorCode.INTEGRITY_VIOLATION: "Нарушение целостности данных",
     ErrorCode.EXPECTED_STATE_REQUIRED: ("Не указано ожидаемое состояние зависимостей"),
     ErrorCode.INVALID_DELETE_REQUEST: ("Предпросмотр удаления не может нести тело запроса"),

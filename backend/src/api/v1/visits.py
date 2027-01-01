@@ -273,8 +273,8 @@ async def patch_visit(
             raise HTTPException(422, detail="Выберите тариф")
         if tariff_changed:
             values["custom_price"] = None
-    data = VisitPatch(**values)
-    visit = await service.patch(db_session=session, visit_id=visit_id, data=data)
+    patch_data = VisitPatch(**values)
+    visit = await service.patch(db_session=session, visit_id=visit_id, data=patch_data)
     if not visit:
         raise HTTPException(
             status_code=404,

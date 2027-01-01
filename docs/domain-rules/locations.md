@@ -98,12 +98,15 @@ The Response schema exposes `archived: bool` instead of `is_active` (inversion: 
 
 Location is one of the 5 archive-aware entities. PUT/PATCH no longer accept `is_active` (auto-closes #178); archive/restore only via `POST /archive` + `POST /restore`. Archive/restore is a single-row `is_active` flip — **no cross-entity write** (no Master→users-style login-account link).
 
+Склад локации (#914, [stock.md](stock.md)): у каждой локации — студии и арт-поинта — есть связанный склад; он создаётся сценарием создания локации и активен, пока активна локация. С #914 создание, замена, правка и архивация локации выполняются только сценариями `backend/src/usecases/locations.py` (`service-layer.md`). «В архив» — сценарий `archive_location`: у склада локации без остатков тело не нужно и архивация остаётся переключением одной строки; с остатками нужен получатель (`{move_stock_to}`) — остатки переезжают на него одним документом перемещения, и локация архивируется одной транзакцией. «Восстановить» строку склада не трогает.
+
 ### Location FK dependencies (DELETE `/{id}`)
 
 | Relation | Nullable? | Action | User choice? |
 |---|---|---|---|
 | **activities** (location_id) | NOT NULL | **block** | N/A — `allowed_actions: []`. Activity has no `is_active`, cannot be archived; user must remove activities manually OR archive the location. |
 | **shop_paintings** (studio_id) | NOT NULL | **block** | Картины нужно перенести перед физическим удалением (#917). |
+| **warehouses** (location_id, #914) | NOT NULL (уникальный) | **block / cascade** | У склада локации есть движения — `allowed_actions: []`, узел «Склад» с числом движений в подсказке; движений нет — каскад (auto): склад удаляется вместе с локацией. |
 | **location_tags** (join) | NOT NULL PK | **cascade** (auto) | auto — join table rows deleted automatically. |
 | **photos** (location_id) | nullable | **nullify** (auto) | auto — photo survives, becomes owner-less (GH #211). |
 

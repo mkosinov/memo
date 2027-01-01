@@ -53,7 +53,7 @@ def test_download_both_formats(api_client, create_location, create_activity, mon
     assert "Поляна 1389" in text
     assert "00:00" in text and "23:59" in text and "12:00" not in text
     assert text.count("00:00") == 1
-    assert "28 дек." not in text
+    assert "28 дек" in text
 
     response = api_client.get(
         PATH,
@@ -157,7 +157,10 @@ def test_custom_layout_uses_media_background_and_exports_when_overflowing(
         page = pdf[0]
         assert page.get_size() == pytest.approx((595.28, 841.89), abs=0.01)
         text = page.get_textpage()
-        assert "28.12" in text.get_text_range()
+        assert "28 дек" in text.get_text_range()
+        weekday_box = text.get_charbox(text.search("ПН").get_next()[0])
+        date_box = text.get_charbox(text.search("28 дек").get_next()[0])
+        assert weekday_box[1] - date_box[1] == pytest.approx(26, abs=1)
         noon = text.search("12:00")
         first = text.get_charbox(noon.get_next()[0])[1]
         same_day = text.get_charbox(text.search("14:00").get_next()[0])[1]
@@ -226,7 +229,18 @@ def test_print_age_labels_follow_service_ages_and_allow_an_override(
     assert "Картина маслом (от 12 лет с взрослым)" in content
     assert "взрослые и дети от 12 лет" not in content
 
+    labels_path = f"{PATH}/labels"
+    defaults = api_client.get(f"{labels_path}/defaults").json()
+    assert defaults["months"] == ["янв", "фев", "март", "апр", "май", "июнь", "июль", "авг", "сен", "окт", "ноя", "дек"]
+    changed = defaults | {"mixed": "вся семья", "from_age": "{audience} с {min} {unit}"}
+    changed["months"] = [*defaults["months"][:-1], "декабрь"]
+    assert api_client.put(labels_path, json=changed).status_code == 200
+    assert api_client.get(labels_path).json() == changed
+    invalid = changed | {"from_age": "{audience.__class__}"}
+    assert api_client.put(labels_path, json=invalid).status_code == 422
+    assert "28 декабрь" in schedule_text()
+
     cleared = api_client.patch(path, json={"print_age_label": " "})
     assert cleared.status_code == 200, cleared.text
     assert cleared.json()["print_age_label"] is None
-    assert "Картина маслом (взрослые и дети от 12 лет)" in schedule_text()
+    assert "Картина маслом (вся семья с 12 лет)" in schedule_text()

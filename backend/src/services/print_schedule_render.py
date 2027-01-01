@@ -19,8 +19,10 @@ from reportlab.pdfbase.ttfonts import TTFont  # type: ignore[import-untyped]
 from reportlab.pdfgen.canvas import Canvas  # type: ignore[import-untyped]
 
 from src.core.config import settings
+from src.schemas.print_schedule_labels import AGE_PLACEHOLDER, PrintScheduleLabels
 from src.services.print_logos import logo_path
 from src.services.print_schedule import PrintEvent
+from src.services.print_schedule_labels import default_print_labels
 from src.services.print_template import TemplateLayout
 
 _PDFIUM_LOCK = Lock()
@@ -30,20 +32,6 @@ _SCHEDULE_BOTTOM = 585
 _REGULAR = "ScheduleRegular"
 _ITALIC = "ScheduleItalic"
 _DAYS = ("ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС")  # noqa: RUF001
-_MONTHS = (
-    "янв.",
-    "февр.",
-    "мар.",
-    "апр.",
-    "мая",
-    "июня",
-    "июля",
-    "авг.",
-    "сент.",
-    "окт.",
-    "нояб.",
-    "дек.",
-)
 _AGE = re.compile(r"\s*(\([^()]*\d[^()]*\b(?:лет|года?|годов)\b[^()]*\))\s*$", re.I)
 
 
@@ -196,39 +184,41 @@ def _qr(canvas: Canvas, booking_url: str) -> None:
     canvas.drawPath(path, fill=1, stroke=0)
 
 
-def _automatic_age_label(min_age: int, max_age: int | None) -> str:
+def _automatic_age_label(min_age: int, max_age: int | None, labels: PrintScheduleLabels) -> str:
     if min_age <= 0 and max_age is None:
         return ""
     if min_age >= 18:
-        audience = "взрослые"
+        audience = labels.adults
     elif max_age is not None and max_age < 18:
-        audience = "дети"
+        audience = labels.children
     else:
-        audience = "взрослые и дети"
-
-    if max_age is None:
-        bounds = f"от {min_age}"
-    elif min_age == max_age:
-        unit = "год" if max_age % 10 == 1 and max_age % 100 != 11 else "лет"
-        if 2 <= max_age % 10 <= 4 and not 12 <= max_age % 100 <= 14:
-            unit = "года"
-        return f"{audience} {max_age} {unit}"
-    elif min_age <= 0:
-        bounds = f"до {max_age}"
-    else:
-        bounds = f"от {min_age} до {max_age}"
+        audience = labels.mixed
 
     endpoint = max_age if max_age is not None else min_age
-    unit = "года" if endpoint % 10 == 1 and endpoint % 100 != 11 else "лет"
-    return f"{audience} {bounds} {unit}"
+    ends_in_one = endpoint % 10 == 1 and endpoint % 100 != 11
+    unit = "года" if ends_in_one else "лет"
+    if max_age is None:
+        pattern = labels.from_age
+    elif min_age == max_age:
+        pattern = labels.exact_age
+        unit = "год" if ends_in_one else "лет"
+        if 2 <= max_age % 10 <= 4 and not 12 <= max_age % 100 <= 14:
+            unit = "года"
+    elif min_age <= 0:
+        pattern = labels.up_to_age
+    else:
+        pattern = labels.age_range
+
+    values = {"audience": audience, "min": str(min_age), "max": str(max_age or 0), "unit": unit}
+    return AGE_PLACEHOLDER.sub(lambda match: values[match[1]], pattern)
 
 
-def _event_words(event: PrintEvent) -> list[tuple[str, str, float]]:
+def _event_words(event: PrintEvent, labels: PrintScheduleLabels) -> list[tuple[str, str, float]]:
     title = event.title
     explicit = _AGE.search(title)
     if explicit:
         title = title[: explicit.start()]
-    label = event.print_age_label or _automatic_age_label(event.min_age, event.max_age)
+    label = event.print_age_label or _automatic_age_label(event.min_age, event.max_age, labels)
     if not label and explicit:
         label = explicit[1]
     # Accept both plain text and a label pasted with its outer parentheses.
@@ -240,7 +230,10 @@ def _event_words(event: PrintEvent) -> list[tuple[str, str, float]]:
     ]
 
 
-def _schedule(canvas: Canvas, events: Sequence[PrintEvent], period: bool, layout: PrintLayout) -> float:
+def _schedule(
+    canvas: Canvas, events: Sequence[PrintEvent], include_date: bool,
+    layout: PrintLayout, labels: PrintScheduleLabels,
+) -> float:
     if not events:
         _centered(canvas, "Мастер-классы не запланированы", 335, 337, 395, 11.7)
         return 337.0
@@ -248,16 +241,16 @@ def _schedule(canvas: Canvas, events: Sequence[PrintEvent], period: bool, layout
     last_baseline = y
     for day, group in groupby(events, key=lambda event: event.start.date()):
         day_start = y
-        if day_start + (14 if period else 0) > _SCHEDULE_BOTTOM:
+        if day_start + (14 if include_date else 0) > _SCHEDULE_BOTTOM:
             layout.overflow = True
         _text(canvas, _DAYS[day.weekday()], 150, y, 11.7)
-        if period:
-            label = f"{day.day} {_MONTHS[day.month - 1]}"
+        if include_date:
+            label = f"{day.day} {labels.months[day.month - 1]}"
             _text(canvas, label, 166 - pdfmetrics.stringWidth(label, _REGULAR, 11.7), y + 14, 11.7)
             last_baseline = max(last_baseline, y + 14)
         for event in group:
             _text(canvas, event.start.strftime("%H:%M"), 200.7, y, 11.7)
-            for line in _wrap(_event_words(event), 283, layout):
+            for line in _wrap(_event_words(event, labels), 283, layout):
                 if y > _SCHEDULE_BOTTOM:
                     layout.overflow = True
                 last_baseline = max(last_baseline, y)
@@ -266,13 +259,13 @@ def _schedule(canvas: Canvas, events: Sequence[PrintEvent], period: bool, layout
                     _text(canvas, word, x, y, size, font)
                     x += pdfmetrics.stringWidth(word + " ", font, size)
                 y += 14.05
-        y = max(y, day_start + (28.1 if period else 14.05)) + 14.05
+        y = max(y, day_start + (28.1 if include_date else 14.05)) + 14.05
     return last_baseline
 
 
 def _template_schedule(
     canvas: Canvas, events: Sequence[PrintEvent], placement: TemplateLayout,
-    include_date: bool, layout: PrintLayout,
+    include_date: bool, layout: PrintLayout, labels: PrintScheduleLabels,
 ) -> None:
     def x(percent: float) -> float:
         return float(_WIDTH * percent / 100)
@@ -284,14 +277,15 @@ def _template_schedule(
     lefts = (placement.day_x, placement.time_x, placement.title_x)
     rights = (*lefts[1:], placement.right)
     for day, group in groupby(events, key=lambda event: event.start.date()):
+        day_start = y
+        day_rows = 1
         for index, event in enumerate(group):
             label = _DAYS[day.weekday()] if index == 0 else ""
-            if label and include_date:
-                label += f" {day:%d.%m}"
+            date_label = f"{day.day} {labels.months[day.month - 1]}" if label and include_date else ""
             time = event.start.strftime("%H:%M")
             title = [
                 (word, font, size if font == _REGULAR else size * .77)
-                for word, font, _ in _event_words(event)
+                for word, font, _ in _event_words(event, labels)
             ]
             columns = []
             for words, left, right in zip(
@@ -307,8 +301,15 @@ def _template_schedule(
                     return
                 columns.append(list(_wrap(words, width, layout)))
 
-            count = max(1, *(len(lines) for lines in columns))
-            if y + (count - 1) * placement.line_height - descent > bottom:
+            if date_label:
+                date_width = pdfmetrics.stringWidth(date_label, _REGULAR, size)
+                date_size = min(size, size * (x(rights[0] - lefts[0]) - 2) / date_width)
+                columns[0].append([(date_label, _REGULAR, date_size)])
+            if index == 0:
+                day_rows = len(columns[0])
+            event_rows = max(1, len(columns[1]), len(columns[2]))
+            visible_rows = max(event_rows, len(columns[0]))
+            if y + (visible_rows - 1) * placement.line_height - descent > bottom:
                 layout.overflow = True
                 return
 
@@ -318,8 +319,8 @@ def _template_schedule(
                     for word, font, font_size in line:
                         _text(canvas, word, cursor, y + row * placement.line_height, font_size, font)
                         cursor += pdfmetrics.stringWidth(word + " ", font, font_size)
-            y += count * placement.line_height
-        y += placement.line_height
+            y += event_rows * placement.line_height
+        y = max(y, day_start + day_rows * placement.line_height) + placement.line_height
 
 
 def render_print_schedule(
@@ -329,14 +330,15 @@ def render_print_schedule(
     hotel_logo: str | None,
     booking_url: str,
     events: Sequence[PrintEvent],
-    period: bool,
     jpeg: bool,
     template: bytes | None = None,
     template_layout: TemplateLayout | None = None,
     include_date: bool = True,
     preview: bool = False,
+    labels: PrintScheduleLabels | None = None,
 ) -> tuple[bytes, bool]:
     _load_fonts()
+    labels = labels or default_print_labels()
     layout = PrintLayout()
     output = BytesIO()
     canvas = Canvas(output, pagesize=A4, initialFontName=_REGULAR)
@@ -345,7 +347,7 @@ def render_print_schedule(
             ImageReader(BytesIO(template)), 0, 0, _WIDTH, _HEIGHT,
             preserveAspectRatio=True, mask="auto",
         )
-        _template_schedule(canvas, events, template_layout, include_date, layout)
+        _template_schedule(canvas, events, template_layout, include_date, layout, labels)
     else:
         canvas.drawImage(_background(), 0, 0, _WIDTH, _HEIGHT)
         _logo(canvas, hotel_logo, 177)
@@ -353,7 +355,7 @@ def render_print_schedule(
         _centered(canvas, title, 349, 280, 390, 16, layout)
         if hint:
             _centered(canvas, f"Как найти: {hint}", 389, 629, 290, 13.12, layout)
-        last_baseline = _schedule(canvas, events, period and include_date, layout)
+        last_baseline = _schedule(canvas, events, include_date, layout, labels)
         _centered(
             canvas, "* В другое удобное для вас время проводим индивидуальные мастер-классы",  # noqa: RUF001
             349, last_baseline + 28.1, 390, 9, layout,

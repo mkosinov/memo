@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { apiResponse, type PrintTemplateSelection } from '@memo/api-client';
 import { libraryPreviewSrc } from '@/app/components/shared/media-library/mediaLibraryApi';
 import { MediaLibrary } from '@/app/components/shared/media-library/MediaLibrary';
@@ -73,6 +73,10 @@ export function PrintTemplateField({
 }) {
   const path = `/api/v1/locations/${encodeURIComponent(locationId)}/print-template`;
   const [library, setLibrary] = useState(false);
+  const titleId = useId();
+  const editor = useRef<HTMLDialogElement>(null);
+  const [zoom, setZoom] = useState(false);
+  const [drawing, setDrawing] = useState(false);
   const [layout, setLayout] = useState<Layout | null>(() => imageId ? fromTemplate(imageId, initialLayout) : null);
   const [previewError, setPreviewError] = useState('');
   const [preview, setPreview] = useState('');
@@ -82,6 +86,7 @@ export function PrintTemplateField({
   );
   const [dates, setDates] = useState(true);
   const [dragging, setDragging] = useState(false);
+  const displayedImage = dragging ? background : preview || background;
   const sheet = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const blob = useRef('');
@@ -151,14 +156,16 @@ export function PrintTemplateField({
     if (!drag.current || !event.isPrimary) return;
     const { handle, start, initial } = drag.current;
     const { x, y } = point(event);
-    const dx = x - start.x;
-    const dy = y - start.y;
+    adjustLayout(handle, initial, x - start.x, y - start.y, start);
+  }
+
+  function adjustLayout(handle: Handle, initial: Layout, dx: number, dy: number, start: Point) {
     let changes: Partial<Layout>;
     switch (handle) {
       case 'draw': {
         const width = Math.max(0.15, Math.abs(dx));
         const height = Math.max(0.05, Math.abs(dy));
-        changes = { width, height, x: Math.min(x, start.x, 1 - width), y: Math.min(y, start.y, 1 - height) };
+        changes = { width, height, x: Math.min(start.x + dx, start.x, 1 - width), y: Math.min(start.y + dy, start.y, 1 - height) };
         break;
       }
       case 'move':
@@ -178,8 +185,21 @@ export function PrintTemplateField({
   }
 
   function stopDrag() {
+    if (drag.current?.handle === 'draw') setDrawing(false);
     drag.current = null;
     setDragging(false);
+  }
+
+  function nudge(event: KeyboardEvent, handle: Exclude<Handle, 'draw'>) {
+    if (!layout || disabled) return;
+    const offsets: Record<string, [number, number]> = {
+      ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+    };
+    const delta = offsets[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    const step = event.shiftKey ? 0.02 : 0.005;
+    adjustLayout(handle, layout, delta[0] * step, delta[1] * step, { x: 0, y: 0 });
   }
 
   return (
@@ -192,62 +212,99 @@ export function PrintTemplateField({
         {layout && <button type="button" className={button} disabled={disabled} onClick={() => changeLayout(null)}>Удалить выбранный макет</button>}
       </div>
       <p>Выберите готовое изображение A4 с логотипами и QR-кодом. Поддерживаются PNG, JPEG и WebP.</p>
-      {layout && (
-        <>
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="flex flex-col gap-1">
-              Шрифт, пт
-              <input type="range" min={6} max={36} value={layout.font_size} disabled={disabled}
-                onChange={(event) => {
-                  const size = event.target.valueAsNumber;
-                  changeLayout({ ...layout, font_size: size, line_height: Math.max(size, layout.line_height) });
-                }} />
-              <output>{layout.font_size}</output>
-            </label>
-            <label className="flex flex-col gap-1">
-              Интервал строк, пт
-              <input type="range" min={Math.max(8, layout.font_size)} max={60} value={layout.line_height} disabled={disabled}
-                onChange={(event) => changeLayout({ ...layout, line_height: event.target.valueAsNumber })} />
-              <output>{layout.line_height}</output>
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={dates} onChange={(event) => setDates(event.target.checked)} />
-              Даты в примере
-            </label>
-          </div>
-          <p>Выделите область на листе. Перетащите рамку, нижний правый угол или разделители колонок.</p>
-          <div ref={sheet} className="relative mx-auto aspect-[210/297] w-full max-w-[480px] touch-none select-none bg-white"
-            onPointerDown={(event) => startDrag(event, 'draw')} onPointerMove={moveDrag}
-            onPointerUp={stopDrag} onPointerCancel={stopDrag} onLostPointerCapture={stopDrag}>
-            {(preview || background) && (
-              // eslint-disable-next-line @next/next/no-img-element -- защищённое превью или Blob серверного рендера
-              <img src={preview || background || undefined} alt="Предпросмотр макета A4" draggable={false}
-                className="absolute inset-0 h-full w-full object-contain" />
-            )}
-            <div className="absolute border-2 border-blue-600"
-              style={{ left: percent(layout.x), top: percent(layout.y), width: percent(layout.width), height: percent(layout.height) }}
-              onPointerDown={(event) => startDrag(event, 'move')}>
-              {(['day_end', 'time_end'] as const).map((handle) => (
-                <div key={handle} className="absolute inset-y-0 w-5 -translate-x-1/2 cursor-col-resize"
-                  style={{ left: percent(layout[handle]) }} onPointerDown={(event) => startDrag(event, handle)}>
-                  <div className="mx-auto h-full w-px bg-blue-600" />
+      {layout && <button type="button" className={button} disabled={disabled}
+        onClick={() => editor.current?.showModal()}>Открыть редактор на весь экран</button>}
+      <dialog ref={editor} aria-labelledby={titleId}
+        onClose={() => { stopDrag(); setDrawing(false); }}
+        className="fixed inset-0 m-0 h-[100dvh] w-screen max-h-none max-w-none bg-white p-0 text-ink">
+        {layout && (
+          <div className="flex h-full flex-col">
+            <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-3">
+              <div>
+                <h2 id={titleId} className="font-semibold">Печатный макет расписания</h2>
+                <p className="text-xs text-ink-light">Изменения сохраняются вместе с карточкой локации.</p>
+              </div>
+              <button type="button" className={button} onClick={() => editor.current?.close()}>Готово</button>
+            </header>
+            <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+              <div className="shrink-0 space-y-3 overflow-auto border-line p-3 max-md:max-h-[38dvh] max-md:border-b md:w-72 md:border-r">
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className={button} disabled={disabled} aria-pressed={drawing}
+                    onClick={() => setDrawing((value) => !value)}>{drawing ? 'Отменить выделение' : 'Выделить заново'}</button>
+                  <button type="button" className={button} aria-pressed={zoom}
+                    onClick={() => setZoom((value) => !value)}>{zoom ? 'Уместить лист' : 'Увеличить лист'}</button>
                 </div>
-              ))}
-              <div className="absolute -bottom-2 -right-2 h-5 w-5 cursor-nwse-resize rounded bg-blue-600"
-                onPointerDown={(event) => startDrag(event, 'resize')} />
+                <div className="grid gap-3 max-md:grid-cols-2">
+                  <label className="flex min-w-0 flex-col gap-1">
+                    Шрифт, пт
+                    <input type="range" min={6} max={36} value={layout.font_size} disabled={disabled}
+                      onChange={(event) => {
+                        const size = event.target.valueAsNumber;
+                        changeLayout({ ...layout, font_size: size, line_height: Math.max(size, layout.line_height) });
+                      }} />
+                    <output>{layout.font_size}</output>
+                  </label>
+                  <label className="flex min-w-0 flex-col gap-1">
+                    Интервал строк, пт
+                    <input type="range" min={Math.max(8, layout.font_size)} max={60} value={layout.line_height} disabled={disabled}
+                      onChange={(event) => changeLayout({ ...layout, line_height: event.target.valueAsNumber })} />
+                    <output>{layout.line_height}</output>
+                  </label>
+                </div>
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={dates} onChange={(event) => setDates(event.target.checked)} />
+                  Даты в примере
+                </label>
+                <p className="text-xs text-ink-light">
+                  {drawing ? 'Проведите по листу от одного угла новой области до другого.'
+                    : 'Перетаскивайте область за середину или за ручку со стрелками. Нижняя ручка меняет размер, вертикальные ручки — ширину колонок.'}
+                </p>
+                {overflow && <p role="status" className="text-red-700">Пример не помещается. Увеличьте область или уменьшите шрифт.</p>}
+                {previewError && <p role="alert" className="text-red-700">{previewError}</p>}
+              </div>
+              <div className="min-h-0 min-w-0 flex-1 overflow-auto bg-gray-100 p-6">
+                <div ref={sheet} className={`relative mx-auto aspect-[210/297] select-none bg-white shadow-sm ${drawing ? 'cursor-crosshair touch-none' : ''}`}
+                  style={{ width: zoom ? 'min(950px, max(100%, 560px))' : 'min(100%, calc((100dvh - 9rem) * 0.707))' }}
+                  onPointerDown={(event) => { if (drawing) startDrag(event, 'draw'); }}
+                  onPointerMove={moveDrag} onPointerUp={stopDrag} onPointerCancel={stopDrag} onLostPointerCapture={stopDrag}>
+                  {displayedImage && (
+                    // eslint-disable-next-line @next/next/no-img-element -- защищённое превью или Blob серверного рендера
+                    <img src={displayedImage} alt="Предпросмотр макета A4" draggable={false}
+                      className="pointer-events-none absolute inset-0 h-full w-full object-contain" />
+                  )}
+                  <div className={`absolute border-2 border-blue-600 bg-blue-500/5 ${drawing ? 'pointer-events-none' : 'cursor-move touch-none'}`}
+                    style={{ left: percent(layout.x), top: percent(layout.y), width: percent(layout.width), height: percent(layout.height) }}
+                    onPointerDown={(event) => startDrag(event, 'move')}>
+                    <button type="button" aria-label="Переместить область" title="Переместить область"
+                      className="absolute -left-3 -top-3 z-10 grid size-11 cursor-move touch-none place-items-center rounded-lg border border-blue-200 bg-white text-lg text-blue-700 shadow"
+                      onPointerDown={(event) => startDrag(event, 'move')} onKeyDown={(event) => nudge(event, 'move')}>✥</button>
+                    {(['day_end', 'time_end'] as const).map((handle) => (
+                      <button key={handle} type="button"
+                        aria-label={handle === 'day_end' ? 'Граница дня и времени' : 'Граница времени и названия'}
+                        className="absolute inset-y-0 grid w-11 -translate-x-1/2 cursor-col-resize touch-none place-items-center"
+                        style={{ left: percent(layout[handle]) }}
+                        onPointerDown={(event) => startDrag(event, handle)} onKeyDown={(event) => nudge(event, handle)}>
+                        <span className="absolute inset-y-0 w-px bg-blue-600" />
+                        <span className="z-10 rounded border border-blue-200 bg-white px-2 py-1 text-blue-700 shadow">↔</span>
+                      </button>
+                    ))}
+                    <button type="button" aria-label="Изменить размер области" title="Изменить размер области"
+                      className="absolute -bottom-3 -right-3 z-10 grid size-11 cursor-nwse-resize touch-none place-items-center rounded-lg bg-blue-600 text-lg text-white shadow"
+                      onPointerDown={(event) => startDrag(event, 'resize')} onKeyDown={(event) => nudge(event, 'resize')}>↘</button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-          {overflow && <p role="status" className="text-red-700">Пример не помещается. Увеличьте область или уменьшите шрифт.</p>}
-          {previewError && <p role="alert" className="text-red-700">{previewError}</p>}
-
-        </>
-      )}
+        )}
+      </dialog>
       {library && <MediaLibrary open purpose="general" includeLegacy={false} mode="single" onClose={() => setLibrary(false)}
         onSelect={([file]) => {
           if (!file) return;
           setPreview('');
           setOverflow(false);
           changeLayout({ ...defaults, ...layout, image_id: file.id });
+          queueMicrotask(() => editor.current?.showModal());
         }} />}
     </fieldset>
   );

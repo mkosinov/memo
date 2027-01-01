@@ -44,6 +44,7 @@ from src.schemas.location import (
     LocationUpdate,
     ReorderRequest,
 )
+from src.schemas.print_schedule_labels import PrintScheduleLabels
 from src.services import photo_library
 from src.services.location import LocationService, get_location_service
 from src.services.print_logos import (
@@ -62,6 +63,11 @@ from src.services.print_schedule import (
     get_printable_events,
     get_printable_studio,
     studio_booking_link,
+)
+from src.services.print_schedule_labels import (
+    default_print_labels,
+    get_print_labels,
+    save_print_labels,
 )
 from src.services.print_schedule_render import (
     PrintFontsUnavailableError,
@@ -239,6 +245,24 @@ async def reorder_locations(
     return await service.reorder(db_session=session, ids=data.ids)
 
 
+@router.get("/print-schedule/labels", dependencies=[Depends(require_admin)])
+async def read_print_schedule_labels(session: SessionDep) -> PrintScheduleLabels:
+    return await get_print_labels(session)
+
+
+@router.get("/print-schedule/labels/defaults", dependencies=[Depends(require_admin)])
+async def read_default_print_schedule_labels() -> PrintScheduleLabels:
+    return default_print_labels()
+
+
+@router.put(
+    "/print-schedule/labels", dependencies=[Depends(require_admin), Depends(verify_fetch_metadata)],
+)
+async def update_print_schedule_labels(labels: PrintScheduleLabels, session: SessionDep) -> PrintScheduleLabels:
+    await save_print_labels(session, labels)
+    return labels
+
+
 @router.get("/print-schedule", dependencies=[Depends(require_admin)])
 async def export_print_schedule(
     params: Annotated[PrintScheduleParams, Query()], session: SessionDep,
@@ -279,7 +303,7 @@ async def export_print_schedule(
             hotel_logo=location.print_hotel_logo_key,
             booking_url=booking_url,
             events=events,
-            period=params.mode == "period",
+            labels=await get_print_labels(session),
             jpeg=jpeg,
             template=template,
             template_layout=template_layout,
@@ -803,7 +827,7 @@ async def preview_print_template(
         content, overflow = await run_in_threadpool(
             render_print_schedule,
             title="", hint=None, hotel_logo=None, booking_url="", events=events,
-            period=False, jpeg=True, template=template, template_layout=body.layout,
+            jpeg=True, template=template, template_layout=body.layout, labels=await get_print_labels(session),
             include_date=include_date, preview=True,
         )
     except PrintFontsUnavailableError as exc:

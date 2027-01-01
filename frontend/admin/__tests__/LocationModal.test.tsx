@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { LocationModal } from '../app/(main)/locations/components/LocationModal';
 import { createMockLocationResponse } from './helpers/mockData';
@@ -196,13 +196,20 @@ it('saves schedule placement through the location submit button', async () => {
   }), 'Редактирование локации');
 
   fillRequired('Альпика');
-  fireEvent.change(screen.getByRole('slider', { name: /Шрифт, пт/ }), { target: { value: '18' } });
+  const dialog = screen.getByText('Готово').closest('dialog')!;
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+  fireEvent.click(screen.getByRole('button', { name: 'Открыть редактор на весь экран' }));
+  expect(dialog).toHaveAttribute('open');
+  fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Переместить область' }), { key: 'ArrowRight' });
+  fireEvent.change(within(dialog).getByRole('slider', { name: /Шрифт, пт/ }), { target: { value: '18' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Готово' }));
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
 
   await waitFor(() => expect(PROPS.onSubmit).toHaveBeenCalledWith(expect.objectContaining({
     print_template: expect.objectContaining({
       image_id: 'template-image',
-      layout: expect.objectContaining({ font_size: 18, line_height: 18 }),
+      layout: expect.objectContaining({ day_x: 25.5, font_size: 18, line_height: 18 }),
     }),
   })));
 });

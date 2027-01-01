@@ -1,0 +1,10 @@
+{
+  "months": ["янв", "фев", "март", "апр", "май", "июнь", "июль", "авг", "сен", "окт", "ноя", "дек"],
+  "children": "дети",
+  "adults": "взрослые",
+  "mixed": "взрослые и дети",
+  "from_age": "{audience} от {min} {unit}",
+  "up_to_age": "{audience} до {max} {unit}",
+  "age_range": "{audience} от {min} до {max} {unit}",
+  "exact_age": "{audience} {min} {unit}"
+}

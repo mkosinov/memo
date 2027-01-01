@@ -414,3 +414,33 @@ async def test_modulbank_checkout_and_atomic_fulfillment(shop, monkeypatch):
             CashboxOperation.payment_source_id == payment.id,
             CashboxOperation.amount_kopecks == 480000,
         )) == 1
+
+
+def test_painting_migration_keeps_existing_offers_and_order_items(tmp_path):
+    path = tmp_path / "catalog-migration.db"
+    config = _cfg(path)
+    command.upgrade(config, "915ab785a0d1")
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO shop_offers (id,kind,nominal_rub,price_kopecks,published) "
+            "VALUES ('old-offer','certificate',3000,270000,1)"
+        )
+        db.execute(
+            "INSERT INTO shop_orders (id,request_digest,items_digest,created_at,currency,total_kopecks,status) "
+            "VALUES ('old-order','req','items','2026-01-01','RUB',270000,'pending_payment')"
+        )
+        db.execute(
+            "INSERT INTO shop_order_items (id,order_id,position,offer_id,kind,price_kopecks,details) "
+            "VALUES ('old-item','old-order',0,'old-offer','certificate',270000,?)",
+            ('{"nominal_rub":3000,"inscription":"Подарок","validity_days":30}',),
+        )
+    command.upgrade(config, "head")
+    with sqlite3.connect(path) as db:
+        assert db.execute(
+            "SELECT id,nominal_rub,price_kopecks,published,revision FROM shop_offers"
+        ).fetchone() == ("old-offer", 3000, 270000, 1, 1)
+        assert db.execute("SELECT id,offer_id,price_kopecks FROM shop_order_items").fetchone() == (
+            "old-item", "old-offer", 270000,
+        )
+        assert db.execute("SELECT count(*) FROM shop_paintings").fetchone() == (0,)
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []

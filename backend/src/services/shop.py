@@ -114,8 +114,8 @@ async def checkout(session: AsyncSession, request: ShopCheckout) -> tuple[ShopOr
     for _ in range(3):
         try:
             async with session.begin():
-                # SQLite's legacy transaction mode does not start a DB transaction on SELECT.
-                await session.execute(text("BEGIN"))
+                # Serialize checkout writers before taking a read snapshot.
+                await session.execute(text("BEGIN IMMEDIATE"))
                 existing = await session.scalar(
                     select(ShopOrder).where(ShopOrder.request_digest == request_digest)
                 )

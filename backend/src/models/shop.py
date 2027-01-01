@@ -34,6 +34,30 @@ class ShopOffer(Base):
     nominal_rub: Mapped[int | None]
     published: Mapped[bool] = mapped_column(default=False)
 
+    revision: Mapped[int] = mapped_column(server_default=text("1"), default=1)
+
+
+class ShopPainting(Base):
+    __tablename__ = "shop_paintings"
+
+    offer_id: Mapped[str] = mapped_column(ForeignKey("shop_offers.id"), primary_key=True)
+    title: Mapped[str] = mapped_column(String(120))
+    materials: Mapped[str] = mapped_column(String(1000))
+    # SQLite stores decimal text to round-trip centimeter values exactly.
+    width_cm: Mapped[str] = mapped_column(String)
+    height_cm: Mapped[str] = mapped_column(String)
+    studio_id: Mapped[str] = mapped_column(ForeignKey("locations.id"), index=True)
+    sold: Mapped[bool] = mapped_column(default=False, server_default=text("0"))
+
+
+class ShopPaintingPhoto(Base):
+    __tablename__ = "shop_painting_photos"
+    __table_args__ = (UniqueConstraint("offer_id", "position"),)
+
+    offer_id: Mapped[str] = mapped_column(ForeignKey("shop_paintings.offer_id"), primary_key=True)
+    image_id: Mapped[str] = mapped_column(ForeignKey("media_images.id"), primary_key=True)
+    position: Mapped[int]
+
 
 class CertificateSettings(Base):
     __tablename__ = "certificate_settings"

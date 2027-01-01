@@ -114,6 +114,7 @@ describe('Menubar menu-item exports (GH #808)', () => {
       // GH #850: cashboxes directory — single source, both menu surfaces.
       ['Кассы', '/cashboxes'],
       ['Сертификаты', '/certificates'],
+      ['Витрина', '/shop'],
     ]);
     expect(PHOTO_ITEM).toMatchObject({ label: 'Фото', href: '/photos' });
     expect(AUDIT_ITEM).toMatchObject({ label: 'Журнал', href: '/audit' });
@@ -123,7 +124,7 @@ describe('Menubar menu-item exports (GH #808)', () => {
     const { nav, directories } = getMenuItems(true);
     expect(nav.map((i) => i.label)).toEqual(['Расписание', 'Записи', 'Клиенты']);
     expect(directories.map((i) => i.label)).toEqual([
-      'Сотрудники', 'Услуги', 'Локации', 'Теги', 'Должности', 'Кассы', 'Сертификаты',
+      'Сотрудники', 'Услуги', 'Локации', 'Теги', 'Должности', 'Кассы', 'Сертификаты', 'Витрина',
     ]);
   });
 

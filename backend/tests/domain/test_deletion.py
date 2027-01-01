@@ -304,9 +304,10 @@ class TestFKMatrixMaster:
 
 
 class TestFKMatrixLocation:
-    def test_has_exactly_three_deps(self) -> None:
+    def test_has_exactly_four_deps(self) -> None:
         assert {dep.entity for dep in FK_MATRIX[Location]} == {
             "activities", "location_tags", "photos",
+            "shop_paintings",
         }
 
     def test_activities_blocks(self) -> None:

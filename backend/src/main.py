@@ -38,6 +38,7 @@ from src.api.v1.position import router as position_router
 from src.api.v1.public import router as public_router
 from src.api.v1.records import router as records_router
 from src.api.v1.services import router as services_router
+from src.api.v1.shop import router as shop_catalog_router
 from src.api.v1.shop_payments import router as shop_payments_router
 from src.api.v1.specialties import router as specialties_router
 from src.api.v1.staff import router as staff_router
@@ -384,6 +385,7 @@ def create_app() -> FastAPI:
     app.include_router(photos_router, prefix="/api/v1/photos")
     app.include_router(photo_library_router, prefix="/api/v1/photo-library")
     app.include_router(painting_files_router, prefix="/api/v1/shop")
+    app.include_router(shop_catalog_router, prefix="/api/v1/shop")
     app.include_router(public_router, prefix="/api/v1/public")
     app.include_router(shop_payments_router, prefix="/api/v1/public")
     app.include_router(visits_router, prefix="/api/v1/visits")

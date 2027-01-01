@@ -3,6 +3,8 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { animate, motion, AnimatePresence, type MotionValue } from "framer-motion";
 import { MKCard, type MKCardProps } from "./MKCard";
+import { CardStackLayer } from "./CardStackLayer";
+import { STACK, STACK_SPRING, SWIPE_THRESHOLD, SWIPE_VELOCITY } from "./cardStack";
 
 type MKCardData = MKCardProps & { id: string };
 
@@ -19,16 +21,6 @@ export interface MKCarouselProps {
   dateLabel?: string;
 }
 
-/** Stack config: scale, X offset, z-index per stack position */
-const STACK_COUNT = 7;
-
-const STACK = Array.from({ length: STACK_COUNT }, (_, i) => ({
-  scale: +(1.0 - i * 0.1).toFixed(1),
-  x: i * 30,
-  top: `${1 + i * 5}%`,
-  zIndex: 30 - i * 5,
-}));
-
 /** Width per stack position, applied as a plain CSS class (#739). The width
     used to ride the framer-motion `animate` prop and never settled reliably
     (dev rendering kept restarting the 0.15s tween, so the card's box kept
@@ -39,12 +31,8 @@ const STACK = Array.from({ length: STACK_COUNT }, (_, i) => ({
 const STACK_WIDTH_CLASS = (i: number) =>
   i === 0 ? "w-[80%]" : i === 1 ? "w-[88%]" : "w-[94%]";
 
-// ── Shared swipe constants used both in drag and exit ──
-const SWIPE_THRESHOLD = 80;
-const SWIPE_VELOCITY = 500;
 const FLY_DISTANCE = 500;
 const FLY_DURATION_MS = 250;
-const STACK_SPRING = { type: "spring", stiffness: 180, damping: 20, mass: 2.4 } as const;
 const FLY_TRANSITION = { duration: FLY_DURATION_MS / 1000, ease: "easeIn" } as const;
 
 export function MKCarousel({
@@ -279,7 +267,7 @@ export function MKCarousel({
               }
 
               return (
-                <motion.div
+                <CardStackLayer depth={i}
                   key={card.id}
                   data-testid={`carousel-card-${card.id}`}
                   data-active={canInteract}
@@ -328,7 +316,7 @@ export function MKCarousel({
                     className="h-full"
                     onSignUp={isLastCard ? onTapLastCard : card.onSignUp}
                   />
-                </motion.div>
+                </CardStackLayer>
               );
             })
           }

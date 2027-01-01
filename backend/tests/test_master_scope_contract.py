@@ -212,6 +212,11 @@ ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/tags/{id}"): "dictionary read (tags:read)",
     ("GET", "/api/v1/tags/all"): "dictionary read (tags:read)",
     # ── ADR-015 public showcase: anonymous by design ──
+    ("GET", "/api/v1/shop/offers"): "administrator-only catalog (#917)",
+    ("POST", "/api/v1/shop/offers"): "administrator-only catalog creation (#917)",
+    ("PATCH", "/api/v1/shop/offers/{id}"): "administrator-only catalog editing (#917)",
+    ("GET", "/api/v1/public/shop/paintings"): "anonymous published painting catalog (#917)",
+    ("GET", "/api/v1/public/shop/paintings/{id}/photos/{id}/file/{id}"): "checks public painting and media linkage (#917)",
     ("GET", "/api/v1/public/shop/offers"): "public catalog of published offers (#921)",
     ("POST", "/api/v1/public/shop/orders"): "anonymous checkout with server-validated offers and Origin check (#921)",
     ("POST", "/api/v1/public/shop/orders/{id}/pay"): "shop payment route with checkout-key or gateway signature verification (#922)",

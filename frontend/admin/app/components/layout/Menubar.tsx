@@ -101,6 +101,7 @@ export const DIRECTORY_ITEMS = [
   // so `a[href="/cashboxes"]` exists on both surfaces.
   { label: 'Кассы', href: '/cashboxes' },
   { label: 'Сертификаты', href: '/certificates' },
+  { label: 'Витрина', href: '/shop' },
 ] as const;
 
 /**

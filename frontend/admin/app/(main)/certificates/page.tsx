@@ -204,11 +204,14 @@ function CertificateSettings() {
       <h2 className="font-semibold">Номиналы на витрине</h2>
       {!settings.data.offers.length && <p>В каталоге пока нет номиналов</p>}
       {settings.data.offers.map((offer) => (
-        <label key={offer.id} className="flex items-center gap-2">
-          <input type="checkbox" checked={offer.published} disabled={publish.isPending}
-            onChange={(event) => publish.mutate({ id: offer.id, published: event.target.checked })} />
-          {rubles(offer.nominal_rub)}
-        </label>
+        <div key={offer.id} className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={offer.published} disabled={publish.isPending}
+              onChange={(event) => publish.mutate({ id: offer.id, published: event.target.checked })} />
+            {rubles(offer.nominal_rub)}
+          </label>
+          <Link className="underline" href={`/shop?offer=${offer.id}`}>Редактировать в витрине</Link>
+        </div>
       ))}
       {publish.isError && <p className="text-red-700" role="alert">{parseApiError(publish.error).message}</p>}
     </div>

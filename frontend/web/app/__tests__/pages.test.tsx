@@ -27,6 +27,7 @@ vi.mock("@memo/api-client", () => {
 // ── /cabinet redirects an authenticated client to /cabinet/records
 // (#513 Task 7) — the smoke render needs a router.
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/shop",
   useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ replace: vi.fn(), push: vi.fn(), back: vi.fn() }),
 }));

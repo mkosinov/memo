@@ -145,16 +145,28 @@ function Catalog() {
   const queryKey = ['admin-catalog', page, id];
   const catalog = useQuery({ queryKey, queryFn: ({ signal }) => listAdminShopOffers(page, id, signal) });
   async function closeEditor(saved?: AdminShopOffer) {
-    if (saved) {
-      // Invalidating a pending first load can reuse its pre-save response.
-      await queryClient.cancelQueries({ queryKey: ['admin-catalog'] });
-      queryClient.setQueryData<typeof catalog.data>(queryKey, (current) => current && ({
-        ...current,
-        items: current.items.map((item) => item.id === saved.id ? saved : item),
-      }));
-      await queryClient.invalidateQueries({ queryKey: ['admin-catalog'] });
-    }
     setEditor(undefined);
+    if (saved) {
+      // A save can finish before the first list response. Seed the cache with
+      // the saved offer even when there is no previous page to update.
+      await queryClient.cancelQueries({ queryKey: ['admin-catalog'] });
+      queryClient.setQueryData<NonNullable<typeof catalog.data>>(queryKey, (current) => {
+        if (!current) {
+          if (page !== 1 || (id && id !== saved.id)) return current;
+          return { items: [saved], total: 1, page, per_page: 20 };
+        }
+        const exists = current.items.some(item => item.id === saved.id);
+        if (!exists && (page !== 1 || (id && id !== saved.id))) return current;
+        return {
+          ...current,
+          total: current.total + (exists ? 0 : 1),
+          items: exists ? current.items.map(item => item.id === saved.id ? saved : item)
+            : [saved, ...current.items].slice(0, current.per_page),
+        };
+      });
+      // Keep the saved row visible while the server refreshes the page.
+      void queryClient.invalidateQueries({ queryKey: ['admin-catalog'] });
+    }
   }
   return (
     <main className="space-y-4 p-4">

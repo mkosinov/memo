@@ -16,8 +16,7 @@ interface Props {
 export function PrintScheduleDialog({ selectedDay, filterLocationIds, onClose }: Props) {
   const titleId = useId();
   const { data, isError } = useScheduleLocations();
-  const studios = data?.filter((location) =>
-    !location.archived && location.kind !== 'art_point' && location.is_public);
+  const studios = data?.filter((location) => !location.archived && location.is_public);
   const filtered = studios?.filter((studio) => filterLocationIds.includes(studio.id));
   const [chosenLocation, chooseLocation] = useState<string>();
   const location = chosenLocation ?? (filtered?.length === 1 ? filtered[0].id : '');
@@ -25,6 +24,7 @@ export function PrintScheduleDialog({ selectedDay, filterLocationIds, onClose }:
   const [week, setWeek] = useState(toISODate(getMonday(selectedDay)));
   const [start, setStart] = useState(toISODate(selectedDay));
   const [days, setDays] = useState('7');
+  const [includeDate, setIncludeDate] = useState(true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [overflow, setOverflow] = useState(false);
@@ -37,7 +37,7 @@ export function PrintScheduleDialog({ selectedDay, filterLocationIds, onClose }:
     setPending(true);
     setError('');
     setOverflow(false);
-    const params = new URLSearchParams({ location_id: location, mode, start: from, format });
+    const params = new URLSearchParams({ location_id: location, mode, start: from, format, include_date: String(includeDate) });
     if (mode === 'period') params.set('days', days);
     try {
       const response = await apiResponse(`/api/v1/locations/print-schedule?${params}`);
@@ -75,13 +75,13 @@ export function PrintScheduleDialog({ selectedDay, filterLocationIds, onClose }:
           </div>
         }>
         <div className="space-y-3 overflow-auto px-6 pb-4 text-sm">
-          {isError && <p role="alert">Не удалось загрузить список студий</p>}
-          {studios?.length === 0 && <p>Нет публичных студий</p>}
+          {isError && <p role="alert">Не удалось загрузить список локаций</p>}
+          {studios?.length === 0 && <p>Нет публичных локаций</p>}
           <label className="flex flex-col gap-1">
-            Студия
+            Локация
             <select className="rounded border p-2" value={location}
               onChange={(event) => chooseLocation(event.target.value)}>
-              <option value="">Выберите студию</option>
+              <option value="">Выберите локацию</option>
               {studios?.map((studio) => <option key={studio.id} value={studio.id}>{studio.title}</option>)}
             </select>
           </label>
@@ -114,6 +114,10 @@ export function PrintScheduleDialog({ selectedDay, filterLocationIds, onClose }:
             </>
           )}
           {until && <p>Окончание {formatDateRu(until)}</p>}
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={includeDate} onChange={(event) => setIncludeDate(event.target.checked)} />
+            Добавлять дату к дню недели
+          </label>
           {overflow && <p role="alert" className="text-red-700">
             Текст не помещается на афише. Файл скачан, часть текста может перекрываться или обрезаться.
           </p>}

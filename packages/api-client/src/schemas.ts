@@ -309,6 +309,11 @@ export type SpecialtyPatch = z.input<typeof SpecialtyPatchSchema>;
 export const LocationResponseSchema = z.object({
   print_hotel_logo_key: z.string().nullish(),
   print_studio_logo_key: z.string().nullish(),
+  print_template_image_id: z.string().nullish(),
+  print_template_layout: z.object({
+    day_x: z.number(), time_x: z.number(), title_x: z.number(),
+    start_y: z.number(), right: z.number(), font_size: z.number(), line_height: z.number(),
+  }).nullish(),
   id: z.string(),
   title: z.string(),
   kind: z.enum(['studio', 'art_point']).optional(),

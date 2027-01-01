@@ -21,6 +21,7 @@ from reportlab.pdfgen.canvas import Canvas  # type: ignore[import-untyped]
 from src.core.config import settings
 from src.services.print_logos import logo_path
 from src.services.print_schedule import PrintEvent
+from src.services.print_template import TemplateLayout
 
 _PDFIUM_LOCK = Lock()
 _ASSETS = Path(__file__).with_name("print_schedule_assets")
@@ -241,6 +242,49 @@ def _schedule(canvas: Canvas, events: Sequence[PrintEvent], period: bool, layout
     return last_baseline
 
 
+def _template_schedule(
+    canvas: Canvas, events: Sequence[PrintEvent], placement: TemplateLayout,
+    include_date: bool, layout: PrintLayout,
+) -> None:
+    def x(percent: float) -> float:
+        return _WIDTH * percent / 100
+
+    y = _HEIGHT * placement.start_y / 100
+    size = placement.font_size
+    for day, group in groupby(events, key=lambda event: event.start.date()):
+        first = True
+        for event in group:
+            day_label = _DAYS[day.weekday()] if first else ""
+            if first and include_date:
+                day_label += f" {day:%d.%m}"
+            columns = (
+                (placement.day_x, x(placement.time_x) - x(placement.day_x) - 3, day_label),
+                (placement.time_x, x(placement.title_x) - x(placement.time_x) - 3, event.start.strftime("%H:%M")),
+            )
+            count = 1
+            for left, width, value in columns:
+                if width <= 0:
+                    layout.overflow = True
+                    continue
+                lines = list(_wrap([(word, _REGULAR, size) for word in value.split()], width, layout))
+                count = max(count, len(lines))
+                for index, line in enumerate(lines):
+                    _text(canvas, " ".join(word for word, _, _ in line), x(left), y + index * placement.line_height, size)
+            words = [(word, font, size if font == _REGULAR else size * .77)
+                     for word, font, _ in _event_words(event)]
+            title_lines = list(_wrap(words, x(placement.right) - x(placement.title_x), layout))
+            count = max(count, len(title_lines))
+            for index, line in enumerate(title_lines):
+                cursor = x(placement.title_x)
+                for word, font, font_size in line:
+                    _text(canvas, word, cursor, y + index * placement.line_height, font_size, font)
+                    cursor += pdfmetrics.stringWidth(word + " ", font, font_size)
+            if y + (count - 1) * placement.line_height > _HEIGHT * .95:
+                layout.overflow = True
+            y += count * placement.line_height
+            first = False
+
+
 def render_print_schedule(
     *,
     title: str,
@@ -250,20 +294,27 @@ def render_print_schedule(
     events: Sequence[PrintEvent],
     period: bool,
     jpeg: bool,
+    template: bytes | None = None,
+    template_layout: TemplateLayout | None = None,
+    include_date: bool = True,
 ) -> tuple[bytes, bool]:
     _load_fonts()
     layout = PrintLayout()
     output = BytesIO()
     canvas = Canvas(output, pagesize=A4, initialFontName=_REGULAR)
-    canvas.drawImage(_background(), 0, 0, _WIDTH, _HEIGHT)
-    _logo(canvas, hotel_logo, 177)
-    _qr(canvas, booking_url)
-    _centered(canvas, title, 349, 280, 390, 16, layout)
-    if hint:
-        _centered(canvas, f"Как найти: {hint}", 389, 629, 290, 13.12, layout)
-    last_baseline = _schedule(canvas, events, period, layout)
-    _centered(canvas, "* В другое удобное для вас время проводим индивидуальные мастер-классы",
-              349, last_baseline + 28.1, 390, 9, layout)
+    if template is not None and template_layout is not None:
+        canvas.drawImage(ImageReader(BytesIO(template)), 0, 0, _WIDTH, _HEIGHT)
+        _template_schedule(canvas, events, template_layout, include_date, layout)
+    else:
+        canvas.drawImage(_background(), 0, 0, _WIDTH, _HEIGHT)
+        _logo(canvas, hotel_logo, 177)
+        _qr(canvas, booking_url)
+        _centered(canvas, title, 349, 280, 390, 16, layout)
+        if hint:
+            _centered(canvas, f"Как найти: {hint}", 389, 629, 290, 13.12, layout)
+        last_baseline = _schedule(canvas, events, period and include_date, layout)
+        _centered(canvas, "* В другое удобное для вас время проводим индивидуальные мастер-классы",
+                  349, last_baseline + 28.1, 390, 9, layout)
     canvas.showPage()
     canvas.save()
     if not jpeg:

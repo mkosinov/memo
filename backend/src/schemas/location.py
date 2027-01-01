@@ -222,6 +222,8 @@ class LocationResponse(LocationBase):
 
     print_hotel_logo_key: str | None = None
     print_studio_logo_key: str | None = None
+    print_template_image_id: str | None = None
+    print_template_layout: dict[str, float] | None = None
     id: str
     created_at: datetime
     updated_at: datetime

@@ -22,6 +22,7 @@ class PrintScheduleParams(BaseModel):
     start: date
     days: int | None = None
     format: Literal["pdf", "jpg"]
+    include_date: bool = True
 
     @field_validator("start", mode="before")
     @classmethod
@@ -65,7 +66,6 @@ async def get_printable_studio(session: AsyncSession, location_id: str) -> Locat
     result = await session.scalars(
         select(Location).where(
             Location.id == location_id,
-            Location.kind == "studio",
             Location.is_active.is_(True),
             Location.is_public.is_(True),
         )

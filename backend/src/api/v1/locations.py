@@ -61,6 +61,7 @@ from src.services.print_schedule_render import (
     PrintScheduleOverflowError,
     render_print_schedule,
 )
+from src.services.print_template import TemplateLayout, TemplateSelection, valid_template
 
 logger = logging.getLogger(__name__)
 
@@ -238,14 +239,28 @@ async def export_print_schedule(
     if location is None:
         raise _print_error(404, ErrorCode.LOCATION_NOT_FOUND, "Студия не найдена")
     short_title = (location.short_title or "").strip()
-    if not short_title:
-        raise _print_error(409, ErrorCode.PRINT_STUDIO_LINK_MISSING, "Укажите короткое название студии")
-    try:
-        booking_url = studio_booking_link(short_title)
-    except ValueError as exc:
-        raise _print_error(
-            503, ErrorCode.PRINT_SCHEDULE_UNAVAILABLE, "Публичный адрес сайта не настроен",
-        ) from exc
+    template = None
+    template_layout = None
+    booking_url = ""
+    if location.print_template_image_id:
+        try:
+            template = await run_in_threadpool(photo_library.read_large_image, location.print_template_image_id)
+            template_layout = TemplateLayout.model_validate(location.print_template_layout)
+        except (OSError, ValueError) as exc:
+            raise _print_error(
+                503, ErrorCode.PRINT_SCHEDULE_UNAVAILABLE, "Макет недоступен. Выберите его заново.",
+            ) from exc
+    else:
+        if location.kind != "studio":
+            raise _print_error(409, ErrorCode.PRINT_SCHEDULE_UNAVAILABLE, "Выберите макет для локации")
+        if not short_title:
+            raise _print_error(409, ErrorCode.PRINT_STUDIO_LINK_MISSING, "Укажите короткое название студии")
+        try:
+            booking_url = studio_booking_link(short_title)
+        except ValueError as exc:
+            raise _print_error(
+                503, ErrorCode.PRINT_SCHEDULE_UNAVAILABLE, "Публичный адрес сайта не настроен",
+            ) from exc
     events = await get_printable_events(session, params)
     jpeg = params.format == "jpg"
     try:
@@ -258,6 +273,9 @@ async def export_print_schedule(
             events=events,
             period=params.mode == "period",
             jpeg=jpeg,
+            template=template,
+            template_layout=template_layout,
+            include_date=params.include_date,
         )
     except PrintScheduleOverflowError as exc:
         raise _print_error(
@@ -274,7 +292,7 @@ async def export_print_schedule(
     except Exception as exc:
         logger.exception("Could not render print schedule for location %s", location.id)
         raise _print_error(500, ErrorCode.PRINT_RENDER_FAILED, "Не удалось создать афишу") from exc  # noqa: RUF001
-    filename = f"schedule-{short_title}-{params.start.isoformat()}.{params.format}"
+    filename = f"schedule-{short_title or location.id}-{params.start.isoformat()}.{params.format}"
     return Response(
         content,
         media_type="image/jpeg" if jpeg else "application/pdf",
@@ -702,4 +720,44 @@ async def set_location_logo_from_library(
     except OSError as exc:
         raise HTTPException(404, "Изображение недоступно") from exc
     await _replace_print_logo(session, location_id, "hotel", old, key)
+    return Response(status_code=204)
+
+
+@router.put(
+    "/{location_id}/print-template", status_code=204,
+    dependencies=[*_WRITE_GUARD, Depends(require_permission("photos:read"))],
+)
+async def set_print_template(
+    location_id: str, body: TemplateSelection, session: SessionDep,
+    scope: Annotated[ScopeContext, Depends(get_scope)],
+) -> Response:
+    if await session.scalar(select(Location.id).where(Location.id == location_id)) is None:
+        raise _print_error(404, ErrorCode.LOCATION_NOT_FOUND, "Локация не найдена")
+    image = await photo_library.get_visible_image(
+        session, body.image_id, "general", user_id=scope.user_id, master_key=scope.master_key,
+    )
+    if image is None:
+        raise HTTPException(404, "Изображение не найдено")
+    await session.rollback()
+    try:
+        raw = await run_in_threadpool(photo_library.read_large_image, body.image_id)
+        if not await run_in_threadpool(valid_template, raw):
+            raise _print_error(422, ErrorCode.FILE_INVALID_TYPE, "Нужен вертикальный макет с пропорциями A4")
+    except OSError as exc:
+        raise HTTPException(404, "Изображение недоступно") from exc
+    await session.execute(update(Location).where(Location.id == location_id).values(
+        print_template_image_id=body.image_id, print_template_layout=body.layout.model_dump(),
+    ))
+    await session.commit()
+    return Response(status_code=204)
+
+
+@router.delete("/{location_id}/print-template", status_code=204, dependencies=_WRITE_GUARD)
+async def remove_print_template(location_id: str, session: SessionDep) -> Response:
+    if await session.scalar(select(Location.id).where(Location.id == location_id)) is None:
+        raise _print_error(404, ErrorCode.LOCATION_NOT_FOUND, "Локация не найдена")
+    await session.execute(update(Location).where(Location.id == location_id).values(
+        print_template_image_id=None, print_template_layout=None,
+    ))
+    await session.commit()
     return Response(status_code=204)

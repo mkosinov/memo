@@ -136,6 +136,7 @@ function providersElement() {
     <QueryClientProvider client={queryClient}>
       <UIProvider>
         <UserSettingsProvider>
+          <div id="mobile-schedule-actions" />
           <Topbar />
         </UserSettingsProvider>
       </UIProvider>

@@ -87,7 +87,7 @@ export function PrintScheduleDialog({ selectedDay, filterLocationIds, onClose }:
         }>
         <div className="w-full overflow-auto px-6 pb-4 text-sm">
           <div role="tablist" aria-label="Разделы печати"
-            className="sticky top-0 z-10 mb-3 flex gap-2 border-b border-line bg-white py-2"
+            className="sticky top-0 z-[var(--z-base)] mb-3 flex gap-2 border-b border-line bg-white py-2"
             onKeyDown={(event) => {
               if (savingLabels || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
               event.preventDefault();

@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/test';
 import { useMasterSession } from './fixtures/master-session';
@@ -5,9 +7,15 @@ import { resolveBackendUrl } from './lib/backend-url';
 
 async function openPrintDialog(page: Page, date = '2026-12-30', view = 'week') {
   await page.goto(`/schedule?view=${view}&date=${date}`);
-  await page.getByRole('button', { name: 'Печать расписания' }).click();
+  await expect(page.getByTestId('topbar')).toBeVisible();
+  const panel = page.getByTestId('right-panel');
+  if (!(await panel.isVisible())) await page.getByTestId('stamp-toggle').click();
+  const week = panel.getByRole('button', { name: 'Неделя', exact: true });
+  await expect(week).toBeVisible();
+  if (await week.getAttribute('aria-expanded') === 'false') await week.click();
+  await panel.getByRole('button', { name: 'Печать расписания' }).click();
   const dialog = page.getByRole('dialog', { name: 'Печать расписания' });
-  const studios = dialog.getByLabel('Студия');
+  const studios = dialog.getByLabel('Локация');
   await expect.poll(() => studios.locator('option').count()).toBeGreaterThan(1);
   await studios.selectOption({ index: 1 });
   return dialog;
@@ -59,30 +67,45 @@ test('print-studio-week', async ({ page }) => {
   expect(calls[0].get('start')).toBe('2026-12-28');
 });
 
-test('print-studio-branding', async ({ page, request }) => {
+test('saves an uploaded print template from the fullscreen location editor', async ({ page, request }) => {
   const backend = resolveBackendUrl();
   const response = await request.get(`${backend}/api/v1/locations/all`);
   expect(response.ok()).toBeTruthy();
   const locations: Array<{ id: string; title: string; kind: string; is_public: boolean }> = await response.json();
   const studio = locations.find((location) => location.kind === 'studio' && location.is_public);
   expect(studio).toBeDefined();
-  await page.goto('/locations');
-  await page.getByText(studio!.title, { exact: true }).first().click();
-  const logoPath = `${backend}/api/v1/locations/${studio!.id}/print-logos/hotel`;
-  const uploaded = page.waitForResponse((response) =>
-    response.url().endsWith('/print-logos/hotel') && response.request().method() === 'PUT');
-  await page.getByLabel('Логотип локации').setInputFiles({
-    name: 'hotel.png',
-    mimeType: 'image/png',
-    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGMUMgljYGBgYgADAAc2AKDFzusaAAAAAElFTkSuQmCC', 'base64'),
-  });
-  expect((await uploaded).status()).toBe(204);
-  expect((await request.get(logoPath)).status()).toBe(200);
-  const removed = page.waitForResponse((response) =>
-    response.url().endsWith('/print-logos/hotel') && response.request().method() === 'DELETE');
-  await page.getByRole('group', { name: 'Логотип локации' }).getByRole('button', { name: 'Удалить' }).click();
-  expect((await removed).status()).toBe(204);
-  expect((await request.get(logoPath)).status()).toBe(404);
+  const locationUrl = `${backend}/api/v1/locations/${studio!.id}`;
+  try {
+    await page.goto('/locations');
+    await page.getByText(studio!.title, { exact: true }).first().click();
+    await page.getByRole('button', { name: 'Выбрать изображение', exact: true }).click();
+    const library = page.getByRole('dialog', { name: 'Медиатека' });
+    const file = 'print-schedule-e2e-a4.jpg';
+    const background = await readFile(resolve(__dirname, '../../../backend/src/services/print_schedule_assets/background.jpg'));
+    const chooser = page.waitForEvent('filechooser');
+    await library.getByRole('button', { name: 'Загрузить файлы' }).click();
+    await (await chooser).setFiles({ name: file, mimeType: 'image/jpeg', buffer: background });
+    await library.getByRole('radio', { name: file }).check();
+    await library.getByRole('button', { name: 'Выбрать (1)', exact: true }).click();
+
+    const editor = page.getByRole('dialog', { name: 'Печатный макет расписания' });
+    await expect(editor).toBeVisible();
+    await editor.getByRole('button', { name: 'Переместить область' }).press('ArrowRight');
+    await editor.getByRole('button', { name: 'Готово' }).click();
+    await expect(editor).toBeHidden();
+
+    const saving = page.waitForResponse((response) =>
+      response.url() === locationUrl && response.request().method() === 'PUT');
+    await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    const saved = await saving;
+    expect(saved.ok()).toBeTruthy();
+    const persisted = await request.get(locationUrl);
+    const location = await persisted.json();
+    expect(location.print_template_image_id).toBeTruthy();
+    expect(location.print_template_layout.day_x).toBeCloseTo(15.5);
+  } finally {
+    await request.delete(`${locationUrl}/print-template`);
+  }
 });
 
 test('print-from-day-view', async ({ page }) => {

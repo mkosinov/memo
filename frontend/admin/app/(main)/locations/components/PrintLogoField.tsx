@@ -90,7 +90,7 @@ export function PrintLogoField({ locationId, kind, label, present }: Props) {
           <button type="button" aria-label="Требования к логотипу" aria-expanded={infoOpen}
             className="flex h-4 w-4 items-center justify-center rounded-full border border-gray-400 text-[10px] text-gray-500"
             onClick={() => setInfoOpen((open) => !open)}>i</button>
-          {infoOpen && <span className="absolute left-0 top-full z-10 mt-1 w-64 rounded-lg border border-gray-200 bg-white p-3 text-sm font-normal text-gray-900 shadow-lg">
+          {infoOpen && <span className="absolute left-0 top-full z-[var(--z-base)] mt-1 w-64 rounded-lg border border-gray-200 bg-white p-3 text-sm font-normal text-gray-900 shadow-lg">
             До 800 × 800 пикселей и 1 МиБ. Для прозрачного фона загрузите PNG или WebP. Рекомендуемый размер 600 × 400 пикселей с сохранением пропорций.
           </span>}
         </span>

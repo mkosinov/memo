@@ -1,7 +1,7 @@
 import { test, expect } from '../fixtures/test';
 import type { Page } from '@playwright/test';
 import { installReferenceWeekClock, closeModal } from '../fixtures/helpers';
-import { queryDBRow, queryDBRows } from '../fixtures/db-query';
+import { queryDBRows } from '../fixtures/db-query';
 import { SEED_WEEK_MONDAY } from '../fixtures/seed-week';
 import { gotoMobileScheduleDay, gotoMobileScheduleWeek, expectDesktopChromeAbsent } from './helpers';
 
@@ -33,8 +33,7 @@ import { gotoMobileScheduleDay, gotoMobileScheduleWeek, expectDesktopChromeAbsen
  *   - scenario 2 entry: LONG-PRESSING an EMPTY slot in a day column opens
  *     the create form (activity-details-modal) with the tapped column's
  *     location pre-checked and the slot's calendar date+time;
- *   - scenario 3 entry: the header «+» opens the SAME create form with NO
- *     location checked and the selected day at 00:00 (no substitution).
+ *   - a short tap on an empty slot does not open the create form.
  *
  * Data is resolved from the seeded reference week by business keys
  * (GH #491 style — SQL over the fixed Monday 2026-06-01), no literal seed
@@ -115,12 +114,6 @@ function slotDatetimeValue(slotIndex: number): string {
   const hh = String(Math.floor(minutes / 60)).padStart(2, '0');
   const mm = String(minutes % 60).padStart(2, '0');
   return `${SEED_DAY}T${hh}:${mm}`;
-}
-
-/** Seeded location count — the create form renders one checkbox per dictionary row. */
-function resolveLocationCount(): number {
-  const row = queryDBRow('SELECT COUNT(*) AS c FROM locations');
-  return Number(row?.c ?? 0);
 }
 
 /**
@@ -324,31 +317,13 @@ test.describe('#808 — входы создания (сценарии 2–3): о
     await expect(page.getByTestId('activity-details-modal')).toHaveCount(0);
   });
 
-  test('the header «+» opens the create form with NO location and the selected day', async ({ page }) => {
-    const locationCount = resolveLocationCount();
-    if (locationCount === 0) throw new Error('mobile day spec: the location dictionary is empty');
-
-    await gotoMobileScheduleDay(page, SEED_DAY);
-
-    // The «+» lives in the mobile header (self-filled on /schedule below md).
-    const createBtn = page.getByTestId('mobile-create-btn');
-    await expect(createBtn).toBeVisible();
-    await createBtn.tap();
-
-    // Same create-form dialog — no substitution this time.
-    await expect(page.getByTestId('activity-details-modal')).toBeVisible();
-
-    // The full dictionary renders, NOTHING pre-checked.
-    const checks = page.locator('[data-testid="create-location"] [data-testid="create-location-check"]');
-    await expect(checks).toHaveCount(locationCount);
-    for (let i = 0; i < locationCount; i++) {
-      await expect(checks.nth(i)).not.toBeChecked();
-    }
-
-    // No slot minutes — the selected day at 00:00 (createDefaults.startMinutes=0).
-    await expect(page.getByTestId('create-datetime')).toHaveValue(`${SEED_DAY}T00:00`);
-
-    await closeModal(page);
+  test('a short tap on a free slot does not open the create form', async ({ page }) => {
+    const { idle } = resolveDayLocations();
+    expect(idle.length).toBeGreaterThan(0);
+    await gotoMobileScheduleDay(page, SEED_DAY, 'locations');
+    await expect(page.getByTestId('mobile-create-btn')).toHaveCount(0);
+    const slot = page.getByTestId(`mobile-day-slot-${idle[0].id}-0`);
+    await slot.tap();
     await expect(page.getByTestId('activity-details-modal')).toHaveCount(0);
   });
 });

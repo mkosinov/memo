@@ -276,7 +276,7 @@ export function PrintTemplateField({
                     style={{ left: percent(layout.x), top: percent(layout.y), width: percent(layout.width), height: percent(layout.height) }}
                     onPointerDown={(event) => startDrag(event, 'move')}>
                     <button type="button" aria-label="Переместить область" title="Переместить область"
-                      className="absolute -left-3 -top-3 z-10 grid size-11 cursor-move touch-none place-items-center rounded-lg border border-blue-200 bg-white text-lg text-blue-700 shadow"
+                      className="absolute -left-3 -top-3 z-[var(--z-base)] grid size-11 cursor-move touch-none place-items-center rounded-lg border border-blue-200 bg-white text-lg text-blue-700 shadow"
                       onPointerDown={(event) => startDrag(event, 'move')} onKeyDown={(event) => nudge(event, 'move')}>✥</button>
                     {(['day_end', 'time_end'] as const).map((handle) => (
                       <button key={handle} type="button"
@@ -285,11 +285,11 @@ export function PrintTemplateField({
                         style={{ left: percent(layout[handle]) }}
                         onPointerDown={(event) => startDrag(event, handle)} onKeyDown={(event) => nudge(event, handle)}>
                         <span className="absolute inset-y-0 w-px bg-blue-600" />
-                        <span className="z-10 rounded border border-blue-200 bg-white px-2 py-1 text-blue-700 shadow">↔</span>
+                        <span className="z-[var(--z-base)] rounded border border-blue-200 bg-white px-2 py-1 text-blue-700 shadow">↔</span>
                       </button>
                     ))}
                     <button type="button" aria-label="Изменить размер области" title="Изменить размер области"
-                      className="absolute -bottom-3 -right-3 z-10 grid size-11 cursor-nwse-resize touch-none place-items-center rounded-lg bg-blue-600 text-lg text-white shadow"
+                      className="absolute -bottom-3 -right-3 z-[var(--z-base)] grid size-11 cursor-nwse-resize touch-none place-items-center rounded-lg bg-blue-600 text-lg text-white shadow"
                       onPointerDown={(event) => startDrag(event, 'resize')} onKeyDown={(event) => nudge(event, 'resize')}>↘</button>
                   </div>
                 </div>

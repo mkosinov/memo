@@ -247,42 +247,50 @@ def _template_schedule(
     include_date: bool, layout: PrintLayout,
 ) -> None:
     def x(percent: float) -> float:
-        return _WIDTH * percent / 100
+        return float(_WIDTH * percent / 100)
 
     y = _HEIGHT * placement.start_y / 100
+    bottom = _HEIGHT * (placement.bottom or 95) / 100
     size = placement.font_size
+    descent = pdfmetrics.getDescent(_REGULAR, size)
+    lefts = (placement.day_x, placement.time_x, placement.title_x)
+    rights = (*lefts[1:], placement.right)
     for day, group in groupby(events, key=lambda event: event.start.date()):
-        first = True
-        for event in group:
-            day_label = _DAYS[day.weekday()] if first else ""
-            if first and include_date:
-                day_label += f" {day:%d.%m}"
-            columns = (
-                (placement.day_x, x(placement.time_x) - x(placement.day_x) - 3, day_label),
-                (placement.time_x, x(placement.title_x) - x(placement.time_x) - 3, event.start.strftime("%H:%M")),
-            )
-            count = 1
-            for left, width, value in columns:
-                if width <= 0:
+        for index, event in enumerate(group):
+            label = _DAYS[day.weekday()] if index == 0 else ""
+            if label and include_date:
+                label += f" {day:%d.%m}"
+            time = event.start.strftime("%H:%M")
+            title = [
+                (word, font, size if font == _REGULAR else size * .77)
+                for word, font, _ in _event_words(event)
+            ]
+            columns = []
+            for words, left, right in zip(
+                ([(word, _REGULAR, size) for word in label.split()], [(time, _REGULAR, size)], title),
+                lefts, rights, strict=True,
+            ):
+                width = x(right - left) - 2
+                if width <= 0 or any(
+                    pdfmetrics.stringWidth(char, font, font_size) > width
+                    for word, font, font_size in words for char in word
+                ):
                     layout.overflow = True
-                    continue
-                lines = list(_wrap([(word, _REGULAR, size) for word in value.split()], width, layout))
-                count = max(count, len(lines))
-                for index, line in enumerate(lines):
-                    _text(canvas, " ".join(word for word, _, _ in line), x(left), y + index * placement.line_height, size)
-            words = [(word, font, size if font == _REGULAR else size * .77)
-                     for word, font, _ in _event_words(event)]
-            title_lines = list(_wrap(words, x(placement.right) - x(placement.title_x), layout))
-            count = max(count, len(title_lines))
-            for index, line in enumerate(title_lines):
-                cursor = x(placement.title_x)
-                for word, font, font_size in line:
-                    _text(canvas, word, cursor, y + index * placement.line_height, font_size, font)
-                    cursor += pdfmetrics.stringWidth(word + " ", font, font_size)
-            if y + (count - 1) * placement.line_height > _HEIGHT * .95:
+                    return
+                columns.append(list(_wrap(words, width, layout)))
+
+            count = max(1, *(len(lines) for lines in columns))
+            if y + (count - 1) * placement.line_height - descent > bottom:
                 layout.overflow = True
+                return
+
+            for lines, left in zip(columns, lefts, strict=True):
+                for row, line in enumerate(lines):
+                    cursor = x(left)
+                    for word, font, font_size in line:
+                        _text(canvas, word, cursor, y + row * placement.line_height, font_size, font)
+                        cursor += pdfmetrics.stringWidth(word + " ", font, font_size)
             y += count * placement.line_height
-            first = False
 
 
 def render_print_schedule(
@@ -297,13 +305,17 @@ def render_print_schedule(
     template: bytes | None = None,
     template_layout: TemplateLayout | None = None,
     include_date: bool = True,
+    preview: bool = False,
 ) -> tuple[bytes, bool]:
     _load_fonts()
     layout = PrintLayout()
     output = BytesIO()
     canvas = Canvas(output, pagesize=A4, initialFontName=_REGULAR)
     if template is not None and template_layout is not None:
-        canvas.drawImage(ImageReader(BytesIO(template)), 0, 0, _WIDTH, _HEIGHT)
+        canvas.drawImage(
+            ImageReader(BytesIO(template)), 0, 0, _WIDTH, _HEIGHT,
+            preserveAspectRatio=True, mask="auto",
+        )
         _template_schedule(canvas, events, template_layout, include_date, layout)
     else:
         canvas.drawImage(_background(), 0, 0, _WIDTH, _HEIGHT)
@@ -313,22 +325,25 @@ def render_print_schedule(
         if hint:
             _centered(canvas, f"Как найти: {hint}", 389, 629, 290, 13.12, layout)
         last_baseline = _schedule(canvas, events, period and include_date, layout)
-        _centered(canvas, "* В другое удобное для вас время проводим индивидуальные мастер-классы",
-                  349, last_baseline + 28.1, 390, 9, layout)
+        _centered(
+            canvas, "* В другое удобное для вас время проводим индивидуальные мастер-классы",  # noqa: RUF001
+            349, last_baseline + 28.1, 390, 9, layout,
+        )
     canvas.showPage()
     canvas.save()
-    if not jpeg:
+    if not jpeg and not preview:
         return output.getvalue(), layout.overflow
 
+    dpi = 110 if preview else 300
     with _PDFIUM_LOCK, pypdfium2.PdfDocument(output.getvalue()) as pdf:
         page = pdf[0]
-        bitmap = page.render(scale=300 / 72)
+        bitmap = page.render(scale=dpi / 72)
         try:
             with bitmap.to_pil() as image:
-                size = tuple(round(dimension * 300 / 72) for dimension in A4)
+                size = tuple(round(dimension * dpi / 72) for dimension in A4)
                 jpeg_output = BytesIO()
                 image.convert("RGB").crop((0, 0, *size)).save(
-                    jpeg_output, "JPEG", quality=95, dpi=(300, 300)
+                    jpeg_output, "JPEG", quality=95, dpi=(dpi, dpi)
                 )
                 return jpeg_output.getvalue(), layout.overflow
         finally:

@@ -95,3 +95,75 @@ def test_reports_unprovisioned_design_fonts(api_client, create_location, monkeyp
     result = api_client.get(PATH, params=_params(create_location()))
     assert result.status_code == 503
     assert result.json()["detail"]["code"] == "PRINT_SCHEDULE_UNAVAILABLE"
+
+
+def test_custom_layout_uses_media_background_and_exports_when_overflowing(
+    api_client, create_location, create_activity, monkeypatch, tmp_path,
+):
+    from uuid import uuid4
+
+    from src.models.photo_library import ROOT_IDS
+
+    monkeypatch.setattr(settings, "FILES_DIR", str(tmp_path))
+    monkeypatch.setattr(settings, "PHOTO_LIBRARY_UPLOADS_ENABLED", True)
+    fonts = Path(__file__).with_name("fixtures") / "print_fonts"
+    pdfmetrics.registerFont(TTFont("ScheduleRegular", str(fonts / "LiberationSans-Regular.ttf")))
+    pdfmetrics.registerFont(TTFont("ScheduleItalic", str(fonts / "LiberationSans-Italic.ttf")))
+    monkeypatch.setattr(print_schedule_render, "_load_fonts", lambda: None)
+
+    image_data = BytesIO()
+    with Image.new("RGB", (1414, 2000), "white") as image:
+        # A horizontal logo marking 10% of the page width and 2% of its height.
+        image.paste((225, 0, 0), (141, 200, 283, 240))
+        image.save(image_data, "PNG")
+    upload = api_client.post(
+        "/api/v1/photo-library/upload",
+        data={"purpose": "general", "folder_id": ROOT_IDS["general"], "operation_id": str(uuid4())},
+        files={"file": ("layout.png", image_data.getvalue(), "image/png")},
+    )
+    assert upload.status_code == 201, upload.text
+    studio = create_location()
+    other = create_location()
+    create_activity(location_id=studio["id"], start=datetime(2026, 12, 28, 12))
+    location_path = f"/api/v1/locations/{studio['id']}"
+    path = f"{location_path}/print-template"
+    image_id = upload.json()["id"]
+    layout = {"font_size": 24, "line_height": 26, "time_x": 40, "title_x": 54}
+    selection = {"image_id": image_id, "layout": layout}
+    response = api_client.put(path, json=selection)
+    assert response.status_code == 204, response.text
+    assert api_client.get(location_path).json()["print_template_image_id"] == image_id
+    assert api_client.get(f"/api/v1/locations/{other['id']}").json()["print_template_image_id"] is None
+
+    preview = api_client.post(f"{path}/preview", json=selection)
+    assert preview.status_code == 200, preview.text
+
+    pdf_response = api_client.get(PATH, params=_params(studio, include_date="true"))
+    assert pdf_response.status_code == 200, pdf_response.text
+    with pypdfium2.PdfDocument(pdf_response.content) as pdf:
+        page = pdf[0]
+        assert page.get_size() == pytest.approx((595.28, 841.89), abs=0.01)
+        assert "28.12" in page.get_textpage().get_text_range()
+    jpg_response = api_client.get(PATH, params=_params(studio, format="jpg"))
+    assert jpg_response.status_code == 200, jpg_response.text
+    for response in [preview, jpg_response]:
+        with Image.open(BytesIO(response.content)) as image:
+            def green_at(x: float, y: float) -> int:
+                return image.getpixel((round(image.width * x), round(image.height * y)))[1]
+
+            assert green_at(0.15, 0.11) < 60
+            assert green_at(0.22, 0.11) > 225
+            assert green_at(0.15, 0.13) > 225
+
+    selection["layout"] = layout | {"bottom": 40.1}
+    assert api_client.put(path, json=selection).status_code == 204
+    overflow = api_client.get(PATH, params=_params(studio))
+    assert overflow.status_code == 200
+    assert overflow.headers["X-Print-Schedule-Overflow"] == "true"
+
+    (tmp_path / "photo-library" / "images" / image_id / "large.webp").unlink()
+    unavailable = api_client.get(PATH, params=_params(studio))
+    assert unavailable.status_code == 503
+    assert api_client.get(location_path).json()["print_template_image_id"] == image_id
+    assert api_client.delete(path).status_code == 204
+    assert api_client.get(location_path).json()["print_template_image_id"] is None

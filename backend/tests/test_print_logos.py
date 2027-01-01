@@ -5,7 +5,7 @@ from io import BytesIO
 import pytest
 from PIL import Image
 
-from src.services.print_logos import MAX_LOGO_BYTES, logo_path
+from src.services.print_logos import MAX_LOGO_BYTES, MAX_LOGO_SIDE, logo_path
 
 pytestmark = pytest.mark.api
 
@@ -52,14 +52,14 @@ def test_independent_logos_survive_location_edits(api_client, create_location):
     ("payload", "status"),
     [
         pytest.param(b"fake PNG", 422, id="invalid-image"),
-        pytest.param(_png((2049, 1)), 422, id="dimension-limit"),
+        pytest.param(_png((MAX_LOGO_SIDE + 1, 1)), 422, id="dimension-limit"),
         pytest.param(b"x" * (MAX_LOGO_BYTES + 1), 413, id="byte-limit"),
     ],
 )
 def test_rejecting_upload_preserves_old_logo(api_client, create_location, payload, status):
     base = f"/api/v1/locations/{create_location()['id']}"
     path = f"{base}/print-logos/hotel"
-    assert _upload(api_client, path, _png((2048, 1))).status_code == 204
+    assert _upload(api_client, path, _png((MAX_LOGO_SIDE, 1))).status_code == 204
     old = api_client.get(base).json()["print_hotel_logo_key"]
     assert _upload(api_client, path, payload).status_code == status
     assert api_client.get(base).json()["print_hotel_logo_key"] == old

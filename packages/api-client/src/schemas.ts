@@ -312,7 +312,7 @@ export const LocationResponseSchema = z.object({
   print_template_image_id: z.string().nullish(),
   print_template_layout: z.object({
     day_x: z.number(), time_x: z.number(), title_x: z.number(),
-    start_y: z.number(), right: z.number(), font_size: z.number(), line_height: z.number(),
+    start_y: z.number(), right: z.number(), bottom: z.number().nullish(), font_size: z.number(), line_height: z.number(),
   }).nullish(),
   id: z.string(),
   title: z.string(),

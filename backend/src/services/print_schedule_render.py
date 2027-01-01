@@ -291,6 +291,7 @@ def _template_schedule(
                         _text(canvas, word, cursor, y + row * placement.line_height, font_size, font)
                         cursor += pdfmetrics.stringWidth(word + " ", font, font_size)
             y += count * placement.line_height
+        y += placement.line_height
 
 
 def render_print_schedule(

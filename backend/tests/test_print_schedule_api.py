@@ -98,7 +98,7 @@ def test_reports_unprovisioned_design_fonts(api_client, create_location, monkeyp
 
 
 def test_custom_layout_uses_media_background_and_exports_when_overflowing(
-    api_client, create_location, create_activity, monkeypatch, tmp_path,
+    api_client, create_location, create_activity, create_service, monkeypatch, tmp_path,
 ):
     from uuid import uuid4
 
@@ -124,11 +124,13 @@ def test_custom_layout_uses_media_background_and_exports_when_overflowing(
     assert upload.status_code == 201, upload.text
     studio = create_location()
     other = create_location()
-    create_activity(location_id=studio["id"], start=datetime(2026, 12, 28, 12))
+    service = create_service(title="Акрил", min_age=0, max_age=None)
+    for start in (datetime(2026, 12, 28, 12), datetime(2026, 12, 28, 14), datetime(2026, 12, 30, 12)):
+        create_activity(location_id=studio["id"], service_id=service["id"], start=start)
     location_path = f"/api/v1/locations/{studio['id']}"
     path = f"{location_path}/print-template"
     image_id = upload.json()["id"]
-    layout = {"font_size": 24, "line_height": 26, "time_x": 40, "title_x": 54}
+    layout = {"font_size": 24, "line_height": 26, "time_x": 47, "title_x": 61}
     selection = {"image_id": image_id, "layout": layout}
     location_update = {field: studio[field] for field in ("title", "capacity", "short_title")}
     response = api_client.put(location_path, json=location_update | {"print_template": selection})
@@ -154,7 +156,14 @@ def test_custom_layout_uses_media_background_and_exports_when_overflowing(
     with pypdfium2.PdfDocument(pdf_response.content) as pdf:
         page = pdf[0]
         assert page.get_size() == pytest.approx((595.28, 841.89), abs=0.01)
-        assert "28.12" in page.get_textpage().get_text_range()
+        text = page.get_textpage()
+        assert "28.12" in text.get_text_range()
+        noon = text.search("12:00")
+        first = text.get_charbox(noon.get_next()[0])[1]
+        same_day = text.get_charbox(text.search("14:00").get_next()[0])[1]
+        next_day = text.get_charbox(noon.get_next()[0])[1]
+        assert first - same_day == pytest.approx(26, abs=0.1)
+        assert same_day - next_day == pytest.approx(52, abs=0.1)
     jpg_response = api_client.get(PATH, params=_params(studio, format="jpg"))
     assert jpg_response.status_code == 200, jpg_response.text
     for response in [preview, jpg_response]:

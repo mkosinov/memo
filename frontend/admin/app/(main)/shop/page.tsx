@@ -14,7 +14,7 @@ type Kind = AdminShopOffer['kind'];
 const button = 'rounded border px-3 py-2 disabled:opacity-50';
 const input = 'rounded border px-3 py-2';
 
-function OfferForm({ initial, done }: { initial: AdminShopOffer | null; done: (saved?: AdminShopOffer) => void }) {
+function OfferForm({ initial, done }: { initial: AdminShopOffer | null; done: (saved?: AdminShopOffer) => Promise<void> }) {
   const [offer, setOffer] = useState(initial);
   const [kind, setKind] = useState<Kind>(initial?.kind ?? 'painting');
   const [photoIds, setPhotoIds] = useState(initial?.photo_ids ?? []);
@@ -41,7 +41,7 @@ function OfferForm({ initial, done }: { initial: AdminShopOffer | null; done: (s
       fields = Object.fromEntries(Object.entries(fields).filter(([field, value]) =>
         JSON.stringify(value) !== JSON.stringify(initial[field as keyof AdminShopOffer])));
       if (Object.keys(fields).length === 0) {
-        done();
+        await done();
         return;
       }
     }
@@ -53,7 +53,7 @@ function OfferForm({ initial, done }: { initial: AdminShopOffer | null; done: (s
       const saved = offer
         ? await updateAdminShopOffer(offer.id, { ...fields, expected_revision: offer.revision })
         : await createAdminShopOffer({ kind, ...fields });
-      done(saved);
+      await done(saved);
     } catch (failure) {
       const stale = failure instanceof ApiError && failure.status === 409;
       setConflict(stale);
@@ -131,7 +131,7 @@ function OfferForm({ initial, done }: { initial: AdminShopOffer | null; done: (s
         <button type="submit" className={button} disabled={pending || conflict}>Сохранить</button>
         {offer && <button type="submit" value="publication" formNoValidate className={button} disabled={pending || conflict}>{offer.published ? 'Скрыть' : 'Опубликовать'}</button>}
         {offer?.kind === 'painting' && <button type="submit" value="sale" formNoValidate className={button} disabled={pending || conflict}>{offer.sold ? 'Вернуть в наличие' : 'Отметить проданной'}</button>}
-        <button type="button" className={button} onClick={() => done()}>Закрыть</button>
+        <button type="button" className={button} onClick={() => void done()}>Закрыть</button>
       </div>
     </form>
   );
@@ -142,17 +142,19 @@ function Catalog() {
   const [page, setPage] = useState(1);
   const [editor, setEditor] = useState<AdminShopOffer | null>();
   const queryClient = useQueryClient();
-  const key = ['admin-catalog', page, id];
-  const catalog = useQuery({ queryKey: key, queryFn: () => listAdminShopOffers(page, id) });
-  function closeEditor(saved?: AdminShopOffer) {
-    if (saved && catalog.data) {
-      queryClient.setQueryData(key, {
-        ...catalog.data,
-        items: catalog.data.items.map((item) => item.id === saved.id ? saved : item),
-      });
+  const queryKey = ['admin-catalog', page, id];
+  const catalog = useQuery({ queryKey, queryFn: ({ signal }) => listAdminShopOffers(page, id, signal) });
+  async function closeEditor(saved?: AdminShopOffer) {
+    if (saved) {
+      // Invalidating a pending first load can reuse its pre-save response.
+      await queryClient.cancelQueries({ queryKey: ['admin-catalog'] });
+      queryClient.setQueryData<typeof catalog.data>(queryKey, (current) => current && ({
+        ...current,
+        items: current.items.map((item) => item.id === saved.id ? saved : item),
+      }));
+      await queryClient.invalidateQueries({ queryKey: ['admin-catalog'] });
     }
     setEditor(undefined);
-    if (saved) void queryClient.invalidateQueries({ queryKey: ['admin-catalog'] });
   }
   return (
     <main className="space-y-4 p-4">

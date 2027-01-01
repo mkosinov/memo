@@ -36,6 +36,7 @@ test('painting_publish and painting_move_and_hide', async ({ page, request }) =>
   const created = await create;
   expect(created.status(), await created.text()).toBe(201);
   const { id } = await created.json();
+  await expect(page.getByRole('button', { name: 'Закрыть', exact: true })).toHaveCount(0);
 
   async function checkCatalog(expectedStudio: string | null) {
     const response = await request.get(`${backend}/api/v1/public/shop/paintings`);
@@ -69,16 +70,39 @@ test('painting_publish and painting_move_and_hide', async ({ page, request }) =>
 });
 
 test('certificate_offer_edit and catalog_conflict', async ({ page, request }) => {
+  let releaseInitialList!: () => void;
+  const initialListHeld = new Promise<void>((resolve) => { releaseInitialList = resolve; });
+  let markInitialListRead!: () => void;
+  const initialListRead = new Promise<void>((resolve) => { markInitialListRead = resolve; });
+  let firstList = true;
+  await page.route(/\/api\/v1\/shop\/offers\?/, async (route) => {
+    if (!firstList || route.request().method() !== 'GET') return route.fallback();
+    firstList = false;
+    const stale = await route.fetch();
+    markInitialListRead();
+    await initialListHeld;
+    await route.fulfill({ response: stale });
+  });
+
   await page.goto('/shop');
-  await page.getByRole('button', { name: 'Создать предложение' }).click();
-  await page.getByLabel('Тип товара').selectOption('certificate');
-  await page.getByLabel('Цена, ₽').fill('2800');
-  await page.getByLabel('Номинал, ₽').fill('3000');
-  const save = page.waitForResponse((response) => response.url() === offers && response.request().method() === 'POST');
-  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
-  const created = await save;
-  expect(created.status(), await created.text()).toBe(201);
-  const offer = await created.json();
+  await initialListRead;
+  let offer;
+  try {
+    await page.getByRole('button', { name: 'Создать предложение' }).click();
+    await page.getByLabel('Тип товара').selectOption('certificate');
+    await page.getByLabel('Цена, ₽').fill('2800');
+    await page.getByLabel('Номинал, ₽').fill('3000');
+    const save = page.waitForResponse((response) =>
+      response.url() === offers && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    const created = await save;
+    expect(created.status(), await created.text()).toBe(201);
+    offer = await created.json();
+    await expect(page.getByRole('button', { name: 'Закрыть', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Сертификат 3000 ₽' })).toBeVisible();
+  } finally {
+    releaseInitialList();
+  }
 
   await page.getByRole('button', { name: 'Сертификат 3000 ₽' }).click();
   await page.getByLabel('Цена, ₽').fill('2700');

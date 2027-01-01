@@ -43,10 +43,10 @@ export type PaintingOffer = z.infer<typeof paintingSchema>;
 export type PaintingPage = z.infer<ReturnType<typeof pageSchema<typeof paintingSchema>>>;
 const adminPath = '/api/v1/shop/offers';
 
-export function listAdminShopOffers(page: number, id?: string) {
+export function listAdminShopOffers(page: number, id?: string, signal?: AbortSignal) {
   const params = new URLSearchParams({ page: String(page) });
   if (id) params.set('id', id);
-  return api(`${adminPath}?${params}`, pageSchema(adminOfferSchema));
+  return api(`${adminPath}?${params}`, pageSchema(adminOfferSchema), { signal, cache: 'no-store' });
 }
 
 export function createAdminShopOffer(data: object) {

@@ -130,10 +130,21 @@ def test_custom_layout_uses_media_background_and_exports_when_overflowing(
     image_id = upload.json()["id"]
     layout = {"font_size": 24, "line_height": 26, "time_x": 40, "title_x": 54}
     selection = {"image_id": image_id, "layout": layout}
-    response = api_client.put(path, json=selection)
-    assert response.status_code == 204, response.text
-    assert api_client.get(location_path).json()["print_template_image_id"] == image_id
+    location_update = {field: studio[field] for field in ("title", "capacity", "short_title")}
+    response = api_client.put(location_path, json=location_update | {"print_template": selection})
+    assert response.status_code == 200, response.text
+    assert response.json()["print_template_image_id"] == image_id
     assert api_client.get(f"/api/v1/locations/{other['id']}").json()["print_template_image_id"] is None
+
+    invalid = selection | {"image_id": str(uuid4())}
+    response = api_client.put(
+        location_path, json=location_update | {"title": "Rejected", "print_template": invalid},
+    )
+    assert response.status_code == 404
+    assert api_client.get(location_path).json()["title"] == studio["title"]
+    response = api_client.put(location_path, json=location_update | {"address": "New address"})
+    assert response.status_code == 200, response.text
+    assert response.json()["print_template_image_id"] == image_id
 
     preview = api_client.post(f"{path}/preview", json=selection)
     assert preview.status_code == 200, preview.text
@@ -165,5 +176,6 @@ def test_custom_layout_uses_media_background_and_exports_when_overflowing(
     unavailable = api_client.get(PATH, params=_params(studio))
     assert unavailable.status_code == 503
     assert api_client.get(location_path).json()["print_template_image_id"] == image_id
-    assert api_client.delete(path).status_code == 204
-    assert api_client.get(location_path).json()["print_template_image_id"] is None
+    cleared = api_client.put(location_path, json=location_update | {"print_template": None})
+    assert cleared.status_code == 200
+    assert cleared.json()["print_template_image_id"] is None

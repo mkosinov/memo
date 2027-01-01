@@ -361,7 +361,8 @@ export function LocationModal({
           ))}
           {typeof location?.id === 'string' && (
             <div className="space-y-3">
-              <PrintTemplateField locationId={location.id}
+              <PrintTemplateField key={location.id} locationId={location.id}
+                disabled={isSubmitting} onChange={(selection) => handleChange('print_template', selection)}
                 imageId={typeof location.print_template_image_id === 'string' ? location.print_template_image_id : null}
                 layout={location.print_template_layout as PrintTemplateLayout | null | undefined} />
             </div>

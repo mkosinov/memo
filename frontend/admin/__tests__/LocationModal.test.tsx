@@ -185,3 +185,24 @@ it('saves the cashboxes selected for quick recording', async () => {
     expect.objectContaining({ quick_record_cashbox_ids: ['reception'] }),
   ));
 });
+
+
+it('saves schedule placement through the location submit button', async () => {
+  renderModal(createMockLocationResponse({
+    print_template_image_id: 'template-image',
+    print_template_layout: {
+      day_x: 25, time_x: 34, title_x: 43, start_y: 40, right: 92, font_size: 12, line_height: 16,
+    },
+  }), 'Редактирование локации');
+
+  fillRequired('Альпика');
+  fireEvent.change(screen.getByRole('slider', { name: /Шрифт, пт/ }), { target: { value: '18' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить', exact: true }));
+
+  await waitFor(() => expect(PROPS.onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+    print_template: expect.objectContaining({
+      image_id: 'template-image',
+      layout: expect.objectContaining({ font_size: 18, line_height: 18 }),
+    }),
+  })));
+});

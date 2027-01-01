@@ -1,9 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { invalidateEntities } from '@/lib/invalidate';
-import { apiResponse } from '@memo/api-client';
+import { apiResponse, type PrintTemplateSelection } from '@memo/api-client';
 import { libraryPreviewSrc } from '@/app/components/shared/media-library/mediaLibraryApi';
 import { MediaLibrary } from '@/app/components/shared/media-library/MediaLibrary';
 import { parseApiError } from '@/app/lib/api/parseApiError';
@@ -65,19 +63,17 @@ function toTemplate(value: Layout) {
 }
 
 export function PrintTemplateField({
-  locationId, imageId, layout: initialLayout,
+  locationId, imageId, layout: initialLayout, onChange, disabled,
 }: {
   locationId: string;
   imageId?: string | null;
   layout?: PrintTemplateLayout | null;
+  onChange: (selection: PrintTemplateSelection | null) => void;
+  disabled: boolean;
 }) {
-  const client = useQueryClient();
   const path = `/api/v1/locations/${encodeURIComponent(locationId)}/print-template`;
   const [library, setLibrary] = useState(false);
   const [layout, setLayout] = useState<Layout | null>(() => imageId ? fromTemplate(imageId, initialLayout) : null);
-  const [saved, setSaved] = useState(layout);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   const [previewError, setPreviewError] = useState('');
   const [preview, setPreview] = useState('');
   const [overflow, setOverflow] = useState(false);
@@ -124,25 +120,13 @@ export function PrintTemplateField({
     };
   }, [path, layout, dates, dragging]);
 
-  async function save(next: Layout | null) {
-    setBusy(true);
-    setError('');
-    try {
-      await apiResponse(path, next
-        ? { method: 'PUT', body: JSON.stringify(toTemplate(next)) }
-        : { method: 'DELETE' });
-      void invalidateEntities(client, ['locations']);
-      setSaved(next);
-      setLayout(next);
-      if (!next) {
-        setPreview('');
-        setPreviewError('');
-        setOverflow(false);
-      }
-    } catch (failure) {
-      setError(parseApiError(failure).message);
-    } finally {
-      setBusy(false);
+  function changeLayout(next: Layout | null) {
+    setLayout(next);
+    onChange(next ? toTemplate(next) : null);
+    if (!next) {
+      setPreview('');
+      setPreviewError('');
+      setOverflow(false);
     }
   }
 
@@ -155,7 +139,7 @@ export function PrintTemplateField({
   }
 
   function startDrag(event: PointerEvent, handle: Handle) {
-    if (!layout || busy || !event.isPrimary || event.button !== 0) return;
+    if (!layout || disabled || !event.isPrimary || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
     sheet.current?.setPointerCapture(event.pointerId);
@@ -190,7 +174,7 @@ export function PrintTemplateField({
         changes = { time_end: clamp(initial.time_end + dx / initial.width, initial.day_end + 0.01, 0.99) };
         break;
     }
-    setLayout({ ...initial, ...changes });
+    changeLayout({ ...initial, ...changes });
   }
 
   function stopDrag() {
@@ -202,10 +186,10 @@ export function PrintTemplateField({
     <fieldset className="space-y-3 rounded-lg border border-line p-3 text-sm">
       <legend className="px-1 font-medium">Печатный макет расписания</legend>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={button} disabled={busy} onClick={() => setLibrary(true)}>
+        <button type="button" className={button} disabled={disabled} onClick={() => setLibrary(true)}>
           {layout ? 'Заменить изображение' : 'Выбрать изображение'}
         </button>
-        {saved && <button type="button" className={button} disabled={busy} onClick={() => void save(null)}>Вернуть стандартный макет</button>}
+        {layout && <button type="button" className={button} disabled={disabled} onClick={() => changeLayout(null)}>Удалить выбранный макет</button>}
       </div>
       <p>Выберите готовое изображение A4 с логотипами и QR-кодом. Поддерживаются PNG, JPEG и WebP.</p>
       {layout && (
@@ -213,17 +197,17 @@ export function PrintTemplateField({
           <div className="flex flex-wrap items-end gap-3">
             <label className="flex flex-col gap-1">
               Шрифт, пт
-              <input type="range" min={6} max={36} value={layout.font_size} disabled={busy}
+              <input type="range" min={6} max={36} value={layout.font_size} disabled={disabled}
                 onChange={(event) => {
                   const size = event.target.valueAsNumber;
-                  setLayout({ ...layout, font_size: size, line_height: Math.max(size, layout.line_height) });
+                  changeLayout({ ...layout, font_size: size, line_height: Math.max(size, layout.line_height) });
                 }} />
               <output>{layout.font_size}</output>
             </label>
             <label className="flex flex-col gap-1">
               Интервал строк, пт
-              <input type="range" min={Math.max(8, layout.font_size)} max={60} value={layout.line_height} disabled={busy}
-                onChange={(event) => setLayout({ ...layout, line_height: event.target.valueAsNumber })} />
+              <input type="range" min={Math.max(8, layout.font_size)} max={60} value={layout.line_height} disabled={disabled}
+                onChange={(event) => changeLayout({ ...layout, line_height: event.target.valueAsNumber })} />
               <output>{layout.line_height}</output>
             </label>
             <label className="flex items-center gap-2">
@@ -255,9 +239,7 @@ export function PrintTemplateField({
           </div>
           {overflow && <p role="status" className="text-red-700">Пример не помещается. Увеличьте область или уменьшите шрифт.</p>}
           {previewError && <p role="alert" className="text-red-700">{previewError}</p>}
-          <button type="button" className={button} disabled={busy || dragging || saved === layout}
-            onClick={() => void save(layout)}>Сохранить макет</button>
-          {saved === layout && <span className="ml-2" role="status">Макет сохранён</span>}
+
         </>
       )}
       {library && <MediaLibrary open purpose="general" includeLegacy={false} mode="single" onClose={() => setLibrary(false)}
@@ -265,9 +247,8 @@ export function PrintTemplateField({
           if (!file) return;
           setPreview('');
           setOverflow(false);
-          setLayout({ ...defaults, ...layout, image_id: file.id });
+          changeLayout({ ...defaults, ...layout, image_id: file.id });
         }} />}
-      {error && <p role="alert" className="text-red-700">{error}</p>}
     </fieldset>
   );
 }

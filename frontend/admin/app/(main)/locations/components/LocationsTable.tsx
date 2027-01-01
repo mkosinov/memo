@@ -69,6 +69,7 @@ export function LocationsTable() {
       // boolean (is_private canon) — omitting it would flip the flag back to
       // the backend default on every save.
       is_public: data.is_public as boolean,
+      ...(data.print_template !== undefined && { print_template: data.print_template as LocationUpdate['print_template'] }),
     };
     try {
       await updateLocation.mutateAsync({

@@ -10,7 +10,13 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import asc, select, update
 
-from src.auth.permissions import require_admin, require_permission, verify_fetch_metadata
+from src.auth.permissions import (
+    AuthedUser,
+    require_admin,
+    require_permission,
+    require_session,
+    verify_fetch_metadata,
+)
 from src.auth.scope import ScopeContext, get_scope
 from src.db import SessionDep
 from src.domain.deletion import (
@@ -354,9 +360,14 @@ async def update_location(
     data: LocationUpdate,
     service: _ServiceDep,
     session: SessionDep,
+    authed: Annotated[AuthedUser, Depends(require_session)],
+    scope: Annotated[ScopeContext, Depends(get_scope)],
 ) -> LocationResponse:
     """Full-update a location by ID (PUT, not PATCH) — the link-key rules
     are judged on the final state the payload describes (GH #708)."""
+    if data.print_template is not None:
+        await require_permission("photos:read")(authed)
+        await _read_selected_template(location_id, data.print_template.image_id, session, scope)
     try:
         location = await service.update(db_session=session, id=location_id, data=data)
     except LocationShortTitleTakenError as exc:

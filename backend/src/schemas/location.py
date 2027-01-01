@@ -18,6 +18,7 @@ from pydantic import (
 from src.models.enums import ArchiveStatus
 from src.schemas.common import SortParams
 from src.schemas.pagination import PaginationParams
+from src.services.print_template import TemplateSelection
 
 _SHORT_TITLE_RE = re.compile(r"^[A-Za-z0-9-]{1,50}$")
 
@@ -146,6 +147,8 @@ class LocationUpdate(LocationBase):
     # GH #708: the site link key — WRITE-format only (see ``ShortTitle``).
     short_title: ShortTitle = None
     payment_redirect_url: PaymentRedirectUrl = None
+
+    print_template: TemplateSelection | None = Field(default=None, exclude=True)
 
 
 class LocationPatch(BaseModel):

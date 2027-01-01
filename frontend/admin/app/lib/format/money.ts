@@ -43,3 +43,22 @@ export function parseRubToKopecks(input: string): number | null {
   const kopecks = Number(`${match[1]}${(match[2] ?? '').padEnd(2, '0')}`);
   return Number.isSafeInteger(kopecks) ? kopecks : null;
 }
+
+const PERCENT_INPUT_RE = /^(\d+)(?:[.,](\d{1,2}))?$/;
+
+export function parsePercentToBasisPoints(input: string): number | null {
+  const match = PERCENT_INPUT_RE.exec(input.trim());
+  if (!match) return null;
+  const basisPoints = Number(`${match[1]}${(match[2] ?? '').padEnd(2, '0')}`);
+  return Number.isSafeInteger(basisPoints) ? basisPoints : null;
+}
+
+/** Basis points → percent input text with a comma and two decimals (250 → «2,50»). */
+export function basisPointsToPercentInput(basisPoints: number): string {
+  return (basisPoints / 100).toFixed(2).replace('.', ',');
+}
+
+/** Kopecks → rubles input text with a comma and two decimals (3000 → «30,00»). */
+export function kopecksToRubInput(kopecks: number): string {
+  return (kopecks / 100).toFixed(2).replace('.', ',');
+}

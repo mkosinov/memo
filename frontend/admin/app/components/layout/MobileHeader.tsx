@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { LogOut, Menu, type LucideIcon } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
-import { getMenuItems, getSectionTitle, PHOTO_ITEM, AUDIT_ITEM, NOTIFICATIONS_ITEM } from './Menubar';
+import { getMenuItems, getSectionTitle, PAYROLL_ITEM, PHOTO_ITEM, AUDIT_ITEM, NOTIFICATIONS_ITEM } from './Menubar';
 import { Drawer } from '../shared/drawer/Drawer';
 import Image from 'next/image';
 import { toAvatarSrc } from '@/lib/avatar';
@@ -170,6 +170,12 @@ export function MobileHeader({ action }: MobileHeaderProps) {
             <div className="border-t border-white/10 mx-3" />
 
             <nav aria-label="Ещё" className="px-3 py-3">
+              <details className="px-3 py-2 text-white/70">
+                <summary>Финансы</summary>
+                <details className="ml-3 py-1"><summary>Расчёт зарплат</summary>
+                  <DrawerLink href={PAYROLL_ITEM.href} label={PAYROLL_ITEM.label} active={isActive(PAYROLL_ITEM.href)} />
+                </details>
+              </details>
               <div data-testid="nav-notifications">
                 <DrawerLink
                   href={NOTIFICATIONS_ITEM.href}

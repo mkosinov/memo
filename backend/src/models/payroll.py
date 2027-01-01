@@ -1,0 +1,27 @@
+"""Versioned payroll rules."""
+from datetime import date, datetime
+
+from sqlalchemy import JSON, Date, DateTime, ForeignKey, Index, Integer, String, text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from src.models.abstract import AbstractModel
+
+
+class PayrollRule(AbstractModel):
+    __tablename__ = "payroll_rules"
+    name: Mapped[str] = mapped_column(String(200))
+
+
+class PayrollVersion(AbstractModel):
+    __tablename__ = "payroll_versions"
+    __table_args__ = (
+        Index("ux_payroll_draft", "rule_id", unique=True, sqlite_where=text("state = 'draft'")),
+        Index("ux_payroll_date", "rule_id", "starts_on", unique=True, sqlite_where=text("state = 'published'")),
+    )
+    rule_id: Mapped[str] = mapped_column(String(36), ForeignKey("payroll_rules.id"))
+    state: Mapped[str] = mapped_column(String(12))
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    starts_on: Mapped[date | None] = mapped_column(Date)
+    rules: Mapped[dict] = mapped_column(JSON)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime)
+    published_by: Mapped[str | None] = mapped_column(String(36))

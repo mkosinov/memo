@@ -13,7 +13,7 @@ class VisitBase(BaseModel):
     visitor_id: str | None = None
     tariff_id: str | None = None
     price: int = Field(ge=0)
-    custom_price: int | None = None
+    custom_price: int | None = Field(default=None, ge=0)
     status: VisitStatus = VisitStatus.WAITING
 
 
@@ -41,8 +41,9 @@ class VisitPatch(BaseModel):
     visitor_id: str | None = None
     tariff_id: str | None = None
     price: int | None = Field(default=None, ge=0)
-    custom_price: int | None = None
+    custom_price: int | None = Field(default=None, ge=0)
     status: VisitStatus | None = None
+    reset_price_to_tariff: bool = False
 
 
 class VisitStatusUpdate(BaseModel):
@@ -79,7 +80,7 @@ class VisitResponse(BaseModel):
     visitor_id: str | None = None
     tariff_id: str | None = None
     price: int
-    custom_price: int | None = None
+    custom_price: int | None = Field(default=None, ge=0)
     status: str
     created_at: str
     updated_at: str

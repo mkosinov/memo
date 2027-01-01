@@ -18,6 +18,7 @@ from src.admin.setup import setup_admin
 from src.api.v1.activities import router as activities_router
 from src.api.v1.audit_logs import router as audit_logs_router
 from src.api.v1.cashboxes import router as cashboxes_router
+from src.api.v1.payroll import router as payroll_router
 from src.api.v1.certificate_payments import router as certificate_payments_router
 from src.api.v1.certificates import router as certificates_router
 from src.api.v1.clients import router as clients_router
@@ -393,6 +394,7 @@ def create_app() -> FastAPI:
     # GH #850 — cashboxes directory: admin list + create/patch/archive/
     # restore, /active for the payment-form audience (admin + master).
     app.include_router(cashboxes_router, prefix="/api/v1/cashboxes")
+    app.include_router(payroll_router, prefix="/api/v1/payroll/rules")
     app.include_router(materials_router, prefix="/api/v1/materials")
     # GH #584 (spec §4.4) — settings under the branches: the former
     # /api/v1/user-settings island re-homes as ONE settings router on

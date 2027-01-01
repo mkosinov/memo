@@ -26,6 +26,7 @@ export interface VisitRow {
   age: number | null;
   tariff_id: string | null;
   price: number;
+  custom_price?: number | null;
   status: VisitStatus;
 }
 
@@ -74,6 +75,7 @@ function visitResponseToRow(
     age: visitor?.age ?? null,
     tariff_id: visit.tariff_id ?? null,
     price: visit.price,
+    custom_price: visit.custom_price,
     status: safeStatus(visit.status) as VisitStatus,
   };
 }
@@ -283,6 +285,7 @@ export function RecordVisitsTable({
   // added — kept here with the user's submitted values until the cache catches
   // up and the useMemo produces the same id from props. This is the
   // "preserve submitted values behavior" window.
+  const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<VisitRow[]>([]);
 
   // Review-fix 2 (#257): per-visit in-flight guard — while a conversion for a
@@ -588,22 +591,29 @@ export function RecordVisitsTable({
 
                 price: isReadOnly ? (
                   <span className="text-ink-mid" data-testid={`visit-${r.id}-price`}>
-                    {formState.price.toLocaleString('ru-RU')} ₽
+                    {(r.custom_price ?? formState.price).toLocaleString('ru-RU')} ₽
                   </span>
+                ) : isNew ? (
+                  <InlineEditCell type="number" min={0} value={String(formState.price)}
+                    onCommit={v => { const price = Number(v); if (!Number.isInteger(price) || price < 0) return false; handleChange('price', price); }}
+                    className="text-right" />
+                ) : editingPriceId === r.id ? (
+                  <div className="space-y-1">
+                    <InlineEditCell type="number" min={0} title="Стоимость тарифа" value={String(formState.price)}
+                      onCommit={v => { const price = Number(v); if (!Number.isInteger(price) || price < 0) return false; void onPatchVisit(r.id!, { price }); }} />
+                    {r.tariff_id && <button type="button" className="text-xs text-brand"
+                      onClick={() => void onPatchVisit(r.id!, { reset_price_to_tariff: true })}>Сбросить</button>}
+                    <button type="button" className="text-xs text-brand" onClick={() => setEditingPriceId(null)}>Готово</button>
+                  </div>
                 ) : (
-                  <InlineEditCell
-                    type="number"
-                    value={String(formState.price)}
-                    onCommit={(v) => {
-                      const price = Number(v) || 0;
-                      if (isNew) {
-                        handleChange('price', price);
-                      } else {
-                        onPatchVisit(r.id!, { price });
-                      }
-                    }}
-                    className="text-right"
-                  />
+                  <div>
+                    <span className="text-ink-mid" data-testid={`visit-${r.id}-price`}>
+                      {(r.custom_price ?? formState.price).toLocaleString('ru-RU')} ₽
+                    </span>
+                    <button type="button" className="block text-xs text-brand" onClick={() => setEditingPriceId(r.id)}>
+                      Указать свою стоимость
+                    </button>
+                  </div>
                 ),
 
                 status: isReadOnly ? (

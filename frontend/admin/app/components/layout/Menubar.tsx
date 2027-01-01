@@ -119,6 +119,7 @@ export function getMenuItems(isAdmin: boolean) {
 }
 
 /** GH #808: exported for the mobile drawer — single source, see NAV_ITEMS. */
+export const PAYROLL_ITEM = { label: 'Правила расчёта', href: '/payroll/rules' } as const;
 export const PHOTO_ITEM = { label: 'Фото', Icon: ImageIcon, href: '/photos' } as const;
 
 // GH #344 §7: «Журнал» — standalone admin-only item placed AFTER the
@@ -138,7 +139,7 @@ export const NOTIFICATIONS_ITEM = { label: 'Уведомления', Icon: Bell,
 export function getSectionTitle(pathname: string | null, isAdmin: boolean): string {
   if (!pathname) return '';
   const { nav, directories } = getMenuItems(isAdmin);
-  const items = [...nav, ...directories, ...(isAdmin ? [PHOTO_ITEM, AUDIT_ITEM, NOTIFICATIONS_ITEM] : [])];
+  const items = [...nav, ...directories, ...(isAdmin ? [PHOTO_ITEM, AUDIT_ITEM, NOTIFICATIONS_ITEM, PAYROLL_ITEM] : [])];
   let best: (typeof items)[number] | null = null;
   for (const item of items) {
     if (pathname === item.href || pathname.startsWith(`${item.href}/`)) {
@@ -608,6 +609,19 @@ export function Menubar() {
               ))}
             </div>
           )}
+
+          {isAdmin && <button onClick={() => toggleMenu('finance')}
+            aria-label="Финансы" aria-expanded={openMenu === 'finance'}
+            className={`w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-white/60 hover:bg-white/5 ${sidebarCollapsed ? 'justify-center px-1' : ''}`}>
+            <BookOpen size={18} />
+            {!sidebarCollapsed && <><span className="flex-1 text-left">Финансы</span><ChevronIcon expanded={openMenu === 'finance'} /></>}
+          </button>}
+          {isAdmin && openMenu === 'finance' && !sidebarCollapsed && <div className="ml-4 space-y-1">
+            <details className="text-xs text-white/60 px-3 py-1.5" open={pathname.startsWith('/payroll') || undefined}>
+              <summary className="cursor-pointer">Расчёт зарплат</summary>
+              <Link href={PAYROLL_ITEM.href} className={`block ml-3 py-1.5 ${isActive(PAYROLL_ITEM.href) ? 'text-white' : ''}`}>{PAYROLL_ITEM.label}</Link>
+            </details>
+          </div>}
 
           {/* Справочники — collapsible (GH #809: admin-only — the master's
               menu is exactly two items, the directories leave it) */}

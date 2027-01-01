@@ -129,7 +129,7 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
   }, []);
 
   const visits = useMemo(() => record?.visits ?? [], [record]);
-  const totalCost = useMemo(() => visits.reduce((sum, v) => sum + v.price, 0), [visits]);
+  const totalCost = useMemo(() => visits.reduce((sum, v) => sum + (v.custom_price ?? v.price), 0), [visits]);
   const totalPaid = useMemo(() => payments.reduce((sum, p) => sum + p.amount, 0), [payments]) + certificatePaid;
   const toPay = Math.max(0, totalCost - totalPaid);
 
@@ -294,17 +294,16 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
           }
           invalidateEntities(queryClient, ['visitors']);
         }}
-        onPatchVisitMoney={async (tariffId, priceStr) => {
+        onPatchVisitMoney={async (tariffId, priceStr, basePrice, resetBase) => {
           const tariff = tariffs.find((t) => t.id === tariffId);
-          if (tariff && tariffId !== editingVisit.tariff_id) {
-            // A tariff switch resets to the tariff price (custom override cleared).
-            await patchVisit(editingVisit.id, { tariff_id: tariffId, price: tariff.price, custom_price: null });
-          } else if (priceStr.trim() !== '') {
-            const custom = Number(priceStr);
-            if (Number.isFinite(custom) && custom !== editingVisit.custom_price) {
-              await patchVisit(editingVisit.id, { custom_price: custom });
-            }
-          }
+          const custom = priceStr === '' ? null : Number(priceStr);
+          const switching = tariffId !== editingVisit.tariff_id;
+          await patchVisit(editingVisit.id, {
+            ...(switching ? { tariff_id: tariffId, price: tariff?.price ?? editingVisit.price } : {}),
+            ...(!switching && resetBase ? { reset_price_to_tariff: true } : {}),
+            ...(!switching && !resetBase && Number(basePrice) !== editingVisit.price ? { price: Number(basePrice) } : {}),
+            custom_price: switching || (editingVisit.custom_price == null && custom === Number(basePrice)) ? null : custom,
+          });
         }}
         onRemove={handleRemoveVisitor}
       />
@@ -711,7 +710,7 @@ interface VisitorEditScreenProps {
   /** Persists name + age (patches the visitor, or names an anonymous seat). */
   onPatchVisitor: (name: string, age: number | '') => Promise<void>;
   /** Persists the tariff switch / a corrected custom price. */
-  onPatchVisitMoney: (tariffId: string | null, priceStr: string) => Promise<void>;
+  onPatchVisitMoney: (tariffId: string | null, priceStr: string, basePrice: string, resetBase: boolean) => Promise<void>;
   onRemove: (visitId: string) => Promise<void>;
 }
 
@@ -721,17 +720,20 @@ function VisitorEditScreen({ visit, visitorName, visitorAge, tariffs, onClose, o
   const [age, setAge] = useState(visitorAge != null ? String(visitorAge) : '');
   const [tariffId, setTariffId] = useState<string | null>(visit.tariff_id ?? null);
   const [price, setPrice] = useState(String(visit.custom_price ?? visit.price));
+  const [basePrice, setBasePrice] = useState(String(visit.price));
+  const [editBase, setEditBase] = useState(false);
+  const [resetBase, setResetBase] = useState(false);
 
   const handleSave = useCallback(async () => {
     try {
       await onPatchVisitor(name.trim(), age === '' ? '' : Number(age));
-      await onPatchVisitMoney(tariffId, price);
+      await onPatchVisitMoney(tariffId, price, basePrice, resetBase);
       showToast('Сохранено');
       onClose();
     } catch (err) {
       showToast(parseApiError(err).message, 'error');
     }
-  }, [onPatchVisitor, onPatchVisitMoney, name, age, tariffId, price, showToast, onClose]);
+  }, [onPatchVisitor, onPatchVisitMoney, name, age, tariffId, price, basePrice, resetBase, showToast, onClose]);
 
   return (
     <div className="flex flex-col flex-1 min-h-0" data-testid="visitor-edit-screen">
@@ -781,7 +783,8 @@ function VisitorEditScreen({ visit, visitorName, visitorAge, tariffs, onClose, o
               setTariffId(next);
               // A tariff switch prefills its price (the owner can still adjust).
               const t = tariffs.find((x) => x.id === next);
-              if (t) setPrice(String(t.price));
+              if (t) { setPrice(String(t.price)); setBasePrice(String(t.price)); }
+              setResetBase(false);
             }}
             data-testid="visitor-edit-tariff"
           >
@@ -797,7 +800,21 @@ function VisitorEditScreen({ visit, visitorName, visitorAge, tariffs, onClose, o
           </div>
         </div>
         <div>
-          <label className="text-xs font-medium text-ink-mid block mb-1">Стоимость</label>
+          <button type="button" className="text-sm text-brand" onClick={() => setEditBase(!editBase)}>
+            Указать свою стоимость
+          </button>
+          {editBase && <div className="space-y-2 mt-2">
+            <input aria-label="Стоимость тарифа" type="number" min={0} step={1}
+              className="w-full rounded-lg border px-3 py-2" value={basePrice}
+              onChange={(e) => { setBasePrice(e.target.value); setResetBase(false); if (visit.custom_price == null) setPrice(e.target.value); }} />
+            {tariffId && <button type="button" className="text-sm text-brand" onClick={() => {
+              const t = tariffs.find((x) => x.id === tariffId);
+              if (t) { setBasePrice(String(t.price)); setResetBase(true); if (visit.custom_price == null) setPrice(String(t.price)); }
+            }}>Сбросить к цене тарифа</button>}
+          </div>}
+        </div>
+        <div>
+          <label className="text-xs font-medium text-ink-mid block mb-1">Стоимость клиента</label>
           <input
             type="text"
             inputMode="numeric"

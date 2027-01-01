@@ -12,11 +12,12 @@ from src.api.v1._delete_family import (
     dependencies_response,
     form_rejection,
 )
-from src.auth.permissions import require_permission, verify_fetch_metadata
+from src.auth.permissions import require_permission, require_session, verify_fetch_metadata
 from src.auth.scope import ScopeContext, get_scope
 from src.db import SessionDep
 from src.domain.deletion import collect_dependencies
 from src.errors import ErrorCode, ErrorDetail
+from src.models.tariff import Tariff
 from src.models.visit import Visit
 from src.schemas.common import DeleteBody, PaginatedResponse
 from src.schemas.visit import (
@@ -198,9 +199,17 @@ async def update_visit(
     service: _ServiceDep,
     session: SessionDep,
     scope: ScopeContext = Depends(get_scope),
+    actor=Depends(require_session),
 ) -> VisitResponse:
     """Full-replace update of a visit, cascade status to parent record."""
-    await _visit_scoped_or_404(service, session, visit_id, scope)
+    current = await _visit_scoped_or_404(service, session, visit_id, scope)
+    if data.tariff_id != current.tariff_id and data.tariff_id:
+        tariff = await session.get(Tariff, data.tariff_id)
+        if not tariff or not tariff.is_active:
+            raise HTTPException(422, detail="Тариф недоступен")
+        data = data.model_copy(update={"price": tariff.price, "custom_price": None})
+    elif data.price != current.price and actor.role != "admin":
+        raise HTTPException(403, detail="Изменение стоимости доступно администратору")
     # GH #263 T2-quality: PUT re-parents the visit — the NEW record_id must
     # be inside the master's scope (VisitPatch carries no record_id, so
     # PATCH cannot re-parent and needs no gate).
@@ -235,9 +244,30 @@ async def patch_visit(
     service: _ServiceDep,
     session: SessionDep,
     scope: ScopeContext = Depends(get_scope),
+    actor=Depends(require_session),
 ) -> VisitResponse:
     """Partial update of a visit, cascade status to parent record."""
-    await _visit_scoped_or_404(service, session, visit_id, scope)
+    current = await _visit_scoped_or_404(service, session, visit_id, scope)
+    values = data.model_dump(exclude_unset=True)
+    reset = values.pop("reset_price_to_tariff", False)
+    tariff_changed = "tariff_id" in values and values["tariff_id"] != current.tariff_id
+    override = "price" in values and values["price"] != current.price and (
+        not tariff_changed or not values.get("tariff_id")
+    )
+    if (reset or override) and actor.role != "admin":
+        raise HTTPException(403, detail="Изменение стоимости доступно администратору")
+    if reset or tariff_changed:
+        tariff_id = values.get("tariff_id", current.tariff_id)
+        if tariff_id:
+            tariff = await session.get(Tariff, tariff_id)
+            if not tariff or not tariff.is_active:
+                raise HTTPException(422, detail="Тариф недоступен")
+            values["price"] = tariff.price
+        elif reset:
+            raise HTTPException(422, detail="Выберите тариф")
+        if tariff_changed:
+            values["custom_price"] = None
+    data = VisitPatch(**values)
     visit = await service.patch(db_session=session, visit_id=visit_id, data=data)
     if not visit:
         raise HTTPException(

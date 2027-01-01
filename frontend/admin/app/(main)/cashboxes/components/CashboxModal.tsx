@@ -31,24 +31,9 @@ export interface CashboxModalProps {
  * digits with at most 1–2 decimals, comma or dot; anything else (letters,
  * «2,505», «-5», «1 000») → null = client-validation error.
  */
-const PERCENT_INPUT_RE = /^(\d+)(?:[.,](\d{1,2}))?$/;
+export { basisPointsToPercentInput, kopecksToRubInput, parsePercentToBasisPoints } from '@/app/lib/format/money';
+import { basisPointsToPercentInput, kopecksToRubInput, parsePercentToBasisPoints } from '@/app/lib/format/money';
 
-export function parsePercentToBasisPoints(input: string): number | null {
-  const match = PERCENT_INPUT_RE.exec(input.trim());
-  if (!match) return null;
-  const basisPoints = Number(`${match[1]}${(match[2] ?? '').padEnd(2, '0')}`);
-  return Number.isSafeInteger(basisPoints) ? basisPoints : null;
-}
-
-/** Basis points → percent input text with a comma and two decimals (250 → «2,50»). */
-export function basisPointsToPercentInput(basisPoints: number): string {
-  return (basisPoints / 100).toFixed(2).replace('.', ',');
-}
-
-/** Kopecks → rubles input text with a comma and two decimals (3000 → «30,00»). */
-export function kopecksToRubInput(kopecks: number): string {
-  return (kopecks / 100).toFixed(2).replace('.', ',');
-}
 
 /* ── Form state ─────────────────────────────────────────────────── */
 

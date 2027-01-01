@@ -112,3 +112,10 @@ def test_staff_assignment_history(api_client):
     assert api_client.get(f"{path}/effective", params={"on": "2027-01-04"}).json() is None
     assert api_client.get(f"{path}/effective", params={"on": "2027-01-15"}).json() == initial
     assert api_client.get(f"{path}/effective", params={"on": "2027-01-16"}).json() == later
+
+    staff_path = "/api/v1/staff/" + staff.json()["id"]
+    preview = api_client.delete(staff_path, params={"dry_run": "true"})
+    assert preview.status_code == 409
+    assert api_client.request("DELETE", staff_path, json={"expected": {}}).status_code == 204
+    assert api_client.get(path).status_code == 404
+    assert api_client.get(f"{URL}/{rule_id}/versions").status_code == 200

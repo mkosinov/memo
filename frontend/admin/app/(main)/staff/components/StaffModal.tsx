@@ -18,6 +18,7 @@ import {
 import { useErrorReveal } from '@/app/components/shared/errorReveal';
 import { Tabs } from '../../../components/shared/Tabs';
 import { StaffAccountPanel } from './StaffAccountPanel';
+import { StaffPayrollPanel } from './StaffPayrollPanel';
 
 export type StaffTab = 'staff' | 'master' | 'access';
 
@@ -284,6 +285,7 @@ export function StaffModal({
   const [isDirty, setIsDirty] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeTab, setActiveTab] = useState<StaffTab>('staff');
+  const [payrollOpened, setPayrollOpened] = useState(false);
   const [accountDraftDirty, setAccountDraftDirty] = useState(false);
 
   useEffect(() => {
@@ -653,6 +655,14 @@ export function StaffModal({
             )}
           </section>
 
+          {mode === 'edit' && staff && (
+            <details onToggle={event => {
+              if (event.currentTarget.open) setPayrollOpened(true);
+            }}>
+              <summary className="cursor-pointer text-sm font-medium">Расчёт зарплаты</summary>
+              {payrollOpened && <StaffPayrollPanel key={staff.id} staffId={staff.id} />}
+            </details>
+          )}
           </section>
           <section id="staff-panel-access" role="tabpanel" aria-labelledby="staff-tab-access" tabIndex={activeTab === 'access' ? 0 : -1} hidden={activeTab !== 'access'} className="space-y-5">
           {/* ── Роль учётки (GH #263 D10, edit) ── */}

@@ -26,3 +26,14 @@ class PayrollVersion(AbstractModel):
     rules: Mapped[dict[str, Any]] = mapped_column(JSON)
     published_at: Mapped[datetime | None] = mapped_column(DateTime)
     published_by: Mapped[str | None] = mapped_column(String(36))
+
+
+class PayrollAssignment(AbstractModel):
+    __tablename__ = "payroll_assignments"
+    __table_args__ = (
+        Index("ux_payroll_assignment_start", "staff_id", "starts_on", unique=True),
+    )
+    staff_id: Mapped[str] = mapped_column(String(36), ForeignKey("staff.id", ondelete="CASCADE"))
+    rule_id: Mapped[str] = mapped_column(String(36), ForeignKey("payroll_rules.id"))
+    starts_on: Mapped[date] = mapped_column(Date)
+    remote_location_ids: Mapped[list[str]] = mapped_column(JSON)

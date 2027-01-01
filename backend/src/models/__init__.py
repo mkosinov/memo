@@ -34,7 +34,7 @@ from src.models.location import Location
 from src.models.master import Master
 from src.models.material import Material
 from src.models.payment import Payment
-from src.models.payroll import PayrollRule, PayrollVersion
+from src.models.payroll import PayrollAssignment, PayrollRule, PayrollVersion
 from src.models.photo import Photo, photo_tags
 from src.models.photo_library import MediaFolder, MediaImage
 from src.models.position import Position, staff_positions
@@ -100,6 +100,7 @@ __all__ = [
     "MediaImage",
     "OtpCode",
     "Payment",
+    "PayrollAssignment",
     "PayrollRule",
     "PayrollVersion",
     "Photo",

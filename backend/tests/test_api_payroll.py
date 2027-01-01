@@ -1,6 +1,8 @@
 """Administrative payroll version lifecycle."""
 import pytest
 
+from tests.conftest import query_db
+
 pytestmark = pytest.mark.api
 URL = "/api/v1/payroll/rules"
 RULES = {
@@ -48,6 +50,10 @@ def test_master_cannot_access_rules(api_client, login_as):
     try:
         assert master.get(URL).status_code == 403
         assert master.post(URL, json={"rules": RULES}).status_code == 403
+        path = "/api/v1/payroll/assignments/staff-id"
+        assert master.get(path).status_code == 403
+        assert master.post(path, json={"rule_id": "rule", "starts_on": "2027-01-01"}).status_code == 403
+        assert master.get(f"{path}/effective", params={"on": "2027-01-01"}).status_code == 403
     finally:
         master.cookies.clear()
 
@@ -77,3 +83,42 @@ def test_visit_base_override_and_reset(api_client, sample_visit_with_tariff):
     assert response.status_code == 200
     assert response.json()["custom_price"] == 0
     assert api_client.patch(path, json={"custom_price": None}).json()["custom_price"] is None
+
+
+def test_staff_assignment_history(api_client):
+    staff = api_client.post("/api/v1/staff", json={"first_name": "Анна", "last_name": "Иванова"})
+    assert staff.status_code == 201, staff.text
+    path = "/api/v1/payroll/assignments/" + staff.json()["id"]
+    location = api_client.post("/api/v1/locations", json={
+        "title": "Дальняя студия", "short_title": "remote-studio", "capacity": 10,
+    })
+    assert location.status_code == 201, location.text
+    location_id = location.json()["id"]
+    rule_id = api_client.post(URL, json={"rules": RULES}).json()["rule_id"]
+    initial = {"starts_on": "2027-01-05", "rule_id": rule_id, "remote_location_ids": [location_id]}
+
+    assert api_client.get(path).json()["rules"] == []
+    assert api_client.post(path, json=initial).status_code == 422
+    assert api_client.post(f"{URL}/{rule_id}/publish", json={"revision": 1}).status_code == 200
+    assert api_client.post(path, json={**initial, "starts_on": "2026-12-31"}).status_code == 422
+    assert api_client.post(path, json={**initial, "remote_location_ids": ["unknown"]}).status_code == 422
+    assert api_client.post(path, json=initial).status_code == 201
+    assert api_client.post(path, json=initial).status_code == 409
+
+    later = {**initial, "starts_on": "2027-01-16", "remote_location_ids": []}
+    assert api_client.post(path, json=later).status_code == 201
+    result = api_client.get(path)
+    assert result.status_code == 200
+    assert result.json()["assignments"] == [later, initial]
+    assert result.json()["rules"] == [{"id": rule_id, "name": RULES["name"], "starts_on": RULES["starts_on"]}]
+    assert api_client.get(f"{path}/effective", params={"on": "2027-01-04"}).json() is None
+    assert api_client.get(f"{path}/effective", params={"on": "2027-01-15"}).json() == initial
+    assert api_client.get(f"{path}/effective", params={"on": "2027-01-16"}).json() == later
+
+    staff_path = "/api/v1/staff/" + staff.json()["id"]
+    preview = api_client.delete(staff_path, params={"dry_run": "true"})
+    assert preview.status_code == 409
+    assert api_client.request("DELETE", staff_path, json={"expected": {}}).status_code == 204
+    assert api_client.get(path).status_code == 404
+    assert query_db("SELECT COUNT(*) AS total FROM payroll_assignments") == [{"total": 0}]
+    assert api_client.get(f"{URL}/{rule_id}/versions").status_code == 200

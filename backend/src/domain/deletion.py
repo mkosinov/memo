@@ -103,6 +103,7 @@ from src.models.location import Location
 from src.models.master import Master
 from src.models.material import Material
 from src.models.payment import Payment
+from src.models.payroll import PayrollAssignment
 from src.models.photo import Photo, photo_tags
 from src.models.position import Position, staff_positions
 from src.models.record import Record
@@ -260,6 +261,15 @@ FK_MATRIX: dict[type[Base], list[FKDependency]] = {
         FKDependency(
             entity="staff_specialties",
             relation="Направление",
+            nullable=False,
+            action="cascade",
+            auto=True,
+            allowed_actions=["cascade"],
+        ),
+        # The database cascades payroll assignments when their staff row is deleted.
+        FKDependency(
+            entity="payroll_assignments",
+            relation="Назначение правила зарплаты",
             nullable=False,
             action="cascade",
             auto=True,
@@ -783,6 +793,13 @@ async def _count_m_staff_specialties(s: AsyncSession, entity_id: str) -> _CountR
     return r.scalar_one(), None
 
 
+async def _count_staff_payroll_assignments(s: AsyncSession, entity_id: str) -> _CountResult:
+    count = await s.scalar(
+        select(func.count()).select_from(PayrollAssignment).where(PayrollAssignment.staff_id == entity_id)
+    )
+    return count or 0, None
+
+
 async def _count_l_activities(s: AsyncSession, entity_id: str) -> _CountResult:
     r = await s.execute(
         select(func.count()).select_from(Activity).where(Activity.location_id == entity_id)
@@ -1090,6 +1107,7 @@ _COUNTERS: dict[tuple[type[Base], str], _CounterFn] = {
     (Staff, "master_tags"): _count_m_master_tags,
     (Staff, "staff_positions"): _count_m_staff_positions,
     (Staff, "staff_specialties"): _count_m_staff_specialties,
+    (Staff, "payroll_assignments"): _count_staff_payroll_assignments,
     (Location, "activities"): _count_l_activities,
     (Location, "shop_paintings"): _count_l_shop_paintings,
     (Location, "location_tags"): _count_l_location_tags,

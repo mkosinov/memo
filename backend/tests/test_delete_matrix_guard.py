@@ -149,6 +149,8 @@ _PREFIX_TO_SUBJECT: dict[str, type[Base]] = {
 _DIRECT_DELETE_ROUTES = {
     "/api/v1/notifications/templates/{template_id}",
     "/api/v1/payroll/rules/{rule_id}/draft",
+    # Only drafts can be deleted. Source claims are created atomically on approval.
+    "/api/v1/payroll/runs/{run_id}",
 }
 
 

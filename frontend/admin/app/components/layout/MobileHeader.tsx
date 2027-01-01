@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { LogOut, Menu, type LucideIcon } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
-import { getMenuItems, getSectionTitle, PAYROLL_ITEM, PHOTO_ITEM, AUDIT_ITEM, NOTIFICATIONS_ITEM } from './Menubar';
+import { getMenuItems, getSectionTitle, MY_PAYROLL_ITEM, PAYROLL_ITEM, PAYROLL_RUNS_ITEM, PHOTO_ITEM, AUDIT_ITEM, NOTIFICATIONS_ITEM } from './Menubar';
 import { Drawer } from '../shared/drawer/Drawer';
 import Image from 'next/image';
 import { toAvatarSrc } from '@/lib/avatar';
@@ -134,7 +134,7 @@ export function MobileHeader({ action }: MobileHeaderProps) {
           in this `md:hidden` header, so the drawer can never open at md+. */}
       <Drawer open={drawerOpen} onClose={closeDrawer} ariaLabel="Навигация">
         <nav aria-label="Разделы" className="px-3 py-3">
-          {nav.map((item) => (
+          {[...nav, ...(!isAdmin && card ? [MY_PAYROLL_ITEM] : [])].map((item) => (
             <DrawerLink
               key={item.label}
               href={item.href}
@@ -173,6 +173,7 @@ export function MobileHeader({ action }: MobileHeaderProps) {
               <details className="px-3 py-2 text-white/70">
                 <summary>Финансы</summary>
                 <details className="ml-3 py-1"><summary>Расчёт зарплат</summary>
+                  <DrawerLink href={PAYROLL_RUNS_ITEM.href} label={PAYROLL_RUNS_ITEM.label} active={isActive(PAYROLL_RUNS_ITEM.href)} />
                   <DrawerLink href={PAYROLL_ITEM.href} label={PAYROLL_ITEM.label} active={isActive(PAYROLL_ITEM.href)} />
                 </details>
               </details>

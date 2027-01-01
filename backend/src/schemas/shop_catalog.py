@@ -71,6 +71,7 @@ class OfferPatch(BaseModel):
     photo_ids: list[UUID] | None = None
     published: bool | None = None
     sold: bool | None = None
+    sale_author_id: UUID | None = None
 
 
 class StudioView(BaseModel):
@@ -110,6 +111,7 @@ class AdminOfferView(BaseModel):
     width_cm: Decimal | None = None
     height_cm: Decimal | None = None
     sold: bool | None = None
+    sale_author_id: str | None = None
     studio_id: str | None = None
     studio_title: str | None = None
     photo_ids: list[str] = Field(default_factory=list)

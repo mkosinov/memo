@@ -55,6 +55,9 @@ export const NAV_ITEMS = [
   { label: 'Клиенты', Icon: Users, href: '/clients' },
 ] as const;
 
+export const PAYROLL_RUNS_ITEM = { label: 'Реестр расчётов', href: '/payroll/runs', Icon: BookOpen } as const;
+export const MY_PAYROLL_ITEM = { ...PAYROLL_RUNS_ITEM, label: 'Мои расчёты зарплаты' } as const;
+
 /**
  * GH #809: the master's nav — EXACTLY two items (owner decision 1: a
  * separate records screen won over the in-card list). The records row
@@ -82,7 +85,7 @@ export const MASTER_NAV_ITEMS = [
  * after a UI login was «Нет доступа к разделу» (e2e: login-phone-field,
  * cabinet, auth-roles).
  */
-export const MASTER_ALLOWED_PATHS = ['/', '/schedule', '/records'] as const;
+export const MASTER_ALLOWED_PATHS = ['/', '/schedule', '/records', MY_PAYROLL_ITEM.href] as const;
 
 /** GH #808: exported for the mobile drawer — single source, see NAV_ITEMS. */
 export const DIRECTORY_ITEMS = [
@@ -139,7 +142,7 @@ export const NOTIFICATIONS_ITEM = { label: 'Уведомления', Icon: Bell,
 export function getSectionTitle(pathname: string | null, isAdmin: boolean): string {
   if (!pathname) return '';
   const { nav, directories } = getMenuItems(isAdmin);
-  const items = [...nav, ...directories, ...(isAdmin ? [PHOTO_ITEM, AUDIT_ITEM, NOTIFICATIONS_ITEM, PAYROLL_ITEM] : [])];
+  const items = [...nav, ...directories, ...(isAdmin ? [PHOTO_ITEM, AUDIT_ITEM, NOTIFICATIONS_ITEM, PAYROLL_ITEM, PAYROLL_RUNS_ITEM] : [MY_PAYROLL_ITEM])];
   let best: (typeof items)[number] | null = null;
   for (const item of items) {
     if (pathname === item.href || pathname.startsWith(`${item.href}/`)) {
@@ -487,7 +490,7 @@ function MiniCalendarContent() {
 export function Menubar() {
   const { data: masters = [] } = useMasters();
   const { sidebarCollapsed, toggleSidebar } = useUI();
-  const { status, user } = useAuth();
+  const { status, user, card } = useAuth();
   const pathname = usePathname();
   const [openMenu, setOpenMenu] = useState<string | null>(null);
 
@@ -550,7 +553,7 @@ export function Menubar() {
         {/* Navigation */}
         <nav className={`py-2 ${sidebarCollapsed ? 'px-1' : 'px-2'}`}>
           {/* Regular nav items */}
-          {navItems.map(item => {
+          {[...navItems, ...(!isAdmin && card ? [MY_PAYROLL_ITEM] : [])].map(item => {
             const active = isActive(item.href);
             return (
               <Link
@@ -619,6 +622,7 @@ export function Menubar() {
           {isAdmin && openMenu === 'finance' && !sidebarCollapsed && <div className="ml-4 space-y-1">
             <details className="text-xs text-white/60 px-3 py-1.5" open={pathname.startsWith('/payroll') || undefined}>
               <summary className="cursor-pointer">Расчёт зарплат</summary>
+              <Link href={PAYROLL_RUNS_ITEM.href} className={`block ml-3 py-1.5 ${isActive(PAYROLL_RUNS_ITEM.href) ? 'text-white' : ''}`}>{PAYROLL_RUNS_ITEM.label}</Link>
               <Link href={PAYROLL_ITEM.href} className={`block ml-3 py-1.5 ${isActive(PAYROLL_ITEM.href) ? 'text-white' : ''}`}>{PAYROLL_ITEM.label}</Link>
             </details>
           </div>}

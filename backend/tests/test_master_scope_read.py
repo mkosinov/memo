@@ -492,11 +492,18 @@ class TestVisitScope:
         own_visit = two_visits["own"]["visit"]
         resp = mc.put(f"/api/v1/visits/{own_visit['id']}", json={
             "record_id": own_visit["record_id"],
-            "price": 999,
+            "price": own_visit["price"],
             "status": own_visit["status"],
         })
         assert resp.status_code == 200, resp.text
-        assert resp.json()["price"] == 999
+        assert resp.json()["price"] == own_visit["price"]
+
+    def test_master_cannot_override_visit_base(self, two_visits) -> None:
+        mc = two_visits["master"]["client"]
+        own_visit = two_visits["own"]["visit"]
+        path = f"/api/v1/visits/{own_visit['id']}"
+        assert mc.patch(path, json={"price": own_visit["price"] + 1}).status_code == 403
+        assert mc.patch(path, json={"reset_price_to_tariff": True}).status_code == 403
 
     def test_admin_sees_all_regression(self, two_visits, api_client) -> None:
         resp = api_client.get("/api/v1/visits")

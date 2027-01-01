@@ -457,10 +457,13 @@ fi
 # validator. The shard's front origin rides the REAL env var (overrides
 # the .env.test list), so dynamic local-shard ports (28000-32700) work;
 # both host spellings are listed (baseURL may be localhost or 127.0.0.1).
+# Playwright pools HTTP sockets across requests. The synchronous seed reset can
+# block its event loop while Uvicorn expires an idle connection. Close each
+# test API response explicitly so a subsequent write cannot reuse that socket.
 cd "$BACKEND_DIR"
 ENV_FILE=.env.test DATABASE_URL="$DATABASE_URL" PYTHONPATH=src \
   CORS_ORIGINS="http://localhost:$SHARD_PORT,http://127.0.0.1:$SHARD_PORT" \
-  uv run uvicorn src.main:app --host 0.0.0.0 --port "$BACKEND_PORT" &
+  uv run uvicorn src.main:app --host 0.0.0.0 --port "$BACKEND_PORT" --header "Connection:close" &
 BACKEND_PID=$!
 echo "[shard-$SHARD_ID] Backend PID: $BACKEND_PID"
 

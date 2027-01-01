@@ -709,6 +709,7 @@ export type VisitCreate = z.infer<typeof VisitCreateSchema>;
 // ─── VisitPatch (request body) ───────────────────────────────────────────
 
 export const VisitPatchSchema = z.object({
+  reset_price_to_tariff: z.boolean().optional(),
   visitor_id: z.string().nullable().optional(),
   tariff_id: z.string().nullable().optional(),
   price: z.number().int().min(0).optional(),

@@ -24,6 +24,6 @@ This skill owns IMPL on the host in its own Codex task. The preceding DESIGN tas
 ## PR and completion
 
 1. Push the implementation branch and create a PR with the issue-closing keyword in the PR body. Immediately move the card to `PR (G7)`.
-2. Follow the root merge gate exactly: wait for `gh pr checks --watch` to exit 0, including both e2e shards. Red CI means stop and report. Never use `gh pr merge --auto`.
+2. Follow the root merge gate: wait for `gh pr checks --watch` to exit 0, including every e2e shard. On failure, inspect the failing job logs, reproduce or isolate the cause, fix it on the PR branch, push, and watch again. For flaky tests, identify the race, shared state, timing assumption, or unstable dependency and make the test deterministic. Verify the fix with repeated targeted runs and the full CI gate. Do not mask failures with retries, skips, or relaxed assertions. Report and stop only when a concrete blocker requires a user decision or prevents a safe fix. Never use `gh pr merge --auto`.
 3. Only after green checks, merge with `gh pr merge <PR> --squash --delete-branch`. Then move the card to `In-main` and confirm the issue is closed. Do not call the container-side `merged` command; it updates OpenCode scratchpad state.
 4. Report the PR, merge/CI result, verification performed, and any remaining user action. Do not delete or discard a worktree with unresolved changes.

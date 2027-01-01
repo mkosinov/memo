@@ -158,6 +158,24 @@ SCOPE_WIRED_ROUTES: dict[str, dict[tuple[str, str], str]] = {
 #: Every entry carries a one-line justification; staleness is checked
 #: against the live route table (a removed endpoint must not linger).
 ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
+    # Payroll ownership follows the account-to-staff link and approved snapshots.
+    # This is enforced by payroll_runs.scope, independently of schedule scope.
+    ("GET", "/api/v1/payroll/runs"): "Admin sees all; staff sees only approved runs with their own snapshot",
+    ("GET", "/api/v1/payroll/runs/{id}"): "Admin sees all; staff sees only their own approved timesheet",
+    ("POST", "/api/v1/payroll/runs"): "Admin-only payroll period calculation",
+    ("POST", "/api/v1/payroll/runs/{id}/recalculate"): "Admin-only payroll recalculation",
+    ("POST", "/api/v1/payroll/runs/{id}/approve"): "Admin-only payroll approval",
+    ("DELETE", "/api/v1/payroll/runs/{id}"): "Admin-only revision-checked draft deletion",
+    ("GET", "/api/v1/payroll/assignments/{id}"): "Admin-only staff payroll assignment history",
+    ("GET", "/api/v1/payroll/assignments/{id}/effective"): "Admin-only effective staff payroll assignment",
+    ("POST", "/api/v1/payroll/assignments/{id}"): "Admin-only staff payroll assignment creation",
+    ("GET", "/api/v1/payroll/rules"): "Admin-only payroll rules",
+    ("GET", "/api/v1/payroll/rules/{id}/versions"): "Admin-only version history",
+    ("POST", "/api/v1/payroll/rules"): "Admin-only rule creation",
+    ("POST", "/api/v1/payroll/rules/{id}/draft"): "Admin-only draft creation",
+    ("PUT", "/api/v1/payroll/rules/{id}/draft"): "Admin-only draft update",
+    ("DELETE", "/api/v1/payroll/rules/{id}/draft"): "Admin-only revision-checked draft deletion",
+    ("POST", "/api/v1/payroll/rules/{id}/publish"): "Admin-only publication",
     ("POST", "/api/v1/records/{id}/certificate-payments"): "administrator-only certificate route (#924)",
     ("POST", "/api/v1/records/{id}/certificate-payments/{id}/reverse"): "administrator-only certificate route (#924)",
     ("GET", "/api/v1/certificates"): "administrator-only certificate route (#924)",

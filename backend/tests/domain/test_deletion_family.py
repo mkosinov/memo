@@ -294,7 +294,8 @@ class TestFKMatrixFamily:
         #324 additions are purely additive (existing routes untouched);
         the later growths: #599 (Staff gains ``staff_specialties``, the
         card's own specialty links) and #817 (Staff gains
-        ``notification_tasks``, the recipient card link)."""
+        ``notification_tasks``, the recipient card link), and #943 (Staff gains
+        ``payroll_assignments``, deleted with the staff card)."""
         assert {d.entity for d in FK_MATRIX[Staff]} == {
             "activities",
             "users",
@@ -303,6 +304,7 @@ class TestFKMatrixFamily:
             "staff_positions",
             # GH #599: the card's own specialty links (master-section M2M).
             "staff_specialties",
+            "payroll_assignments",
             # GH #817: notification_tasks.staff_id FK (ON DELETE SET NULL)
             # — delivery history survives the staff hard delete.
             "notification_tasks",

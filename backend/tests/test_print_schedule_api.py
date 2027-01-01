@@ -188,3 +188,45 @@ def test_custom_layout_uses_media_background_and_exports_when_overflowing(
     cleared = api_client.put(location_path, json=location_update | {"print_template": None})
     assert cleared.status_code == 200
     assert cleared.json()["print_template_image_id"] is None
+
+
+def test_print_age_labels_follow_service_ages_and_allow_an_override(
+    api_client, create_location, create_service, create_activity, monkeypatch,
+):
+    monkeypatch.setattr(settings, "PUBLIC_WEB_BASE_URL", "https://example.test")
+    fonts = Path(__file__).with_name("fixtures") / "print_fonts"
+    pdfmetrics.registerFont(TTFont("ScheduleRegular", str(fonts / "LiberationSans-Regular.ttf")))
+    pdfmetrics.registerFont(TTFont("ScheduleItalic", str(fonts / "LiberationSans-Italic.ttf")))
+    monkeypatch.setattr(print_schedule_render, "_load_fonts", lambda: None)
+
+    studio = create_location()
+    oil = create_service(title="Картина маслом (от 12 лет)", min_age=12, max_age=None)
+    watercolor = create_service(title="Картина акварелью", min_age=6, max_age=12)
+    for hour, service in [(12, oil), (15, watercolor)]:
+        create_activity(
+            location_id=studio["id"], service_id=service["id"], start=datetime(2026, 12, 28, hour),
+        )
+
+    def schedule_text() -> str:
+        response = api_client.get(PATH, params=_params(studio))
+        assert response.status_code == 200, response.text
+        with pypdfium2.PdfDocument(response.content) as pdf:
+            return " ".join(pdf[0].get_textpage().get_text_range().split())
+
+    content = schedule_text()
+    assert "Картина маслом (взрослые и дети от 12 лет)" in content
+    assert "Картина акварелью (дети от 6 до 12 лет)" in content
+
+    path = f"/api/v1/services/{oil['id']}"
+    updated = api_client.patch(path, json={"print_age_label": "  (от 12 лет с взрослым)  "})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["min_age"] == 12
+    assert updated.json()["max_age"] is None
+    content = schedule_text()
+    assert "Картина маслом (от 12 лет с взрослым)" in content
+    assert "взрослые и дети от 12 лет" not in content
+
+    cleared = api_client.patch(path, json={"print_age_label": " "})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["print_age_label"] is None
+    assert "Картина маслом (взрослые и дети от 12 лет)" in schedule_text()

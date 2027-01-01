@@ -35,6 +35,7 @@ class Service(AbstractModelSoftDelete):
     )
     min_age: Mapped[int] = mapped_column(Integer)
     max_age: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    print_age_label: Mapped[str | None] = mapped_column(String(120), nullable=True)
     duration: Mapped[int] = mapped_column(Integer)
     record_info: Mapped[str] = mapped_column(Text)
     # GH #606: web-visibility flag — true = shown on the client site

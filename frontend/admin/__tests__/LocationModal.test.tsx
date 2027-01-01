@@ -197,7 +197,7 @@ it('saves schedule placement through the location submit button', async () => {
 
   fillRequired('Альпика');
   fireEvent.change(screen.getByRole('slider', { name: /Шрифт, пт/ }), { target: { value: '18' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Сохранить', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
 
   await waitFor(() => expect(PROPS.onSubmit).toHaveBeenCalledWith(expect.objectContaining({
     print_template: expect.objectContaining({

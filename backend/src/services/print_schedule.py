@@ -60,6 +60,7 @@ class PrintEvent:
     title: str
     min_age: int
     max_age: int | None
+    print_age_label: str | None = None
 
 
 async def get_printable_studio(session: AsyncSession, location_id: str) -> Location | None:
@@ -88,6 +89,7 @@ async def get_printable_events(
             Service.online_title,
             Service.min_age,
             Service.max_age,
+            Service.print_age_label,
         )
         .join(Service, Activity.service_id == Service.id)
         .where(
@@ -106,6 +108,7 @@ async def get_printable_events(
             (row.online_title if row.use_online_title else None) or row.title,
             row.min_age,
             row.max_age,
+            row.print_age_label,
         )
         for row in rows
     ]

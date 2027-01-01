@@ -504,6 +504,7 @@ export const ServiceResponseSchema = z.object({
   title: z.string(),
   use_online_title: z.boolean().optional(),
   online_title: z.string().nullable().optional(),
+  print_age_label: z.string().nullish(),
   description: z.string(),
   image_url: z.string(),
   // GH #599: the direction reference (required UUID) + the read-only display
@@ -1318,6 +1319,7 @@ export const ServiceCreateSchema = z.object({
   title: z.string().min(1).max(200),
   use_online_title: z.boolean().optional().default(false),
   online_title: z.string().trim().max(200).nullable().transform((value) => value || null).optional().default(null),
+  print_age_label: z.string().trim().max(120).nullable().optional(),
   description: z.string().optional().default(''),
   image_url: z.string().optional().default(''),
   // GH #599: the direction is a dictionary REFERENCE — required, no default

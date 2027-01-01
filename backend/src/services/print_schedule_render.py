@@ -196,17 +196,45 @@ def _qr(canvas: Canvas, booking_url: str) -> None:
     canvas.drawPath(path, fill=1, stroke=0)
 
 
+def _automatic_age_label(min_age: int, max_age: int | None) -> str:
+    if min_age <= 0 and max_age is None:
+        return ""
+    if min_age >= 18:
+        audience = "взрослые"
+    elif max_age is not None and max_age < 18:
+        audience = "дети"
+    else:
+        audience = "взрослые и дети"
+
+    if max_age is None:
+        bounds = f"от {min_age}"
+    elif min_age == max_age:
+        unit = "год" if max_age % 10 == 1 and max_age % 100 != 11 else "лет"
+        if 2 <= max_age % 10 <= 4 and not 12 <= max_age % 100 <= 14:
+            unit = "года"
+        return f"{audience} {max_age} {unit}"
+    elif min_age <= 0:
+        bounds = f"до {max_age}"
+    else:
+        bounds = f"от {min_age} до {max_age}"
+
+    endpoint = max_age if max_age is not None else min_age
+    unit = "года" if endpoint % 10 == 1 and endpoint % 100 != 11 else "лет"
+    return f"{audience} {bounds} {unit}"
+
+
 def _event_words(event: PrintEvent) -> list[tuple[str, str, float]]:
     title = event.title
     explicit = _AGE.search(title)
     if explicit:
-        title, age = title[: explicit.start()], explicit[1]
-    elif event.max_age is not None:
-        age = f"({event.min_age}–{event.max_age} лет)"  # noqa: RUF001
-    elif event.min_age > 0:
-        age = f"(от {event.min_age} лет)"
-    else:
-        age = ""
+        title = title[: explicit.start()]
+    label = event.print_age_label or _automatic_age_label(event.min_age, event.max_age)
+    if not label and explicit:
+        label = explicit[1]
+    # Accept both plain text and a label pasted with its outer parentheses.
+    if label.startswith("(") and label.endswith(")"):
+        label = label[1:-1].strip()
+    age = f"({label})" if label else ""
     return [(word, _REGULAR, 11.7) for word in title.split()] + [
         (word, _ITALIC, 9.0) for word in age.split()
     ]

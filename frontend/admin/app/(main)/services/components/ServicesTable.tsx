@@ -75,6 +75,7 @@ export function ServicesTable() {
       // GH #203: no coercion — an empty «Возраст до» is `null` = «без
       // ограничения»; the server schema is int | None.
       max_age: (data.max_age as number | null | undefined) ?? null,
+      print_age_label: (data.print_age_label as string | undefined)?.trim() || null,
       duration: data.duration as number,
       use_online_title: data.use_online_title as boolean,
       online_title: (data.online_title as string | null | undefined) ?? null,

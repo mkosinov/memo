@@ -266,6 +266,7 @@ FK_MATRIX: dict[type[Base], list[FKDependency]] = {
             auto=True,
             allowed_actions=["cascade"],
         ),
+        # The database cascades payroll assignments when their staff row is deleted.
         FKDependency(
             entity="payroll_assignments",
             relation="Назначение правила зарплаты",
@@ -2419,14 +2420,6 @@ async def _h_cascade_staff_specialties(
     await session.execute(delete(staff_specialties).where(staff_specialties.c.staff_id == entity_id))
 
 
-async def _h_cascade_payroll_assignments(
-    _self: GenericService[Any, Any, Any],
-    session: AsyncSession,
-    entity_id: str,
-) -> None:
-    await session.execute(delete(PayrollAssignment).where(PayrollAssignment.staff_id == entity_id))
-
-
 async def _h_cascade_master_tags(
     _self: GenericService[Any, Any, Any],
     session: AsyncSession,
@@ -2662,7 +2655,6 @@ CASCADE_HANDLERS: dict[tuple[type[Base], str], _FkHandlerFn] = {
     (Staff, "master_tags"): _h_cascade_master_tags,
     (Staff, "staff_positions"): _h_cascade_staff_positions,
     (Staff, "staff_specialties"): _h_cascade_staff_specialties,
-    (Staff, "payroll_assignments"): _h_cascade_payroll_assignments,
     (Location, "location_tags"): _h_cascade_location_tags,
     (Service, "tariffs"): _h_cascade_service_tariffs,
     (Service, "service_tags"): _h_cascade_service_tags,

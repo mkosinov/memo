@@ -1,6 +1,8 @@
 """Administrative payroll version lifecycle."""
 import pytest
 
+from tests.conftest import query_db
+
 pytestmark = pytest.mark.api
 URL = "/api/v1/payroll/rules"
 RULES = {
@@ -118,4 +120,5 @@ def test_staff_assignment_history(api_client):
     assert preview.status_code == 409
     assert api_client.request("DELETE", staff_path, json={"expected": {}}).status_code == 204
     assert api_client.get(path).status_code == 404
+    assert query_db("SELECT COUNT(*) AS total FROM payroll_assignments") == [{"total": 0}]
     assert api_client.get(f"{URL}/{rule_id}/versions").status_code == 200

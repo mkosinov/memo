@@ -42,3 +42,9 @@ class DraftInput(BaseModel):
 
 class RevisionInput(BaseModel):
     revision: int = Field(ge=1)
+
+
+class PayrollAssignmentInput(BaseModel):
+    starts_on: date
+    rule_id: str = Field(min_length=1, max_length=36)
+    remote_location_ids: list[Annotated[str, Field(min_length=1, max_length=36)]] = Field(default_factory=list)

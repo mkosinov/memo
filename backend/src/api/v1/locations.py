@@ -251,7 +251,6 @@ async def export_print_schedule(
             title=location.title,
             hint=location.location_hint,
             hotel_logo=location.print_hotel_logo_key,
-            studio_logo=location.print_studio_logo_key,
             booking_url=booking_url,
             events=events,
             period=params.mode == "period",

@@ -359,8 +359,7 @@ export function LocationModal({
           ))}
           {typeof location?.id === 'string' && location.kind !== 'art_point' && formData.kind === 'studio' && (
             <div className="space-y-3">
-              <PrintLogoField locationId={location.id} kind="hotel" label="Логотип отеля" present={Boolean(location.print_hotel_logo_key)} />
-              <PrintLogoField locationId={location.id} kind="studio" label="Логотип студии" present={Boolean(location.print_studio_logo_key)} />
+              <PrintLogoField locationId={location.id} kind="hotel" label="Логотип локации" present={Boolean(location.print_hotel_logo_key)} />
             </div>
           )}
           <fieldset className="space-y-2 text-sm">

@@ -200,7 +200,6 @@ def render_print_schedule(
     title: str,
     hint: str | None,
     hotel_logo: str | None,
-    studio_logo: str | None,
     booking_url: str,
     events: Sequence[PrintEvent],
     period: bool,
@@ -211,7 +210,6 @@ def render_print_schedule(
     canvas = Canvas(output, pagesize=A4, initialFontName=_REGULAR)
     canvas.drawImage(str(_ASSETS / "background.jpg"), 0, 0, _WIDTH, _HEIGHT)
     _logo(canvas, hotel_logo, 177)
-    _logo(canvas, studio_logo, 248)
     _qr(canvas, booking_url)
     _centered(canvas, title, 349, 280, 390, 16)
     if hint:

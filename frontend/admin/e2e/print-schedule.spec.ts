@@ -71,7 +71,7 @@ test('print-studio-branding', async ({ page, request }) => {
   const logoPath = `${backend}/api/v1/locations/${studio!.id}/print-logos/hotel`;
   const uploaded = page.waitForResponse((response) =>
     response.url().endsWith('/print-logos/hotel') && response.request().method() === 'PUT');
-  await page.getByLabel('Логотип отеля').setInputFiles({
+  await page.getByLabel('Логотип локации').setInputFiles({
     name: 'hotel.png',
     mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGMUMgljYGBgYgADAAc2AKDFzusaAAAAAElFTkSuQmCC', 'base64'),
@@ -80,7 +80,7 @@ test('print-studio-branding', async ({ page, request }) => {
   expect((await request.get(logoPath)).status()).toBe(200);
   const removed = page.waitForResponse((response) =>
     response.url().endsWith('/print-logos/hotel') && response.request().method() === 'DELETE');
-  await page.getByRole('group', { name: 'Логотип отеля' }).getByRole('button', { name: 'Удалить' }).click();
+  await page.getByRole('group', { name: 'Логотип локации' }).getByRole('button', { name: 'Удалить' }).click();
   expect((await removed).status()).toBe(204);
   expect((await request.get(logoPath)).status()).toBe(404);
 });

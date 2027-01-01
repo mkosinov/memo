@@ -1,6 +1,6 @@
 """Payroll rule version payloads."""
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -13,7 +13,7 @@ class Rate(BaseModel):
     value: Nonnegative
 
     @model_validator(mode="after")
-    def check_percent(self):
+    def check_percent(self) -> Self:
         if self.kind == "percent" and self.value > 10000:
             raise ValueError("Процент должен быть от 0 до 100")
         return self

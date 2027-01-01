@@ -12,7 +12,12 @@ from src.api.v1._delete_family import (
     dependencies_response,
     form_rejection,
 )
-from src.auth.permissions import require_permission, require_session, verify_fetch_metadata
+from src.auth.permissions import (
+    AuthedUser,
+    require_permission,
+    require_session,
+    verify_fetch_metadata,
+)
 from src.auth.scope import ScopeContext, get_scope
 from src.db import SessionDep
 from src.domain.deletion import collect_dependencies
@@ -79,7 +84,7 @@ async def _visit_scoped_or_404(
     session: AsyncSession,
     visit_id: str,
     scope: ScopeContext,
-) -> Visit | None:
+) -> Visit:
     """GH #263 T2 — shared point-op owner gate for visit mutations.
 
     ONE scope-aware query (visit → record → activity); a scoped master
@@ -199,7 +204,7 @@ async def update_visit(
     service: _ServiceDep,
     session: SessionDep,
     scope: ScopeContext = Depends(get_scope),
-    actor=Depends(require_session),
+    actor: AuthedUser = Depends(require_session),
 ) -> VisitResponse:
     """Full-replace update of a visit, cascade status to parent record."""
     current = await _visit_scoped_or_404(service, session, visit_id, scope)
@@ -244,7 +249,7 @@ async def patch_visit(
     service: _ServiceDep,
     session: SessionDep,
     scope: ScopeContext = Depends(get_scope),
-    actor=Depends(require_session),
+    actor: AuthedUser = Depends(require_session),
 ) -> VisitResponse:
     """Partial update of a visit, cascade status to parent record."""
     current = await _visit_scoped_or_404(service, session, visit_id, scope)

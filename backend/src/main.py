@@ -18,7 +18,6 @@ from src.admin.setup import setup_admin
 from src.api.v1.activities import router as activities_router
 from src.api.v1.audit_logs import router as audit_logs_router
 from src.api.v1.cashboxes import router as cashboxes_router
-from src.api.v1.payroll import router as payroll_router
 from src.api.v1.certificate_payments import router as certificate_payments_router
 from src.api.v1.certificates import router as certificates_router
 from src.api.v1.clients import router as clients_router
@@ -32,6 +31,7 @@ from src.api.v1.my_master_data import router as my_master_data_router
 from src.api.v1.my_whoami import router as my_whoami_router
 from src.api.v1.notifications import router as notifications_router
 from src.api.v1.payments import router as payments_router
+from src.api.v1.payroll import router as payroll_router
 from src.api.v1.photo_library import painting_files_router
 from src.api.v1.photo_library import router as photo_library_router
 from src.api.v1.photos import router as photos_router

@@ -1,12 +1,13 @@
 """Pure payroll calculation. Prices and results are integer kopecks."""
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from src.schemas.payroll import PayrollRules, Rate
 
 
 class PayrollInputError(ValueError):
-    def __init__(self, source_id: str, field: str):
+    def __init__(self, source_id: str, field: str) -> None:
         self.source_id = source_id
         self.field = field
         super().__init__(f"{source_id}: {field}")
@@ -20,18 +21,21 @@ def percentage(base: int, points: int) -> int:
     return (base * points + 5000) // 10000
 
 
-def calculate(rule_id, day, versions, visits, sales, *, now, timezone):
+def calculate(
+    rule_id: str, day: date, versions: list[dict[str, Any]],
+    visits: list[dict[str, Any]], sales: list[dict[str, Any]], *, now: datetime, timezone: str,
+) -> dict[str, Any]:
     """Inputs are mappings supplied by the caller. Activity starts are business wall time."""
     zone = ZoneInfo(timezone)
 
-    def version(on, source):
+    def version(on: date, source: str) -> tuple[str, PayrollRules]:
         available = [v for v in versions if v["rule_id"] == rule_id and v["starts_on"] <= on]
         if not available:
             raise PayrollInputError(source, "version")
         v = max(available, key=lambda x: x["starts_on"])
         return v["id"], PayrollRules.model_validate(v["rules"])
 
-    groups = {}
+    groups: dict[str, list[dict[str, Any]]] = {}
     seen = set()
     for v in visits:
         if v["id"] in seen or v["status"] != "visited":
@@ -50,7 +54,7 @@ def calculate(rule_id, day, versions, visits, sales, *, now, timezone):
             raise PayrollInputError(v["activity_id"], "remote")
         groups.setdefault(v["activity_id"], []).append(v)
 
-    rows = []
+    rows: list[dict[str, Any]] = []
     total = 0
     remote = False
     for activity_id, members in groups.items():
@@ -87,7 +91,7 @@ def calculate(rule_id, day, versions, visits, sales, *, now, timezone):
         if not eligible:
             raise PayrollInputError(next(iter(groups)), "threshold")
         minimum = max(eligible, key=lambda t: t.count).amount_kopecks
-    royalties = []
+    royalties: list[dict[str, Any]] = []
     seen_sales = set()
     for sale in sales:
         if sale["id"] in seen_sales or not sale.get("author_id") or not sale.get("confirmed_at"):

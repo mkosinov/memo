@@ -113,13 +113,14 @@ def _sqlite_busy(error: OperationalError) -> bool:
 async def _ledger_write(session: AsyncSession) -> AsyncIterator[None]:
     try:
         connection = await session.connection()
-        # With sqlite3 legacy transaction control, the first SAVEPOINT would
-        # otherwise commit on release if the caller has yet to write.
+        # Reserve the SQLite writer before reading the ledger so a competing
+        # debit waits before taking a snapshot. An explicit outer transaction
+        # also prevents the first SAVEPOINT from committing on release.
         driver = (await connection.get_raw_connection()).driver_connection
         if not isinstance(driver, SQLiteConnection):
             raise TypeError("certificate ledger requires an aiosqlite connection")
         if not driver.in_transaction:
-            await connection.exec_driver_sql("BEGIN")
+            await connection.exec_driver_sql("BEGIN IMMEDIATE")
         async with session.begin_nested():
             yield
     except IntegrityError as error:

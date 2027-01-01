@@ -158,6 +158,13 @@ SCOPE_WIRED_ROUTES: dict[str, dict[tuple[str, str], str]] = {
 #: Every entry carries a one-line justification; staleness is checked
 #: against the live route table (a removed endpoint must not linger).
 ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
+    ("GET", "/api/v1/payroll/rules"): "Admin-only payroll rules",
+    ("GET", "/api/v1/payroll/rules/{id}/versions"): "Admin-only version history",
+    ("POST", "/api/v1/payroll/rules"): "Admin-only rule creation",
+    ("POST", "/api/v1/payroll/rules/{id}/draft"): "Admin-only draft creation",
+    ("PUT", "/api/v1/payroll/rules/{id}/draft"): "Admin-only draft update",
+    ("DELETE", "/api/v1/payroll/rules/{id}/draft"): "Admin-only revision-checked draft deletion",
+    ("POST", "/api/v1/payroll/rules/{id}/publish"): "Admin-only publication",
     ("POST", "/api/v1/records/{id}/certificate-payments"): "administrator-only certificate route (#924)",
     ("POST", "/api/v1/records/{id}/certificate-payments/{id}/reverse"): "administrator-only certificate route (#924)",
     ("GET", "/api/v1/certificates"): "administrator-only certificate route (#924)",

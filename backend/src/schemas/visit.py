@@ -43,6 +43,11 @@ class VisitPatch(BaseModel):
     price: int | None = Field(default=None, ge=0)
     custom_price: int | None = Field(default=None, ge=0)
     status: VisitStatus | None = None
+
+
+class VisitPatchRequest(VisitPatch):
+    """HTTP command fields are resolved before passing the patch to the service."""
+
     reset_price_to_tariff: bool = False
 
 

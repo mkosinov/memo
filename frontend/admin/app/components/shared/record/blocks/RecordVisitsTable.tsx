@@ -597,22 +597,17 @@ export function RecordVisitsTable({
                   <InlineEditCell type="number" min={0} value={String(formState.price)}
                     onCommit={v => { const price = Number(v); if (!Number.isInteger(price) || price < 0) return false; handleChange('price', price); }}
                     className="text-right" />
-                ) : editingPriceId === r.id ? (
+                ) : (
                   <div className="space-y-1">
                     <InlineEditCell type="number" min={0} title="Стоимость тарифа" value={String(formState.price)}
                       onCommit={v => { const price = Number(v); if (!Number.isInteger(price) || price < 0) return false; void onPatchVisit(r.id!, { price }); }} />
-                    {r.tariff_id && <button type="button" className="text-xs text-brand"
-                      onClick={() => void onPatchVisit(r.id!, { reset_price_to_tariff: true })}>Сбросить</button>}
-                    <button type="button" className="text-xs text-brand" onClick={() => setEditingPriceId(null)}>Готово</button>
-                  </div>
-                ) : (
-                  <div>
-                    <span className="text-ink-mid" data-testid={`visit-${r.id}-price`}>
-                      {(r.custom_price ?? formState.price).toLocaleString('ru-RU')} ₽
-                    </span>
-                    <button type="button" className="block text-xs text-brand" onClick={() => setEditingPriceId(r.id)}>
+                    {editingPriceId === r.id ? <>
+                      {r.tariff_id && <button type="button" className="text-xs text-brand"
+                        onClick={() => void onPatchVisit(r.id!, { reset_price_to_tariff: true })}>Сбросить</button>}
+                      <button type="button" className="text-xs text-brand" onClick={() => setEditingPriceId(null)}>Готово</button>
+                    </> : <button type="button" className="block text-xs text-brand" onClick={() => setEditingPriceId(r.id)}>
                       Указать свою стоимость
-                    </button>
+                    </button>}
                   </div>
                 ),
 

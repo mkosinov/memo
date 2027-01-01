@@ -29,6 +29,7 @@ from src.schemas.visit import (
     VisitCreate,
     VisitListParams,
     VisitPatch,
+    VisitPatchRequest,
     VisitResponse,
     VisitStatusUpdate,
     VisitUpdate,
@@ -245,7 +246,7 @@ async def update_visit(
 @router.patch("/{visit_id}", response_model=VisitResponse, dependencies=_WRITE_GUARD)
 async def patch_visit(
     visit_id: str,
-    data: VisitPatch,
+    data: VisitPatchRequest,
     service: _ServiceDep,
     session: SessionDep,
     scope: ScopeContext = Depends(get_scope),

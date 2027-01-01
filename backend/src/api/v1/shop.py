@@ -8,8 +8,10 @@ from sqlalchemy import delete, func, select, update
 from src.auth.permissions import require_admin, verify_fetch_metadata
 from src.db import SessionDep
 from src.models.location import Location
+from src.models.payroll import PayrollClaim
 from src.models.photo_library import MediaImage
 from src.models.shop import ShopOffer, ShopPainting, ShopPaintingPhoto
+from src.models.staff import Staff
 from src.schemas.common import PaginatedResponse
 from src.schemas.shop_catalog import (
     AdminOfferView,
@@ -19,10 +21,11 @@ from src.schemas.shop_catalog import (
     ShopOfferListParams,
 )
 from src.services.shop_catalog import eligible_studio, painting_images, usable_image
+from src.util.utc import utc_now
 
 router = APIRouter(tags=["shop"], dependencies=[Depends(require_admin)])
 WRITE = [Depends(verify_fetch_metadata)]
-PAINTING_FIELDS = {"title", "materials", "width_cm", "height_cm", "studio_id", "photo_ids", "sold"}
+PAINTING_FIELDS = {"title", "materials", "width_cm", "height_cm", "studio_id", "photo_ids", "sold", "sale_author_id"}
 
 
 def catalog_error(status: int, code: str, **details: int) -> HTTPException:
@@ -72,7 +75,7 @@ async def admin_view(session: SessionDep, offer: ShopOffer) -> AdminOfferView:
     return AdminOfferView.model_validate({
         **view.model_dump(), "title": painting.title, "materials": painting.materials,
         "width_cm": painting.width_cm, "height_cm": painting.height_cm,
-        "sold": painting.sold, "studio_id": painting.studio_id,
+        "sold": painting.sold, "sale_author_id": painting.sale_author_id, "studio_id": painting.studio_id,
         "studio_title": studio.title if studio else None,
         "photo_ids": [image.id for image in images], "exclusion_reason": reason,
     })
@@ -147,6 +150,24 @@ async def patch_offer(session: SessionDep, offer_id: UUID, data: OfferPatch) -> 
         painting = await session.get(ShopPainting, offer.id)
         if painting is None:
             raise catalog_error(404, "shop_offer_not_found")
+        author_id = values.pop("sale_author_id", None)
+        if author_id is not None:
+            if values.get("sold") is not True or painting.sold:
+                raise catalog_error(422, "painting_sale_author_requires_sale")
+            if await session.get(Staff, str(author_id)) is None:
+                raise catalog_error(422, "painting_sale_author_unavailable")
+            painting.sale_author_id = str(author_id)
+            painting.sale_base_kopecks = offer.price_kopecks
+            painting.sale_confirmed_at = utc_now()
+        if values.get("sold") is False and painting.sale_confirmed_at is not None:
+            claimed = await session.scalar(
+                select(PayrollClaim.id).where(PayrollClaim.source_key == f"painting:{painting.offer_id}")
+            )
+            if claimed:
+                raise catalog_error(422, "painting_sale_confirmed")
+            painting.sale_author_id = None
+            painting.sale_base_kopecks = None
+            painting.sale_confirmed_at = None
         photos = values.pop("photo_ids", None)
         if "studio_id" in values and str(values["studio_id"]) != painting.studio_id:
             studio = await studio_or_error(session, str(values["studio_id"]))

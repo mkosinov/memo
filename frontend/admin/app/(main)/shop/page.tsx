@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ApiError, createAdminShopOffer, getAllLocations, listAdminShopOffers,
+  ApiError, createAdminShopOffer, getAllLocations, getAllStaff, listAdminShopOffers,
   toApiUrl, updateAdminShopOffer, type AdminShopOffer,
 } from '@memo/api-client';
 import { MediaLibrary } from '@/app/components/shared/media-library/MediaLibrary';
@@ -18,11 +18,13 @@ function OfferForm({ initial, done }: { initial: AdminShopOffer | null; done: (s
   const [offer, setOffer] = useState(initial);
   const [kind, setKind] = useState<Kind>(initial?.kind ?? 'painting');
   const [photoIds, setPhotoIds] = useState(initial?.photo_ids ?? []);
+  const [saleEditor, setSaleEditor] = useState(false);
   const [picker, setPicker] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
   const locations = useQuery({ queryKey: ['shop-studios'], queryFn: () => getAllLocations(), enabled: kind === 'painting' });
+  const authors = useQuery({ queryKey: ['shop-sale-authors'], queryFn: () => getAllStaff({ status: 'all' }), enabled: saleEditor });
   const studios = locations.data?.filter((location) => location.kind === 'studio' && location.is_public && !location.archived) ?? [];
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -46,7 +48,10 @@ function OfferForm({ initial, done }: { initial: AdminShopOffer | null; done: (s
       }
     }
     if (action === 'publication' && offer) fields = { published: !offer.published };
-    if (action === 'sale' && offer) fields = { sold: !offer.sold };
+    if (action === 'sale' && offer) {
+      const author = form.get('sale_author_id');
+      fields = { sold: !offer.sold, ...(author ? { sale_author_id: author } : {}) };
+    }
     setPending(true);
     setError('');
     try {
@@ -60,6 +65,8 @@ function OfferForm({ initial, done }: { initial: AdminShopOffer | null; done: (s
       const messages: Record<string, string> = {
         painting_photo_required: 'Добавьте фотографию перед публикацией.',
         painting_studio_unavailable: 'Выберите действующую публичную студию.',
+        painting_sale_author_unavailable: 'Выберите сотрудника из справочника.',
+        painting_sale_confirmed: 'Продажа уже включена в утверждённый расчёт зарплаты.',
         invalid_painting_photos: 'Одна из фотографий недоступна. Обновите список фотографий.',
       };
       setError(stale ? 'Товар уже изменён. Загрузите актуальные данные перед повтором.' :
@@ -124,13 +131,31 @@ function OfferForm({ initial, done }: { initial: AdminShopOffer | null; done: (s
             onSelect={(files) => { setPhotoIds(Array.from(new Set([...photoIds, ...files.map((file) => file.id)]))); setPicker(false); }} />}
         </>
       )}
+      {saleEditor && !offer?.sold && <fieldset className="grid gap-2 rounded border p-3">
+        <legend>Продажа картины</legend>
+        <label>Сотрудник-автор <select name="sale_author_id" className={input} disabled={pending || authors.isPending}>
+          <option value="">Без сотрудника-автора</option>
+          {authors.data?.map((author) => <option key={author.id} value={author.id}>{author.first_name} {author.last_name}</option>)}
+        </select></label>
+        {authors.isError && <button type="button" className={button} onClick={() => void authors.refetch()}>Повторить загрузку сотрудников</button>}
+        <p>Базовая цена для начисления: {offer?.price_rub} ₽</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" value="sale" formNoValidate className={button} disabled={pending || conflict || !authors.isSuccess}>Подтвердить продажу</button>
+          <button type="button" className={button} disabled={pending} onClick={() => setSaleEditor(false)}>Отмена</button>
+        </div>
+      </fieldset>}
       {offer?.exclusion_reason && <p role="status">{offer.exclusion_reason === 'painting_photo_required' ? 'На витрине скрыта: нет фото.' : 'На витрине скрыта: студия недоступна.'}</p>}
       {error && <p role="alert">{error}</p>}
       <div className="flex flex-wrap gap-2">
         {conflict && <button type="button" className={button} disabled={pending} onClick={() => void reload()}>Загрузить актуальные данные</button>}
         <button type="submit" className={button} disabled={pending || conflict}>Сохранить</button>
         {offer && <button type="submit" value="publication" formNoValidate className={button} disabled={pending || conflict}>{offer.published ? 'Скрыть' : 'Опубликовать'}</button>}
-        {offer?.kind === 'painting' && <button type="submit" value="sale" formNoValidate className={button} disabled={pending || conflict}>{offer.sold ? 'Вернуть в наличие' : 'Отметить проданной'}</button>}
+        {offer?.kind === 'painting' && !offer.sold && !saleEditor && (
+          <button type="button" className={button} disabled={pending || conflict} onClick={() => setSaleEditor(true)}>Отметить проданной</button>
+        )}
+        {offer?.kind === 'painting' && offer.sold && (
+          <button type="submit" value="sale" formNoValidate className={button} disabled={pending || conflict}>Вернуть в наличие</button>
+        )}
         <button type="button" className={button} onClick={() => void done()}>Закрыть</button>
       </div>
     </form>

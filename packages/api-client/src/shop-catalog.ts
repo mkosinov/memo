@@ -13,6 +13,7 @@ const adminOfferSchema = z.object({
   width_cm: z.string().nullable(),
   height_cm: z.string().nullable(),
   sold: z.boolean().nullable(),
+  sale_author_id: z.string().nullable().optional(),
   studio_id: z.string().nullable(),
   studio_title: z.string().nullable(),
   photo_ids: z.array(z.string()),

@@ -37,3 +37,21 @@ class PayrollAssignment(AbstractModel):
     rule_id: Mapped[str] = mapped_column(String(36), ForeignKey("payroll_rules.id"))
     starts_on: Mapped[date] = mapped_column(Date)
     remote_location_ids: Mapped[list[str]] = mapped_column(JSON)
+
+
+class PayrollRun(AbstractModel):
+    __tablename__ = "payroll_runs"
+
+    starts_on: Mapped[date] = mapped_column(Date)
+    ends_on: Mapped[date] = mapped_column(Date)
+    revision: Mapped[int] = mapped_column(Integer)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    approved_by: Mapped[str | None] = mapped_column(String(36))
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class PayrollClaim(AbstractModel):
+    __tablename__ = "payroll_claims"
+
+    source_key: Mapped[str] = mapped_column(String(64), unique=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("payroll_runs.id"), index=True)

@@ -48,6 +48,9 @@ class ShopPainting(Base):
     height_cm: Mapped[str] = mapped_column(String)
     studio_id: Mapped[str] = mapped_column(ForeignKey("locations.id"), index=True)
     sold: Mapped[bool] = mapped_column(default=False, server_default=text("0"))
+    sale_author_id: Mapped[str | None] = mapped_column(String(36))
+    sale_base_kopecks: Mapped[int | None]
+    sale_confirmed_at: Mapped[datetime | None] = mapped_column(index=True)
 
 
 class ShopPaintingPhoto(Base):

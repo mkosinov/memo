@@ -343,16 +343,21 @@ test.describe('Unified inline-editable rows', () => {
         const newRow = page.locator('[data-testid="payment-new"]');
         await expect(newRow).toBeVisible();
 
-        // Amount input is visible and auto-focused
-        const amountInput = page.locator('[data-testid="add-payment-amount"]');
-        await expect(amountInput).toBeVisible();
+        const cashbox = newRow.getByTestId('add-payment-cashbox');
+        const availableCashbox = cashbox.locator('option:not([value=""])').first();
+        await expect(availableCashbox).toBeAttached();
+        const cashboxId = await availableCashbox.getAttribute('value');
+        if (!cashboxId) throw new Error('No active cashbox in the payment form');
+        await cashbox.selectOption(cashboxId);
 
-        // Fill amount and commit via Enter
+        const amountInput = newRow.getByTestId('add-payment-amount');
         await amountInput.fill('2000');
-        await amountInput.press('Enter');
-
-        // After save, the new-row input disappears (row gets an id)
-        await expect(amountInput).not.toBeVisible({ timeout: 5_000 });
+        const saved = page.waitForResponse((response) =>
+          new URL(response.url()).pathname === '/api/v1/payments'
+          && response.request().method() === 'POST');
+        await amountInput.blur();
+        expect((await saved).ok()).toBeTruthy();
+        await expect(newRow).not.toBeVisible();
 
         // The TotalsRow should show updated total (≥ 2000 ₽)
         const totalsRow = page.locator('[data-testid="payments-total"]');

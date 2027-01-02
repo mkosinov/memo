@@ -75,6 +75,13 @@ def test_requires_admin(app, create_location, login_as):
     user = insert_user("+79991115522", hash_password("schedule-test"), role="master")
     with login_as(user["phone"], "schedule-test") as master:
         assert master.get(PATH, params=_params(studio)).status_code == 403
+        assert master.get(f"{PATH}/labels").status_code == 403
+        assert master.get(f"{PATH}/labels/defaults").status_code == 403
+        assert master.put(f"{PATH}/labels", json={}).status_code == 403
+        template = f"/api/v1/locations/{studio['id']}/print-template"
+        assert master.put(template, json={}).status_code == 403
+        assert master.post(f"{template}/preview", json={}).status_code == 403
+        assert master.delete(template).status_code == 403
 
 
 def test_unavailable_studio_origin_and_wrong_date(api_client, create_location, monkeypatch):

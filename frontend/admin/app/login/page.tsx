@@ -4,6 +4,7 @@ import React, { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useUI } from '@/contexts/UIContext';
 import { useAuth } from '@/contexts/AuthContext';
+import { adminRoute } from '@/lib/adminNavigation';
 import { AuthCard } from '../components/auth/AuthCard';
 import { parseApiError } from '../lib/api/parseApiError';
 import {
@@ -19,7 +20,7 @@ import { DEFAULT_PHONE_COUNTRY } from '@memo/phone';
  * Anything else ("https://evil…", "//evil…", garbage) falls back to "/".
  */
 function sanitizeReturnTo(raw: string | null): string {
-  if (raw && raw.startsWith('/') && !raw.startsWith('//')) return raw;
+  if (raw && raw.startsWith('/') && !raw.startsWith('//') && !raw.includes('\\')) return adminRoute(raw);
   return '/';
 }
 
@@ -77,10 +78,10 @@ function LoginForm() {
 
   // Already authenticated → straight to the app (spec §4.2). Fires when the
   // bootstrap /me resolves authenticated (also right after a successful
-  // login(), before router.replace below — same destination either way).
+  // login(), before router.replace below).
   useEffect(() => {
-    if (status === 'authenticated') router.replace('/');
-  }, [status, router]);
+    if (status === 'authenticated') router.replace(sanitizeReturnTo(searchParams.get('returnTo')));
+  }, [status, router, searchParams]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

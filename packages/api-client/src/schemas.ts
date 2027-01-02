@@ -306,9 +306,18 @@ export type SpecialtyPatch = z.input<typeof SpecialtyPatchSchema>;
 
 // ─── LocationResponse ──────────────────────────────────────────────────────
 
+const PrintTemplateLayoutSchema = z.object({
+  day_x: z.number(), time_x: z.number(), title_x: z.number(),
+  start_y: z.number(), right: z.number(), bottom: z.number().nullish(), font_size: z.number(), line_height: z.number(),
+});
+export const PrintTemplateSelectionSchema = z.object({ image_id: z.string(), layout: PrintTemplateLayoutSchema });
+export type PrintTemplateSelection = z.input<typeof PrintTemplateSelectionSchema>;
+
 export const LocationResponseSchema = z.object({
   print_hotel_logo_key: z.string().nullish(),
   print_studio_logo_key: z.string().nullish(),
+  print_template_image_id: z.string().nullish(),
+  print_template_layout: PrintTemplateLayoutSchema.nullish(),
   id: z.string(),
   title: z.string(),
   kind: z.enum(['studio', 'art_point']).optional(),
@@ -495,6 +504,7 @@ export const ServiceResponseSchema = z.object({
   title: z.string(),
   use_online_title: z.boolean().optional(),
   online_title: z.string().nullable().optional(),
+  print_age_label: z.string().nullish(),
   description: z.string(),
   image_url: z.string(),
   // GH #599: the direction reference (required UUID) + the read-only display
@@ -1310,6 +1320,7 @@ export const ServiceCreateSchema = z.object({
   title: z.string().min(1).max(200),
   use_online_title: z.boolean().optional().default(false),
   online_title: z.string().trim().max(200).nullable().transform((value) => value || null).optional().default(null),
+  print_age_label: z.string().trim().max(120).nullable().optional(),
   description: z.string().optional().default(''),
   image_url: z.string().optional().default(''),
   // GH #599: the direction is a dictionary REFERENCE — required, no default
@@ -1373,7 +1384,9 @@ export type LocationCreate = z.input<typeof LocationCreateSchema>;
 
 // is_active is NOT accepted (#207): archive/restore is via POST endpoints.
 // .strict() mirrors backend extra="forbid" — a stray is_active is rejected (422).
-export const LocationUpdateSchema = LocationCreateSchema.omit({ tag_ids: true }).strict();
+export const LocationUpdateSchema = LocationCreateSchema.omit({ tag_ids: true }).extend({
+  print_template: PrintTemplateSelectionSchema.nullish(),
+}).strict();
 export type LocationUpdate = z.input<typeof LocationUpdateSchema>;
 
 // ─── MaterialResponse ───────────────────────────────────────────────────

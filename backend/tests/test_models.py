@@ -129,7 +129,7 @@ class TestModelImports:
         expected = [
             "AbstractModel", "AbstractModelSoftDelete",
             "Staff", "Master", "Position", "User", "UserProfile", "Location",
-            "Service", "ServiceMaterial", "Tariff", "Tag",
+            "Service", "ServiceMaterial", "Tariff", "Tag", "PrintScheduleSettings",
             "Activity", "Client", "Visitor", "Photo", "Record", "Visit", "Payment",
             "Material", "UserSettings", "AuditLog", "MediaFolder", "MediaImage",
             "Specialty",  # GH #599 — the specialties dictionary

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutationState } from '@tanstack/react-query';
 import { useScheduleData, SCHEDULE_ACTIVITY_MUTATION_KEY } from '@/contexts/schedule/ScheduleDataContext';
 import { useScheduleView as useScheduleUrlView } from '@/hooks/useScheduleView';
@@ -14,7 +15,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useUI } from '@/contexts/UIContext';
 import { CELL_HEIGHT_OPTIONS, GRID_FREQUENCY_OPTIONS, formatWeekRange, formatDayLabel } from '@/lib/utils';
 import { PrintScheduleDialog } from '../schedule/PrintScheduleDialog';
-import { Users, MapPin } from 'lucide-react';
+import { Users, MapPin, Printer } from 'lucide-react';
 import { MultiSelect } from '../shared/MultiSelect';
 import { CalendarPopover } from '../shared/CalendarPopover';
 import type { Master, Location } from '@memo/domain';
@@ -54,6 +55,7 @@ export function Topbar() {
   const { user } = useAuth();
   const isMaster = user?.role === 'master';
   const [printOpen, setPrintOpen] = useState(false);
+  const [mobileActions, setMobileActions] = useState<HTMLElement | null>(null);
   // View state: consumed straight from the URL hook — the single writer of
   // /schedule?view=&date=&col= (#138 Task 3). Day-anchor logic lives there.
   const {
@@ -93,6 +95,11 @@ export function Topbar() {
   // (spec line 51). SSR/first frame (!isReady) renders the desktop topbar.
   const { isMobile, isReady } = useIsMobile();
   const desktopOnly = !(isMobile && isReady);
+  const placeZoom = (control: React.ReactNode) => desktopOnly ? control
+    : mobileActions ? createPortal(control, mobileActions) : null;
+  useEffect(() => {
+    setMobileActions(desktopOnly ? null : document.getElementById('mobile-schedule-actions'));
+  }, [desktopOnly]);
 
   // Beforeunload guard while any schedule mutation is in flight (spec §5).
   // The visible «Сохраняем…» indicator moved into the toast stack (see useSavingToast).
@@ -241,12 +248,12 @@ export function Topbar() {
         )}
       </div>
 
-      {user?.role === 'admin' && (
-        <button type="button" className="rounded border px-2 py-1 text-xs"
-          onClick={() => setPrintOpen(true)}>
-          Печать расписания
-        </button>
-      )}
+      {mobileActions && createPortal(<>
+        {user?.role === 'admin' && <button type="button" aria-label="Печать расписания" title="Печать расписания"
+          className="grid h-8 w-8 place-items-center text-white/90" onClick={() => setPrintOpen(true)}>
+          <Printer size={14} />
+        </button>}
+      </>, mobileActions)}
       {printOpen && user?.role === 'admin' && (
         <PrintScheduleDialog selectedDay={selectedDay} filterLocationIds={filterLocationIds}
           onClose={() => setPrintOpen(false)} />
@@ -364,12 +371,14 @@ export function Topbar() {
       </TopbarArea>
 
       {/* ── Zoom icon + popup ── */}
-      <div className="relative" ref={zoomRef}>
+      {placeZoom(<div className="relative" ref={zoomRef}>
         <button
           onClick={() => setZoomOpen(prev => !prev)}
           data-testid="zoom-button"
-          className="flex items-center justify-center w-7 h-7 rounded-md text-xs transition-colors hover:bg-surface"
-          style={{ color: 'var(--ink-mid)', border: '1px solid var(--line)' }}
+          className={desktopOnly
+            ? "flex items-center justify-center w-7 h-7 rounded-md text-xs transition-colors hover:bg-surface"
+            : "grid h-8 w-8 place-items-center text-white/90"}
+          style={desktopOnly ? { color: 'var(--ink-mid)', border: '1px solid var(--line)' } : undefined}
           aria-label="Масштаб расписания"
         >
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -483,7 +492,7 @@ export function Topbar() {
             </div>
           </div>
         )}
-      </div>
+      </div>)}
 
       {/* ── Tools panel toggle (stamp) — lives in the topbar, right of the
           zoom; the bottom floating button was removed. Same aria contract as

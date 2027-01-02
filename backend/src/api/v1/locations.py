@@ -1,6 +1,7 @@
 """FastAPI router for location CRUD endpoints."""
 
 import logging
+from datetime import datetime
 from functools import lru_cache
 from typing import Annotated
 
@@ -9,7 +10,14 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import asc, select, update
 
-from src.auth.permissions import require_admin, require_permission, verify_fetch_metadata
+from src.auth.permissions import (
+    AuthedUser,
+    require_admin,
+    require_permission,
+    require_session,
+    verify_fetch_metadata,
+)
+from src.auth.scope import ScopeContext, get_scope
 from src.db import SessionDep
 from src.domain.deletion import (
     DependencyNode,
@@ -36,6 +44,8 @@ from src.schemas.location import (
     LocationUpdate,
     ReorderRequest,
 )
+from src.schemas.print_schedule_labels import PrintScheduleLabels
+from src.services import photo_library
 from src.services.location import LocationService, get_location_service
 from src.services.print_logos import (
     MAX_LOGO_BYTES,
@@ -44,13 +54,20 @@ from src.services.print_logos import (
     PrintLogoTooLargeError,
     delete_print_logo,
     logo_path,
+    save_library_print_logo,
     save_print_logo,
 )
 from src.services.print_schedule import (
+    PrintEvent,
     PrintScheduleParams,
     get_printable_events,
     get_printable_studio,
     studio_booking_link,
+)
+from src.services.print_schedule_labels import (
+    default_print_labels,
+    get_print_labels,
+    save_print_labels,
 )
 from src.services.print_schedule_render import (
     PrintFontsUnavailableError,
@@ -58,6 +75,7 @@ from src.services.print_schedule_render import (
     PrintScheduleOverflowError,
     render_print_schedule,
 )
+from src.services.print_template import TemplateLayout, TemplateSelection, valid_template
 
 logger = logging.getLogger(__name__)
 
@@ -227,6 +245,24 @@ async def reorder_locations(
     return await service.reorder(db_session=session, ids=data.ids)
 
 
+@router.get("/print-schedule/labels", dependencies=[Depends(require_admin)])
+async def read_print_schedule_labels(session: SessionDep) -> PrintScheduleLabels:
+    return await get_print_labels(session)
+
+
+@router.get("/print-schedule/labels/defaults", dependencies=[Depends(require_admin)])
+async def read_default_print_schedule_labels() -> PrintScheduleLabels:
+    return default_print_labels()
+
+
+@router.put(
+    "/print-schedule/labels", dependencies=[Depends(require_admin), Depends(verify_fetch_metadata)],
+)
+async def update_print_schedule_labels(labels: PrintScheduleLabels, session: SessionDep) -> PrintScheduleLabels:
+    await save_print_labels(session, labels)
+    return labels
+
+
 @router.get("/print-schedule", dependencies=[Depends(require_admin)])
 async def export_print_schedule(
     params: Annotated[PrintScheduleParams, Query()], session: SessionDep,
@@ -235,27 +271,43 @@ async def export_print_schedule(
     if location is None:
         raise _print_error(404, ErrorCode.LOCATION_NOT_FOUND, "Студия не найдена")
     short_title = (location.short_title or "").strip()
-    if not short_title:
-        raise _print_error(409, ErrorCode.PRINT_STUDIO_LINK_MISSING, "Укажите короткое название студии")
-    try:
-        booking_url = studio_booking_link(short_title)
-    except ValueError as exc:
-        raise _print_error(
-            503, ErrorCode.PRINT_SCHEDULE_UNAVAILABLE, "Публичный адрес сайта не настроен",
-        ) from exc
+    template = None
+    template_layout = None
+    booking_url = ""
+    if location.print_template_image_id:
+        try:
+            template = await run_in_threadpool(photo_library.read_large_image, location.print_template_image_id)
+            template_layout = TemplateLayout.model_validate(location.print_template_layout)
+        except (OSError, ValueError) as exc:
+            raise _print_error(
+                503, ErrorCode.PRINT_SCHEDULE_UNAVAILABLE, "Макет недоступен. Выберите его заново.",  # noqa: RUF001
+            ) from exc
+    else:
+        if location.kind != "studio":
+            raise _print_error(409, ErrorCode.PRINT_SCHEDULE_UNAVAILABLE, "Выберите макет для локации")
+        if not short_title:
+            raise _print_error(409, ErrorCode.PRINT_STUDIO_LINK_MISSING, "Укажите короткое название студии")
+        try:
+            booking_url = studio_booking_link(short_title)
+        except ValueError as exc:
+            raise _print_error(
+                503, ErrorCode.PRINT_SCHEDULE_UNAVAILABLE, "Публичный адрес сайта не настроен",
+            ) from exc
     events = await get_printable_events(session, params)
     jpeg = params.format == "jpg"
     try:
-        content = await run_in_threadpool(
+        content, overflow = await run_in_threadpool(
             render_print_schedule,
             title=location.title,
             hint=location.location_hint,
             hotel_logo=location.print_hotel_logo_key,
-            studio_logo=location.print_studio_logo_key,
             booking_url=booking_url,
             events=events,
-            period=params.mode == "period",
+            labels=await get_print_labels(session),
             jpeg=jpeg,
+            template=template,
+            template_layout=template_layout,
+            include_date=params.include_date,
         )
     except PrintScheduleOverflowError as exc:
         raise _print_error(
@@ -272,11 +324,15 @@ async def export_print_schedule(
     except Exception as exc:
         logger.exception("Could not render print schedule for location %s", location.id)
         raise _print_error(500, ErrorCode.PRINT_RENDER_FAILED, "Не удалось создать афишу") from exc  # noqa: RUF001
-    filename = f"schedule-{short_title}-{params.start.isoformat()}.{params.format}"
+    filename = f"schedule-{short_title or location.id}-{params.start.isoformat()}.{params.format}"
     return Response(
         content,
         media_type="image/jpeg" if jpeg else "application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+            "X-Print-Schedule-Overflow": "true" if overflow else "false",
+        },
     )
 
 
@@ -328,9 +384,14 @@ async def update_location(
     data: LocationUpdate,
     service: _ServiceDep,
     session: SessionDep,
+    authed: Annotated[AuthedUser, Depends(require_session)],
+    scope: Annotated[ScopeContext, Depends(get_scope)],
 ) -> LocationResponse:
     """Full-update a location by ID (PUT, not PATCH) — the link-key rules
     are judged on the final state the payload describes (GH #708)."""
+    if data.print_template is not None:
+        await require_permission("photos:read")(authed)
+        await _read_selected_template(location_id, data.print_template.image_id, session, scope)
     try:
         location = await service.update(db_session=session, id=location_id, data=data)
     except LocationShortTitleTakenError as exc:
@@ -652,10 +713,10 @@ async def upload_print_logo(
         raw = await file.read(MAX_LOGO_BYTES + 1)
         key = await run_in_threadpool(save_print_logo, raw, location_id, kind)
     except PrintLogoTooLargeError as exc:
-        raise _print_error(413, ErrorCode.FILE_TOO_LARGE, "Размер логотипа превышает 5 МБ") from exc
+        raise _print_error(413, ErrorCode.FILE_TOO_LARGE, "Размер логотипа превышает 1 МиБ") from exc
     except InvalidPrintLogoError as exc:
         raise _print_error(
-            422, ErrorCode.FILE_INVALID_TYPE, "Загрузите PNG или JPEG размером до 2048 × 2048 пикселей",  # noqa: RUF001
+            422, ErrorCode.FILE_INVALID_TYPE, "Загрузите PNG или JPEG размером до 800 × 800 пикселей",  # noqa: RUF001
         ) from exc
     await _replace_print_logo(session, location_id, kind, old, key)
     return Response(status_code=204)
@@ -667,3 +728,113 @@ async def remove_print_logo(location_id: str, kind: LogoKind, session: SessionDe
     await session.rollback()
     await _replace_print_logo(session, location_id, kind, old, None)
     return Response(status_code=204)
+
+
+@router.put(
+    "/{location_id}/print-logo-from-library/{image_id}", status_code=204,
+    dependencies=[*_WRITE_GUARD, Depends(require_permission("photos:read"))],
+)
+async def set_location_logo_from_library(
+    location_id: str, image_id: str, session: SessionDep,
+    scope: Annotated[ScopeContext, Depends(get_scope)],
+) -> Response:
+    old = await _get_print_logo_key(session, location_id, "hotel")
+    image = await photo_library.get_visible_image(
+        session, image_id, "general", user_id=scope.user_id, master_key=scope.master_key,
+    )
+    if image is None:
+        raise HTTPException(404, "Изображение не найдено")
+    await session.rollback()
+    try:
+        raw = await run_in_threadpool(photo_library.read_large_image, image_id)
+        key = await run_in_threadpool(save_library_print_logo, raw, location_id)
+    except PrintLogoTooLargeError as exc:
+        raise _print_error(413, ErrorCode.FILE_TOO_LARGE, "Логотип должен быть не больше 1 МиБ") from exc
+    except InvalidPrintLogoError as exc:
+        raise _print_error(
+            422, ErrorCode.FILE_INVALID_TYPE, "Логотип должен быть не больше 800 × 800 пикселей",  # noqa: RUF001
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(404, "Изображение недоступно") from exc
+    await _replace_print_logo(session, location_id, "hotel", old, key)
+    return Response(status_code=204)
+
+
+async def _read_selected_template(
+    location_id: str, image_id: str, session: SessionDep, scope: ScopeContext,
+) -> bytes:
+    if await session.scalar(select(Location.id).where(Location.id == location_id)) is None:
+        raise _print_error(404, ErrorCode.LOCATION_NOT_FOUND, "Локация не найдена")
+    image = await photo_library.get_visible_image(
+        session, image_id, "general", user_id=scope.user_id, master_key=scope.master_key,
+    )
+    if image is None:
+        raise HTTPException(404, "Изображение не найдено")
+    await session.rollback()
+    try:
+        raw = await run_in_threadpool(photo_library.read_large_image, image_id)
+        if not await run_in_threadpool(valid_template, raw):
+            raise _print_error(
+                422, ErrorCode.FILE_INVALID_TYPE, "Нужен вертикальный макет с пропорциями A4",  # noqa: RUF001
+            )
+    except OSError as exc:
+        raise HTTPException(404, "Изображение недоступно") from exc
+    return raw
+
+
+@router.put(
+    "/{location_id}/print-template", status_code=204,
+    dependencies=[*_WRITE_GUARD, Depends(require_permission("photos:read"))],
+)
+async def set_print_template(
+    location_id: str, body: TemplateSelection, session: SessionDep,
+    scope: Annotated[ScopeContext, Depends(get_scope)],
+) -> Response:
+    await _read_selected_template(location_id, body.image_id, session, scope)
+    await session.execute(update(Location).where(Location.id == location_id).values(
+        print_template_image_id=body.image_id, print_template_layout=body.layout.model_dump(exclude_none=True),
+    ))
+    await session.commit()
+    return Response(status_code=204)
+
+
+@router.delete("/{location_id}/print-template", status_code=204, dependencies=_WRITE_GUARD)
+async def remove_print_template(location_id: str, session: SessionDep) -> Response:
+    if await session.scalar(select(Location.id).where(Location.id == location_id)) is None:
+        raise _print_error(404, ErrorCode.LOCATION_NOT_FOUND, "Локация не найдена")
+    await session.execute(update(Location).where(Location.id == location_id).values(
+        print_template_image_id=None, print_template_layout=None,
+    ))
+    await session.commit()
+    return Response(status_code=204)
+
+
+@router.post(
+    "/{location_id}/print-template/preview",
+    dependencies=[*_WRITE_GUARD, Depends(require_permission("photos:read"))],
+)
+async def preview_print_template(
+    location_id: str, body: TemplateSelection, session: SessionDep,
+    scope: Annotated[ScopeContext, Depends(get_scope)], include_date: bool = True,
+) -> Response:
+    template = await _read_selected_template(location_id, body.image_id, session, scope)
+    events = [
+        PrintEvent(datetime(2026, 12, 28, 12), "Живопись акрилом", 6, 12),
+        PrintEvent(datetime(2026, 12, 28, 15, 30), "Зимний пейзаж в смешанной технике", 8, None),
+        PrintEvent(datetime(2026, 12, 30, 11), "Роспись керамики", 5, None),
+    ]
+    try:
+        content, overflow = await run_in_threadpool(
+            render_print_schedule,
+            title="", hint=None, hotel_logo=None, booking_url="", events=events,
+            jpeg=True, template=template, template_layout=body.layout, labels=await get_print_labels(session),
+            include_date=include_date, preview=True,
+        )
+    except PrintFontsUnavailableError as exc:
+        raise _print_error(
+            503, ErrorCode.PRINT_SCHEDULE_UNAVAILABLE, "Шрифты печатного макета не установлены",
+        ) from exc
+    return Response(
+        content, media_type="image/jpeg",
+        headers={"Cache-Control": "no-store", "X-Print-Schedule-Overflow": str(overflow).lower()},
+    )

@@ -18,7 +18,7 @@ ServiceSortBy = Literal[
 ]
 
 
-def _normalize_online_title(value: object) -> object:
+def _normalize_optional_text(value: object) -> object:
     if isinstance(value, str):
         return value.strip() or None
     return value
@@ -26,7 +26,13 @@ def _normalize_online_title(value: object) -> object:
 
 OnlineTitle = Annotated[
     Annotated[str, Field(max_length=200)] | None,
-    BeforeValidator(_normalize_online_title),
+    BeforeValidator(_normalize_optional_text),
+]
+
+
+PrintAgeLabel = Annotated[
+    Annotated[str, Field(max_length=120)] | None,
+    BeforeValidator(_normalize_optional_text),
 ]
 
 
@@ -161,6 +167,7 @@ class ServiceBase(BaseModel):
     image_url: str
     min_age: int
     max_age: int | None = None
+    print_age_label: PrintAgeLabel = None
     duration: int
     record_info: str
     # GH #606: web visibility — true = shown on the client site
@@ -227,6 +234,7 @@ class ServicePatch(BaseModel):
     image_url: str | None = None
     min_age: int | None = None
     max_age: int | None = None
+    print_age_label: PrintAgeLabel = None
     duration: int | None = None
     record_info: str | None = None
     # GH #606: web visibility (PATCH carries it separately — no Base

@@ -13,6 +13,7 @@ const primaryButton = 'rounded-lg bg-brand px-3 py-2 text-sm text-white disabled
 interface MediaLibraryProps {
   open: boolean;
   purpose: MediaPurpose;
+  includeLegacy?: boolean;
   mode: 'single' | 'multiple';
   onSelect: (files: MediaLibraryFile[]) => void;
   onClose: () => void;
@@ -56,7 +57,7 @@ function Thumbnail({ file }: { file: MediaLibraryFile }) {
   );
 }
 
-export function MediaLibrary({ open, purpose, mode, onSelect, onClose }: MediaLibraryProps) {
+export function MediaLibrary({ open, purpose, includeLegacy = true, mode, onSelect, onClose }: MediaLibraryProps) {
   const { user } = useAuth();
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -250,7 +251,7 @@ export function MediaLibrary({ open, purpose, mode, onSelect, onClose }: MediaLi
             )}
             {listing && (
               <ul aria-label="Содержимое папки" className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5">
-                {listing.folders.map((item) => (
+                {listing.folders.filter((folder) => includeLegacy || folder.id !== 'legacy-folder').map((item) => (
                   <li key={item.id} className="min-w-0">
                     <button
                       type="button"

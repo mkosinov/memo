@@ -447,14 +447,13 @@ class TestPasswordSetupTokensMigration:
         engine.dispose()
 
     def test_upgrade_downgrade_upgrade_symmetric(self, tmp_path: Path) -> None:
-        """upgrade head → downgrade -1 → upgrade head runs clean and ends at
-        head — the task's explicit symmetry requirement."""
+        """Round-trip through the revision before password setup tokens."""
         db_path = tmp_path / "pst_symmetry.db"
         logging.getLogger("alembic").setLevel(logging.WARNING)
         cfg = _cfg(db_path)
 
         command.upgrade(cfg, "head")
-        command.downgrade(cfg, "-1")
+        command.downgrade(cfg, LEGACY_REVISION)
         command.upgrade(cfg, "head")
 
         engine = create_engine(f"sqlite:///{db_path}")

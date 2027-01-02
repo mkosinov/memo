@@ -99,6 +99,7 @@ const FieldRenderer = memo(function FieldRenderer({ field, value, onChange, erro
             value={(value as string) ?? ''}
             onChange={(e) => onChange(field.key, e.target.value)}
             placeholder={field.placeholder}
+            maxLength={field.maxLength}
             disabled={field.disabled}
             className={baseInputClasses}
             style={baseStyle}

@@ -42,11 +42,13 @@ Domain rules: docs/domain-rules/auth.md (Per-master data scoping #263)
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from fastapi.routing import APIRoute
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 pytestmark = pytest.mark.misc
 
@@ -83,6 +85,11 @@ SCOPE_WIRED_ROUTERS: frozenset[str] = frozenset({
 #: ``route.dependencies``), so the only honest contract is enumeration:
 #: these are the routes whose behavior T2–T5 pin per entity.
 SCOPE_WIRED_ROUTES: dict[str, dict[tuple[str, str], str]] = {
+    "locations": {
+        ("PUT", "/api/v1/locations/{id}/print-logo-from-library/{id}"): "locations:write and scoped media selection",
+        ("PUT", "/api/v1/locations/{id}/print-template"): "locations:write and scoped media selection",
+        ("POST", "/api/v1/locations/{id}/print-template/preview"): "locations:write and scoped media selection",
+    },
     "certificate_payments": {
         ("GET", "/api/v1/records/{id}/certificate-payments"): "record ownership and payment read permission",
     },
@@ -219,6 +226,9 @@ ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/locations/all"): "dictionary read (locations:read)",
     ("GET", "/api/v1/locations/{id}/print-logos/{id}"): "location branding read (locations:read)",
     ("GET", "/api/v1/locations/print-schedule"): "admin-only print export (#919)",
+    ("GET", "/api/v1/locations/print-schedule/labels"): "admin-only shared print labels (#951)",
+    ("GET", "/api/v1/locations/print-schedule/labels/defaults"): "admin-only print label defaults (#951)",
+    ("PUT", "/api/v1/locations/print-schedule/labels"): "admin-only shared print label editing (#951)",
     ("GET", "/api/v1/services"): "dictionary read (services:read)",
     ("GET", "/api/v1/services/{id}"): "dictionary read (services:read)",
     ("GET", "/api/v1/services/all"): "dictionary read (services:read)",
@@ -374,6 +384,7 @@ ALLOWED_UNSCOPED: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/locations/{id}/restore"): "locations:write → 403",
     ("PUT", "/api/v1/locations/{id}/print-logos/{id}"): "locations:write → 403",
     ("DELETE", "/api/v1/locations/{id}/print-logos/{id}"): "locations:write → 403",
+    ("DELETE", "/api/v1/locations/{id}/print-template"): "locations:write → 403",
     ("POST", "/api/v1/services"): "services:write → 403",
     ("PUT", "/api/v1/services/{id}"): "services:write → 403",
     ("PATCH", "/api/v1/services/{id}"): "services:write → 403",

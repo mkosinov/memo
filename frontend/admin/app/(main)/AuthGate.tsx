@@ -5,6 +5,7 @@ import { useRouter, usePathname } from 'next/navigation';
 import { MASTER_ALLOWED_PATHS } from '../components/layout/Menubar';
 import { useAuth } from '@/contexts/AuthContext';
 import { NoAccessScreen } from '../components/error';
+import { currentAdminRoute } from '@/lib/adminNavigation';
 
 /**
  * GH #809: the master's route GUARD switched from the admin-only blacklist
@@ -39,7 +40,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   // in both cases so nothing flashes before the redirect lands.
   React.useEffect(() => {
     if (status === 'guest') {
-      const current = `${window.location.pathname}${window.location.search}`;
+      const current = currentAdminRoute();
       router.replace(`/login?returnTo=${encodeURIComponent(current)}`);
     }
   }, [status, router]);

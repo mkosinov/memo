@@ -62,6 +62,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = ["src*"]
 
+[tool.setuptools.package-data]
+"src.services" = ["print_schedule_assets/labels.ru.json"]
+
 # ── Ruff ─────────────────────────────────────────────────────────────
 [tool.ruff]
 target-version = "py312"

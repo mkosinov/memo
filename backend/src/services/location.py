@@ -176,6 +176,10 @@ class LocationService(ArchiveService[LocationCreate, LocationUpdate, LocationRes
             data = data.model_copy(update={"quick_record_cashbox_ids": current.quick_record_cashbox_ids})
         if "payment_redirect_url" not in data.model_fields_set:
             data = data.model_copy(update={"payment_redirect_url": current.payment_redirect_url})
+        if "print_template" in data.model_fields_set:
+            template = data.print_template
+            current.print_template_image_id = template.image_id if template else None
+            current.print_template_layout = template.layout.model_dump(exclude_none=True) if template else None
         try:
             orm = await self._repository.update(db_session, self._model, id, data)
         except IntegrityError as exc:

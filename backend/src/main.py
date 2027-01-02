@@ -185,7 +185,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.CORS_ORIGINS,
-        expose_headers=["Content-Disposition"],
+        expose_headers=["Content-Disposition", "X-Print-Schedule-Overflow"],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

@@ -101,16 +101,17 @@ test.describe('#808 mobile visual regression', () => {
     });
   });
 
-  test('mobile create modal — fullscreen stage from the header «+»', async ({ page }) => {
+  test('mobile create modal — fullscreen stage from a long press', async ({ page }) => {
     await installReferenceWeekClock(page);
     await gotoMobileScheduleWeek(page);
-
-    // The header «+» opens the create form with NO substitution (the day
-    // spec's scenario-3 entry) — the most deterministic modal state (no
-    // slot/date prefill varies with the press position).
-    const createBtn = page.getByTestId('mobile-create-btn');
-    await expect(createBtn).toBeVisible();
-    await createBtn.tap();
+    const canvas = page.locator('[data-testid="mobile-week-day-0"] > div.relative');
+    await expect(canvas).toBeVisible();
+    const box = await canvas.boundingBox();
+    if (!box) throw new Error('Week canvas has no bounding box');
+    const press = { clientX: box.x + 60, clientY: box.y + 10, isPrimary: true, pointerId: 1 };
+    await canvas.dispatchEvent('pointerdown', press);
+    await page.waitForTimeout(1300);
+    await canvas.dispatchEvent('pointerup', press);
 
     await expect(page.getByTestId('activity-details-modal')).toBeVisible();
     await expect(page.getByTestId('activity-details-modal-container')).toBeVisible();

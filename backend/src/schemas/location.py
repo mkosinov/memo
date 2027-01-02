@@ -18,6 +18,7 @@ from pydantic import (
 from src.models.enums import ArchiveStatus
 from src.schemas.common import SortParams
 from src.schemas.pagination import PaginationParams
+from src.services.print_template import TemplateSelection
 
 _SHORT_TITLE_RE = re.compile(r"^[A-Za-z0-9-]{1,50}$")
 
@@ -147,6 +148,8 @@ class LocationUpdate(LocationBase):
     short_title: ShortTitle = None
     payment_redirect_url: PaymentRedirectUrl = None
 
+    print_template: TemplateSelection | None = Field(default=None, exclude=True)
+
 
 class LocationPatch(BaseModel):
     """Request schema for partial update (PATCH /api/v1/locations/{id}).
@@ -222,6 +225,8 @@ class LocationResponse(LocationBase):
 
     print_hotel_logo_key: str | None = None
     print_studio_logo_key: str | None = None
+    print_template_image_id: str | None = None
+    print_template_layout: dict[str, float] | None = None
     id: str
     created_at: datetime
     updated_at: datetime

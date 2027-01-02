@@ -44,6 +44,7 @@ from src.models.payroll import (
 from src.models.photo import Photo, photo_tags
 from src.models.photo_library import MediaFolder, MediaImage
 from src.models.position import Position, staff_positions
+from src.models.print_schedule_settings import PrintScheduleSettings
 from src.models.record import Record
 from src.models.service import Service
 from src.models.service_material import ServiceMaterial
@@ -113,6 +114,7 @@ __all__ = [
     "PayrollVersion",
     "Photo",
     "Position",
+    "PrintScheduleSettings",
     "Record",
     "RecordStatus",
     "Service",

@@ -5,7 +5,7 @@ import {
   LOCATION_FIELDS,
   type LocationFieldConfig,
 } from './locationFields';
-import { PrintLogoField } from './PrintLogoField';
+import { PrintTemplateField, type PrintTemplateLayout } from './PrintTemplateField';
 import { Modal } from '@/app/components/shared/modal/Modal';
 import { useActiveCashboxes } from '@/hooks/useActiveCashboxes';
 import { useErrorReveal } from '@/app/components/shared/errorReveal';
@@ -310,7 +310,9 @@ export function LocationModal({
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose();
+      if (e.key === 'Escape' && !(e.target instanceof Element && e.target.closest('dialog[open]'))) {
+        handleClose();
+      }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
@@ -357,10 +359,12 @@ export function LocationModal({
               error={errors[field.key]}
             />
           ))}
-          {typeof location?.id === 'string' && location.kind !== 'art_point' && formData.kind === 'studio' && (
+          {typeof location?.id === 'string' && (
             <div className="space-y-3">
-              <PrintLogoField locationId={location.id} kind="hotel" label="Логотип отеля" present={Boolean(location.print_hotel_logo_key)} />
-              <PrintLogoField locationId={location.id} kind="studio" label="Логотип студии" present={Boolean(location.print_studio_logo_key)} />
+              <PrintTemplateField key={location.id} locationId={location.id}
+                disabled={isSubmitting} onChange={(selection) => handleChange('print_template', selection)}
+                imageId={typeof location.print_template_image_id === 'string' ? location.print_template_image_id : null}
+                layout={location.print_template_layout as PrintTemplateLayout | null | undefined} />
             </div>
           )}
           <fieldset className="space-y-2 text-sm">

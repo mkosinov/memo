@@ -50,6 +50,10 @@ class Location(AbstractModelSoftDelete):
     image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     print_hotel_logo_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
     print_studio_logo_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    print_template_image_id: Mapped[str | None] = mapped_column(
+        sa.ForeignKey("media_images.id"), nullable=True,
+    )
+    print_template_layout: Mapped[dict[str, float] | None] = mapped_column(sa.JSON, nullable=True)
     location_hint: Mapped[str | None] = mapped_column(Text, nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # GH #601: web-visibility flag — true = shown on the client site

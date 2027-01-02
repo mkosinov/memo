@@ -25,9 +25,7 @@ const BACKEND = resolveBackendUrl();
  *       saving (service → master, capacity autofilled by the single-hall
  *       rule §4.2) closes the modal and the new card renders in the mobile
  *       grid (same day column);
- *     - the header «+» opens the SAME form with NO substitution; choosing
- *       a hall + the minimum fields and saving lands the card in the
- *       (previously idle) hall's column.
+ *     - the same gesture in an idle location creates its first card.
  *   Scenario 3 «Перенести или отменить запись с телефона»:
  *     - tapping an activity card opens the details FULLSCREEN — on the
  *       «Записи» tab (the mobile default since acceptance 18.12); the
@@ -265,51 +263,33 @@ test.describe('#808 сценарии 2–3 — создание, перенос 
     }
   });
 
-  test('scenario 2b: header «+» → fullscreen create WITHOUT substitution → save → the card renders in the chosen hall column', async ({
+  test('scenario 2b: long-press in an idle hall → save → the card renders in that hall', async ({
     page,
     request,
   }) => {
-    // The hall to choose: an IDLE location with a default capacity ≥ 1 —
-    // its column does not exist yet, so the saved card must MOUNT it
-    // (the strongest form of «карточка появляется в сетке»; seed: «Альпика»).
+    // Use an idle hall with a default capacity to test the first card in an empty column.
     const { idle } = resolveDayLocations();
     const target = idle.find((l) => locationCapacity(l.id) >= 1);
     if (!target) throw new Error('record spec: no idle location with a default capacity');
-    const directorySize = Number(queryDBRow('SELECT COUNT(*) AS c FROM locations')!.c);
 
     await gotoMobileScheduleDay(page, SEED_DAY, 'locations');
 
     let createdId: string | undefined;
     try {
-      // Mobile entry: the header «+» (self-filled on /schedule below md).
-      const createBtn = page.getByTestId('mobile-create-btn');
-      await expect(createBtn).toBeVisible();
-      await createBtn.tap();
+      const slot = page.getByTestId(`mobile-day-slot-${target.id}-0`);
+      await expect(slot).toBeVisible();
+      await slot.dispatchEvent('pointerdown');
+      await page.waitForTimeout(1300);
+      await slot.dispatchEvent('pointerup');
 
       await expect(page.getByTestId('activity-details-modal')).toBeVisible();
       await expectFullScreenStage(page);
       const container = page.getByTestId('activity-details-modal-container');
-
-      // No substitution: the full dictionary renders, NOTHING pre-checked
-      // (the settle anchor is the directory count).
-      const checks = page.locator(
-        '[data-testid="create-location"] [data-testid="create-location-check"]',
-      );
-      await expect(checks).toHaveCount(directorySize);
-      for (let i = 0; i < directorySize; i++) {
-        await expect(checks.nth(i)).not.toBeChecked();
-      }
-
-      // No slot minutes — the form prefills the selected day at 00:00, which
-      // sits OUTSIDE the rendered day grid (starts 09:00): set a grid-visible
-      // time so the saved card can appear in the mobile grid at all.
-      await page.getByTestId('create-datetime').fill(slotDatetimeValue(0));
+      await expect(locationCheckByTitle(container, target.title)).toBeChecked();
       await expect(page.getByTestId('create-datetime')).toHaveValue(slotDatetimeValue(0));
 
-      // Minimum fields: location chosen explicitly + service → master.
       const service = await pickComboboxOption(page, 'create-service');
       await pickComboboxOption(page, 'create-master');
-      await locationCheckByTitle(container, target.title).check();
       await expect(page.getByTestId('create-capacity')).toHaveValue(
         String(locationCapacity(target.id)),
       );
@@ -330,7 +310,7 @@ test.describe('#808 сценарии 2–3 — создание, перенос 
       expect(createdRows).toHaveLength(1);
       createdId = String(createdRows[0].id);
 
-      // The previously IDLE hall's column mounts with the new card.
+      // The previously empty hall contains the new card.
       const column = page.getByTestId(`mobile-day-location-${target.id}`);
       await expect(column.getByTestId(`activity-${createdId}`)).toBeVisible();
     } finally {

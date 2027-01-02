@@ -21,6 +21,7 @@ interface TextFieldConfig {
   key: string;
   label: string;
   placeholder?: string;
+  maxLength?: number;
   required?: boolean;
   disabled?: boolean;
 }
@@ -189,6 +190,13 @@ export const SERVICE_FIELDS: ServiceFieldConfig[] = [
     // state must read as intentional.
     placeholder: 'без ограничения',
     suffix: 'лет',
+  },
+  {
+    type: 'text',
+    key: 'print_age_label',
+    label: 'Возрастная подпись для печати',
+    placeholder: 'Автоматически по возрасту',
+    maxLength: 120,
   },
   {
     // GH #223 spec §8: replaces the retired `material_hint` text field —

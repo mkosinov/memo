@@ -75,6 +75,7 @@ _SERVICE_MARK_FIELDS = (
     "specialty_id",
     "min_age",
     "max_age",
+    "print_age_label",
     "duration",
     "record_info",
     "is_public",
@@ -505,6 +506,8 @@ class ServiceService(ArchiveService[ServiceCreate, ServiceUpdate, ServiceRespons
         await self._validate_specialty_id(db_session, str(data.specialty_id))
         self._validate_online_title(enabled=data.use_online_title, title=data.online_title)
         update_data = data.model_dump(exclude={"tariffs", "tag_ids", "materials"})
+        if "print_age_label" not in data.model_fields_set:
+            update_data.pop("print_age_label", None)
         update_data["specialty_id"] = str(update_data["specialty_id"])
 
         # GH #344 (§4.2): the "before" half of the diff is fixed BEFORE

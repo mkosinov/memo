@@ -109,7 +109,7 @@ export async function fetchRecord(
   recordId: string,
 ): Promise<{
   status: string;
-  visits: Array<{ id: string; visitor_id: string | null; status: string; tariff_id: string | null; price: number }>;
+  visits: Array<{ id: string; visitor_id: string | null; status: string; tariff_id: string | null; price: number; custom_price: number | null }>;
 }> {
   const resp = await request.get(`${BACKEND}/api/v1/records/${recordId}`);
   expect(resp.ok()).toBeTruthy();

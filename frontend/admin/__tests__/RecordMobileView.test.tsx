@@ -33,6 +33,7 @@ import { ApiError } from '@memo/api-client';
 vi.mock('@/app/components/shared/record/blocks/CertificatePayments', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/app/components/shared/record/blocks/CertificatePayments')>(),
   CertificatePayments: () => null,
+  CertificateDebitForm: () => <div data-testid="certificate-debit-form" />,
   useCertificatePayments: () => ({ data: [] }),
 }));
 
@@ -43,6 +44,8 @@ vi.mock('@tanstack/react-query', () => ({
     fetchQuery: vi.fn(),
   })),
 }));
+
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: vi.fn(() => ({ user: { role: 'master' } })) }));
 
 vi.mock('@/contexts/UIContext', () => ({
   useUI: vi.fn(),
@@ -85,6 +88,7 @@ vi.mock('@/app/components/shared/StatusPicker', () => ({
 }));
 
 import { useUI } from '@/contexts/UIContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { useRecordData } from '@/hooks/useRecordData';
 import { useRecordMutations } from '@/hooks/useRecordMutations';
 import { useActiveCashboxes } from '@/hooks/useActiveCashboxes';
@@ -533,4 +537,18 @@ describe('RecordMobileView — active-cashbox load error (spec «Сбои и в�
     expect(screen.getByTestId('record-mark-paid-btn')).not.toBeDisabled();
     expect(screen.queryByTestId('payments-cashbox-load-error')).toBeNull();
   });
+});
+
+it('admin chooses certificate in the same mobile payment form', () => {
+  vi.mocked(useAuth).mockReturnValue({ user: { role: 'admin' } } as ReturnType<typeof useAuth>);
+  renderMobileView();
+  fireEvent.click(screen.getByTestId('record-mark-paid-btn'));
+  fireEvent.change(screen.getByTestId('record-payment-cashbox'), { target: { value: '__certificate__' } });
+  expect(screen.getByTestId('certificate-debit-form')).toBeInTheDocument();
+  expect(screen.queryByTestId('record-payment-submit')).not.toBeInTheDocument();
+});
+
+it('renders an anonymous mobile visitor as muted Аноним', () => {
+  renderMobileView();
+  expect(screen.getByText('Аноним')).toHaveClass('text-ink-light');
 });

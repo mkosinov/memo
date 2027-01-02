@@ -502,7 +502,7 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
       // #828: optional tariff/price carried by the add-visitor form — applied
       // in the SAME single point PATCH (one request, one rollback story).
       // Omitted → the body stays { visitor_id } only (existing callers).
-      extras?: { tariff_id?: string | null; price?: number },
+      extras?: { tariff_id?: string | null; price?: number; custom_price?: number | null },
     ) => {
       const record = await queryClient.fetchQuery({
         queryKey: qk.record(recordId),
@@ -517,6 +517,7 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
           visitor_id: visitor.id,
           tariff_id: extras?.tariff_id,
           price: extras?.price,
+          ...(extras?.custom_price !== undefined ? { custom_price: extras.custom_price } : {}),
         });
         // Reader: ClientInfoTab visitors list (['visitors', clientId]) — pattern of addVisit.
         queryClient.invalidateQueries({ queryKey: qk.visitors(clientId) });
@@ -571,7 +572,7 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
    */
   const linkingVisitorIds = useRef(new Set<string>());
   const addVisit = useCallback(
-    async (data: { client_id: string; visitor_id?: string; name: string; age?: number; tariff_id?: string | null; price: number }) => {
+    async (data: { client_id: string; visitor_id?: string; name: string; age?: number; tariff_id?: string | null; price: number; custom_price?: number | null }) => {
       const record = queryClient.getQueryData<RecordResponse>(qk.record(recordId));
       const anonymousVisit = record?.visits.find((v) => !v.visitor_id);
       if (linkingVisitorIds.current.size && !linkingVisitorIds.current.has(data.visitor_id ?? '')) {
@@ -585,7 +586,7 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
         }
         pending.add(visitorId);
         try {
-          const fields = { visitor_id: visitorId, tariff_id: data.tariff_id ?? null, price: data.price };
+          const fields = { visitor_id: visitorId, tariff_id: data.tariff_id ?? null, price: data.price, ...(data.custom_price !== undefined ? { custom_price: data.custom_price } : {}) };
           const visit = anonymousVisit
             ? await patchVisit(anonymousVisit.id, fields)
             : await createVisit({ record_id: recordId, ...fields });
@@ -601,7 +602,7 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
           anonymousVisit.id,
           data.name,
           data.age ?? null,
-          { tariff_id: data.tariff_id ?? null, price: data.price },
+          { tariff_id: data.tariff_id ?? null, price: data.price, ...(data.custom_price !== undefined ? { custom_price: data.custom_price } : {}) },
         );
         // Reader: ScheduleActivityCard (['records',df,dt]) + RecordModal (['record',id])
         // — deterministic refresh alongside the SSE push (the #829 family:
@@ -615,6 +616,7 @@ export function useRecordMutations(activityId: string, recordId: string = '') {
         visitor_id: visitor.id,
         tariff_id: data.tariff_id ?? null,
         price: data.price,
+        ...(data.custom_price !== undefined ? { custom_price: data.custom_price } : {}),
       });
       // Optimistic cache update — helper syncs canonical ['record',id] + every ['records',...] list.
       // Reader: ScheduleActivityCard (['records',df,dt]) + RecordModal (['record',id])

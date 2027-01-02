@@ -34,7 +34,7 @@ export interface RecordDetailsBodyProps {
  */
 export function RecordDetailsBody({ record, payments, onClientClick }: RecordDetailsBodyProps) {
   const { data: certificatePayments } = useCertificatePayments(record.id);
-  const total =record.visits.reduce((s, v) => s + v.price, 0);
+  const total =record.visits.reduce((s, v) => s + (v.custom_price ?? v.price), 0);
 
   const certificatePaid = certificatePaidAmount(certificatePayments);
   const due = Math.max(0, total - certificatePaid - payments.reduce((sum, payment) => sum + payment.amount, 0));
@@ -90,7 +90,7 @@ export function RecordDetailsBody({ record, payments, onClientClick }: RecordDet
               <div className="flex items-center gap-2">
                 <span style={{ color: 'var(--ink)' }}>Посетитель</span>
               </div>
-              <span className="font-medium" style={{ color: 'var(--ink)' }}>{formatPrice(visit.price)}</span>
+              <span className="font-medium" style={{ color: 'var(--ink)' }}>{formatPrice(visit.custom_price ?? visit.price)}</span>
             </div>
           ))}
           <div className="border-t pt-2 mt-2 flex justify-between text-sm font-semibold" style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>

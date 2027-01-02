@@ -23,7 +23,7 @@ export interface ModalProps {
   children: ReactNode;
   /** Optional footer content. Pass null/undefined to hide footer entirely. */
   footer?: ReactNode;
-  /** Max-width Tailwind class. Defaults to 'max-w-2xl' (or 'max-w-lg' when size='small'). */
+  /** Max-width Tailwind class. Defaults to 'max-w-2xl md:max-w-[800px]' (or 'max-w-lg' when size='small'). */
   maxWidthClass?: string;
   /** Close handler. If not provided, close button is hidden. */
   onClose?: () => void;
@@ -31,7 +31,7 @@ export interface ModalProps {
   testId?: string;
   /** Whether to render a footer separator (border-t). Default true when footer is present. */
   footerBorder?: boolean;
-  /** Modal size preset. 'small' uses max-h-[60vh] + max-w-lg. Default uses max-h-[85vh] + max-w-2xl. */
+  /** Modal size preset. 'small' uses max-h-[60vh] + max-w-lg. Default uses max-h-[85vh] + max-w-2xl (800px from md). */
   size?: 'default' | 'small';
   /**
    * Fixed height Tailwind class (e.g. 'h-[85dvh]'). ADDED to the container on top

@@ -213,7 +213,7 @@ async def update_visit(
         tariff = await session.get(Tariff, data.tariff_id)
         if not tariff or not tariff.is_active:
             raise HTTPException(422, detail="Тариф недоступен")
-        data = data.model_copy(update={"price": tariff.price, "custom_price": None})
+        data = data.model_copy(update={"price": tariff.price})
     elif data.price != current.price and actor.role != "admin":
         raise HTTPException(403, detail="Изменение стоимости доступно администратору")
     # GH #263 T2-quality: PUT re-parents the visit — the NEW record_id must
@@ -260,7 +260,7 @@ async def patch_visit(
     override = "price" in values and values["price"] != current.price and (
         not tariff_changed or not values.get("tariff_id")
     )
-    if (reset or override) and actor.role != "admin":
+    if (reset or override or (tariff_changed and values["tariff_id"] is None)) and actor.role != "admin":
         raise HTTPException(403, detail="Изменение стоимости доступно администратору")
     if reset or tariff_changed:
         tariff_id = values.get("tariff_id", current.tariff_id)
@@ -271,8 +271,7 @@ async def patch_visit(
             values["price"] = tariff.price
         elif reset:
             raise HTTPException(422, detail="Выберите тариф")
-        if tariff_changed:
-            values["custom_price"] = None
+        # Individual client price is independent from payroll base / tariff.
     patch_data = VisitPatch(**values)
     visit = await service.patch(db_session=session, visit_id=visit_id, data=patch_data)
     if not visit:

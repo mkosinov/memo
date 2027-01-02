@@ -57,3 +57,10 @@ def test_missing_source_and_unfinished():
     with pytest.raises(PayrollInputError, match="v1: price"):
         run([visit(price=None)])
     assert run([visit(start=datetime(2027, 1, 1, 23), duration=10000)])["visits"] == []
+
+def test_manual_tariff_uses_default_rate_and_ignores_client_price():
+    rules = {**RULES, "tariffs": {"t1": 3000}}
+    standard = run([visit(price=4500, tariff_id=None, custom_price=1000)], rules=rules)
+    tariff = run([visit(price=4500, custom_price=1000)], rules=rules)
+    assert standard["visits"][0]["amount_kopecks"] == 90000
+    assert tariff["visits"][0]["amount_kopecks"] == 135000

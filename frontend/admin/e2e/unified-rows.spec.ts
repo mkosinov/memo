@@ -229,8 +229,8 @@ test.describe('Unified inline-editable rows', () => {
 
       // Verify price input has a non-empty value after tariff change.
       // Column order: name(input), age(select), tariff(select), price(input).
-      // The price is the 2nd <input> in the row (1st is the name InlineEditCell).
-      const priceInput = newRow.locator('input').nth(1);
+      // The price is the dedicated numeric client-price field.
+      const priceInput = newRow.locator('input[type="number"]');
       await expect(priceInput).toBeVisible();
       const priceValue = await priceInput.inputValue();
       // Price should be a number (may be "0" if tariff has no price, or a positive number)
@@ -980,8 +980,8 @@ test.describe('addendum-2: cache sync, tariffs, undo', () => {
       await tariffSelect.selectOption(firstOptionValue);
 
       // Price input should have a value after tariff selection
-      // The price is the 2nd <input> in the row (1st is the name InlineEditCell)
-      const priceInput = newRow.locator('input').nth(1);
+      // The price is the dedicated numeric client-price field
+      const priceInput = newRow.locator('input[type="number"]');
       await expect(priceInput).toBeVisible();
       const priceValue = await priceInput.inputValue();
       // Price should be a valid number

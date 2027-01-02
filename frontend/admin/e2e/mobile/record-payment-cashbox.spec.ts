@@ -127,3 +127,51 @@ test.describe('#850 US-3 mobile — payment form picks the cashbox by name', () 
     }
   });
 });
+
+test('mobile certificate payment shares the payment list and delete returns balance', async ({ page, request }) => {
+  await installReferenceWeekClock(page);
+  const { randomUUID } = await import('node:crypto');
+  const { resolveBackendUrl } = await import('../lib/backend-url');
+  const backend = resolveBackendUrl();
+  const { client, activity, record } = await createRecordChain(request, 'Сертификат — тест');
+  const issue = await request.post(`${backend}/api/v1/certificates`, {
+    data: { request_id: randomUUID(), number: 'AB12CD', nominal_rub: 5000, expires_at: new Date(Date.now() + 30 * 86400000).toISOString() },
+  });
+  expect(issue.ok(), await issue.text()).toBeTruthy();
+  const certificate = await issue.json();
+  try {
+    await openMobileRecordView(page, activity.id, record.id);
+    const section = page.getByTestId('record-payments-section');
+    await section.getByTestId('record-mark-paid-btn').tap();
+    await section.getByTestId('record-payment-cashbox').selectOption({ label: 'Сертификат' });
+    await section.getByLabel('Номер сертификата').fill('AB12CD');
+    await section.getByRole('button', { name: 'Найти', exact: true }).tap();
+    await expect(section.getByLabel('Сумма списания, ₽')).toHaveValue('3500');
+    // Form is inside the phone viewport, including the amount/submit controls.
+    const box = await section.getByLabel('Сумма списания, ₽').boundingBox();
+    expect(box).toBeTruthy();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+    await section.getByLabel('Сумма списания, ₽').fill('1500');
+    await section.getByRole('button', { name: 'Списать', exact: true }).tap();
+    await expect(section).toContainText('1500 ₽ из 3500 ₽');
+    await section.getByRole('button', { name: /Информация о сертификате/ }).tap();
+    await expect(section.getByRole('link', { name: /Открыть в реестре/ })).toHaveAttribute('href', `/certificates/${certificate.id}`);
+    await section.getByRole('button', { name: 'Закрыть подсказку' }).tap();
+    await section.getByTestId('record-mark-paid-btn').tap();
+    await section.getByTestId('record-payment-cashbox').selectOption({ label: 'Наличные' });
+    await section.getByTestId('record-payment-submit').tap();
+    await expect(section).toContainText('3500 ₽ из 3500 ₽');
+    await section.getByRole('button', { name: 'Удалить оплату сертификатом' }).tap();
+    await section.getByRole('button', { name: 'Подтвердить возврат' }).tap();
+    await expect(section).toContainText('2000 ₽ из 3500 ₽');
+    const card = await request.get(`${backend}/api/v1/certificates/${certificate.id}`);
+    expect((await card.json()).balance_rub).toBe(5000);
+  } finally {
+    // The test runner resets seed data. Cleanup may be blocked if a debit
+    // remains active after an assertion failure; the reset remains authoritative.
+    await cleanupRecord(request, record.id);
+    await cleanup(request, `/api/v1/clients/${client.id}`);
+    await cleanup(request, `/api/v1/activities/${activity.id}`);
+  }
+});

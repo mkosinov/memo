@@ -300,13 +300,13 @@ test.describe('Visits PATCH cache consistency — controlled response order (GH 
     const secondPrice = 2600;
 
     try {
-      // Hold ONLY the FIRST price-cell edit (body exactly {price}); the
+      // Hold ONLY the FIRST price-cell edit (body exactly {custom_price}); the
       // second passes freely. The tariff-select body {tariff_id, price} never
       // matches — this scenario never touches the tariff.
       let priceEdits = 0;
       await holdVisitPatchResponses(page, (body) => {
         const keys = Object.keys(body);
-        if (!(keys.length === 1 && keys[0] === 'price')) return false;
+        if (!(keys.length === 1 && keys[0] === 'custom_price')) return false;
         priceEdits += 1;
         return priceEdits === 1;
       });
@@ -315,17 +315,17 @@ test.describe('Visits PATCH cache consistency — controlled response order (GH 
       const priceInput = row.locator('input[type="number"]');
       await expect(priceInput).toHaveValue('1000');
 
-      // ACTION 1 — price edit #1: PATCH {price: 1500} issued, response held.
+      // ACTION 1 — price edit #1: PATCH {custom_price: 1500} issued, response held.
       // Awaiting the request pins the issue order: edit #1 leaves the door
       // before edit #2, so its late response is the overridden one.
-      const firstPatchSent = page.waitForRequest(isVisitPatchWith(visitId, ['price']), {
+      const firstPatchSent = page.waitForRequest(isVisitPatchWith(visitId, ['custom_price']), {
         timeout: 20_000,
       });
       await priceInput.fill(String(firstPrice));
       await priceInput.press('Enter');
       await firstPatchSent;
 
-      // ACTION 2 — price edit #2 right away: PATCH {price: 2600} passes
+      // ACTION 2 — price edit #2 right away: PATCH {custom_price: 2600} passes
       // freely, its response lands while edit #1's is still held. BOTH
       // waiters are registered BEFORE the action — a waiter registered after
       // a response already landed can never see it (the withUndoWindow helper
@@ -333,15 +333,15 @@ test.describe('Visits PATCH cache consistency — controlled response order (GH 
       const firstPatchLanded = page.waitForResponse(
         (res) =>
           res.request().method() === 'PATCH' &&
-          isVisitPatchWith(visitId, ['price'])(res.request()) &&
-          jsonBody(res.request()).price === firstPrice,
+          isVisitPatchWith(visitId, ['custom_price'])(res.request()) &&
+          jsonBody(res.request()).custom_price === firstPrice,
         { timeout: 20_000 },
       );
       const secondPatchLanded = page.waitForResponse(
         (res) =>
           res.request().method() === 'PATCH' &&
-          isVisitPatchWith(visitId, ['price'])(res.request()) &&
-          jsonBody(res.request()).price === secondPrice,
+          isVisitPatchWith(visitId, ['custom_price'])(res.request()) &&
+          jsonBody(res.request()).custom_price === secondPrice,
         { timeout: 20_000 },
       );
       await priceInput.fill(String(secondPrice));

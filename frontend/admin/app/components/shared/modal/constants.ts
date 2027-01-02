@@ -6,7 +6,7 @@
 // (e.g. the activity modal passes h-[85dvh]); the cap stays — it supplements,
 // never replaces.
 export const MODAL_CONTAINER_CLASS = 'flex flex-col overflow-hidden max-h-[85vh]';
-export const MODAL_MAX_WIDTH = 'max-w-2xl';
+export const MODAL_MAX_WIDTH = 'max-w-2xl md:max-w-[800px]';
 
 // Small variant (compact forms: single field, no scrollable lists)
 export const MODAL_SMALL_CLASS = 'flex flex-col overflow-hidden max-h-[60vh]';

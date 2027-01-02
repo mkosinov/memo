@@ -13,7 +13,7 @@ export default function RecordPaymentsPage() {
   const { data: certificatePayments } = useCertificatePayments(id);
   const { addPayment, patchPayment, refreshPayments, deletePaymentDeferred } = useRecordMutations(record?.activity_id ?? '', id);
   const certificatePaid = certificatePaidAmount(certificatePayments);
-  const total = record?.visits.reduce((sum, visit) => sum + visit.price, 0) ?? 0;
+  const total = record?.visits.reduce((sum, visit) => sum + (visit.custom_price ?? visit.price), 0) ?? 0;
   const paid = payments.reduce((sum, payment) => sum + payment.amount, 0) + certificatePaid;
   return (
     <main className="space-y-4 p-4 md:p-6">

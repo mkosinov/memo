@@ -594,3 +594,33 @@ for (const config of TABLE_CONFIGS) {
     skeletonTest(config);
   });
 }
+
+// The actual 800px record editor and the common certificate form now have a
+// visual baseline (not just the settings/create dialogs). Stable synthetic
+// data; mask only the server-generated audit timestamps.
+test('record editor — unified payment selector and certificate form', async ({ page, request }) => {
+  const { randomUUID } = await import('node:crypto');
+  const { createTestClient, createTestActivity, createTestRecord } = await import('./fixtures/factories');
+  const { openRecordTab } = await import('./helpers/anonymous-visits');
+  const { resolveBackendUrl } = await import('./lib/backend-url');
+  await page.clock.install({ time: new Date('2026-06-01T10:00:00') });
+  const client = await createTestClient(request, { name: 'Тестовый клиент', phone: '+79991234567' });
+  const activity = await createTestActivity(request);
+  const record = await createTestRecord(request, activity.id, client.id, { visits: [{ price: 5000 }] });
+  const result = await request.post(`${resolveBackendUrl()}/api/v1/certificates`, {
+    data: { request_id: randomUUID(), number: 'AB12CD', nominal_rub: 3000, expires_at: new Date(Date.now() + 30 * 86400000).toISOString() },
+  });
+  expect(result.ok(), await result.text()).toBeTruthy();
+  await openRecordTab(page, record.id);
+  const modal = page.getByTestId('activity-details-modal-container');
+  await expect(modal.getByTestId('record-visits-table')).toBeVisible();
+  expect((await modal.boundingBox())!.width).toBe(800);
+  await modal.getByTestId('btn-add-payment').click();
+  await modal.getByTestId('add-payment-cashbox').selectOption({ label: 'Сертификат' });
+  await modal.getByLabel('Номер сертификата').fill('AB12CD');
+  await modal.getByRole('button', { name: 'Найти', exact: true }).click();
+  await expect(modal.getByLabel('Сумма списания, ₽')).toHaveValue('3000');
+  await expect(modal).toHaveScreenshot('modal-record-certificate.png', {
+    mask: [modal.getByTestId('record-timestamps')],
+  });
+});

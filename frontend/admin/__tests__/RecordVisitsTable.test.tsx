@@ -861,3 +861,44 @@ describe('RecordVisitsTable — draft default resolves when tariffs arrive late 
     expect(select.value).toBe('');
   });
 });
+
+describe('RecordVisitsTable — tariff base and client price', () => {
+  it('manual tariff amount unlinks the tariff and keeps the individual client price', async () => {
+    const { onPatchVisit } = renderVisitsTable({ visits: [{ ...SAVED_VISIT, custom_price: 3000 }] });
+    const manual = screen.getByTestId(`visit-${SAVED_VISIT.id}-tariff-manual`);
+    fireEvent.change(manual, { target: { value: '4500' } });
+    fireEvent.blur(manual);
+    expect(onPatchVisit).toHaveBeenCalledWith(SAVED_VISIT.id, { tariff_id: null, price: 4500 });
+    const row = screen.getByTestId(`visit-row-${SAVED_VISIT.id}`);
+    expect(row.querySelector('input[type="number"]')).toHaveValue(3000);
+    expect(screen.getByTestId(`visit-${SAVED_VISIT.id}-tariff`)).toHaveValue('');
+  });
+
+  it('client price writes only custom_price and permits a free visit', async () => {
+    const { onPatchVisit } = renderVisitsTable({ visits: [SAVED_VISIT] });
+    const row = screen.getByTestId(`visit-row-${SAVED_VISIT.id}`);
+    const cost = row.querySelector('input[type="number"]')!;
+    fireEvent.change(cost, { target: { value: '0' } });
+    fireEvent.blur(cost);
+    expect(onPatchVisit).toHaveBeenCalledWith(SAVED_VISIT.id, { custom_price: 0 });
+    fireEvent.change(cost, { target: { value: '3500' } });
+    fireEvent.blur(cost);
+    expect(onPatchVisit).toHaveBeenLastCalledWith(SAVED_VISIT.id, { custom_price: null });
+  });
+
+  it('new row persists both manually entered base and independent client price', async () => {
+    const { onAddVisit } = renderVisitsTable();
+    fireEvent.click(screen.getByTestId('btn-add-visitor'));
+    const manual = screen.getByTestId('add-visitor-tariff-manual');
+    fireEvent.change(manual, { target: { value: '4500' } });
+    fireEvent.blur(manual, { relatedTarget: screen.getByTestId('add-visitor-name') });
+    const row = screen.getByTestId('visit-row-new');
+    const cost = row.querySelector('input[type="number"]')!;
+    fireEvent.change(cost, { target: { value: '4000' } });
+    fireEvent.blur(cost, { relatedTarget: screen.getByTestId('add-visitor-name') });
+    fireEvent.keyDown(screen.getByTestId('add-visitor-name'), { key: 'Enter' });
+    await waitFor(() => expect(onAddVisit).toHaveBeenCalledWith(expect.objectContaining({
+      tariff_id: null, price: 4500, custom_price: 4000,
+    })));
+  });
+});

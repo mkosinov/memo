@@ -2,13 +2,13 @@
 
 import { useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
-import type { PaymentResponse } from '@memo/api-client';
+import type { PaymentResponse, CertificatePayment } from '@memo/api-client';
 import { useUI } from '@/contexts/UIContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useActiveCashboxes } from '@/hooks/useActiveCashboxes';
 import { parseApiError, isNetworkError } from '@/app/lib/api/parseApiError';
 import { RecordTable, type Column } from '@/app/components/shared/record/RecordTable';
-import { CertificatePayments } from './CertificatePayments';
+import { CERTIFICATE_METHOD, CertificateDebitForm, CertificatePaymentDelete, CertificatePaymentLabel, certificatePaidAmount, useCertificatePayments } from './CertificatePayments';
 import { InlineEditCell } from '../InlineEditCell';
 import { InlineEditRow } from '../InlineEditRow';
 
@@ -115,8 +115,8 @@ const CASHBOX_STALE_CODES = new Set(['CASHBOX_UNAVAILABLE', 'CASHBOX_REQUIRED', 
 // ── Column definitions ────────────────────────────────────────────────────────
 
 const PAYMENT_COLUMNS: Column[] = [
-  { key: 'date', label: 'Дата', width: 'w-[168px] shrink-0' },
-  { key: 'cashbox', label: 'Касса', width: 'w-36 shrink-0', align: 'center' },
+  { key: 'date', label: 'Дата', width: 'w-[90px] md:w-[168px] shrink-0' },
+  { key: 'cashbox', label: 'Способ оплаты', width: 'flex-1 min-w-[76px] md:min-w-[100px]', align: 'center' },
   { key: 'amount', label: 'Сумма', width: 'w-20 shrink-0', align: 'right' },
 ];
 
@@ -147,7 +147,20 @@ export interface RecordPaymentsTableProps {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export function RecordPaymentsTable({
+export function RecordPaymentsTable(props: RecordPaymentsTableProps) {
+  return props.recordId ? <WithCertificatePayments {...props} recordId={props.recordId} /> : <PaymentsTable {...props} />;
+}
+
+function WithCertificatePayments(props: RecordPaymentsTableProps & { recordId: string }) {
+  const query = useCertificatePayments(props.recordId);
+  return <PaymentsTable {...props}
+    certificateRows={query.data ?? []}
+    certificatePaid={query.data ? certificatePaidAmount(query.data) : props.certificatePaid}
+    certificateQueryError={query.isError}
+    refetchCertificatePayments={query.refetch} />;
+}
+
+function PaymentsTable({
   payments,
   recordId,
   certificatePaid = 0,
@@ -158,7 +171,8 @@ export function RecordPaymentsTable({
   onPatchPayment,
   onDeletePayment,
   onRefreshPayments,
-}: RecordPaymentsTableProps) {
+  certificateRows = [], certificateQueryError, refetchCertificatePayments,
+}: RecordPaymentsTableProps & { certificateRows?: CertificatePayment[]; certificateQueryError?: boolean; refetchCertificatePayments?: () => unknown }) {
   const { showToast } = useUI();
   const { user } = useAuth();
   // US-7 role branch: the empty-active-list message differs — an admin gets
@@ -185,6 +199,8 @@ export function RecordPaymentsTable({
   // up and the useMemo produces the same id from props. This is the
   // "preserve submitted values behavior" window.
   const [drafts, setDrafts] = useState<PaymentRow[]>([]);
+  const [certificateOpen, setCertificateOpen] = useState(false);
+  const allowCertificate = Boolean(recordId && user?.role === 'admin' && !isReadOnly && !certificateDebitDisabled && !certificateQueryError && defaultAmount > 0);
 
   // ── Active-cashbox state (US-7) ────────────────────────────────────────
   const cashboxesLoaded = activeCashboxes !== undefined;
@@ -218,8 +234,12 @@ export function RecordPaymentsTable({
 
   /** Add a new empty draft row (id === null), prefilled with the first active cashbox. */
   const handleAddClick = useCallback(() => {
-    setDrafts((prev) => [...prev, makeEmptyPaymentRow(defaultAmount, firstActiveCashboxId)]);
-  }, [defaultAmount, firstActiveCashboxId]);
+    if (allowCertificate && !firstActiveCashboxId) {
+      setCertificateOpen(true);
+    } else {
+      setDrafts((prev) => [...prev, makeEmptyPaymentRow(defaultAmount, firstActiveCashboxId)]);
+    }
+  }, [defaultAmount, firstActiveCashboxId, allowCertificate]);
 
   /** Remove a new (unsaved) draft row from the array — no API call. */
   const handleRemove = useCallback((row: PaymentRow) => {
@@ -269,6 +289,7 @@ export function RecordPaymentsTable({
       // skips onSaved, so the row keeps its original clientId and stays editable.
       return undefined;
     }
+    if (data.cashbox_id === CERTIFICATE_METHOD) return undefined;
     if (!data.cashbox_id) {
       // A payment without a cashbox is not a valid POST body (#850 — the
       // contract's «ровно одно из cashbox_id/method»; the form never sends
@@ -393,7 +414,15 @@ export function RecordPaymentsTable({
       return (
         <select
           value={formState.cashbox_id ?? ''}
-          onChange={(e) => handleChange('cashbox_id', e.target.value || null)}
+          onChange={(e) => {
+            if (e.target.value === CERTIFICATE_METHOD) {
+              handleChange('cashbox_id', CERTIFICATE_METHOD);
+              handleRemove(row);
+              setCertificateOpen(true);
+            } else {
+              handleChange('cashbox_id', e.target.value || null);
+            }
+          }}
           className="w-full rounded border px-2 py-0.5 text-sm bg-white text-center"
           style={{ borderColor: 'var(--line)' }}
           data-testid="add-payment-cashbox"
@@ -402,6 +431,7 @@ export function RecordPaymentsTable({
           {(activeCashboxes ?? []).map((c) => (
             <option key={c.id} value={c.id}>{c.name}</option>
           ))}
+          {allowCertificate && <option value={CERTIFICATE_METHOD}>Сертификат</option>}
         </select>
       );
     }
@@ -429,8 +459,16 @@ export function RecordPaymentsTable({
     );
   };
 
-  // ── Render ────────────────────────────────────────────────────────────────
-
+  // Merge virtual and cash payments into the same chronological table.
+  // Draft cash rows remain last and keep the existing row-level save contract.
+  const combined = [
+    ...displayedRows.map((row) => ({ kind: 'cash' as const, row })),
+    ...certificateRows.map((row) => ({ kind: 'certificate' as const, row })),
+  ];
+  if (certificateRows.length) combined.sort((a, b) => {
+    const date = (item: typeof a) => item.kind === 'certificate' ? item.row.operation_at : item.row.id ? item.row.created_at : '9999';
+    return date(a).localeCompare(date(b));
+  });
   return (
     <div data-testid="record-payments-table">
       {/* Header */}
@@ -438,19 +476,27 @@ export function RecordPaymentsTable({
         <h4 className="text-xs font-medium text-ink-mid">Оплаты</h4>
       </div>
 
-      {recordId && <CertificatePayments recordId={recordId} due={certificateDebitDisabled ? 0 : defaultAmount} readOnly={isReadOnly} />}
+      {certificateQueryError && <button type="button" className="text-xs text-brand" onClick={() => void refetchCertificatePayments?.()}>Не удалось загрузить оплаты сертификатом. Повторить</button>}
 
       {/* Table */}
       <RecordTable testId="record-payments-table-table">
-        {displayedRows.length > 0 && <RecordTable.Header columns={PAYMENT_COLUMNS} isReadOnly={isReadOnly} />}
+        {combined.length > 0 && <RecordTable.Header columns={PAYMENT_COLUMNS} isReadOnly={isReadOnly} />}
 
-        {displayedRows.map((row) => (
+        {combined.map((item) => item.kind === 'certificate' ? (
+          <RecordTable.Row key={`certificate-${item.row.debit_id}`} testId={`certificate-payment-${item.row.debit_id}`}
+            columns={PAYMENT_COLUMNS} cells={{
+              date: <span className="text-ink-mid">{new Date(item.row.operation_at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</span>,
+              cashbox: <CertificatePaymentLabel row={item.row} />,
+              amount: <span className={item.row.reversed ? 'line-through text-ink-light' : 'font-medium'}>{item.row.amount_rub.toLocaleString('ru-RU')} ₽</span>,
+              ...(!isReadOnly ? { __actions: <CertificatePaymentDelete row={item.row} recordId={recordId!} readOnly={isReadOnly} /> } : {}),
+            }} />
+        ) : (
           <InlineEditRow<PaymentRow, PaymentFormState>
-            key={row.id ?? row.clientId}
-            row={row}
+            key={item.row.id ?? item.row.clientId}
+            row={item.row}
             testIdPrefix="payment"
             columns={PAYMENT_COLUMNS}
-            onAdd={(data) => handleAdd(data, row)}
+            onAdd={(data) => handleAdd(data, item.row)}
             onUpdate={handleUpdate}
             onDelete={handleDeleteRow}
             onRemove={handleRemove}
@@ -470,7 +516,7 @@ export function RecordPaymentsTable({
                     data-testid="add-payment-date"
                   />
                 ) : (
-                  <span className="whitespace-nowrap text-ink-mid">
+                  <span className="md:whitespace-nowrap text-ink-mid">
                     {r.created_at
                       ? new Date(r.created_at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
                       : ''}
@@ -528,10 +574,14 @@ export function RecordPaymentsTable({
           />
         ))}
 
-        {displayedRows.length === 0 && (
+        {combined.length === 0 && (
           <RecordTable.EmptyState testId="payment-list-empty">
             {certificatePaid ? 'Нет денежных платежей' : 'Нет платежей'}
           </RecordTable.EmptyState>
+        )}
+
+        {certificateOpen && recordId && !isReadOnly && (
+          <CertificateDebitForm recordId={recordId} due={certificateDebitDisabled ? 0 : defaultAmount} onClose={() => setCertificateOpen(false)} />
         )}
 
         {!isReadOnly && (
@@ -539,7 +589,7 @@ export function RecordPaymentsTable({
             testId="payments-total"
             columns={PAYMENT_COLUMNS}
             cells={{
-              date: creationBlocked ? (
+              date: creationBlocked && !allowCertificate ? (
                 <span className="text-xs text-ink-light">Новая оплата недоступна</span>
               ) : (
                 <button
@@ -547,7 +597,7 @@ export function RecordPaymentsTable({
                   // Spec «Сбои и восстановление»: a failed active-list load
                   // blocks creation (the banner below explains + retries);
                   // already saved payments stay fully visible.
-                  disabled={cashboxLoadBlocked}
+                  disabled={certificateOpen || (cashboxLoadBlocked && !allowCertificate)}
                   className="text-xs text-brand hover:underline transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:no-underline"
                   data-testid="btn-add-payment"
                 >
@@ -570,7 +620,7 @@ export function RecordPaymentsTable({
           style={{ borderColor: 'var(--line)', color: 'var(--ink-mid)' }}
           data-testid="payments-no-active-cashboxes"
         >
-          <span>Нет активных касс — новая оплата недоступна.</span>
+          <span>{allowCertificate ? "Нет активных касс — новая денежная оплата недоступна." : "Нет активных касс — новая оплата недоступна."}</span>
           {isMaster ? (
             <span data-testid="payments-no-cashboxes-master">Обратитесь к администратору</span>
           ) : (
@@ -594,7 +644,7 @@ export function RecordPaymentsTable({
           style={{ borderColor: 'var(--line)', color: 'var(--ink-mid)' }}
           data-testid="payments-cashbox-load-error"
         >
-          <span>Не удалось загрузить кассы — новая оплата недоступна.</span>
+          <span>{allowCertificate ? "Не удалось загрузить кассы — новая денежная оплата недоступна." : "Не удалось загрузить кассы — новая оплата недоступна."}</span>
           <button
             onClick={() => void refetchCashboxes()}
             className="text-brand hover:underline transition-colors"

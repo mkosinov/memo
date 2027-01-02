@@ -119,6 +119,7 @@ describe('Modal shell — opt-in mobile fullscreen stage (#808, spec «Запи�
     renderModal({ fullScreenOnMobile: true });
     const shell = screen.getByTestId('modal-container');
     expect(shell.className).toContain('max-w-2xl');
+    expect(shell.className).toContain('md:max-w-[800px]');
     expect(shell.className).toContain('max-h-[85vh]');
     expect(shell.className).toContain('rounded-xl');
     expect(shell.className).toContain('mx-4');

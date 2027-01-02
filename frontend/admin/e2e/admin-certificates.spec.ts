@@ -31,13 +31,14 @@ async function setupRecord(request: APIRequestContext, masterId?: string) {
 }
 
 async function debitInForm(page: Page) {
-  await page.getByRole('button', { name: 'Оплатить сертификатом' }).click();
+  await page.getByTestId('btn-add-payment').click();
+  await page.getByTestId('add-payment-cashbox').selectOption({ label: 'Сертификат' });
   await page.getByLabel('Номер сертификата').fill('Ab123Z');
   await page.getByRole('button', { name: 'Найти', exact: true }).click();
   await expect(page.getByLabel('Сумма списания, ₽')).toHaveValue('2000');
   await page.getByLabel('Сумма списания, ₽').fill('1500');
   await page.getByRole('button', { name: 'Списать', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Отменить списание' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Удалить оплату сертификатом' })).toBeVisible();
 }
 
 async function addCash(page: Page) {
@@ -136,7 +137,7 @@ test('admin-certificate-reversal', async ({ page, request }) => {
   await page.goto(`/records/${recordId}`);
   await debitInForm(page);
   await addCash(page);
-  await page.getByRole('button', { name: 'Отменить списание' }).click();
+  await page.getByRole('button', { name: 'Удалить оплату сертификатом' }).click();
   await expect(page.getByRole('dialog')).toContainText('Денежная доплата останется проведённой');
   await page.getByRole('button', { name: 'Подтвердить возврат' }).click();
   await expect(page.getByText(/^Оплачено 500 ₽ из 2\s000 ₽$/)).toBeVisible();

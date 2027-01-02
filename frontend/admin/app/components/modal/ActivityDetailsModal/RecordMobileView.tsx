@@ -1,6 +1,7 @@
 'use client';
 
-import { CertificatePayments, certificatePaidAmount, useCertificatePayments } from '@/app/components/shared/record/blocks/CertificatePayments';
+import { CERTIFICATE_METHOD, CertificateDebitForm, CertificatePaymentDelete, CertificatePaymentLabel, certificatePaidAmount, useCertificatePayments } from '@/app/components/shared/record/blocks/CertificatePayments';
+import { TariffCombobox } from '@/app/components/shared/record/TariffCombobox';
 import { VisitorSuggestions } from '@/app/components/shared/record/VisitorSuggestions';
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import type { DependencyNode, RecordResponse, RecordView } from '@memo/api-client';
@@ -19,6 +20,7 @@ import { useActiveCashboxes } from '@/hooks/useActiveCashboxes';
 import { useDeleteRecord } from '@/hooks/useDeleteRecord';
 import { useActivity } from '@/hooks/useActivities';
 import { useUI } from '@/contexts/UIContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { parseApiError, isNetworkError } from '@/app/lib/api/parseApiError';
 import { formatRecordLabel } from '@/lib/utils';
 import { formatDateRu } from '@/lib/datetime';
@@ -57,7 +59,9 @@ const LEGACY_CASHBOX_LABEL = 'Касса не указана';
  */
 export function RecordMobileView({ recordId, activityId, clientId, onBackToRecords, onOpenProfile, historyDepthRef, onDeleteRecord }: RecordMobileViewProps) {
   const { record, visitorsMap, tariffs, payments } = useRecordData(recordId, clientId);
-  const { data: certificatePayments } = useCertificatePayments(recordId);
+  const certificateQuery = useCertificatePayments(recordId);
+  const { data: certificatePayments } = certificateQuery;
+  const { user } = useAuth();
   const certificatePaid = certificatePaidAmount(certificatePayments);
   const { updateRecord, addVisit, patchVisit, addPayment, refreshPayments, deleteVisitDeferred, deletePaymentDeferred, convertAnonymousVisit } =
     useRecordMutations(activityId, recordId);
@@ -132,6 +136,12 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
   const totalCost = useMemo(() => visits.reduce((sum, v) => sum + (v.custom_price ?? v.price), 0), [visits]);
   const totalPaid = useMemo(() => payments.reduce((sum, p) => sum + p.amount, 0), [payments]) + certificatePaid;
   const toPay = Math.max(0, totalCost - totalPaid);
+  const allowCertificate = user?.role === 'admin' && record?.status !== 'cancelled' && !certificateQuery.isError && toPay > 0;
+  const combinedPayments = [
+    ...payments.map((row) => ({ kind: 'cash' as const, row })),
+    ...(certificatePayments ?? []).map((row) => ({ kind: 'certificate' as const, row })),
+  ].sort((a, b) => (a.kind === 'cash' ? a.row.created_at : a.row.operation_at)
+    .localeCompare(b.kind === 'cash' ? b.row.created_at : b.row.operation_at));
 
   // ── Handlers ─────────────────────────────────────────────────────────
 
@@ -198,7 +208,7 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
   const handleSubmitPayment = useCallback(() => {
     const amount = Number(payAmount);
     if (!Number.isFinite(amount) || amount <= 0) return;
-    if (!payCashboxId) return; // no active cashbox — the select is the gate
+    if (!payCashboxId || payCashboxId === CERTIFICATE_METHOD) return; // no active cashbox — the select is the gate
     addPayment(amount, payCashboxId)
       .then(() => {
         setPayOpen(false);
@@ -262,7 +272,8 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
         const tariff = tariffs.find((t) => t.id === visit.tariff_id);
         return {
           visit,
-          name: visitor?.name ?? 'Гость',
+          name: visitor?.name ?? 'Аноним',
+          anonymous: !visitor?.name,
           age: visitor?.age ?? null,
           tariffTitle: tariff?.title ?? 'Без тарифа',
           effectivePrice: visit.custom_price ?? visit.price,
@@ -289,20 +300,16 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
         onPatchVisitor={async (name, age) => {
           if (editingVisit.visitor_id) {
             await patchVisitor(editingVisit.visitor_id, { name, age: age === '' ? undefined : age });
-          } else {
+          } else if (name) {
             await convertAnonymousVisit(editingVisit.id, name, age === '' ? null : age);
           }
           invalidateEntities(queryClient, ['visitors']);
         }}
-        onPatchVisitMoney={async (tariffId, priceStr, basePrice, resetBase) => {
-          const tariff = tariffs.find((t) => t.id === tariffId);
-          const custom = priceStr === '' ? null : Number(priceStr);
-          const switching = tariffId !== editingVisit.tariff_id;
+        onPatchVisitMoney={async (tariffId, basePrice, customPrice) => {
+          const baseChanged = tariffId !== editingVisit.tariff_id || basePrice !== editingVisit.price;
           await patchVisit(editingVisit.id, {
-            ...(switching ? { tariff_id: tariffId, price: tariff?.price ?? editingVisit.price } : {}),
-            ...(!switching && resetBase ? { reset_price_to_tariff: true } : {}),
-            ...(!switching && !resetBase && Number(basePrice) !== editingVisit.price ? { price: Number(basePrice) } : {}),
-            custom_price: switching || (editingVisit.custom_price == null && custom === Number(basePrice)) ? null : custom,
+            ...(baseChanged ? { tariff_id: tariffId, price: basePrice } : {}),
+            ...((customPrice ?? null) !== (editingVisit.custom_price ?? null) ? { custom_price: customPrice } : {}),
           });
         }}
         onRemove={handleRemoveVisitor}
@@ -430,7 +437,7 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
             </div>
           )}
 
-          {visitRows.map(({ visit, name, age, tariffTitle, effectivePrice }) => (
+          {visitRows.map(({ visit, name, anonymous, age, tariffTitle, effectivePrice }) => (
             <div
               key={visit.id}
               role="button"
@@ -449,7 +456,7 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
                       marks a VISITOR line there and here alike. */}
                   <span className="flex items-center gap-1.5 min-w-0">
                     <User size={12} className="shrink-0" style={{ color: 'var(--ink-light)' }} />
-                    <span className="text-sm truncate">
+                    <span className={`text-sm truncate ${anonymous ? "text-ink-light" : ""}`}>
                       {name}
                       {age != null ? `, ${age}` : ''}
                     </span>
@@ -490,22 +497,31 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
               {totalPaid} ₽ из {totalCost} ₽
             </span>
           </div>
-          <CertificatePayments recordId={recordId} due={record?.status === 'cancelled' ? 0 : toPay} />
-          {payments.length > 0 && (
+          {certificateQuery.isError && <button type="button" className="text-xs text-brand" onClick={() => void certificateQuery.refetch()}>Не удалось загрузить оплаты сертификатом. Повторить</button>}
+          {combinedPayments.length > 0 && (
             <div className="flex flex-col gap-1 mb-2">
-              {payments.map((p) => (
-                <div key={p.id} className="flex items-center justify-between text-sm">
+              {combinedPayments.map((item) => item.kind === 'certificate' ? (
+                <div key={`certificate-${item.row.debit_id}`} className="flex items-center justify-between gap-2 text-sm" data-testid={`certificate-payment-${item.row.debit_id}`}>
+                  <div className="min-w-0 flex-1">
+                    <CertificatePaymentLabel row={item.row} />
+                    <span className="text-xs text-ink-light">{formatDateRu(item.row.operation_at.slice(0, 10))}</span>
+                  </div>
+                  <span className={`shrink-0 font-semibold ${item.row.reversed ? 'line-through text-ink-light' : ''}`}>{item.row.amount_rub} ₽</span>
+                  <CertificatePaymentDelete row={item.row} recordId={recordId} mobile />
+                </div>
+              ) : (
+                <div key={item.row.id} className="flex items-center justify-between text-sm">
                   <span className="truncate">
-                    {p.cashbox_name ?? LEGACY_CASHBOX_LABEL}
-                    {p.created_at ? ` · ${formatDateRu(p.created_at.slice(0, 10))}` : ''}
+                    {item.row.cashbox_name ?? LEGACY_CASHBOX_LABEL}
+                    {item.row.created_at ? ` · ${formatDateRu(item.row.created_at.slice(0, 10))}` : ''}
                   </span>
                   <span className="flex items-center gap-1 shrink-0 ml-2">
-                    <span className="font-semibold">{p.amount} ₽</span>
+                    <span className="font-semibold">{item.row.amount} ₽</span>
                     <button
                       type="button"
                       aria-label="Удалить платёж"
-                      data-testid={`record-payment-delete-${p.id}`}
-                      onClick={() => handleDeletePayment(p.id)}
+                      data-testid={`record-payment-delete-${item.row.id}`}
+                      onClick={() => handleDeletePayment(item.row.id)}
                       className="p-2 -m-1 flex items-center transition-colors"
                       style={{ color: 'var(--ink-light)' }}
                     >
@@ -518,7 +534,7 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
           )}
           {payOpen ? (
             <div className="space-y-2">
-              <input
+              {payCashboxId !== CERTIFICATE_METHOD && <input
                 type="text"
                 inputMode="numeric"
                 placeholder="Сумма"
@@ -527,7 +543,7 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
                 value={payAmount}
                 onChange={(e) => setPayAmount(e.target.value.replace(/[^\d]/g, ''))}
                 data-testid="record-payment-amount"
-              />
+              />}
               <select
                 className="w-full rounded-lg border px-3 py-2 text-sm max-md:min-h-11"
                 style={{ borderColor: 'var(--line)' }}
@@ -539,8 +555,11 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
                 {(activeCashboxes ?? []).map((c) => (
                   <option key={c.id} value={c.id}>{c.name}</option>
                 ))}
+                {allowCertificate && <option value={CERTIFICATE_METHOD}>Сертификат</option>}
               </select>
-              <div className="flex items-center gap-3">
+              {payCashboxId === CERTIFICATE_METHOD ? (
+                <CertificateDebitForm recordId={recordId} due={record?.status === 'cancelled' ? 0 : toPay} onClose={() => setPayOpen(false)} />
+              ) : <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={handleSubmitPayment}
@@ -558,20 +577,20 @@ export function RecordMobileView({ recordId, activityId, clientId, onBackToRecor
                 >
                   отмена
                 </button>
-              </div>
+              </div>}
             </div>
           ) : (
             <button
               type="button"
               onClick={() => {
                 setPayAmount(toPay > 0 ? String(toPay) : '');
-                setPayCashboxId(activeCashboxes?.[0]?.id ?? '');
+                setPayCashboxId(activeCashboxes?.[0]?.id ?? (allowCertificate ? CERTIFICATE_METHOD : ''));
                 setPayOpen(true);
               }}
               // Spec «Сбои и восстановление»: a failed active-list load
               // blocks creation (the banner below explains + retries);
               // already saved payments stay fully visible.
-              disabled={cashboxLoadBlocked}
+              disabled={cashboxLoadBlocked && !allowCertificate}
               className="w-full py-2.5 rounded-lg text-sm font-medium text-white max-md:min-h-11 disabled:opacity-50 disabled:cursor-not-allowed"
               style={{ backgroundColor: 'var(--brand)' }}
               data-testid="record-mark-paid-btn"
@@ -710,7 +729,7 @@ interface VisitorEditScreenProps {
   /** Persists name + age (patches the visitor, or names an anonymous seat). */
   onPatchVisitor: (name: string, age: number | '') => Promise<void>;
   /** Persists the tariff switch / a corrected custom price. */
-  onPatchVisitMoney: (tariffId: string | null, priceStr: string, basePrice: string, resetBase: boolean) => Promise<void>;
+  onPatchVisitMoney: (tariffId: string | null, basePrice: number, customPrice: number | null) => Promise<void>;
   onRemove: (visitId: string) => Promise<void>;
 }
 
@@ -719,21 +738,25 @@ function VisitorEditScreen({ visit, visitorName, visitorAge, tariffs, onClose, o
   const [name, setName] = useState(visitorName);
   const [age, setAge] = useState(visitorAge != null ? String(visitorAge) : '');
   const [tariffId, setTariffId] = useState<string | null>(visit.tariff_id ?? null);
-  const [price, setPrice] = useState(String(visit.custom_price ?? visit.price));
-  const [basePrice, setBasePrice] = useState(String(visit.price));
-  const [editBase, setEditBase] = useState(false);
-  const [resetBase, setResetBase] = useState(false);
+  const [customPrice, setCustomPrice] = useState<string | null>(visit.custom_price == null ? null : String(visit.custom_price));
+  const [basePrice, setBasePrice] = useState(visit.price);
+  const [customEdited, setCustomEdited] = useState(false);
 
   const handleSave = useCallback(async () => {
+    const value = customPrice == null || customPrice === '' ? null : Number(customPrice);
+    if (value !== null && (!Number.isSafeInteger(value) || value < 0 || value > 2147483647)) {
+      showToast('Проверьте стоимость клиента', 'error');
+      return;
+    }
     try {
       await onPatchVisitor(name.trim(), age === '' ? '' : Number(age));
-      await onPatchVisitMoney(tariffId, price, basePrice, resetBase);
+      await onPatchVisitMoney(tariffId, basePrice, customEdited && value === basePrice ? null : value);
       showToast('Сохранено');
       onClose();
     } catch (err) {
       showToast(parseApiError(err).message, 'error');
     }
-  }, [onPatchVisitor, onPatchVisitMoney, name, age, tariffId, price, basePrice, resetBase, showToast, onClose]);
+  }, [onPatchVisitor, onPatchVisitMoney, name, age, tariffId, customPrice, basePrice, customEdited, showToast, onClose]);
 
   return (
     <div className="flex flex-col flex-1 min-h-0" data-testid="visitor-edit-screen">
@@ -768,60 +791,31 @@ function VisitorEditScreen({ visit, visitorName, visitorAge, tariffs, onClose, o
             className="w-full rounded-lg border px-3 py-2 text-sm max-md:min-h-11"
             style={{ borderColor: 'var(--line)' }}
             value={age}
+            placeholder="Взр."
             onChange={(e) => setAge(e.target.value.replace(/[^\d]/g, ''))}
             data-testid="visitor-edit-age"
           />
         </div>
         <div>
           <label className="text-xs font-medium text-ink-mid block mb-1">Тариф</label>
-          <select
-            className="w-full rounded-lg border px-3 py-2 text-sm max-md:min-h-11 bg-white"
-            style={{ borderColor: 'var(--line)' }}
-            value={tariffId ?? ''}
-            onChange={(e) => {
-              const next = e.target.value || null;
-              setTariffId(next);
-              // A tariff switch prefills its price (the owner can still adjust).
-              const t = tariffs.find((x) => x.id === next);
-              if (t) { setPrice(String(t.price)); setBasePrice(String(t.price)); }
-              setResetBase(false);
-            }}
-            data-testid="visitor-edit-tariff"
-          >
-            <option value="">Без тарифа</option>
-            {tariffs.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.title} · {t.price} ₽
-              </option>
-            ))}
-          </select>
-          <div className="text-[10px] mt-1" style={{ color: 'var(--ink-light)' }}>
-            смена тарифа подставляет его стоимость
-          </div>
+          <TariffCombobox
+            tariffId={tariffId}
+            price={basePrice}
+            tariffs={tariffs}
+            onChange={(id, amount) => { setTariffId(id); setBasePrice(amount); }}
+            testId="visitor-edit-tariff"
+          />
         </div>
         <div>
-          <button type="button" className="text-sm text-brand" onClick={() => setEditBase(!editBase)}>
-            Указать свою стоимость
-          </button>
-          {editBase && <div className="space-y-2 mt-2">
-            <input aria-label="Стоимость тарифа" type="number" min={0} step={1}
-              className="w-full rounded-lg border px-3 py-2" value={basePrice}
-              onChange={(e) => { setBasePrice(e.target.value); setResetBase(false); if (visit.custom_price == null) setPrice(e.target.value); }} />
-            {tariffId && <button type="button" className="text-sm text-brand" onClick={() => {
-              const t = tariffs.find((x) => x.id === tariffId);
-              if (t) { setBasePrice(String(t.price)); setResetBase(true); if (visit.custom_price == null) setPrice(String(t.price)); }
-            }}>Сбросить к цене тарифа</button>}
-          </div>}
-        </div>
-        <div>
-          <label className="text-xs font-medium text-ink-mid block mb-1">Стоимость клиента</label>
+          <label className="text-xs font-medium text-ink-mid block mb-1">Стоимость</label>
           <input
             type="text"
             inputMode="numeric"
             className="w-full rounded-lg border px-3 py-2 text-sm max-md:min-h-11"
             style={{ borderColor: 'var(--line)' }}
-            value={price}
-            onChange={(e) => setPrice(e.target.value.replace(/[^\d]/g, ''))}
+            value={customPrice ?? String(basePrice)}
+            onChange={(e) => { setCustomEdited(true); setCustomPrice(e.target.value.replace(/[^\d]/g, '')); }}
+            onBlur={() => { if (customEdited && (customPrice === '' || (customPrice !== null && Number(customPrice) === basePrice))) setCustomPrice(null); }}
             data-testid="visitor-edit-price"
           />
         </div>

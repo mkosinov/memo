@@ -380,11 +380,11 @@ test.describe('Anonymous visits — unified visitors model (#257)', () => {
       await priceInput.fill('1500');
       await priceInput.press('Enter');
 
-      // VERIFY API — the visit price changed.
+      // VERIFY API — only the client price changed.
       await expect.poll(async () => {
         const body = await fetchRecord(request, record.id);
-        return body.visits[0].price;
-      }, { timeout: 15_000 }).toBe(1500);
+        return [body.visits[0].price, body.visits[0].custom_price];
+      }, { timeout: 15_000 }).toEqual([1000, 1500]);
 
       // VERIFY UI — «Стоимость» and «К оплате» recalculated.
       await expect(summary).toContainText(moneyPattern(1500));
@@ -404,10 +404,20 @@ test.describe('Anonymous visits — unified visitors model (#257)', () => {
         return body.visits[0].tariff_id === firstTariff.id && body.visits[0].price;
       }, { timeout: 15_000 }).toBe(firstTariff.price);
 
-      await expect(summary).toContainText(moneyPattern(firstTariff.price));
-      await expect(summary).toContainText(
-        new RegExp(`К оплате:\\s*${moneyPattern(firstTariff.price).source}`),
-      );
+      // An existing individual client price is independent from the tariff.
+      await expect(priceInput).toHaveValue('1500');
+      await expect(summary).toContainText(new RegExp(`К оплате:\\s*${moneyPattern(1500).source}`));
+      const manual = row.getByTestId(`visit-${visitId}-tariff-manual`);
+      await manual.fill('2200');
+      await manual.press('Enter');
+      await expect.poll(async () => {
+        const visit = (await fetchRecord(request, record.id)).visits[0];
+        return [visit.tariff_id, visit.price, visit.custom_price];
+      }).toEqual([null, 2200, 1500]);
+      await priceInput.fill('');
+      await priceInput.press('Enter');
+      await expect.poll(async () => (await fetchRecord(request, record.id)).visits[0].custom_price).toBeNull();
+      await expect(summary).toContainText(new RegExp(`К оплате:\\s*${moneyPattern(2200).source}`));
     } finally {
       await cleanupAll();
     }

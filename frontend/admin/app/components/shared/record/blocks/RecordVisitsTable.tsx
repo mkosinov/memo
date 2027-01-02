@@ -14,6 +14,7 @@ import { resolveDefaultTariff } from '@/lib/tariff-resolver';
 import { RecordTable, type Column } from '@/app/components/shared/record/RecordTable';
 import { InlineEditCell } from '../InlineEditCell';
 import { InlineEditRow } from '../InlineEditRow';
+import { TariffCombobox } from '../TariffCombobox';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -36,6 +37,7 @@ interface VisitFormState {
   age: number | null;
   tariff_id: string | null;
   price: number;
+  custom_price?: number | null;
   status: VisitStatus;
 }
 
@@ -102,6 +104,7 @@ function pickFormData(row: VisitRow): VisitFormState {
     age: row.age,
     tariff_id: row.tariff_id,
     price: row.price,
+    custom_price: row.custom_price ?? null,
     status: row.status,
   };
 }
@@ -110,9 +113,9 @@ function pickFormData(row: VisitRow): VisitFormState {
 
 const VISIT_COLUMNS: Column[] = [
   { key: 'name', label: 'Имя', width: 'flex-1 min-w-[80px]' },
-  { key: 'age', label: 'Возраст', width: 'w-12 shrink-0', align: 'center' },
-  { key: 'tariff', label: 'Тариф', width: 'w-28 shrink-0' },
-  { key: 'price', label: 'Стоимость', width: 'w-20 shrink-0', align: 'right' },
+  { key: 'age', label: 'Возраст', width: 'w-16 shrink-0', align: 'center' },
+  { key: 'tariff', label: 'Тариф', width: 'w-36 shrink-0' },
+  { key: 'price', label: 'Стоимость', width: 'w-24 shrink-0', align: 'right' },
   { key: 'status', label: '', width: 'w-6 shrink-0' },
 ];
 
@@ -127,7 +130,7 @@ export interface RecordVisitsTableProps {
   clientId: string;
   isReadOnly?: boolean;
   /** POST new visit (2-step: createVisitor → createVisit). Returns saved VisitResponse. */
-  onAddVisit: (data: { client_id: string; visitor_id?: string; name: string; age?: number; tariff_id?: string | null; price: number }) => Promise<VisitResponse>;
+  onAddVisit: (data: { client_id: string; visitor_id?: string; name: string; age?: number; tariff_id?: string | null; price: number; custom_price?: number | null }) => Promise<VisitResponse>;
   /** PATCH existing visit (tariff/price/status). Returns updated VisitResponse. */
   onPatchVisit: (visitId: string, data: VisitPatch) => Promise<VisitResponse>;
   /** DELETE existing visit. */
@@ -186,36 +189,7 @@ function AgeSelect({
           <option key={n} value={String(n)}>{n}</option>
         ))}
       </optgroup>
-      <option value={ADULT_AGE_SENTINEL}>Взрослый</option>
-    </select>
-  );
-}
-
-// ── Tariff select options (shared between new & existing rows) ────────────────
-
-function TariffSelect({
-  value,
-  tariffs,
-  onChange,
-  testId,
-}: {
-  value: string | null;
-  tariffs: TariffResponse[];
-  onChange: (tariffId: string) => void;
-  testId?: string;
-}) {
-  return (
-    <select
-      value={value ?? ''}
-      onChange={(e) => onChange(e.target.value)}
-      className="w-full rounded border px-2 py-0.5 text-sm"
-      style={{ borderColor: 'var(--line)' }}
-      data-testid={testId}
-    >
-      <option value="">— тариф —</option>
-      {tariffs.map((t) => (
-        <option key={t.id} value={t.id}>{t.title} ({t.price} ₽)</option>
-      ))}
+      <option value={ADULT_AGE_SENTINEL}>Взр.</option>
     </select>
   );
 }
@@ -285,7 +259,6 @@ export function RecordVisitsTable({
   // added — kept here with the user's submitted values until the cache catches
   // up and the useMemo produces the same id from props. This is the
   // "preserve submitted values behavior" window.
-  const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<VisitRow[]>([]);
 
   // Review-fix 2 (#257): per-visit in-flight guard — while a conversion for a
@@ -323,8 +296,9 @@ export function RecordVisitsTable({
         name: data.name,
         ...(data.visitor_id ? { visitor_id: data.visitor_id } : {}),
         age: data.age ?? undefined,
-        tariff_id: data.tariff_id,
+        tariff_id: data.tariff_id || null,
         price: data.price,
+        ...(data.custom_price != null ? { custom_price: data.custom_price } : {}),
       });
       const row = visitResponseToRow(saved, visitorsMap);
       // Preserve submitted values — visitorsMap may be stale (new visitor not yet loaded).
@@ -338,8 +312,9 @@ export function RecordVisitsTable({
   /** PATCH an existing visit. Returns updated row. */
   const handleUpdate = useCallback(async (id: string, data: VisitFormState): Promise<VisitRow> => {
     const updated = await onPatchVisit(id, {
-      tariff_id: data.tariff_id,
+      tariff_id: data.tariff_id || null,
       price: data.price,
+      custom_price: data.custom_price,
       status: data.status,
     });
     return visitResponseToRow(updated, visitorsMap);
@@ -550,7 +525,7 @@ export function RecordVisitsTable({
 
                 tariff: isReadOnly ? (
                   <span className="text-ink-mid">
-                    {(tariffTitleById?.[r.tariff_id ?? ''] ?? tariff?.title) || '—'}
+                    {(tariffTitleById?.[r.tariff_id ?? ''] ?? tariff?.title) || `${r.price.toLocaleString('ru-RU')} ₽`}
                   </span>
                 ) : (
                   <>
@@ -562,25 +537,21 @@ export function RecordVisitsTable({
                         handleChange={handleChange}
                       />
                     )}
-                    <TariffSelect
-                      value={formState.tariff_id}
+                    <TariffCombobox
+                      tariffId={formState.tariff_id}
+                      price={formState.price}
                       tariffs={tariffs}
-                      onChange={(tariffId) => {
-                        const selectedTariff = tariffs.find((t) => t.id === tariffId);
-                        if (isNew) {
-                          handleChange('tariff_id', tariffId);
-                          if (selectedTariff) handleChange('price', selectedTariff.price);
-                        } else {
-                          // GH #284: sync the row display immediately — the
-                          // patch propagates through the cache, but until it
-                          // catches up the select must show the admin's pick,
-                          // not the mount-time formState (and never "revert"
-                          // on an unrelated rerender).
-                          handleChange('tariff_id', tariffId);
-                          if (selectedTariff) handleChange('price', selectedTariff.price);
-                          onPatchVisit(r.id!, {
-                            tariff_id: tariffId,
-                            price: selectedTariff?.price,
+                      onChange={(tariffId, price) => {
+                        // Explicit manual input is tariff-less. For a draft,
+                        // '' distinguishes the deliberate choice from the late
+                        // tariff healer's unresolved null.
+                        handleChange('tariff_id', tariffId ?? '');
+                        handleChange('price', price);
+                        if (!isNew && r.id) {
+                          void onPatchVisit(r.id, { tariff_id: tariffId, price }).catch((err) => {
+                            handleChange('tariff_id', r.tariff_id);
+                            handleChange('price', r.price);
+                            showToast(parseApiError(err).message, 'error');
                           });
                         }
                       }}
@@ -591,24 +562,27 @@ export function RecordVisitsTable({
 
                 price: isReadOnly ? (
                   <span className="text-ink-mid" data-testid={`visit-${r.id}-price`}>
-                    {(r.custom_price ?? formState.price).toLocaleString('ru-RU')} ₽
+                    {(r.custom_price ?? r.price).toLocaleString('ru-RU')} ₽
                   </span>
-                ) : isNew ? (
-                  <InlineEditCell type="number" min={0} value={String(formState.price)}
-                    onCommit={v => { const price = Number(v); if (!Number.isInteger(price) || price < 0) return false; handleChange('price', price); }}
-                    className="text-right" />
                 ) : (
-                  <div className="space-y-1">
-                    <InlineEditCell type="number" min={0} title="Стоимость тарифа" value={String(formState.price)}
-                      onCommit={v => { const price = Number(v); if (!Number.isInteger(price) || price < 0) return false; void onPatchVisit(r.id!, { price }); }} />
-                    {editingPriceId === r.id ? <>
-                      {r.tariff_id && <button type="button" className="text-xs text-brand"
-                        onClick={() => void onPatchVisit(r.id!, { reset_price_to_tariff: true })}>Сбросить</button>}
-                      <button type="button" className="text-xs text-brand" onClick={() => setEditingPriceId(null)}>Готово</button>
-                    </> : <button type="button" className="block text-xs text-brand" onClick={() => setEditingPriceId(r.id)}>
-                      Указать свою стоимость
-                    </button>}
-                  </div>
+                  <InlineEditCell
+                    type="number" min={0} title="Стоимость клиента"
+                    value={String(formState.custom_price ?? formState.price)}
+                    onCommit={(value) => {
+                      if (value.trim() === '' && formState.custom_price == null) return false;
+                      const amount = value.trim() === '' ? formState.price : Number(value);
+                      if (!Number.isSafeInteger(amount) || amount < 0 || amount > 2147483647) return false;
+                      const custom = amount === formState.price ? null : amount;
+                      handleChange('custom_price', custom);
+                      if (!isNew && r.id) {
+                        void onPatchVisit(r.id, { custom_price: custom }).catch((err) => {
+                          handleChange('custom_price', r.custom_price ?? null);
+                          showToast(parseApiError(err).message, 'error');
+                        });
+                      }
+                    }}
+                    className="text-right"
+                  />
                 ),
 
                 status: isReadOnly ? (

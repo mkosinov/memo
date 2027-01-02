@@ -122,3 +122,28 @@ test.describe('#808 mobile visual regression', () => {
     });
   });
 });
+
+test('mobile record — certificate form at 390px', async ({ page, request }) => {
+  const { randomUUID } = await import('node:crypto');
+  const { createTestClient, createTestActivity, createTestRecord } = await import('../fixtures/factories');
+  const { clickActivityCard } = await import('../fixtures/helpers');
+  const { resolveBackendUrl } = await import('../lib/backend-url');
+  await installReferenceWeekClock(page);
+  const client = await createTestClient(request, { name: 'Тестовый клиент', phone: '+79991234567' });
+  const activity = await createTestActivity(request);
+  const record = await createTestRecord(request, activity.id, client.id, { visits: [{ price: 5000 }] });
+  const result = await request.post(`${resolveBackendUrl()}/api/v1/certificates`, {
+    data: { request_id: randomUUID(), number: 'AB12CD', nominal_rub: 3000, expires_at: new Date(Date.now() + 30 * 86400000).toISOString() },
+  });
+  expect(result.ok(), await result.text()).toBeTruthy();
+  await gotoMobileScheduleDay(page);
+  await clickActivityCard(page, page.locator(`[data-testid="activity-${activity.id}"]`));
+  await page.getByTestId(`records-list-item-${record.id}`).tap();
+  const section = page.getByTestId('record-payments-section');
+  await section.getByTestId('record-mark-paid-btn').tap();
+  await section.getByTestId('record-payment-cashbox').selectOption({ label: 'Сертификат' });
+  await section.getByLabel('Номер сертификата').fill('AB12CD');
+  await section.getByRole('button', { name: 'Найти', exact: true }).tap();
+  await expect(section.getByLabel('Сумма списания, ₽')).toHaveValue('3000');
+  await expect(section).toHaveScreenshot('mobile-record-certificate.png');
+});

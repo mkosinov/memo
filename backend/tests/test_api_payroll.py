@@ -122,3 +122,18 @@ def test_staff_assignment_history(api_client):
     assert api_client.get(path).status_code == 404
     assert query_db("SELECT COUNT(*) AS total FROM payroll_assignments") == [{"total": 0}]
     assert api_client.get(f"{URL}/{rule_id}/versions").status_code == 200
+
+def test_manual_tariff_and_client_price_are_independent(api_client, sample_visit_with_tariff):
+    path = "/api/v1/visits/" + sample_visit_with_tariff["visit_id"]
+    original = api_client.get(path).json()
+    response = api_client.patch(path, json={"tariff_id": None, "price": 4500, "custom_price": 4000})
+    assert response.status_code == 200
+    assert response.json()["tariff_id"] is None
+    assert response.json()["price"] == 4500
+    assert response.json()["custom_price"] == 4000
+    restored = api_client.patch(path, json={"tariff_id": original["tariff_id"]})
+    assert restored.status_code == 200
+    assert restored.json()["tariff_id"] == original["tariff_id"]
+    assert restored.json()["price"] == 3500
+    assert restored.json()["custom_price"] == 4000
+    assert api_client.patch(path, json={"custom_price": None}).json()["custom_price"] is None

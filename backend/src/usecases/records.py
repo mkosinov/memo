@@ -73,7 +73,6 @@ from src.services.activity import get_activity_service
 from src.services.certificate_deletion import ensure_no_active_certificate_payments
 from src.services.client import get_client_service
 from src.services.decorators import transactional
-from src.services.location import get_location_service
 from src.services.payment import get_payment_service
 from src.services.record import get_record_service
 from src.services.service import get_service_service
@@ -178,7 +177,7 @@ def _quick_record_error(code: ErrorCode, message: str, status_code: int = 422) -
 
 @transactional
 async def create_quick_record(db_session: AsyncSession, data: QuickRecordCreate) -> Record:
-    """Save anonymous visits and their cashbox postings as a single transaction."""
+    """Save anonymous visits and their payment postings as a single transaction."""
     activity = await get_activity_service().get(db_session, data.activity_id)
     if activity is None:
         raise _quick_record_error(ErrorCode.ACTIVITY_NOT_FOUND, "Занятие не найдено", 404)
@@ -204,13 +203,12 @@ async def create_quick_record(db_session: AsyncSession, data: QuickRecordCreate)
             ErrorCode.VALIDATION_ERROR, "Сумма оплат должна равняться стоимости записи",
         )
 
-    if data.payments:
-        location = await get_location_service().get(db_session, activity.location_id)
-        allowed = location.quick_record_cashbox_ids if location else []
-        if allowed and any(str(payment.cashbox_id) not in allowed for payment in data.payments):
-            raise _quick_record_error(
-                ErrorCode.VALIDATION_ERROR, "Выберите кассу, настроенную для этой локации",
-            )
+    # #913: the payments carry explicit ``payment_method_id``s (the
+    # frontend offers the methods available in the record's location and
+    # highlights the default) — the payment service re-checks every
+    # assignment (active method, active account, location availability),
+    # so there is NO server-side default selection here and the former
+    # location-specific quick-record list is gone.
 
     record = await add_record(
         db_session, RecordCreate(activity_id=data.activity_id, visits=visits),
@@ -221,7 +219,11 @@ async def create_quick_record(db_session: AsyncSession, data: QuickRecordCreate)
     for payment in data.payments:
         saved = await payment_service.add_payment(
             db_session,
-            PaymentCreate(record_id=record.id, cashbox_id=payment.cashbox_id, amount=payment.amount),
+            PaymentCreate(
+                record_id=record.id,
+                payment_method_id=payment.payment_method_id,
+                amount=payment.amount,
+            ),
         )
         mark_audit(
             entity="payments", action="create", entity_id=saved.id,

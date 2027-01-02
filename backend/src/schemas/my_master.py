@@ -144,18 +144,20 @@ class MyMasterRecordSummary(BaseModel):
 class MyMasterPaymentRow(BaseModel):
     """One payment of a master's record — the online-only read block.
 
-    #850: the cashbox label pair rides alongside the legacy ``method``
-    bridge (both nullable — a legacy payment without a cashbox renders
-    the no-cashbox fallback label). The master sees ONLY the label: no commission
-    and no balance ever leave the cashbox directory through this
-    contract (the master keeps the payment rights on own records, not
-    the directory's money fields).
+    #913: the payment-method label pair rides alongside the legacy
+    ``method`` bridge (both nullable — a legacy payment without a method
+    keeps NULLs; the fallback label is a frontend concern). The master
+    sees ONLY the label: the ACCOUNT name, no commission and no balance
+    ever leave the account directory through this contract (the master
+    keeps the payment rights on own records, not the directory's money
+    fields) — the #913 spec «API и безопасность» narrows the client
+    cabinet the same way.
     """
 
     id: str
     amount: int
-    cashbox_id: str | None = None
-    cashbox_name: str | None = None
+    payment_method_id: str | None = None
+    payment_method_name: str | None = None
     method: str | None = None
     created_at: str | None = None
 

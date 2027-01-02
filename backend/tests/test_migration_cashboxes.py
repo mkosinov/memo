@@ -10,7 +10,7 @@ Covers spec 2026-12-21-cashboxes-850-design.md, section
   link, ``actor_id = NULL`` («Система (миграция)»), ``payment_at`` /
   ``posted_at`` = the historical payment's ``created_at``;
 * a payment without a legacy method stays unassigned and outside the
-  ledger; the ``method`` column is gone at head;
+  ledger; the ``method`` column is gone at the #850 revision;
 * a repeated backfill pass — the migration's OWN backfill SQL replayed
   against the already-migrated DB — creates no second ledger rows;
 * a payment with a broken payment → record → activity → service chain
@@ -18,6 +18,15 @@ Covers spec 2026-12-21-cashboxes-850-design.md, section
   count and the DB stays at the parent revision (no cashboxes tables, no
   backfilled column — the pre-flight guarantee);
 * the ledger is immutable: UPDATE and DELETE hit the RAISE(ABORT) triggers.
+
+#913 PIN: the assertions stop at ``MIGRATION_REVISION`` (the #850 head,
+c8a4e2f6b0d9) — the #913 chain RENAMES the cashbox world away from head
+(``cashboxes`` → ``accounts``, ``cashbox_operations`` →
+``account_operations``, ``payments.cashbox_id`` → ``payment_method_id``),
+so upgrading to full head would void every ``cashbox*`` assertion here.
+The #913 rename/transfer effects are covered by
+``test_migration_accounts_913.py``, which migrates FROM this very #850
+world to head — one migration, one test file, no overlap.
 """
 import importlib.util
 import sqlite3
@@ -25,7 +34,6 @@ from pathlib import Path
 
 import pytest
 from alembic.config import Config
-from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
 
@@ -37,9 +45,9 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 PARENT_REVISION = "c6e2a0b8d4f8"
 MIGRATION_REVISION = "c8a4e2f6b0d9"
 
-HEAD_REVISION = ScriptDirectory(
-    str(BACKEND_DIR / "alembic")
-).get_current_head()
+# #913 PIN: the chain stops at the #850 head — full-head upgrades would
+# rename the cashbox world away (see the module docstring).
+TARGET_REVISION = MIGRATION_REVISION
 
 # Fixed uuids of the built-in cashboxes (deterministic seed canon).
 CASH_ID = "b86e9bfe-1e0b-580b-a7d4-286a2e47f625"
@@ -124,10 +132,11 @@ def _seed_legacy_payments(db_path: Path) -> None:
 
 
 def _migrate_from_legacy(db_path: Path) -> None:
-    """The full happy-path setup: parent revision → legacy data → head."""
+    """The full happy-path setup: parent revision → legacy data → the
+    #850 revision (the #913 pin — see the module docstring)."""
     _upgrade(db_path, PARENT_REVISION)
     _seed_legacy_payments(db_path)
-    _upgrade(db_path, HEAD_REVISION)
+    _upgrade(db_path, TARGET_REVISION)
 
 
 def _fetch_all(db_path: Path, sql: str, params: dict | None = None) -> list:
@@ -246,7 +255,8 @@ class TestCashboxesPaymentLedgerMigration:
 
     def test_payment_without_method_stays_unassigned(self, tmp_path: Path) -> None:
         """The method-less payment: no cashbox, no ledger row — and the old
-        ``method`` column is gone at head (single source of truth)."""
+        ``method`` column is gone at the #850 revision (single source of
+        truth)."""
         db = tmp_path / "cashbox_unassigned.db"
         _migrate_from_legacy(db)
 
@@ -326,7 +336,7 @@ class TestCashboxesPaymentLedgerMigration:
         raw.close()
 
         with pytest.raises(RuntimeError, match="1 payment"):
-            _upgrade(db, HEAD_REVISION)
+            _upgrade(db, TARGET_REVISION)
 
         tables = _tables(db)
         assert "cashboxes" not in tables

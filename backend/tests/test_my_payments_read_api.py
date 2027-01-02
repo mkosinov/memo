@@ -114,16 +114,17 @@ def seed_record(api_client, create_activity):
 
 
 @pytest.fixture
-def seed_payment(api_client, create_builtin_cashboxes):
+def seed_payment(api_client, create_builtin_payment_methods):
     """Factory: a STAFF-created payment on ``record_id``. ``created_at``
     is client-suppliable on POST (backdating is a domain feature), so
     ordering tests pin timestamps through the API — no SQL needed.
 
-    #850: ``method=None`` means a LEGACY payment (no cashbox). Such a
-    body is not POSTable («ровно одно из cashbox_id/method»), so the row
-    is created through the ``method`` bridge and then unassigned by
-    direct SQL — the migration's backfill shape (``cashbox_id = NULL``),
-    whose API response reads ``method = null`` through the adapter."""
+    #850 → #913: ``method=None`` means a LEGACY payment (no payment
+    method). Such a body is not POSTable («ровно одно из
+    payment_method_id/method»), so the row is created through the
+    ``method`` bridge and then unassigned by direct SQL — the migration's
+    backfill shape (``payment_method_id = NULL``), whose API response
+    reads ``method = null`` through the adapter."""
 
     def factory(
         record_id: str,
@@ -141,7 +142,7 @@ def seed_payment(api_client, create_builtin_cashboxes):
         payment = resp.json()
         if method is None:
             query_db_params(
-                "UPDATE payments SET cashbox_id = NULL WHERE id = :id",
+                "UPDATE payments SET payment_method_id = NULL WHERE id = :id",
                 {"id": payment["id"]},
             )
         return payment
@@ -173,17 +174,19 @@ class TestContract:
         assert len(body["items"]) == 1
         item = body["items"][0]
         # Spec «не входят»: updated_at; no full record data either.
-        # #850: the cashbox label rides along (id + name) — the cabinet
-        # sees ONLY the label, no commission and no balance fields.
+        # #913: the payment-method label rides along (id + name) — the
+        # cabinet sees ONLY the method label: no ACCOUNT name (the studio's
+        # account directory never reaches the client), no commission and
+        # no balance fields.
         assert set(item) == {
-            "id", "amount", "cashbox_id", "cashbox_name", "method",
-            "created_at", "record",
+            "id", "amount", "payment_method_id", "payment_method_name",
+            "method", "created_at", "record",
         }
         assert item["id"] == payment["id"]
         assert item["amount"] == 3000
         assert item["method"] == "card"
-        assert item["cashbox_id"] == payment["cashbox_id"]
-        assert item["cashbox_name"] == payment["cashbox_name"]
+        assert item["payment_method_id"] == payment["payment_method_id"]
+        assert item["payment_method_name"] == payment["payment_method_name"]
         datetime.fromisoformat(item["created_at"])
 
         # Record context: exactly the three brief fields, always present.
@@ -360,7 +363,7 @@ class TestGuards:
         assert resp.json()["detail"]["code"] == ErrorCode.AUTH_UNAUTHORIZED.value
 
     def test_cardless_account_401_never_anonymous_records(
-        self, api_client, create_activity, create_builtin_cashboxes,
+        self, api_client, create_activity, create_builtin_payment_methods,
     ) -> None:
         """A card-less account has NO client session (#611: the card is
         part of the client token's validity) — 401, and the payment of

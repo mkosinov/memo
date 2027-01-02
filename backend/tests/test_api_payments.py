@@ -2,22 +2,25 @@
 
 import pytest
 
+from src.repositories.payment_method import business_today
 from tests.conftest import ADMIN_PHONE, query_db, query_db_params
 
 pytestmark = pytest.mark.api
 
-# #850 — the built-in cashboxes (migration c8a4e2f6b0d9 fixed uuids):
-# every payment POST here resolves a cashbox (explicit id or the legacy
-# ``method`` bridge), so the module seeds them once per test.
+# #913 — the built-in payment METHODS (the #850 cashboxes renamed: every
+# method sits on a same-UUID account, method UUID = account UUID = the
+# former cashbox UUID). Every payment POST here resolves a method
+# (explicit id or the legacy ``method`` bridge), so the module seeds the
+# built-ins once per test.
 BUILTIN_CASH_ID = "b86e9bfe-1e0b-580b-a7d4-286a2e47f625"  # «Наличные»
 BUILTIN_CARD_ID = "fee1289b-d6b8-5e88-8761-68a098e0d315"  # «Карта»
 BUILTIN_TRANSFER_ID = "e061c273-a91e-50ad-8145-d6a7724ad3b1"  # «Перевод»
 
 
 @pytest.fixture(autouse=True)
-def _builtin_cashboxes(create_builtin_cashboxes):
-    """Seed the built-in cashboxes for every test in this module."""
-    return create_builtin_cashboxes()
+def _builtin_payment_methods(create_builtin_payment_methods):
+    """Seed the built-in payment methods for every test in this module."""
+    return create_builtin_payment_methods()
 
 
 # --- Prerequisite payloads ---
@@ -78,52 +81,95 @@ PAYMENT_PAYLOAD = {
 }
 
 
-def _create_record(api_client, master_id: str | None = None) -> str:
-    """Create all prerequisites and return a record_id.
+def _create_account(api_client, name: str) -> dict:
+    """POST /api/v1/accounts — the account a payment method posts to."""
+    resp = api_client.post("/api/v1/accounts", json={"name": name})
+    assert resp.status_code == 201, resp.text
+    return resp.json()
 
-    ``master_id`` re-points the activity at a GIVEN master (the #850
-    master-posting test composes a scoped master's own record).
+
+def _create_method(
+    api_client,
+    name: str,
+    account_id: str,
+    basis_points: int = 0,
+    location_ids: list[str] | None = None,
+) -> dict:
+    """POST /api/v1/payment-methods — a percent method starting today.
+
+    ``location_ids=None`` leaves the method available in EVERY location
+    (the empty link set); a list restricts it to those locations (#913
+    spec «Локации»).
     """
+    resp = api_client.post("/api/v1/payment-methods", json={
+        "name": name,
+        "account_id": account_id,
+        **({"location_ids": location_ids} if location_ids is not None else {}),
+        "commission": {
+            "commission_kind": "percent",
+            "commission_basis_points": basis_points,
+            "effective_from": business_today().isoformat(),
+        },
+    })
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def _create_location(api_client, title: str) -> dict:
+    """POST /api/v1/locations with a unique latin link key (GH #708)."""
     import uuid
+
+    resp = api_client.post("/api/v1/locations", json={
+        **LOCATION_PAYLOAD,
+        "title": title,
+        "short_title": f"loc-{uuid.uuid4().hex[:6]}",
+    })
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def _create_record_in(api_client, location_id: str, master_id: str | None = None) -> str:
+    """The full prerequisite chain pinned to ONE location → record_id.
+
+    ``master_id`` re-points the activity at a GIVEN master (the master-
+    posting test composes a scoped master's own record).
+    """
     from datetime import UTC, datetime, timedelta
 
     master = api_client.post("/api/v1/staff", json=MASTER_PAYLOAD).json()
     service = api_client.post("/api/v1/services", json=SERVICE_PAYLOAD).json()
-    # GH #708: a public studio needs a free latin link key — unique per call
-    # (some tests create TWO records, each seeding its own location).
-    location = api_client.post("/api/v1/locations", json={
-        **LOCATION_PAYLOAD,
-        "short_title": f"loc-payments-{uuid.uuid4().hex[:6]}",
-    }).json()
     created_client = api_client.post("/api/v1/clients", json=CLIENT_PAYLOAD).json()
-
     visitor_data = {**VISITOR_PAYLOAD, "client_id": created_client["id"]}
     visitor1 = api_client.post("/api/v1/visitors", json=visitor_data).json()
-
     start = datetime.now(UTC) + timedelta(days=1)
     activity = api_client.post(
         "/api/v1/activities",
         json={
             "master_id": master_id or master["id"],
             "service_id": service["id"],
-            "location_id": location["id"],
+            "location_id": location_id,
             "start": start.isoformat(),
             "duration": 90,
             "capacity": 10,
             "is_private": False,
         },
     ).json()
-
-    record_payload = {
+    record_resp = api_client.post("/api/v1/records", json={
         "activity_id": activity["id"],
         "client_id": created_client["id"],
         "comment": "Test record",
         "visits": [
             {"visitor_id": visitor1["id"], "price": 1500, "status": "waiting"},
         ],
-    }
-    record_resp = api_client.post("/api/v1/records", json=record_payload)
+    })
+    assert record_resp.status_code == 201, record_resp.text
     return record_resp.json()["id"]
+
+
+def _create_record(api_client, master_id: str | None = None) -> str:
+    """Create all prerequisites on a FRESH location and return a record_id."""
+    location = _create_location(api_client, "Studio 1")
+    return _create_record_in(api_client, location["id"], master_id=master_id)
 
 
 class TestPaymentsCrud:
@@ -377,33 +423,26 @@ class TestPaymentDeleteFamilyShortSet:
         assert after["status"] == before["status"]
 
 
-# ─── #850: the cashbox contract (schemas + resolution, no postings) ──────────
+# ─── #913: the payment-method contract (schemas + resolution + availability) ──
 
 
-class TestPaymentCashboxContract:
-    """POST/PUT/PATCH cashbox contract (#850, Task 4 line 2 — contract
-    only, no ledger postings yet):
+class TestPaymentMethodContract:
+    """POST/PUT/PATCH payment-method contract (#913, spec «API и
+    безопасность» + «Локации»):
 
-    * POST needs EXACTLY ONE of ``cashbox_id`` / ``method`` (neither →
-      422 ``CASHBOX_REQUIRED``, both → 422);
-    * ``method`` resolves to the built-in cashbox by ``legacy_code``;
-      an unknown explicit id → 404 ``CASHBOX_NOT_FOUND``, an archived
-      one → 422 ``CASHBOX_UNAVAILABLE``;
-    * the response carries ``cashbox_id``/``cashbox_name`` and the
-      ``method`` adapter (built-in code, else null);
-    * PATCH/PUT without cashbox fields keep the current cashbox; both
-      fields together → 422; an explicit ``cashbox_id: null`` on an
-      assigned payment → 422 ``CASHBOX_REQUIRED``.
+    * POST needs EXACTLY ONE of ``payment_method_id`` / ``method``
+      (neither → 422 ``PAYMENT_METHOD_REQUIRED``, both → 422);
+    * ``method`` resolves to the built-in method by ``legacy_code``;
+      an unknown explicit id → 404 ``PAYMENT_METHOD_NOT_FOUND``, an
+      archived method (or a method whose account is archived) → 422
+      ``PAYMENT_METHOD_UNAVAILABLE``;
+    * the response carries ``payment_method_id``/``payment_method_name``,
+      the method's ``account_id``/``account_name`` and the ``method``
+      adapter (built-in code, else null);
+    * PATCH/PUT without method fields keep the current method; both
+      fields together → 422; an explicit ``payment_method_id: null`` on
+      an assigned payment → 422 ``PAYMENT_METHOD_REQUIRED``.
     """
-
-    def _create_custom_cashbox(self, api_client, name: str) -> dict:
-        resp = api_client.post(
-            "/api/v1/cashboxes",
-            json={"name": name, "commission_kind": "percent",
-                  "commission_basis_points": 250},
-        )
-        assert resp.status_code == 201, resp.text
-        return resp.json()
 
     def _post_payment(self, api_client, record_id: str, **fields) -> dict:
         return api_client.post(
@@ -412,77 +451,100 @@ class TestPaymentCashboxContract:
 
     # ── POST: the exactly-one rule + resolution ──────────────────────
 
-    def test_post_without_cashbox_choice_422_cashbox_required(
+    def test_post_without_method_choice_422_method_required(
         self, api_client,
     ) -> None:
         record_id = _create_record(api_client)
         resp = self._post_payment(api_client, record_id, amount=100)
         assert resp.status_code == 422, resp.text
-        assert resp.json()["detail"]["code"] == "CASHBOX_REQUIRED"
+        assert resp.json()["detail"]["code"] == "PAYMENT_METHOD_REQUIRED"
 
     def test_post_with_both_sources_422(self, api_client) -> None:
         record_id = _create_record(api_client)
         resp = self._post_payment(
             api_client, record_id, amount=100,
-            cashbox_id=BUILTIN_CARD_ID, method="card",
+            payment_method_id=BUILTIN_CARD_ID, method="card",
         )
         assert resp.status_code == 422, resp.text
 
-    def test_post_method_resolves_to_builtin_cashbox(self, api_client) -> None:
+    def test_post_method_resolves_to_builtin(self, api_client) -> None:
         record_id = _create_record(api_client)
         resp = self._post_payment(api_client, record_id, amount=100, method="cash")
         assert resp.status_code == 201, resp.text
         body = resp.json()
-        assert body["cashbox_id"] == BUILTIN_CASH_ID
-        assert body["cashbox_name"] == "Наличные"
+        assert body["payment_method_id"] == BUILTIN_CASH_ID
+        assert body["payment_method_name"] == "Наличные"
+        assert body["account_id"] == BUILTIN_CASH_ID
+        assert body["account_name"] == "Наличные"
         assert body["method"] == "cash"
 
-    def test_post_explicit_cashbox_id_response_adapter(self, api_client) -> None:
+    def test_post_explicit_method_id_response_adapter(self, api_client) -> None:
         record_id = _create_record(api_client)
         resp = self._post_payment(
-            api_client, record_id, amount=100, cashbox_id=BUILTIN_TRANSFER_ID,
+            api_client, record_id, amount=100, payment_method_id=BUILTIN_TRANSFER_ID,
         )
         assert resp.status_code == 201, resp.text
         body = resp.json()
-        assert body["cashbox_id"] == BUILTIN_TRANSFER_ID
-        assert body["cashbox_name"] == "Перевод"
+        assert body["payment_method_id"] == BUILTIN_TRANSFER_ID
+        assert body["payment_method_name"] == "Перевод"
+        assert body["account_id"] == BUILTIN_TRANSFER_ID
+        assert body["account_name"] == "Перевод"
         assert body["method"] == "transfer"
 
-    def test_post_unknown_cashbox_404(self, api_client) -> None:
+    def test_post_unknown_method_404(self, api_client) -> None:
         record_id = _create_record(api_client)
         resp = self._post_payment(
             api_client, record_id, amount=100,
-            cashbox_id="00000000-0000-0000-0000-000000000000",
+            payment_method_id="00000000-0000-0000-0000-000000000000",
         )
         assert resp.status_code == 404, resp.text
-        assert resp.json()["detail"]["code"] == "CASHBOX_NOT_FOUND"
+        assert resp.json()["detail"]["code"] == "PAYMENT_METHOD_NOT_FOUND"
 
-    def test_post_archived_cashbox_422_unavailable(self, api_client) -> None:
+    def test_post_archived_method_422_unavailable(self, api_client) -> None:
         record_id = _create_record(api_client)
-        cashbox = self._create_custom_cashbox(api_client, "Архивная тест")
-        arch = api_client.post(f"/api/v1/cashboxes/{cashbox['id']}/archive")
+        account = _create_account(api_client, "Архив-метод счёт")
+        method = _create_method(api_client, "Архивный метод тест", account["id"])
+        arch = api_client.post(f"/api/v1/payment-methods/{method['id']}/archive")
         assert arch.status_code == 200, arch.text
         resp = self._post_payment(
-            api_client, record_id, amount=100, cashbox_id=cashbox["id"],
+            api_client, record_id, amount=100, payment_method_id=method["id"],
         )
         assert resp.status_code == 422, resp.text
-        assert resp.json()["detail"]["code"] == "CASHBOX_UNAVAILABLE"
+        assert resp.json()["detail"]["code"] == "PAYMENT_METHOD_UNAVAILABLE"
 
-    def test_post_custom_cashbox_method_is_null(self, api_client) -> None:
+    def test_post_method_on_archived_account_422_unavailable(self, api_client) -> None:
+        """Архивировать счёт с активными методами можно; оплатить таким
+        методом → 422 PAYMENT_METHOD_UNAVAILABLE (spec «Два метода —
+        один счёт»)."""
         record_id = _create_record(api_client)
-        cashbox = self._create_custom_cashbox(api_client, "Своя касса тест")
+        account = _create_account(api_client, "Архивный счёт тест")
+        method = _create_method(api_client, "Метод архивного счёта", account["id"])
+        arch = api_client.post(f"/api/v1/accounts/{account['id']}/archive")
+        assert arch.status_code == 200, arch.text
         resp = self._post_payment(
-            api_client, record_id, amount=100, cashbox_id=cashbox["id"],
+            api_client, record_id, amount=100, payment_method_id=method["id"],
+        )
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == "PAYMENT_METHOD_UNAVAILABLE"
+
+    def test_post_custom_method_method_is_null(self, api_client) -> None:
+        record_id = _create_record(api_client)
+        account = _create_account(api_client, "Свой счёт тест")
+        method = _create_method(api_client, "Свой метод тест", account["id"])
+        resp = self._post_payment(
+            api_client, record_id, amount=100, payment_method_id=method["id"],
         )
         assert resp.status_code == 201, resp.text
         body = resp.json()
-        assert body["cashbox_id"] == cashbox["id"]
-        assert body["cashbox_name"] == "Своя касса тест"
+        assert body["payment_method_id"] == method["id"]
+        assert body["payment_method_name"] == "Свой метод тест"
+        assert body["account_id"] == account["id"]
+        assert body["account_name"] == "Свой счёт тест"
         assert body["method"] is None
 
-    # ── PATCH/PUT: absence keeps the cashbox ─────────────────────────
+    # ── PATCH/PUT: absence keeps the method ──────────────────────────
 
-    def test_patch_without_cashbox_fields_keeps_it(self, api_client) -> None:
+    def test_patch_without_method_fields_keeps_it(self, api_client) -> None:
         record_id = _create_record(api_client)
         made = self._post_payment(
             api_client, record_id, amount=100, method="card",
@@ -493,7 +555,7 @@ class TestPaymentCashboxContract:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["amount"] == 200
-        assert body["cashbox_id"] == BUILTIN_CARD_ID
+        assert body["payment_method_id"] == BUILTIN_CARD_ID
         assert body["method"] == "card"
 
     def test_patch_both_sources_422(self, api_client) -> None:
@@ -503,11 +565,11 @@ class TestPaymentCashboxContract:
         ).json()
         resp = api_client.patch(
             f"/api/v1/payments/{made['id']}",
-            json={"cashbox_id": BUILTIN_CASH_ID, "method": "cash"},
+            json={"payment_method_id": BUILTIN_CASH_ID, "method": "cash"},
         )
         assert resp.status_code == 422, resp.text
 
-    def test_patch_method_switches_cashbox(self, api_client) -> None:
+    def test_patch_method_switches(self, api_client) -> None:
         record_id = _create_record(api_client)
         made = self._post_payment(
             api_client, record_id, amount=100, method="card",
@@ -517,10 +579,10 @@ class TestPaymentCashboxContract:
         )
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert body["cashbox_id"] == BUILTIN_TRANSFER_ID
+        assert body["payment_method_id"] == BUILTIN_TRANSFER_ID
         assert body["method"] == "transfer"
 
-    def test_patch_explicit_null_on_assigned_422_cashbox_required(
+    def test_patch_explicit_null_on_assigned_422_method_required(
         self, api_client,
     ) -> None:
         record_id = _create_record(api_client)
@@ -528,26 +590,28 @@ class TestPaymentCashboxContract:
             api_client, record_id, amount=100, method="card",
         ).json()
         resp = api_client.patch(
-            f"/api/v1/payments/{made['id']}", json={"cashbox_id": None},
+            f"/api/v1/payments/{made['id']}", json={"payment_method_id": None},
         )
         assert resp.status_code == 422, resp.text
-        assert resp.json()["detail"]["code"] == "CASHBOX_REQUIRED"
+        assert resp.json()["detail"]["code"] == "PAYMENT_METHOD_REQUIRED"
 
-    def test_patch_custom_cashbox_then_method_is_null(self, api_client) -> None:
+    def test_patch_custom_method_then_method_is_null(self, api_client) -> None:
         record_id = _create_record(api_client)
         made = self._post_payment(
             api_client, record_id, amount=100, method="card",
         ).json()
-        cashbox = self._create_custom_cashbox(api_client, "Патч-касса тест")
+        account = _create_account(api_client, "Патч-счёт тест")
+        method = _create_method(api_client, "Патч-метод тест", account["id"])
         resp = api_client.patch(
-            f"/api/v1/payments/{made['id']}", json={"cashbox_id": cashbox["id"]},
+            f"/api/v1/payments/{made['id']}",
+            json={"payment_method_id": method["id"]},
         )
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert body["cashbox_id"] == cashbox["id"]
+        assert body["payment_method_id"] == method["id"]
         assert body["method"] is None
 
-    def test_put_without_cashbox_fields_keeps_it(self, api_client) -> None:
+    def test_put_without_method_fields_keeps_it(self, api_client) -> None:
         record_id = _create_record(api_client)
         made = self._post_payment(
             api_client, record_id, amount=100, method="cash",
@@ -559,7 +623,7 @@ class TestPaymentCashboxContract:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["amount"] == 300
-        assert body["cashbox_id"] == BUILTIN_CASH_ID
+        assert body["payment_method_id"] == BUILTIN_CASH_ID
         assert body["method"] == "cash"
 
     def test_put_both_sources_422(self, api_client) -> None:
@@ -571,13 +635,13 @@ class TestPaymentCashboxContract:
             f"/api/v1/payments/{made['id']}",
             json={
                 "record_id": record_id, "amount": 300,
-                "cashbox_id": BUILTIN_CARD_ID, "method": "card",
+                "payment_method_id": BUILTIN_CARD_ID, "method": "card",
             },
         )
         assert resp.status_code == 422, resp.text
 
 
-# ─── #850 Task 4: posting integration — the immutable operation ledger ────────
+# ─── #913 Task 4: posting integration — the immutable operation ledger ────────
 
 
 def _admin_id() -> str:
@@ -589,21 +653,22 @@ def _ledger_rows(payment_id: str) -> list[dict]:
     """All ledger rows of one payment, ordered (revision, applied order:
     reversals of the old state first, then the fresh rows)."""
     return query_db(
-        "SELECT cashbox_id, amount_kopecks, operation_type, slot,"
+        "SELECT account_id, amount_kopecks, operation_type, slot,"
         " posting_revision, payment_source_id, service_id, service_name,"
-        " cashbox_name, actor_id, payment_at, posted_at"
-        f" FROM cashbox_operations WHERE payment_source_id='{payment_id}'"
+        " account_name, payment_method_id, payment_method_name,"
+        " commission_rate, actor_id, payment_at, posted_at"
+        f" FROM account_operations WHERE payment_source_id='{payment_id}'"
         " ORDER BY posting_revision ASC, CASE slot"
         " WHEN 'reversal_receipt' THEN 0 WHEN 'reversal_commission' THEN 1"
         " WHEN 'receipt' THEN 2 WHEN 'commission' THEN 3 END ASC"
     )
 
 
-def _cashbox_balance(cashbox_id: str) -> int:
-    """SUM(amount_kopecks) over the whole ledger of one cashbox."""
+def _account_balance(account_id: str) -> int:
+    """SUM(amount_kopecks) over the whole ledger of one account."""
     return query_db(
-        "SELECT COALESCE(SUM(amount_kopecks), 0) AS s FROM cashbox_operations"
-        f" WHERE cashbox_id='{cashbox_id}'"
+        "SELECT COALESCE(SUM(amount_kopecks), 0) AS s FROM account_operations"
+        f" WHERE account_id='{account_id}'"
     )[0]["s"]
 
 
@@ -618,13 +683,13 @@ def _totals(api_client, *record_ids: str) -> dict:
 
 
 def _insert_legacy_payment(record_id: str, amount: int = 300) -> dict:
-    """Insert a TRUE legacy payment row: no cashbox, no ledger rows —
+    """Insert a TRUE legacy payment row: no method, no ledger rows —
     the migration's input shape (the API cannot create it)."""
     import uuid as _uuid
 
     payment_id = str(_uuid.uuid4())
     query_db_params(
-        "INSERT INTO payments (id, record_id, amount, cashbox_id,"
+        "INSERT INTO payments (id, record_id, amount, payment_method_id,"
         " created_at, updated_at) VALUES (:id, :rid, :amount, NULL,"
         " datetime('now'), datetime('now'))",
         {"id": payment_id, "rid": record_id, "amount": amount},
@@ -633,20 +698,11 @@ def _insert_legacy_payment(record_id: str, amount: int = 300) -> dict:
 
 
 class TestPaymentPostings:
-    """Posting integration (#850 Task 4 line 3): every payment mutation
-    that changes the posted state writes the immutable ledger INSIDE the
+    """Posting integration (#913 Task 4): every payment mutation that
+    changes the posted state writes the immutable ledger INSIDE the
     payment's transaction; an identical PATCH/PUT is a no-op; a broken
     record → service link rejects the write with 409
     ``PAYMENT_SERVICE_UNAVAILABLE`` and nothing changed."""
-
-    def _create_custom_cashbox(self, api_client, name: str, bp: int = 250) -> dict:
-        resp = api_client.post(
-            "/api/v1/cashboxes",
-            json={"name": name, "commission_kind": "percent",
-                  "commission_basis_points": bp},
-        )
-        assert resp.status_code == 201, resp.text
-        return resp.json()
 
     def _post_payment(self, api_client, record_id: str, **fields) -> dict:
         resp = api_client.post(
@@ -659,9 +715,10 @@ class TestPaymentPostings:
 
     def test_create_with_commission_posts_two_rows(self, api_client) -> None:
         record_id = _create_record(api_client)
-        cashbox = self._create_custom_cashbox(api_client, "Комиссионная")
+        account = _create_account(api_client, "Комиссионный счёт")
+        method = _create_method(api_client, "Комиссионный", account["id"], basis_points=250)
         payment = self._post_payment(
-            api_client, record_id, amount=1001, cashbox_id=cashbox["id"],
+            api_client, record_id, amount=1001, payment_method_id=method["id"],
         )
 
         rows = _ledger_rows(payment["id"])
@@ -675,11 +732,16 @@ class TestPaymentPostings:
         assert commission["amount_kopecks"] == -2503  # 2.50% ROUND_HALF_UP
         assert commission["operation_type"] == "commission"
         assert commission["posting_revision"] == 1
+        # Only the commission row carries the textual rate snapshot.
+        assert commission["commission_rate"] == "2,50 %"
+        assert receipt["commission_rate"] is None
         # One posting moment for both rows of the revision; snapshots freeze.
         assert receipt["posted_at"] == commission["posted_at"]
         for row in rows:
-            assert row["cashbox_id"] == cashbox["id"]
-            assert row["cashbox_name"] == "Комиссионная"
+            assert row["account_id"] == account["id"]
+            assert row["account_name"] == "Комиссионный счёт"
+            assert row["payment_method_id"] == method["id"]
+            assert row["payment_method_name"] == "Комиссионный"
             assert row["service_name"] == "Oil Painting"
             assert row["payment_source_id"] == payment["id"]
             assert row["actor_id"] == _admin_id()
@@ -694,8 +756,9 @@ class TestPaymentPostings:
         assert len(rows) == 1  # нулевая комиссия строки не создаёт
         assert rows[0]["slot"] == "receipt"
         assert rows[0]["amount_kopecks"] == 100100
-        assert rows[0]["cashbox_name"] == "Карта"
-        assert _cashbox_balance(BUILTIN_CARD_ID) == 100100
+        assert rows[0]["payment_method_name"] == "Карта"
+        assert rows[0]["account_name"] == "Карта"
+        assert _account_balance(BUILTIN_CARD_ID) == 100100
 
     def test_create_backdated_payment_at_keeps_utc_now_posted_at(
         self, api_client,
@@ -711,27 +774,101 @@ class TestPaymentPostings:
         assert rows[0]["posted_at"] >= "2026-"
         assert rows[0]["posted_at"] != rows[0]["payment_at"]
 
+    # ── spec «Два метода — один счёт»: две 1000-₽ оплаты, один баланс ─
+
+    def test_two_methods_one_account_ledger_and_balance(self, api_client) -> None:
+        """«Карта в студии» (2 %) и «QR-код» (0 %) на счёте «Расчётный
+        счёт»: платежи 1 000 ₽ каждым методом дают на счёте 3 строки
+        (+100 000, −2 000, +100 000 коп.), у строк поступления разные
+        ``payment_method_name``, баланс 198 000 коп."""
+        account = _create_account(api_client, "Расчётный счёт")
+        card = _create_method(api_client, "Карта в студии", account["id"], basis_points=200)
+        qr = _create_method(api_client, "QR-код", account["id"], basis_points=0)
+        r_card = _create_record(api_client)
+        r_qr = _create_record(api_client)
+
+        p_card = self._post_payment(
+            api_client, r_card, amount=1000, payment_method_id=card["id"],
+        )
+        p_qr = self._post_payment(
+            api_client, r_qr, amount=1000, payment_method_id=qr["id"],
+        )
+
+        # 3 rows on ONE account: card receipt + card commission + QR receipt.
+        card_rows = _ledger_rows(p_card["id"])
+        assert [(r["slot"], r["amount_kopecks"], r["posting_revision"]) for r in card_rows] == [
+            ("receipt", 100000, 1),
+            ("commission", -2000, 1),
+        ]
+        qr_rows = _ledger_rows(p_qr["id"])
+        assert [(r["slot"], r["amount_kopecks"], r["posting_revision"]) for r in qr_rows] == [
+            ("receipt", 100000, 1),
+        ]
+        # The receipt rows tell the methods apart; the rate rides the
+        # commission row only («2,00 %»).
+        assert card_rows[0]["payment_method_name"] == "Карта в студии"
+        assert qr_rows[0]["payment_method_name"] == "QR-код"
+        assert card_rows[1]["commission_rate"] == "2,00 %"
+        assert all(r["account_id"] == account["id"] for r in card_rows + qr_rows)
+        assert _account_balance(account["id"]) == 198000
+        assert _totals(api_client, r_card, r_qr) == {r_card: 1000, r_qr: 1000}
+
+    def test_method_switch_to_other_account_moves_postings(self, api_client) -> None:
+        """Смена метода первого платежа на метод другого счёта
+        (встроенные «Наличные» на одноимённом счёте): обратные
+        (−100 000, +2 000) на «Расчётном счёте» (баланс 100 000) и новые
+        (+100 000) на «Наличных»."""
+        settle = _create_account(api_client, "Расчётный счёт")
+        card = _create_method(api_client, "Карта в студии", settle["id"], basis_points=200)
+        qr = _create_method(api_client, "QR-код", settle["id"], basis_points=0)
+        r1 = _create_record(api_client)
+        r2 = _create_record(api_client)
+
+        p1 = self._post_payment(api_client, r1, amount=1000, payment_method_id=card["id"])
+        self._post_payment(api_client, r2, amount=1000, payment_method_id=qr["id"])
+        assert _account_balance(settle["id"]) == 198000
+
+        resp = api_client.patch(
+            f"/api/v1/payments/{p1['id']}",
+            json={"payment_method_id": BUILTIN_CASH_ID},
+        )
+        assert resp.status_code == 200, resp.text
+        rows = _ledger_rows(p1["id"])
+        rev2 = [r for r in rows if r["posting_revision"] == 2]
+        assert [(r["slot"], r["amount_kopecks"], r["account_id"]) for r in rev2] == [
+            ("reversal_receipt", -100000, settle["id"]),
+            ("reversal_commission", 2000, settle["id"]),
+            ("receipt", 100000, BUILTIN_CASH_ID),
+        ]
+        assert rev2[2]["payment_method_name"] == "Наличные"
+        assert rev2[2]["account_name"] == "Наличные"
+        assert _account_balance(settle["id"]) == 100000
+        assert _account_balance(BUILTIN_CASH_ID) == 100000
+        assert _totals(api_client, r1, r2) == {r1: 1000, r2: 1000}
+
     # ── spec matrix «Платёж и история»: ревизии и обратные строки ─────
 
-    def test_matrix_amount_cashbox_record_revisions(self, api_client) -> None:
-        """Amount change → cashbox change → PUT with another record: each
-        step reverses the current revision and posts revision+1; both
-        cashboxes' balances and /payments/totals agree after EVERY step."""
+    def test_matrix_amount_method_record_revisions(self, api_client) -> None:
+        """Amount change → method change (0 %) → PUT with another record:
+        each step reverses the current revision and posts revision+1;
+        both accounts' balances and /payments/totals agree after EVERY
+        step."""
         r1 = _create_record(api_client)
         r2 = _create_record_with_service(api_client, "Sculpture")
-        cash_a = self._create_custom_cashbox(api_client, "Касса А")
-        self._create_custom_cashbox(api_client, "Касса Б")  # посторонняя — не меняется
+        acc_a = _create_account(api_client, "Счёт А")
+        _create_account(api_client, "Счёт Б")  # посторонний — не меняется
+        method_a = _create_method(api_client, "Метод А", acc_a["id"], basis_points=250)
 
         # Step 0: POST 1001 ₽ @ 2.50% → rev1: +100100, −2503.
-        payment = self._post_payment(api_client, r1, amount=1001, cashbox_id=cash_a["id"])
+        payment = self._post_payment(api_client, r1, amount=1001, payment_method_id=method_a["id"])
         pid = payment["id"]
         rows = _ledger_rows(pid)
         assert [(r["slot"], r["amount_kopecks"], r["posting_revision"]) for r in rows] == [
             ("receipt", 100100, 1),
             ("commission", -2503, 1),
         ]
-        assert _cashbox_balance(cash_a["id"]) == 97597
-        assert _cashbox_balance(BUILTIN_CARD_ID) == 0
+        assert _account_balance(acc_a["id"]) == 97597
+        assert _account_balance(BUILTIN_CARD_ID) == 0
         assert _totals(api_client, r1, r2) == {r1: 1001}
 
         # Step 1: PATCH amount 500 → rev2: reversals of rev1 + fresh rows.
@@ -746,30 +883,32 @@ class TestPaymentPostings:
             ("receipt", 50000, 2),
             ("commission", -1250, 2),
         ]
-        assert _cashbox_balance(cash_a["id"]) == 48750
-        assert _cashbox_balance(BUILTIN_CARD_ID) == 0
+        assert _account_balance(acc_a["id"]) == 48750
+        assert _account_balance(BUILTIN_CARD_ID) == 0
         assert _totals(api_client, r1, r2) == {r1: 500}
 
-        # Step 2: PATCH cashbox → card (0%): rev3 reverses rev2 on «Касса А»,
+        # Step 2: PATCH method → card (0%): rev3 reverses rev2 on «Счёт А»,
         # fresh receipt lands on «Карта», commission row vanishes (0%).
         resp = api_client.patch(
-            f"/api/v1/payments/{pid}", json={"cashbox_id": BUILTIN_CARD_ID},
+            f"/api/v1/payments/{pid}", json={"payment_method_id": BUILTIN_CARD_ID},
         )
         assert resp.status_code == 200, resp.text
         rows = _ledger_rows(pid)
         by_rev3 = [r for r in rows if r["posting_revision"] == 3]
-        assert [(r["slot"], r["amount_kopecks"], r["cashbox_id"]) for r in by_rev3] == [
-            ("reversal_receipt", -50000, cash_a["id"]),
-            ("reversal_commission", 1250, cash_a["id"]),
+        assert [(r["slot"], r["amount_kopecks"], r["account_id"]) for r in by_rev3] == [
+            ("reversal_receipt", -50000, acc_a["id"]),
+            ("reversal_commission", 1250, acc_a["id"]),
             ("receipt", 50000, BUILTIN_CARD_ID),
         ]
-        assert all(r["cashbox_name"] == "Карта" for r in by_rev3 if r["slot"] == "receipt")
-        assert _cashbox_balance(cash_a["id"]) == 0  # «Касса А» полностью развёрнута
-        assert _cashbox_balance(BUILTIN_CARD_ID) == 50000
+        assert all(
+            r["payment_method_name"] == "Карта" for r in by_rev3 if r["slot"] == "receipt"
+        )
+        assert _account_balance(acc_a["id"]) == 0  # «Счёт А» полностью развёрнут
+        assert _account_balance(BUILTIN_CARD_ID) == 50000
         assert _totals(api_client, r1, r2) == {r1: 500}
 
         # Step 3: PUT with ANOTHER record → rev4 with the FRESH service
-        # snapshot (Sculpture), cashbox kept (no cashbox fields).
+        # snapshot (Sculpture), method kept (no method fields).
         resp = api_client.put(
             f"/api/v1/payments/{pid}",
             json={"record_id": r2, "amount": 500},
@@ -783,8 +922,8 @@ class TestPaymentPostings:
         ]
         assert rev4[1]["service_id"] != rows[0]["service_id"]
         assert rev4[1]["service_name"] == "Sculpture"
-        assert _cashbox_balance(cash_a["id"]) == 0
-        assert _cashbox_balance(BUILTIN_CARD_ID) == 50000
+        assert _account_balance(acc_a["id"]) == 0
+        assert _account_balance(BUILTIN_CARD_ID) == 50000
         assert _totals(api_client, r1, r2) == {r2: 500}
 
         # The source link stays stable across ALL revisions.
@@ -795,17 +934,12 @@ class TestPaymentPostings:
     def test_fixed_commission_above_amount_422_on_create(self, api_client) -> None:
         """Фиксированная комиссия больше суммы → 422, ничего не создано."""
         record_id = _create_record(api_client)
-        resp = api_client.post(
-            "/api/v1/cashboxes",
-            json={"name": "Фикс-касса", "commission_kind": "fixed",
-                  "commission_fixed_kopecks": 15000},
-        )
-        assert resp.status_code == 201, resp.text
-        cashbox = resp.json()
+        account = _create_account(api_client, "Фикс-счёт")
+        method = _create_method_fixed(api_client, "Фикс-метод", account["id"], 15000)
 
         resp = api_client.post(
             "/api/v1/payments",
-            json={"record_id": record_id, "amount": 100, "cashbox_id": cashbox["id"]},
+            json={"record_id": record_id, "amount": 100, "payment_method_id": method["id"]},
         )
         assert resp.status_code == 422, resp.text
         detail = resp.json()["detail"]
@@ -814,7 +948,7 @@ class TestPaymentPostings:
         # Ни платежа, ни строк журнала — состояние не изменилось.
         listing = api_client.get(f"/api/v1/payments?record_id={record_id}")
         assert listing.json()["items"] == []
-        assert _cashbox_balance(cashbox["id"]) == 0
+        assert _account_balance(account["id"]) == 0
 
     def test_fixed_commission_above_amount_422_on_patch_nothing_changed(
         self, api_client,
@@ -822,15 +956,10 @@ class TestPaymentPostings:
         """Уменьшение суммы ниже фиксированной комиссии на ревизии → 422
         без проводок; сумма платежа остаётся прежней."""
         record_id = _create_record(api_client)
-        resp = api_client.post(
-            "/api/v1/cashboxes",
-            json={"name": "Фикс-ревизия", "commission_kind": "fixed",
-                  "commission_fixed_kopecks": 15000},
-        )
-        assert resp.status_code == 201, resp.text
-        cashbox = resp.json()
+        account = _create_account(api_client, "Фикс-ревизия счёт")
+        method = _create_method_fixed(api_client, "Фикс-ревизия", account["id"], 15000)
         payment = self._post_payment(
-            api_client, record_id, amount=200, cashbox_id=cashbox["id"],
+            api_client, record_id, amount=200, payment_method_id=method["id"],
         )
         before = _ledger_rows(payment["id"])
 
@@ -858,7 +987,7 @@ class TestPaymentPostings:
         assert resp.status_code == 200, resp.text
         resp = api_client.patch(
             f"/api/v1/payments/{payment['id']}",
-            json={"cashbox_id": BUILTIN_CARD_ID},  # re-sent same cashbox
+            json={"payment_method_id": BUILTIN_CARD_ID},  # re-sent same method
         )
         assert resp.status_code == 200, resp.text
 
@@ -881,7 +1010,7 @@ class TestPaymentPostings:
         # Платёж и журнал не изменились.
         listing = api_client.get(f"/api/v1/payments?record_id={record_id}")
         assert listing.json()["items"] == []
-        assert _cashbox_balance(BUILTIN_CARD_ID) == 0
+        assert _account_balance(BUILTIN_CARD_ID) == 0
 
     def test_broken_service_link_409_on_patch_nothing_changed(self, api_client) -> None:
         record_id = _create_record(api_client)
@@ -898,7 +1027,7 @@ class TestPaymentPostings:
         body = api_client.get(f"/api/v1/payments/{payment['id']}").json()
         assert body["amount"] == 300
 
-    # ── legacy payments without a cashbox ─────────────────────────────
+    # ── legacy payments without a method ──────────────────────────────
 
     def test_legacy_amount_edit_no_rows_no_link_check(self, api_client) -> None:
         record_id = _create_record(api_client)
@@ -911,16 +1040,17 @@ class TestPaymentPostings:
         resp = api_client.patch(f"/api/v1/payments/{legacy['id']}", json={"amount": 500})
         assert resp.status_code == 200, resp.text
         assert resp.json()["amount"] == 500
-        assert resp.json()["cashbox_id"] is None
+        assert resp.json()["payment_method_id"] is None
         assert resp.json()["method"] is None
         assert _ledger_rows(legacy["id"]) == []  # по-прежнему без проводок
 
-    def test_legacy_cashbox_assignment_posts_revision_one(self, api_client) -> None:
+    def test_legacy_method_assignment_posts_revision_one(self, api_client) -> None:
         record_id = _create_record(api_client)
         legacy = _insert_legacy_payment(record_id, amount=300)
 
         resp = api_client.patch(
-            f"/api/v1/payments/{legacy['id']}", json={"cashbox_id": BUILTIN_CARD_ID},
+            f"/api/v1/payments/{legacy['id']}",
+            json={"payment_method_id": BUILTIN_CARD_ID},
         )
         assert resp.status_code == 200, resp.text
         rows = _ledger_rows(legacy["id"])
@@ -929,7 +1059,8 @@ class TestPaymentPostings:
         assert row["slot"] == "receipt"
         assert row["amount_kopecks"] == 30000
         assert row["posting_revision"] == 1
-        assert row["cashbox_id"] == BUILTIN_CARD_ID
+        assert row["account_id"] == BUILTIN_CARD_ID
+        assert row["payment_method_id"] == BUILTIN_CARD_ID
         # Текущая услуга и текущий автор (админ в этой сессии).
         assert row["service_name"] == "Oil Painting"
         assert row["actor_id"] == _admin_id()
@@ -1022,19 +1153,159 @@ class TestPaymentPostings:
         assert all(r["actor_id"] == master["id"] for r in rows)
 
 
+# ─── #913 spec «Локации» + «история исправляется» ─────────────────────────────
+
+
+class TestPaymentMethodLocations:
+    """The location availability rule (#913 spec «Локации»): a method
+    linked to location A is rejected for a location-B record with 422
+    ``PAYMENT_METHOD_NOT_IN_LOCATION`` and NO postings; the /active
+    narrowing lives in ``test_api_payment_methods.py`` (Task 3 — not
+    duplicated here). Availability gates NEW assignments only: fixing
+    the amount of, or deleting, an OLD payment whose method became
+    unavailable stays allowed."""
+
+    def _record_in(self, api_client, title: str) -> tuple[str, dict]:
+        location = _create_location(api_client, title)
+        return _create_record_in(api_client, location["id"]), location
+
+    def test_method_of_location_a_rejected_for_location_b_record(
+        self, api_client,
+    ) -> None:
+        record_a, loc_a = self._record_in(api_client, "Локация А")
+        record_b, _loc_b = self._record_in(api_client, "Локация Б")
+        account = _create_account(api_client, "Локационный счёт")
+        method = _create_method(
+            api_client, "Только А", account["id"], location_ids=[loc_a["id"]],
+        )
+
+        # Location-A record pays fine.
+        ok = api_client.post(
+            "/api/v1/payments",
+            json={"record_id": record_a, "amount": 100, "payment_method_id": method["id"]},
+        )
+        assert ok.status_code == 201, ok.text
+
+        # Location-B record → 422, no payment, no postings.
+        resp = api_client.post(
+            "/api/v1/payments",
+            json={"record_id": record_b, "amount": 100, "payment_method_id": method["id"]},
+        )
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == "PAYMENT_METHOD_NOT_IN_LOCATION"
+        listing = api_client.get(f"/api/v1/payments?record_id={record_b}")
+        assert listing.json()["items"] == []
+        assert _account_balance(account["id"]) == 10000  # только платёж записи А
+
+    def test_method_switch_to_foreign_location_method_422_no_postings(
+        self, api_client,
+    ) -> None:
+        """PATCH-смена метода на метод чужой локации → 422 без проводок,
+        платёж не меняется."""
+        record_a, _loc_a = self._record_in(api_client, "Свитч А")
+        _record_b, loc_b = self._record_in(api_client, "Свитч Б")
+        account = _create_account(api_client, "Свитч-счёт")
+        foreign = _create_method(
+            api_client, "Только Б", account["id"], location_ids=[loc_b["id"]],
+        )
+        payment = api_client.post(
+            "/api/v1/payments",
+            json={"record_id": record_a, "amount": 100, "method": "cash"},
+        ).json()
+        before = _ledger_rows(payment["id"])
+
+        resp = api_client.patch(
+            f"/api/v1/payments/{payment['id']}",
+            json={"payment_method_id": foreign["id"]},
+        )
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == "PAYMENT_METHOD_NOT_IN_LOCATION"
+        assert _ledger_rows(payment["id"]) == before
+        body = api_client.get(f"/api/v1/payments/{payment['id']}").json()
+        assert body["payment_method_id"] == BUILTIN_CASH_ID
+
+    def test_amount_fix_with_now_archived_method_is_allowed(self, api_client) -> None:
+        """Исправление суммы платежа с методом, позже архивированным,
+        разрешено: история исправляется, проводки идут по сохранённым
+        снимкам."""
+        record_id = _create_record(api_client)
+        account = _create_account(api_client, "История-счёт")
+        method = _create_method(api_client, "Заархивирован позже", account["id"])
+        payment = api_client.post(
+            "/api/v1/payments",
+            json={"record_id": record_id, "amount": 300, "payment_method_id": method["id"]},
+        ).json()
+
+        arch = api_client.post(f"/api/v1/payment-methods/{method['id']}/archive")
+        assert arch.status_code == 200, arch.text
+
+        resp = api_client.patch(f"/api/v1/payments/{payment['id']}", json={"amount": 500})
+        assert resp.status_code == 200, resp.text
+        rows = _ledger_rows(payment["id"])
+        assert [(r["slot"], r["amount_kopecks"], r["posting_revision"]) for r in rows] == [
+            ("receipt", 30000, 1),
+            ("reversal_receipt", -30000, 2),
+            ("receipt", 50000, 2),
+        ]
+        # Fresh rows keep the SAVED method/account snapshots (renames and
+        # archives never rewrite history).
+        assert all(r["account_id"] == account["id"] for r in rows)
+        assert all(r["payment_method_id"] == method["id"] for r in rows)
+        assert _account_balance(account["id"]) == 50000
+
+    def test_delete_payment_with_now_archived_method_is_allowed(
+        self, api_client,
+    ) -> None:
+        record_id = _create_record(api_client)
+        account = _create_account(api_client, "Удаление-счёт")
+        method = _create_method(api_client, "Удалён позже", account["id"])
+        payment = api_client.post(
+            "/api/v1/payments",
+            json={"record_id": record_id, "amount": 300, "payment_method_id": method["id"]},
+        ).json()
+
+        arch = api_client.post(f"/api/v1/payment-methods/{method['id']}/archive")
+        assert arch.status_code == 200, arch.text
+
+        resp = api_client.request(
+            "DELETE", f"/api/v1/payments/{payment['id']}", json={"expected": {}},
+        )
+        assert resp.status_code == 204, resp.text
+        # The reversal landed even though the method is archived.
+        rows = _ledger_rows(payment["id"])
+        assert [(r["slot"], r["amount_kopecks"], r["posting_revision"]) for r in rows] == [
+            ("receipt", 30000, 1),
+            ("reversal_receipt", -30000, 2),
+        ]
+        assert _account_balance(account["id"]) == 0
+
+
+def _create_method_fixed(
+    api_client, name: str, account_id: str, fixed_kopecks: int,
+) -> dict:
+    """POST /api/v1/payment-methods with a FIXED commission period."""
+    resp = api_client.post("/api/v1/payment-methods", json={
+        "name": name,
+        "account_id": account_id,
+        "commission": {
+            "commission_kind": "fixed",
+            "commission_fixed_kopecks": fixed_kopecks,
+            "effective_from": business_today().isoformat(),
+        },
+    })
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
 def _create_record_with_service(api_client, title: str) -> str:
     """A record on a FRESH activity/service named ``title`` (matrix helper)."""
-    import uuid
     from datetime import UTC, datetime, timedelta
 
     master = api_client.post("/api/v1/staff", json=MASTER_PAYLOAD).json()
     service = api_client.post(
         "/api/v1/services", json={**SERVICE_PAYLOAD, "title": title},
     ).json()
-    location = api_client.post("/api/v1/locations", json={
-        **LOCATION_PAYLOAD,
-        "short_title": f"loc-matrix-{uuid.uuid4().hex[:6]}",
-    }).json()
+    location = _create_location(api_client, "Studio matrix")
     created_client = api_client.post("/api/v1/clients", json=CLIENT_PAYLOAD).json()
     visitor_data = {**VISITOR_PAYLOAD, "client_id": created_client["id"]}
     visitor1 = api_client.post("/api/v1/visitors", json=visitor_data).json()
@@ -1059,4 +1330,5 @@ def _create_record_with_service(api_client, title: str) -> str:
             {"visitor_id": visitor1["id"], "price": 1500, "status": "waiting"},
         ],
     })
+    assert record_resp.status_code == 201, record_resp.text
     return record_resp.json()["id"]

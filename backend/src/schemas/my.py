@@ -384,16 +384,18 @@ class MyPaymentItem(BaseModel):
     belongs to the session's client). ``method`` is nullable by model
     (``null`` → «Способ не указан» on the screen). No ``updated_at``.
 
-    #850: ``cashbox_id``/``cashbox_name`` ride alongside ``method``
-    (both nullable — a legacy payment without a cashbox shows the same
-    «Способ не указан» label). The cabinet sees ONLY the label — no
-    commission and no balance ever reach the client.
+    #913: ``payment_method_id``/``payment_method_name`` ride alongside
+    ``method`` (both nullable — a legacy payment without a method keeps
+    NULLs; the «Способ не указан» fallback label is a frontend concern,
+    Task 11 — the backend just returns NULLs). The cabinet sees ONLY the
+    method label — the ACCOUNT name, commission and balance never reach
+    the client (#913 spec «API и безопасность»).
     """
 
     id: str
     amount: int
-    cashbox_id: str | None = None
-    cashbox_name: str | None = None
+    payment_method_id: str | None = None
+    payment_method_name: str | None = None
     method: PaymentMethod | None = None
     created_at: datetime
     record: MyPaymentRecordContext

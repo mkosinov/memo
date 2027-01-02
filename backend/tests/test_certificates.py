@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from alembic import command
-from src.models import CashboxOperation, Certificate, CertificateOperation, Payment
+from src.models import AccountOperation, Certificate, CertificateOperation, Payment
 from src.services import certificates as ledger
 from src.services.certificates import (
     CertificateError,
@@ -156,7 +156,7 @@ async def test_certificate_manual_issue_once(sessions, monkeypatch):
         history = await ledger.certificate_history(session, first.id)
         assert [row.actor_id for row in history] == ["admin-1"]
         assert await session.scalar(select(func.count()).select_from(Payment)) == 0
-        assert await session.scalar(select(func.count()).select_from(CashboxOperation)) == 0
+        assert await session.scalar(select(func.count()).select_from(AccountOperation)) == 0
 
     with pytest.raises(CertificateError, match="issue_source_conflict"):
         await _manual(sessions, request_id=key, number=candidate, nominal=12346)

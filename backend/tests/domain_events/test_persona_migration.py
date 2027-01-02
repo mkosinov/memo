@@ -55,6 +55,19 @@ OLD_HEAD = "d4f6a8b0c2e1"
 # get undone before the guard fires (GH #676 conformance update).
 AUDIT_SNAPSHOT_REVISION = "f2a4b6c8d0e2"
 
+#: #913 PIN — the walk target these tests were written against: the
+#: chain head as it stood BEFORE the accounts/payment-methods
+#: migration (one revision below today's head). The #913 migration
+#: (e7f2a4c6b8d0) is NO-DOWNGRADE by design — its ``downgrade()``
+#: refuses unconditionally ("restore the pre-migration backup"), so
+#: ``upgrade(cfg, "head")`` + ``downgrade(cfg, OLD_HEAD)`` walks now
+#: abort on it before ever reaching the #611 behavior under test.
+#: Pinning the walk to the pre-#913 head keeps the persona contract
+#: verbatim (nothing the persona tests touch — cards' identity links,
+#: sessions, the audit role snapshot — changed above the #850 chain;
+#: the test_migration_cashboxes.py pin documents the same pattern).
+PERSONA_TEST_HEAD = "915ab785a0d1"
+
 pytestmark = pytest.mark.pure_unit  # own tmp-file DBs; the session DB is untouched
 
 _TS = "2026-11-01 10:00:00"
@@ -435,7 +448,7 @@ def _assert_migrated_state(path: Path) -> None:
 def test_identity_links_and_session_audiences_migrate(mig_db: MigDB) -> None:
     """Upgrade to head: links move onto the cards, sessions get their
     audience, client-only role becomes NULL, the shape contract holds."""
-    command.upgrade(mig_db.cfg, "head")
+    command.upgrade(mig_db.cfg, PERSONA_TEST_HEAD)
     _assert_migrated_state(mig_db.path)
 
 
@@ -446,7 +459,7 @@ def _expect_preflight_stop(mig: MigDB, needles: list[str]) -> None:
     """The upgrade must raise (any exception class), name every
     offending id + the word "preflight", and leave the DB untouched."""
     with pytest.raises(Exception) as excinfo:
-        command.upgrade(mig.cfg, "head")
+        command.upgrade(mig.cfg, PERSONA_TEST_HEAD)
     msg = str(excinfo.value)
     for needle in needles:
         assert needle in msg, f"{needle!r} missing from: {msg!r}"
@@ -526,7 +539,7 @@ def test_preflight_stops_on_orphan_session(mig_db: MigDB) -> None:
 def test_downgrade_restores_original_schema(mig_db: MigDB) -> None:
     """head → OLD_HEAD: reverse links, role='client' back from NULL,
     audience/link columns gone, ALL named users constraints preserved."""
-    command.upgrade(mig_db.cfg, "head")
+    command.upgrade(mig_db.cfg, PERSONA_TEST_HEAD)
     assert _version(mig_db.path) != OLD_HEAD, (
         "the persona chain did not advance past d4f6a8b0c2e1 — nothing to downgrade"
     )
@@ -584,7 +597,7 @@ def test_downgrade_restores_original_schema(mig_db: MigDB) -> None:
 def test_downgrade_stops_when_role_null_without_client_link(mig_db: MigDB) -> None:
     """A role-NULL user whose client card was unlinked cannot be mapped
     back to role='client' — downgrade stops loudly and fully."""
-    command.upgrade(mig_db.cfg, "head")
+    command.upgrade(mig_db.cfg, PERSONA_TEST_HEAD)
     _run(mig_db.path, "UPDATE clients SET user_id = NULL WHERE id = ?", (C_CLIENT,))
 
     with pytest.raises(Exception) as excinfo:
@@ -605,7 +618,7 @@ def test_downgrade_stops_when_role_null_without_client_link(mig_db: MigDB) -> No
 def test_downgrade_stops_on_staff_link_without_staff_role(mig_db: MigDB) -> None:
     """A staff card pointing at a role-NULL user is unmappable back —
     downgrade stops loudly and fully."""
-    command.upgrade(mig_db.cfg, "head")
+    command.upgrade(mig_db.cfg, PERSONA_TEST_HEAD)
     _run(mig_db.path, "UPDATE staff SET user_id = ? WHERE id = ?", (U_CLIENT, S_MASTER))
 
     with pytest.raises(Exception) as excinfo:
@@ -628,11 +641,11 @@ def test_upgrade_downgrade_upgrade_round_trip(mig_db: MigDB) -> None:
     final migrated state equals the single-upgrade contract. The fixture
     creates the schema through Alembic and seeds all persona combinations.
     """
-    command.upgrade(mig_db.cfg, "head")
+    command.upgrade(mig_db.cfg, PERSONA_TEST_HEAD)
     command.downgrade(mig_db.cfg, OLD_HEAD)
-    command.upgrade(mig_db.cfg, "head")
+    command.upgrade(mig_db.cfg, PERSONA_TEST_HEAD)
     command.downgrade(mig_db.cfg, OLD_HEAD)
-    command.upgrade(mig_db.cfg, "head")
+    command.upgrade(mig_db.cfg, PERSONA_TEST_HEAD)
     _assert_migrated_state(mig_db.path)
 
 
@@ -666,7 +679,7 @@ def test_audit_user_role_nullable_up_down_up(mig_db: MigDB) -> None:
     downgrade fills NULLs with a safe existing role value and restores
     NOT NULL; up → down → up on a fresh DB is re-runnable and keeps
     every row."""
-    command.upgrade(mig_db.cfg, "head")
+    command.upgrade(mig_db.cfg, PERSONA_TEST_HEAD)
 
     # NULLable at head: PRAGMA says so and a NULL snapshot inserts fine.
     assert _audit_notnull(mig_db.path) == 0, (
@@ -713,7 +726,7 @@ def test_audit_user_role_nullable_up_down_up(mig_db: MigDB) -> None:
         )
 
     # re-upgrade: nullable again, both rows intact.
-    command.upgrade(mig_db.cfg, "head")
+    command.upgrade(mig_db.cfg, PERSONA_TEST_HEAD)
     assert _audit_notnull(mig_db.path) == 0
     assert _audit_roles(mig_db.path) == {
         "a-staff": "master",

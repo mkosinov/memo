@@ -80,12 +80,16 @@ def _insert_operation(
     payment_method_id: str | None = None,
     payment_method_name: str | None = None,
     commission_rate: str | None = None,
+    posted_at: str = "2027-01-01 10:00:00",
 ) -> None:
     """Seed one ledger row directly (the posting engine is Task 4).
 
     Manual-style row: ``payment_source_id``/``posting_revision`` NULL —
     the posting-uniqueness index treats NULLs as distinct, so any number
     of these coexists. The #913 snapshots ride their plain columns.
+    ``posted_at`` pins the ledger position explicitly (the issued order
+    is ``posted_at DESC, id DESC`` — random row ids make same-second
+    inserts nondeterministic, so multi-row tests pass distinct times).
     """
     conn = sqlite3.connect(_db_file.name)
     try:
@@ -95,7 +99,7 @@ def _insert_operation(
             " payment_method_id, payment_method_name, commission_rate, "
             " payment_at, posted_at, created_at, updated_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, "
-            "datetime('now'), datetime('now'), "
+            ":posted_at, :posted_at, "
             "datetime('now'), datetime('now'))",
             (
                 str(_uuid.uuid4()),
@@ -106,6 +110,7 @@ def _insert_operation(
                 payment_method_id,
                 payment_method_name,
                 commission_rate,
+                posted_at,
             ),
         )
         conn.commit()
@@ -410,10 +415,14 @@ class TestArchiveRestore:
 
     def test_active_endpoint_is_gone(self, api_client) -> None:
         """/active is REMOVED (#913): payment-method selection moved to
-        the payment-methods vertical — the accounts route answers 404."""
+        the payment-methods vertical. No GET route exists on the
+        ``/{account_id}`` path template (the directory has no single-row
+        GET), so Starlette classifies ``GET /accounts/active`` against
+        the PATCH route that DOES own the template → 405 «Method Not
+        Allowed» — the honest «don't retry with GET», not a 404."""
         _make_account(api_client, "Счёт А")
         resp = api_client.get(f"{ACCOUNTS_URL}/active")
-        assert resp.status_code == 404, resp.text
+        assert resp.status_code == 405, resp.text
 
     def test_archive_unknown_id_404(self, api_client) -> None:
         resp = api_client.post(f"{ACCOUNTS_URL}/{_uuid.uuid4()}/archive")
@@ -547,12 +556,14 @@ class TestOperationsHistory:
             payment_method_id="pm-uuid-1",
             payment_method_name="Карта",
             commission_rate="2,50 %",
+            posted_at="2027-01-01 10:00:00",
         )
         _insert_operation(
             account["id"],
             -3000,
             operation_type="withdrawal",
             slot="manual",
+            posted_at="2027-01-01 10:01:00",
         )
 
         resp = api_client.get(f"{ACCOUNTS_URL}/{account['id']}/operations")

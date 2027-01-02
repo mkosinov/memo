@@ -74,8 +74,9 @@ import pkgutil
 from typing import TYPE_CHECKING, Any, cast
 
 import src.services
-from src.models.cashbox_operation import CashboxOperation
+from src.models.account_operation import AccountOperation
 from src.models.master import Master
+from src.models.payment_method_commission import PaymentMethodCommission
 from src.models.user import User
 from src.models.user_settings import UserSettings
 from src.models.visit import Visit
@@ -159,10 +160,18 @@ def _build_maps() -> tuple[dict[type, str], dict[type, str]]:
     # #486: manual resend writes this model through the scenario service.
     # It has no zero-argument GenericService factory for the import walk.
     model_entity[NotificationTask] = cast("Any", NotificationTask).__tablename__
-    # #850: the immutable ledger row — written by the cashbox service
-    # through EXPLICIT audit marks (entity "cashbox_operations"), no
-    # GenericService factory of its own for the import walk.
-    model_entity[CashboxOperation] = cast("Any", CashboxOperation).__tablename__
+    # #913 (the #850 pattern): the immutable ledger row — written by the
+    # account service through EXPLICIT audit marks (entity
+    # "account_operations"), no GenericService factory of its own for
+    # the import walk.
+    model_entity[AccountOperation] = cast("Any", AccountOperation).__tablename__
+    # #913: commission periods ride PaymentMethodService's repository
+    # writes (the persist shape is passed explicitly — no factory of
+    # their own); the mapping keeps the ``payment_method_commissions``
+    # journal entity name resolvable for the signature/registry.
+    model_entity[PaymentMethodCommission] = cast(
+        "Any", PaymentMethodCommission
+    ).__tablename__
     service_entity[VisitService] = VisitService.entity_name
     service_entity[UserSettingsService] = UserSettingsService.entity_name
     service_entity[UserService] = UserService.entity_name

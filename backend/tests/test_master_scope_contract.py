@@ -60,13 +60,15 @@ SCOPE_WIRED_ROUTERS: frozenset[str] = frozenset({
     "visitors",    # T2: visibility predicate + get_scoped gates
     "visits",      # T2: visit → record → activity predicates + gates
     "payments",    # T4: stmt-builder + get_scoped + totals filter
-    # #850: the cashbox directory — every route sits behind
-    # ``require_permission`` (admin for the directory/operations, the
-    # payments:read shared guard shape), so there is no per-master
-    # narrowing to wire: the router is scope-CLASSIFIED, its reads are
+    # #913: the accounts directory and the payment-methods directory —
+    # every route sits behind ``require_permission`` (admin for the
+    # directory/operations, the payments:read shared guard on the
+    # method /active selector), so there is no per-master narrowing to
+    # wire: the routers are scope-CLASSIFIED, their reads are
     # permission-guarded (factual classification, not a new permission
     # decision).
-    "cashboxes",
+    "accounts",
+    "payment_methods",
     "photo_library",
     "photos",      # T5: EXISTS-scope + get_scoped
     # GH #809: the master DATA contract (/my/master/activities, /records)
@@ -406,19 +408,32 @@ UNSCOPED_ALLOWED_WITHIN_WIRED_ROUTERS: dict[str, dict[tuple[str, str], str]] = {
         ("PATCH", "/api/v1/payments/{id}"): "payments:write + scope gates (T4)",
         ("DELETE", "/api/v1/payments/{id}"): "payments:write + scope gates (T4)",
     },
-    # #850: the cashbox directory — reference data with NO master-owned
-    # rows, every route sits behind ``require_permission`` (the master
-    # sees only the /active selector list). Permission-guarded, not
-    # scope-narrowed — the factual classification.
-    "cashboxes": {
-        ("GET", "/api/v1/cashboxes"): "cashboxes:read admin list — master has no token → 403",
-        ("GET", "/api/v1/cashboxes/active"): "cashboxes:read selector list (admin + master)",
-        ("GET", "/api/v1/cashboxes/{id}/operations"): "cashboxes:read admin journal — master has no token → 403",
-        ("POST", "/api/v1/cashboxes"): "cashboxes:write admin-only create",
-        ("PATCH", "/api/v1/cashboxes/{id}"): "cashboxes:write admin-only patch",
-        ("POST", "/api/v1/cashboxes/{id}/archive"): "cashboxes:write admin-only archive",
-        ("POST", "/api/v1/cashboxes/{id}/restore"): "cashboxes:write admin-only restore",
-        ("POST", "/api/v1/cashboxes/{id}/operations"): "cashboxes:write admin-only manual operation",
+    # #913: the accounts directory — reference data with NO master-owned
+    # rows, every route sits behind ``require_permission``. Permission-
+    # guarded, not scope-narrowed — the factual classification.
+    "accounts": {
+        ("GET", "/api/v1/accounts"): "accounts:read admin list — master has no token → 403",
+        ("GET", "/api/v1/accounts/{id}/operations"): "accounts:read admin journal — master has no token → 403",
+        ("POST", "/api/v1/accounts/{id}/operations"): "accounts:write admin-only manual operation",
+        ("POST", "/api/v1/accounts"): "accounts:write admin-only create",
+        ("PATCH", "/api/v1/accounts/{id}"): "accounts:write admin-only patch (name only)",
+        ("POST", "/api/v1/accounts/{id}/archive"): "accounts:write admin-only archive",
+        ("POST", "/api/v1/accounts/{id}/restore"): "accounts:write admin-only restore",
+    },
+    # #913: the payment-methods directory — the same classification; the
+    # master sees only the /active selector list (payments:read).
+    "payment_methods": {
+        ("GET", "/api/v1/payment-methods"): "payment_methods:read admin list — master has no token → 403",
+        ("GET", "/api/v1/payment-methods/active"): "payments:read selector list (admin + master)",
+        ("GET", "/api/v1/payment-methods/{id}"): "payment_methods:read admin detail — master has no token → 403",
+        ("POST", "/api/v1/payment-methods"): "payment_methods:write admin-only create",
+        ("PATCH", "/api/v1/payment-methods/{id}"): "payment_methods:write admin-only patch",
+        ("POST", "/api/v1/payment-methods/{id}/archive"): "payment_methods:write admin-only archive",
+        ("POST", "/api/v1/payment-methods/{id}/restore"): "payment_methods:write admin-only restore",
+        ("GET", "/api/v1/payment-methods/{id}/commissions"): "payment_methods:read admin commission periods — master has no token → 403",
+        ("POST", "/api/v1/payment-methods/{id}/commissions"): "payment_methods:write admin-only new period",
+        ("PATCH", "/api/v1/payment-methods/{id}/commissions/{id}"): "payment_methods:write admin-only period patch",
+        ("DELETE", "/api/v1/payment-methods/{id}/commissions/{id}"): "payment_methods:write admin-only period delete",
     },
     "photo_library": {
         ("POST", "/api/v1/photo-library/folders"): "administrator only, purpose validated",
@@ -686,10 +701,10 @@ class Test404FastPath:
     404 — no 403, no 200 leak — on every master-readable point-get."""
 
     @pytest.fixture(autouse=True)
-    def _builtin_cashboxes(self, create_builtin_cashboxes):
+    def _builtin_cashboxes(self, create_builtin_payment_methods):
         """#850: the payments fast-path probe POSTs with ``method=`` —
         the legacy bridge needs the built-in cashboxes seeded."""
-        return create_builtin_cashboxes()
+        return create_builtin_payment_methods()
 
     @pytest.mark.parametrize(
         ("url_foreign", "url_missing"),

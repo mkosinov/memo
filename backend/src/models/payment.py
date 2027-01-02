@@ -51,6 +51,24 @@ class Payment(AbstractModel):
         return self.payment_method.name if self.payment_method is not None else None
 
     @property
+    def account_id(self) -> str | None:
+        """The account the money posts to (#913): reached THROUGH the
+        method (a plain loaded column — no extra query); ``None`` for a
+        legacy payment without a method."""
+        return self.payment_method.account_id if self.payment_method is not None else None
+
+    @property
+    def account_name(self) -> str | None:
+        """The account's CURRENT display name (#913 response adapter):
+        read through the method's selectin-loaded account; ``None`` for
+        a legacy payment without a method. (The ledger keeps its own
+        per-operation name snapshot; the payment response shows the live
+        directory name.)"""
+        if self.payment_method is None:
+            return None
+        return self.payment_method.account.name
+
+    @property
     def method(self) -> str | None:
         """API v1 ``method`` adapter (#850 → #913): the built-in
         method's ``legacy_code`` (cash/card/transfer); ``None`` for a

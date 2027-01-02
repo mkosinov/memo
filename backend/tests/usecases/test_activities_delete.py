@@ -80,7 +80,7 @@ async def _seed_record(db_session, activity, *, payments: int = 0, tag_ids=()) -
         [VisitItem(price=1000), VisitItem(price=2000)],
     )
     for _ in range(payments):
-        db_session.add(Payment(record_id=record.id, amount=500, cashbox_id=None))
+        db_session.add(Payment(record_id=record.id, amount=500, payment_method_id=None))
     for tag_id in tag_ids:
         await db_session.execute(record_tags.insert().values(record_id=record.id, tag_id=tag_id))
     await db_session.commit()
@@ -266,48 +266,46 @@ async def test_delete_clean_activity_grid_is_photos_tags_activities(
     assert origin is None
 
 
-# ─── #850 Task 5 — the bulk cascade compensates the ledger ───────────────────
+# ─── #850 Task 5 — the bulk cascade compensates the ledger (#913 names) ──────
 
 
-async def _seed_cashbox(db_session, name: str) -> str:
-    """Insert one cashbox row directly; return its id."""
+async def _seed_method(db_session, name: str) -> str:
+    """Insert one account + payment-method pair directly; return the
+    METHOD id (the #913 convention keeps them under the same UUID)."""
     import uuid as _uuid
 
-    from src.models.cashbox import Cashbox
+    from src.models.account import Account
+    from src.models.payment_method import PaymentMethod
 
-    cashbox_id = str(_uuid.uuid4())
+    method_id = str(_uuid.uuid4())
+    db_session.add(Account(id=method_id, name=name, is_active=True))
     db_session.add(
-        Cashbox(
-            id=cashbox_id,
-            name=name,
-            commission_kind="percent",
-            commission_basis_points=0,
-            is_active=True,
-        )
+        PaymentMethod(id=method_id, account_id=method_id, name=name, is_active=True)
     )
     await db_session.commit()
-    return cashbox_id
+    return method_id
 
 
-async def _seed_cashbox_payment(
+async def _seed_method_payment(
     db_session,
     record_id: str,
-    cashbox_id: str,
-    cashbox_name: str,
+    method_id: str,
+    method_name: str,
     *,
     amount_kopecks: int,
     commission_kopecks: int = 0,
 ) -> str:
-    """Insert a payment WITH its revision-1 posting rows directly (#850).
+    """Insert a payment WITH its revision-1 posting rows directly (#913).
 
     Same seeding idiom as the records-delete suite: receipt + (positive)
     commission rows with frozen snapshots — what a real posting would
-    have written. Returns the payment id."""
+    have written (the method's account is where the rows land). Returns
+    the payment id."""
     import uuid as _uuid
     from datetime import datetime
 
-    from src.models.cashbox_operation import CashboxOperation
-    from src.models.enums import CashboxOperationSlot, CashboxOperationType
+    from src.models.account_operation import AccountOperation
+    from src.models.enums import AccountOperationSlot, AccountOperationType
 
     payment_id = str(_uuid.uuid4())
     db_session.add(
@@ -315,21 +313,23 @@ async def _seed_cashbox_payment(
             id=payment_id,
             record_id=record_id,
             amount=amount_kopecks // 100,
-            cashbox_id=cashbox_id,
+            payment_method_id=method_id,
         )
     )
     moment = datetime(2026, 6, 1, 12, 0, 0)
     rows = [
-        CashboxOperation(
-            cashbox_id=cashbox_id,
+        AccountOperation(
+            account_id=method_id,
             amount_kopecks=amount_kopecks,
-            operation_type=CashboxOperationType.PAYMENT.value,
-            slot=CashboxOperationSlot.RECEIPT.value,
+            operation_type=AccountOperationType.PAYMENT.value,
+            slot=AccountOperationSlot.RECEIPT.value,
             payment_source_id=payment_id,
             posting_revision=1,
             service_id="svc-snapshot-1",
             service_name="Живопись",
-            cashbox_name=cashbox_name,
+            account_name=method_name,
+            payment_method_id=method_id,
+            payment_method_name=method_name,
             reason=None,
             actor_id=None,
             payment_at=moment,
@@ -338,16 +338,19 @@ async def _seed_cashbox_payment(
     ]
     if commission_kopecks > 0:
         rows.append(
-            CashboxOperation(
-                cashbox_id=cashbox_id,
+            AccountOperation(
+                account_id=method_id,
                 amount_kopecks=-commission_kopecks,
-                operation_type=CashboxOperationType.COMMISSION.value,
-                slot=CashboxOperationSlot.COMMISSION.value,
+                operation_type=AccountOperationType.COMMISSION.value,
+                slot=AccountOperationSlot.COMMISSION.value,
                 payment_source_id=payment_id,
                 posting_revision=1,
                 service_id="svc-snapshot-1",
                 service_name="Живопись",
-                cashbox_name=cashbox_name,
+                account_name=method_name,
+                payment_method_id=method_id,
+                payment_method_name=method_name,
+                commission_rate="2,50 %",
                 reason=None,
                 actor_id=None,
                 payment_at=moment,
@@ -364,7 +367,7 @@ async def _ledger_rows(db_session, payment_id: str):
     """All ledger rows of one payment, ordered (revision, slot canon) —
     the engine's within-revision order: reversals first (receipt before
     commission), then the fresh rows."""
-    from src.models.cashbox_operation import CashboxOperation
+    from src.models.account_operation import AccountOperation
 
     slot_order = {
         "reversal_receipt": 0,
@@ -374,8 +377,8 @@ async def _ledger_rows(db_session, payment_id: str):
     }
     rows = await _ids(
         db_session,
-        select(CashboxOperation).where(
-            CashboxOperation.payment_source_id == payment_id,
+        select(AccountOperation).where(
+            AccountOperation.payment_source_id == payment_id,
         ),
     )
     return sorted(
@@ -384,45 +387,45 @@ async def _ledger_rows(db_session, payment_id: str):
     )
 
 
-async def _cashbox_balance(db_session, cashbox_id: str) -> int:
-    """SUM(amount_kopecks) over one cashbox's whole ledger."""
+async def _account_balance(db_session, account_id: str) -> int:
+    """SUM(amount_kopecks) over one account's whole ledger."""
     from sqlalchemy import func
 
-    from src.models.cashbox_operation import CashboxOperation
+    from src.models.account_operation import AccountOperation
 
     return (
         await db_session.execute(
-            select(func.coalesce(func.sum(CashboxOperation.amount_kopecks), 0))
-            .select_from(CashboxOperation)
-            .where(CashboxOperation.cashbox_id == cashbox_id)
+            select(func.coalesce(func.sum(AccountOperation.amount_kopecks), 0))
+            .select_from(AccountOperation)
+            .where(AccountOperation.account_id == account_id)
         )
     ).scalar_one()
 
 
-async def test_delete_activity_compensates_cashbox_payments(
+async def test_delete_activity_compensates_method_payments(
     db_session, create_activity,
 ):
     """Activity deletion cascades ALL its records' payments WITH ledger
-    compensation (#850): every cashbox payment of every record gets its
-    current revision negated BEFORE the bulk DELETE; both cashboxes'
-    balances return to zero; legacy payments contribute no rows."""
-    from src.models.cashbox_operation import CashboxOperation
-    from src.models.enums import CashboxOperationSlot
+    compensation (#913): every payment of every record gets its current
+    revision negated BEFORE the bulk DELETE; both accounts' balances
+    return to zero; legacy payments contribute no rows."""
+    from src.models.account_operation import AccountOperation
+    from src.models.enums import AccountOperationSlot
     from src.usecases.activities import delete_activity
 
     activity = await _orm_activity(db_session, create_activity)
-    box_a = await _seed_cashbox(db_session, "Комиссионная")
-    box_b = await _seed_cashbox(db_session, "Наличные")
+    box_a = await _seed_method(db_session, "Комиссионная")
+    box_b = await _seed_method(db_session, "Наличные")
     r1 = await _seed_record(db_session, activity)
     r2 = await _seed_record(db_session, activity)
-    p1 = await _seed_cashbox_payment(
+    p1 = await _seed_method_payment(
         db_session, r1.id, box_a, "Комиссионная",
         amount_kopecks=100100, commission_kopecks=2503,
     )
-    p2 = await _seed_cashbox_payment(
+    p2 = await _seed_method_payment(
         db_session, r2.id, box_b, "Наличные", amount_kopecks=50000,
     )
-    # The legacy payment on r2 (no cashbox, no ledger rows).
+    # The legacy payment on r2 (no method, no ledger rows).
     await _seed_record(db_session, activity, payments=300)
 
     result = await delete_activity(db_session=db_session, id=activity.id)
@@ -432,31 +435,32 @@ async def test_delete_activity_compensates_cashbox_payments(
         == []
     )
 
-    # Per-payment compensation on BOTH cashboxes — p1's revision-1 pair
+    # Per-payment compensation on BOTH accounts — p1's revision-1 pair
     # negated at revision 2 with the SAVED snapshots.
     rows_a = await _ledger_rows(db_session, p1)
     assert len(rows_a) == 4
-    assert rows_a[2].slot == CashboxOperationSlot.REVERSAL_RECEIPT.value
+    assert rows_a[2].slot == AccountOperationSlot.REVERSAL_RECEIPT.value
     assert rows_a[2].amount_kopecks == -100100
     assert rows_a[2].posting_revision == 2
     assert rows_a[2].payment_source_id == p1
     assert rows_a[2].service_id == "svc-snapshot-1"
-    assert rows_a[2].cashbox_name == "Комиссионная"
-    assert rows_a[3].slot == CashboxOperationSlot.REVERSAL_COMMISSION.value
+    assert rows_a[2].account_name == "Комиссионная"
+    assert rows_a[2].payment_method_name == "Комиссионная"
+    assert rows_a[3].slot == AccountOperationSlot.REVERSAL_COMMISSION.value
     assert rows_a[3].amount_kopecks == 2503
 
     rows_b = await _ledger_rows(db_session, p2)
     assert len(rows_b) == 2  # receipt + its exact negation
-    assert rows_b[1].slot == CashboxOperationSlot.REVERSAL_RECEIPT.value
+    assert rows_b[1].slot == AccountOperationSlot.REVERSAL_RECEIPT.value
     assert rows_b[1].amount_kopecks == -50000
 
     # The legacy payment — no compensation rows exist for anything else.
     all_sources = await _ids(
         db_session,
-        select(CashboxOperation.payment_source_id).distinct(),
+        select(AccountOperation.payment_source_id).distinct(),
     )
     assert set(all_sources) == {p1, p2}
 
-    # Both cashboxes back to zero.
-    assert await _cashbox_balance(db_session, box_a) == 0
-    assert await _cashbox_balance(db_session, box_b) == 0
+    # Both accounts back to zero.
+    assert await _account_balance(db_session, box_a) == 0
+    assert await _account_balance(db_session, box_b) == 0

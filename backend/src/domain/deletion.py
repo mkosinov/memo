@@ -81,6 +81,10 @@ The matrix is hand-verified against the FK shapes in ``src/models/``:
     Service model maps ``specialty_id`` in the wave's Task 3) +
     ``staff_specialties`` cascade AUTO (the materials pattern — link
     rows die, staff cards survive).
+  * ``Location`` (GH #913) — ``payment_method_locations`` cascade AUTO
+    (the location_tags pattern): the availability join carries NO
+    DB-level cascade (Task 3.3 finding), so the executor deletes the
+    link rows explicitly; payment methods survive (archive-only rows).
 """
 
 from __future__ import annotations
@@ -103,6 +107,7 @@ from src.models.master import Master
 from src.models.material import Material
 from src.models.payment import Payment
 from src.models.payment_method import PaymentMethod
+from src.models.payment_method_location import payment_method_locations
 from src.models.photo import Photo, photo_tags
 from src.models.position import Position, staff_positions
 from src.models.record import Record
@@ -291,6 +296,21 @@ FK_MATRIX: dict[type[Base], list[FKDependency]] = {
         FKDependency(
             entity="location_tags",
             relation="Тег",
+            nullable=False,
+            action="cascade",
+            auto=True,
+            allowed_actions=["cascade"],
+        ),
+        # GH #913 (Task 3.3 finding): the payment-method availability
+        # join — the FK carries NO DB-level cascade, so the executor
+        # deletes the link rows explicitly (the location_tags pattern).
+        # From the LOCATION's side losing method links is a side effect
+        # → auto; the payment methods themselves survive (methods are
+        # archive-only rows — no hard-delete route of their own, so the
+        # join needs no matrix row from the method's side).
+        FKDependency(
+            entity="payment_method_locations",
+            relation="Метод оплаты",
             nullable=False,
             action="cascade",
             auto=True,
@@ -789,6 +809,20 @@ async def _count_l_location_tags(s: AsyncSession, entity_id: str) -> _CountResul
     return r.scalar_one(), None
 
 
+async def _count_l_payment_method_locations(
+    s: AsyncSession, entity_id: str
+) -> _CountResult:
+    """GH #913: Location → payment_method_locations — join rows where
+    location_id (auto — availability links die with the location; the
+    methods survive)."""
+    r = await s.execute(
+        select(func.count())
+        .select_from(payment_method_locations)
+        .where(payment_method_locations.c.location_id == entity_id)
+    )
+    return r.scalar_one(), None
+
+
 async def _count_l_photos(s: AsyncSession, entity_id: str) -> _CountResult:
     r = await s.execute(
         select(func.count()).select_from(Photo).where(Photo.location_id == entity_id)
@@ -1075,6 +1109,7 @@ _COUNTERS: dict[tuple[type[Base], str], _CounterFn] = {
     (Staff, "staff_specialties"): _count_m_staff_specialties,
     (Location, "activities"): _count_l_activities,
     (Location, "location_tags"): _count_l_location_tags,
+    (Location, "payment_method_locations"): _count_l_payment_method_locations,
     (Location, "photos"): _count_l_photos,
     (Service, "activities"): _count_s_activities,
     (Service, "tariffs"): _count_s_tariffs,
@@ -2395,6 +2430,23 @@ async def _h_cascade_location_tags(
     await session.execute(delete(location_tags).where(location_tags.c.location_id == entity_id))
 
 
+async def _h_cascade_location_payment_method_locations(
+    _self: GenericService[Any, Any, Any],
+    session: AsyncSession,
+    entity_id: str,
+) -> None:
+    """Location → payment_method_locations auto-cascade (join, GH #913):
+    hard-delete rows where location_id — the FK carries NO DB-level
+    cascade (Task 3.3 finding), so the service-level delete keeps the
+    executor deterministic regardless of the SQLite PRAGMA state. The
+    payment methods themselves survive (availability list only shrinks)."""
+    await session.execute(
+        delete(payment_method_locations).where(
+            payment_method_locations.c.location_id == entity_id
+        )
+    )
+
+
 async def _h_cascade_service_tariffs(
     _self: GenericService[Any, Any, Any],
     session: AsyncSession,
@@ -2613,6 +2665,9 @@ CASCADE_HANDLERS: dict[tuple[type[Base], str], _FkHandlerFn] = {
     (Staff, "staff_positions"): _h_cascade_staff_positions,
     (Staff, "staff_specialties"): _h_cascade_staff_specialties,
     (Location, "location_tags"): _h_cascade_location_tags,
+    (Location, "payment_method_locations"): (
+        _h_cascade_location_payment_method_locations
+    ),
     (Service, "tariffs"): _h_cascade_service_tariffs,
     (Service, "service_tags"): _h_cascade_service_tags,
     (Service, "service_materials"): _h_cascade_service_materials,

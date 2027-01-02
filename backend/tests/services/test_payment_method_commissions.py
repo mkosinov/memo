@@ -152,10 +152,10 @@ def _commission_kopecks(amount_rub: int, basis_points: int) -> int:
     """The #850 commission formula verbatim —
     ``(amount_rub * 100 * basis_points + 5000) // 10000`` (ROUND_HALF_UP
     to a kopeck; 200 bp of 10 000 ₽ = 200 ₽). The production source is
-    ``src/services/cashbox_posting.py::compute_commission_kopecks`` —
-    deliberately NOT imported here: that module still rides the old
-    ``CashboxCommissionKind`` enum name and only un-breaks with Task 4's
-    registry rename (the known pytest app-build blocker)."""
+    ``src/services/account_posting.py::compute_commission_kopecks``
+    (renamed from ``cashbox_posting.py`` in Task 4 step 1 — the module
+    imports cleanly now); this file keeps its local copy until the
+    Task-4 payment-chain steps land."""
     return (amount_rub * 100 * basis_points + 5000) // 10000
 
 

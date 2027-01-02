@@ -43,11 +43,11 @@ pytestmark = pytest.mark.api
 
 
 @pytest.fixture(autouse=True)
-def _builtin_cashboxes(create_builtin_cashboxes):
+def _builtin_cashboxes(create_builtin_payment_methods):
     """#850: payments here ride the legacy ``method`` bridge (or a
     built-in ``cashbox_id``) — the per-test truncate wipes the migration
     seed, so this module seeds the three built-ins itself."""
-    return create_builtin_cashboxes()
+    return create_builtin_payment_methods()
 
 
 ACTIVITIES_URL = "/api/v1/my/master/activities"
@@ -289,42 +289,43 @@ class TestSelectSemantics:
         assert [p["amount"] for p in body["payments"]] == [1000]
         assert body["payments"][0]["method"] == "cash"
 
-    def test_detail_payment_carries_cashbox_label_pair(self, master_world) -> None:
-        """#850: the master's payment rows show the REAL cashbox name —
-        the ``method`` bridge resolved the built-in «Наличные» cashbox on
-        POST, so the detail row reads its id + CURRENT name. The row is
-        the label-only pair: no commission and no balance field ever
-        leaves the directory through the master contract (the master
-        keeps the payment RIGHTS, not the directory's money fields)."""
+    def test_detail_payment_carries_method_label_pair(self, master_world) -> None:
+        """#913: the master's payment rows show the REAL payment-method
+        name — the ``method`` bridge resolved the built-in «Наличные»
+        method on POST, so the detail row reads its id + CURRENT name.
+        The row is the label-only pair: no ACCOUNT name, no commission
+        and no balance field ever leaves the directory through the master
+        contract (the master keeps the payment RIGHTS, not the
+        directory's money fields)."""
         mc = master_world["master"]["client"]
         resp = mc.get(f"{RECORDS_URL}/{master_world['record']['id']}")
         assert resp.status_code == 200, resp.text
         payment = resp.json()["payments"][0]
-        assert payment["cashbox_id"] == master_world["payment"]["cashbox_id"]
-        assert payment["cashbox_name"] == "Наличные"
+        assert payment["payment_method_id"] == master_world["payment"]["payment_method_id"]
+        assert payment["payment_method_name"] == "Наличные"
         assert set(payment) == {
-            "id", "amount", "cashbox_id", "cashbox_name", "method",
-            "created_at",
+            "id", "amount", "payment_method_id", "payment_method_name",
+            "method", "created_at",
         }
 
-    def test_detail_legacy_payment_reads_null_cashbox_pair(
+    def test_detail_legacy_payment_reads_null_method_pair(
         self, master_world,
     ) -> None:
-        """A legacy payment (cashbox unassigned by direct SQL — the
-        migration's backfill shape) carries BOTH label fields as null:
-        the UI renders «Касса не указана», nothing more."""
+        """A legacy payment (method unassigned by direct SQL — the
+        migration's backfill shape) carries BOTH label fields as null;
+        the fallback label is a frontend concern."""
         from tests.conftest import query_db_params
 
         mc = master_world["master"]["client"]
         query_db_params(
-            "UPDATE payments SET cashbox_id = NULL WHERE id = :id",
+            "UPDATE payments SET payment_method_id = NULL WHERE id = :id",
             {"id": master_world["payment"]["id"]},
         )
         resp = mc.get(f"{RECORDS_URL}/{master_world['record']['id']}")
         assert resp.status_code == 200, resp.text
         payment = resp.json()["payments"][0]
-        assert payment["cashbox_id"] is None
-        assert payment["cashbox_name"] is None
+        assert payment["payment_method_id"] is None
+        assert payment["payment_method_name"] is None
         assert payment["method"] is None
 
     def test_records_date_range_is_required(self, master_world) -> None:

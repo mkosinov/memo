@@ -25,9 +25,10 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 from sqlalchemy import Boolean, ForeignKey, Index, String, Text, text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.models.abstract import AbstractModelSoftDelete
+from src.models.account import Account as AccountModel  # noqa: TC001 — runtime mapper target
 
 
 class PaymentMethod(AbstractModelSoftDelete):
@@ -56,6 +57,11 @@ class PaymentMethod(AbstractModelSoftDelete):
     # belongs to exactly one account; moving the method to another
     # account changes where NEW payments post (history stays put).
     account_id: Mapped[str] = mapped_column(String(36), ForeignKey("accounts.id"))
+    # ``selectin`` eager loading: every method SELECT fetches its account
+    # in one extra query, so the payment response validation (which reads
+    # ``Payment.account_name`` through this chain) never lazy-loads
+    # outside a greenlet.
+    account: Mapped[AccountModel] = relationship(lazy="selectin")
     name: Mapped[str] = mapped_column(String(100))
     # Permanent code of the three built-in methods (cash | card |
     # transfer) — the API v1 ``method`` adapter source; NULL elsewhere.

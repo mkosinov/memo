@@ -600,16 +600,22 @@ def create_visitor(api_client, create_client):
 
 
 @pytest.fixture
-def create_builtin_cashboxes():
-    """Seed the THREE built-in cashboxes (#850) — returns a factory whose
-    dict carries the CARD cashbox id.
+def create_builtin_payment_methods():
+    """Seed the THREE built-in payment methods (#913; the #850 fixture
+    name kept — every payment suite opts in through it) — returns a
+    factory whose dict carries the CARD method id.
 
-    The built-ins are migration data (``c8a4e2f6b0d9`` inserts them under
-    FIXED uuids — the deterministic seed canon), so the per-test truncate
-    wipes them. Suites that POST payments through the #850 contract (the
-    ``method`` adapter resolves ``cash/card/transfer`` by ``legacy_code``)
-    opt in via this factory — the same «fixture reproduces the migration's
-    data inserts» idiom as ``test_seed_canon._BUILTIN_CASHBOXES``. Used as
+    #913 split the former cashbox in two: every built-in is now an
+    ACCOUNT plus a payment METHOD under the SAME fixed UUID (the #913
+    migration convention — method UUID = account UUID = the former
+    cashbox UUID), and the commission moved onto the method as a period.
+    The built-ins are migration/seed data (the deterministic seed canon),
+    so the per-test truncate wipes them; suites that POST payments
+    through the ``method`` adapter (resolves ``cash/card/transfer`` by
+    the method's ``legacy_code``) opt in via this factory. Each built-in
+    method gets ONE percent/0 bp period dated far enough in the past to
+    cover backdated test payments (mirrors the seed's one-period shape;
+    0 bp → no commission row, the #850 built-in behavior). Used as
     an fk_map fixture by the generic-contract harnesses, so the protocol
     matches the ``create_*`` factories (callable → dict with ``"id"``).
 
@@ -620,18 +626,33 @@ def create_builtin_cashboxes():
         transfer e061c273-a91e-50ad-8145-d6a7724ad3b1  «Перевод»
     """
     def factory() -> dict:
-        for cashbox_id, name, legacy_code in (
+        for method_id, name, legacy_code in (
             ("b86e9bfe-1e0b-580b-a7d4-286a2e47f625", "Наличные", "cash"),
             ("fee1289b-d6b8-5e88-8761-68a098e0d315", "Карта", "card"),
             ("e061c273-a91e-50ad-8145-d6a7724ad3b1", "Перевод", "transfer"),
         ):
             query_db_params(
-                "INSERT OR IGNORE INTO cashboxes (id, name, legacy_code,"
-                " commission_kind, commission_basis_points, commission_fixed_kopecks,"
-                " is_active, created_at, updated_at)"
-                " VALUES (:id, :name, :code, 'percent', 0, NULL, 1,"
+                "INSERT OR IGNORE INTO accounts (id, name, is_active,"
+                " created_at, updated_at)"
+                " VALUES (:id, :name, 1, datetime('now'), datetime('now'))",
+                {"id": method_id, "name": name},
+            )
+            query_db_params(
+                "INSERT OR IGNORE INTO payment_methods (id, account_id, name,"
+                " legacy_code, show_to_client, client_description, is_active,"
+                " created_at, updated_at)"
+                " VALUES (:id, :id, :name, :code, 1, NULL, 1,"
                 " datetime('now'), datetime('now'))",
-                {"id": cashbox_id, "name": name, "code": legacy_code},
+                {"id": method_id, "name": name, "code": legacy_code},
+            )
+            query_db_params(
+                "INSERT OR IGNORE INTO payment_method_commissions (id,"
+                " payment_method_id, effective_from, commission_kind,"
+                " commission_basis_points, commission_fixed_kopecks,"
+                " created_at, updated_at)"
+                " VALUES (:id, :mid, '2000-01-01', 'percent', 0, NULL,"
+                " datetime('now'), datetime('now'))",
+                {"id": f"commission-period-{legacy_code}", "mid": method_id},
             )
         return {"id": "fee1289b-d6b8-5e88-8761-68a098e0d315"}  # card — the default
 
@@ -645,13 +666,13 @@ def create_builtin_cashboxes():
 
 
 @pytest.fixture
-def create_payment(api_client, create_record, create_builtin_cashboxes):
+def create_payment(api_client, create_record, create_builtin_payment_methods):
     """Factory: creates a payment via API (GH #371 list matrix).
 
     Composes the full record chain (payment requires ``record_id``); the
-    #850 contract needs a cashbox choice — the legacy ``method`` bridge
-    resolves to the built-in cashbox (seeded by
-    ``create_builtin_cashboxes``).
+    contract needs a payment-method choice — the legacy ``method`` bridge
+    resolves to the built-in method (seeded by
+    ``create_builtin_payment_methods``).
     Usage::
         payment = create_payment()
         payment = create_payment(amount=1500, method="cash")
@@ -811,6 +832,32 @@ def create_location(api_client):
         }
         resp = api_client.post("/api/v1/locations", json=payload)
         assert resp.status_code == 201, f"create_location failed: {resp.status_code}: {resp.text}"
+        return resp.json()
+    return factory
+
+
+@pytest.fixture
+def create_account(api_client):
+    """Factory: creates an account via API (#913 — the renamed #850
+    cashbox directory; the payment-method suites and the generic-contract
+    fk_map resolve ``account_id`` through it).
+
+    Usage::
+
+        account = create_account()
+        account = create_account(name="Расчётный счёт")
+    """
+    _counter = 0
+
+    def factory(**overrides):
+        nonlocal _counter
+        _counter += 1
+        payload = {
+            "name": f"Тестовый счёт {_counter}",
+            **overrides,
+        }
+        resp = api_client.post("/api/v1/accounts", json=payload)
+        assert resp.status_code == 201, f"create_account failed: {resp.status_code}: {resp.text}"
         return resp.json()
     return factory
 

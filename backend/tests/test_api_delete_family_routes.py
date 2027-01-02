@@ -22,6 +22,7 @@ import uuid as _uuid
 
 import pytest
 
+from src.repositories.payment_method import business_today
 from tests.conftest import (
     ADMIN_PHONE,
     delete_settings_row,
@@ -33,9 +34,10 @@ pytestmark = pytest.mark.api
 
 _MISSING_ID = "00000000-0000-0000-0000-000000000000"
 
-# The built-ins' fixed ids (#850 migration canon — mirrors of the seed).
-CASH_CASHBOX_ID = "b86e9bfe-1e0b-580b-a7d4-286a2e47f625"  # «Наличные»
-CARD_CASHBOX_ID = "fee1289b-d6b8-5e88-8761-68a098e0d315"  # «Карта»
+# The built-ins' fixed ids (#913 migration canon — mirrors of the seed;
+# the #850 cashbox ids became the payment-method ids verbatim).
+CASH_METHOD_ID = "b86e9bfe-1e0b-580b-a7d4-286a2e47f625"  # «Наличные»
+CARD_METHOD_ID = "fee1289b-d6b8-5e88-8761-68a098e0d315"  # «Карта»
 
 
 # ─── shared helpers ──────────────────────────────────────────────────────────
@@ -185,17 +187,17 @@ class TestPaymentDeleteContract:
         assert resp.status_code == 201, resp.text
         return resp.json()
 
-    def test_form_422s(self, api_client, create_record, create_builtin_cashboxes) -> None:
+    def test_form_422s(self, api_client, create_record, create_builtin_payment_methods) -> None:
         payment = self._make(api_client, create_record)
         _assert_form_422s(api_client, f"/api/v1/payments/{payment['id']}")
 
-    def test_dry_run_always_204_row_alive(self, api_client, create_record, create_builtin_cashboxes) -> None:
+    def test_dry_run_always_204_row_alive(self, api_client, create_record, create_builtin_payment_methods) -> None:
         payment = self._make(api_client, create_record)
         resp = _dry_run(api_client, f"/api/v1/payments/{payment['id']}")
         assert resp.status_code == 204
         assert api_client.get(f"/api/v1/payments/{payment['id']}").status_code == 200
 
-    def test_dry_run_unknown_and_foreign_404(self, api_client, create_record, make_master, create_builtin_cashboxes) -> None:
+    def test_dry_run_unknown_and_foreign_404(self, api_client, create_record, make_master, create_builtin_payment_methods) -> None:
         assert _dry_run(api_client, f"/api/v1/payments/{_MISSING_ID}").status_code == 404
         payment = self._make(api_client, create_record)
         master = make_master()
@@ -203,7 +205,7 @@ class TestPaymentDeleteContract:
         assert resp.status_code == 404
         assert resp.json()["detail"]["code"] == "PAYMENT_NOT_FOUND"
 
-    def test_commit_expected_empty_204(self, api_client, create_record, create_builtin_cashboxes) -> None:
+    def test_commit_expected_empty_204(self, api_client, create_record, create_builtin_payment_methods) -> None:
         payment = self._make(api_client, create_record)
         resp = _commit(api_client, f"/api/v1/payments/{payment['id']}", json={"expected": {}})
         assert resp.status_code == 204, resp.text
@@ -216,16 +218,25 @@ class TestPaymentDeleteCompensation:
 
     The commit body ``{"expected": {}}`` stages reversal rows for EVERY
     current-revision posting row — exact negations built from the SAVED
-    ledger (a payment WITH a cashbox); both cashboxes' balances return
+    ledger (a payment WITH a method); both accounts' balances return
     to their pre-payment values; a repeat DELETE is 404 with no rows;
     preview and the rejected body forms stage NOTHING; a legacy payment
-    (no cashbox) leaves the journal untouched."""
+    (no method) leaves the journal untouched."""
 
-    def _make_cashbox(self, api_client, name: str, bp: int = 0) -> dict:
+    def _make_method(self, api_client, name: str, bp: int = 0) -> dict:
+        account = api_client.post("/api/v1/accounts", json={"name": f"Счёт {name}"})
+        assert account.status_code == 201, account.text
         resp = api_client.post(
-            "/api/v1/cashboxes",
-            json={"name": name, "commission_kind": "percent",
-                  "commission_basis_points": bp},
+            "/api/v1/payment-methods",
+            json={
+                "name": name,
+                "account_id": account.json()["id"],
+                "commission": {
+                    "commission_kind": "percent",
+                    "commission_basis_points": bp,
+                    "effective_from": business_today().isoformat(),
+                },
+            },
         )
         assert resp.status_code == 201, resp.text
         return resp.json()
@@ -240,37 +251,39 @@ class TestPaymentDeleteCompensation:
     def _ledger_rows(self, payment_id: str) -> list[dict]:
         return query_db(
             "SELECT amount_kopecks, operation_type, slot, posting_revision,"
-            " payment_source_id, service_id, service_name, cashbox_id,"
-            " cashbox_name, actor_id, payment_at, posted_at"
-            f" FROM cashbox_operations WHERE payment_source_id='{payment_id}'"
+            " payment_source_id, service_id, service_name, account_id,"
+            " account_name, payment_method_id, payment_method_name, actor_id,"
+            " payment_at, posted_at"
+            f" FROM account_operations WHERE payment_source_id='{payment_id}'"
             " ORDER BY posting_revision ASC, CASE slot"
             " WHEN 'reversal_receipt' THEN 0 WHEN 'reversal_commission' THEN 1"
             " WHEN 'receipt' THEN 2 WHEN 'commission' THEN 3 END ASC"
         )
 
-    def _balance(self, cashbox_id: str) -> int:
+    def _balance(self, account_id: str) -> int:
         return query_db(
-            "SELECT COALESCE(SUM(amount_kopecks), 0) AS s FROM cashbox_operations"
-            f" WHERE cashbox_id='{cashbox_id}'"
+            "SELECT COALESCE(SUM(amount_kopecks), 0) AS s FROM account_operations"
+            f" WHERE account_id='{account_id}'"
         )[0]["s"]
 
     def _admin_id(self) -> str:
         return query_db(f"SELECT id FROM users WHERE phone='{ADMIN_PHONE}'")[0]["id"]
 
-    def test_commit_posts_reversals_both_cashboxes_return(
-        self, api_client, create_record, create_builtin_cashboxes,
+    def test_commit_posts_reversals_both_accounts_return(
+        self, api_client, create_record, create_builtin_payment_methods,
     ) -> None:
-        """Deleting cashbox payments negates the CURRENT revision of each:
+        """Deleting payments negates the CURRENT revision of each:
         both balances move back, snapshots carry over, the actor/revision/
         posted_at are fresh; a repeat DELETE is 404 with no new rows."""
         record_id = create_record()["id"]
-        commission_box = self._make_cashbox(api_client, "Комиссионная", bp=250)
+        commission_method = self._make_method(api_client, "Комиссионная", bp=250)
         p1 = self._post_payment(
-            api_client, record_id, amount=1001, cashbox_id=commission_box["id"],
+            api_client, record_id, amount=1001,
+            payment_method_id=commission_method["id"],
         )
         p2 = self._post_payment(api_client, record_id, amount=500, method="cash")
-        assert self._balance(commission_box["id"]) == 97597  # 100100 − 2503
-        assert self._balance(CASH_CASHBOX_ID) == 50000
+        assert self._balance(commission_method["account"]["id"]) == 97597  # 100100 − 2503
+        assert self._balance(CASH_METHOD_ID) == 50000
 
         # ── delete the commission payment ────────────────────────────
         resp = _commit(api_client, f"/api/v1/payments/{p1['id']}", json={"expected": {}})
@@ -285,12 +298,17 @@ class TestPaymentDeleteCompensation:
             assert reversal["posting_revision"] == 2
             assert reversal["operation_type"] == "reversal"
             assert reversal["payment_source_id"] == p1["id"]  # unchanged
-            # Snapshots repeat what they undo — from the SAVED rows.
-            for field in ("cashbox_id", "service_id", "service_name", "cashbox_name", "payment_at"):
+            # Snapshots repeat what they undo — from the SAVED rows
+            # (the rate snapshot rides commission rows only, so it is
+            # NOT part of the carry-over check).
+            for field in (
+                "account_id", "service_id", "service_name", "account_name",
+                "payment_method_id", "payment_method_name", "payment_at",
+            ):
                 assert reversal[field] == original[field], field
             assert reversal["posted_at"] >= original["posted_at"]  # fresh moment
             assert reversal["actor_id"] == self._admin_id()  # current actor
-        assert self._balance(commission_box["id"]) == 0
+        assert self._balance(commission_method["account"]["id"]) == 0
 
         # ── delete the zero-commission payment ───────────────────────
         resp = _commit(api_client, f"/api/v1/payments/{p2['id']}", json={"expected": {}})
@@ -299,7 +317,7 @@ class TestPaymentDeleteCompensation:
         assert len(rows) == 2  # receipt + its reversal
         assert rows[1]["slot"] == "reversal_receipt"
         assert rows[1]["amount_kopecks"] == -50000
-        assert self._balance(CASH_CASHBOX_ID) == 0
+        assert self._balance(CASH_METHOD_ID) == 0
         assert api_client.get(f"/api/v1/payments/{p1['id']}").status_code == 404
 
         # ── repeat DELETE → 404, NO rows ─────────────────────────────
@@ -307,12 +325,12 @@ class TestPaymentDeleteCompensation:
         assert resp.status_code == 404, resp.text
         assert resp.json()["detail"]["code"] == "PAYMENT_NOT_FOUND"
         total = query_db(
-            f"SELECT COUNT(*) AS n FROM cashbox_operations WHERE payment_source_id='{p1['id']}'"
+            f"SELECT COUNT(*) AS n FROM account_operations WHERE payment_source_id='{p1['id']}'"
         )[0]["n"]
         assert total == 4, "the 404 repeat must not post anything"
 
     def test_preview_and_form_rejections_stage_nothing(
-        self, api_client, create_record, create_builtin_cashboxes,
+        self, api_client, create_record, create_builtin_payment_methods,
     ) -> None:
         """``?dry_run=true`` and the two 422 body forms never touch the
         journal — the payment and its posting stay intact."""
@@ -325,13 +343,13 @@ class TestPaymentDeleteCompensation:
         assert _dry_run(api_client, url, {"resolutions": {"payments": "cascade"}}).status_code == 422
 
         assert len(self._ledger_rows(payment["id"])) == 1  # rev1 only
-        assert self._balance(CARD_CASHBOX_ID) == 50000
+        assert self._balance(CARD_METHOD_ID) == 50000
         assert api_client.get(url).status_code == 200  # row alive
 
     def test_legacy_payment_delete_leaves_journal_untouched(
-        self, api_client, create_record, create_builtin_cashboxes,
+        self, api_client, create_record, create_builtin_payment_methods,
     ) -> None:
-        """A legacy payment (no cashbox, no ledger rows) deletes without
+        """A legacy payment (no method, no ledger rows) deletes without
         writing a single journal row."""
         record_id = create_record()["id"]
         payment_id = str(_uuid.uuid4())
@@ -345,7 +363,7 @@ class TestPaymentDeleteCompensation:
         assert resp.status_code == 204, resp.text
         assert api_client.get(f"/api/v1/payments/{payment_id}").status_code == 404
         assert self._ledger_rows(payment_id) == []
-        assert self._balance(CARD_CASHBOX_ID) == 0
+        assert self._balance(CARD_METHOD_ID) == 0
 
 
 # ─── user_settings (leaf, own-only) ──────────────────────────────────────────

@@ -28,7 +28,6 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "Memo Backend"
     SHOP_PAYMENTS_ENABLED: bool = False
     SHOP_PAYMENT_ORIGIN: str = ""
-    SHOP_PAYMENT_CASHBOX_ID: str = ""
     MODULBANK_MERCHANT: str = ""
     MODULBANK_SECRET: SecretStr = SecretStr("")
     MODULBANK_TEST_SECRET: SecretStr = SecretStr("")

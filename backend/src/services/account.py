@@ -205,7 +205,12 @@ class AccountService(ArchiveService[AccountCreate, AccountPatch, AccountView]):
         row = await self._repository.get(db_session, self._model, id)
         if row is None or row.is_active:
             return row is not None
-        await self._ensure_name_free(db_session, row.name)
+        # Capture the name BEFORE any write: a TOCTOU loss rolls the
+        # transaction back, which EXPIRES the ORM row's attributes — a
+        # ``row.name`` read inside the except branch would trigger an
+        # async lazy refresh (greenlet) instead of building the 409.
+        name = row.name
+        await self._ensure_name_free(db_session, name)
         # LAZY import — the audit module is off-limits at services top
         # level (cycle hazard, see src/events/entities.py WARNING).
         from src.events.audit import derive_row_label, mark_audit
@@ -224,7 +229,7 @@ class AccountService(ArchiveService[AccountCreate, AccountPatch, AccountView]):
             ) is not None
         except IntegrityError as exc:
             await db_session.rollback()
-            raise AccountNameTakenError(row.name) from exc
+            raise AccountNameTakenError(name) from exc
 
     @staticmethod
     def _row_to_view(row: Row[tuple[Account, int, int]]) -> AccountView:

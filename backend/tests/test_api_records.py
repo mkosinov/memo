@@ -12,11 +12,11 @@ pytestmark = pytest.mark.api
 
 
 @pytest.fixture(autouse=True)
-def _builtin_cashboxes(create_builtin_cashboxes):
-    """#850: this suite POSTs payments with the legacy ``method`` bridge —
-    the built-in cashboxes must exist for the adapter to resolve (the
-    per-test truncate wipes the migration seed)."""
-    return create_builtin_cashboxes()
+def _builtin_cashboxes(create_builtin_payment_methods):
+    """#913: this suite POSTs payments with the legacy ``method`` bridge —
+    the built-in payment methods must exist for the adapter to resolve
+    (the per-test truncate wipes the seed)."""
+    return create_builtin_payment_methods()
 
 
 
@@ -1779,8 +1779,8 @@ class TestDependencyItemsIn409Tree:
       * Visit   → «{service.title}, {price}» (service via ``tariff_id``);
         ``tariff_id IS NULL`` → «Без тарифа, {price}»; tariff whose
         service row is missing → fallback «Без тарифа, {price}».
-      * Payment → «{amount}, {cashbox name}» (#850 Task 5); a legacy
-        payment without a cashbox → bare «{amount}».
+      * Payment → «{amount}, {payment method name}» (#913); a legacy
+        payment without a method → bare «{amount}».
       * record_tags → «{tag name}» per link row (id = tag_id).
 
     Other entities (e.g. Client) keep the bare tree — ``items`` stays
@@ -1813,14 +1813,15 @@ class TestDependencyItemsIn409Tree:
         payment_cash = api_client.post("/api/v1/payments", json={
             "record_id": record_id, "amount": 1000, "method": "cash",
         }).json()
-        # #850: a POST carries a cashbox choice — the no-cashbox shape
-        # exists only as legacy data, so unassign by SQL (the migration's
-        # backfill shape) and keep the bare-amount label expectation.
+        # #913: a POST carries a payment-method choice — the no-method
+        # shape exists only as legacy data, so unassign by SQL (the
+        # migration's backfill shape) and keep the bare-amount label
+        # expectation.
         payment_free = api_client.post("/api/v1/payments", json={
             "record_id": record_id, "amount": 500, "method": "card",
         }).json()
         query_db_params(
-            "UPDATE payments SET cashbox_id = NULL WHERE id = :id",
+            "UPDATE payments SET payment_method_id = NULL WHERE id = :id",
             {"id": payment_free["id"]},
         )
 

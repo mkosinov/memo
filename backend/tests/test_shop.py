@@ -4,6 +4,7 @@ import asyncio
 import json
 import sqlite3
 from copy import deepcopy
+from datetime import date
 from hashlib import sha256
 from uuid import uuid1, uuid4
 
@@ -17,11 +18,14 @@ from alembic import command
 from src.db import db_manager
 from src.main import create_app
 from src.models import (
-    CashboxOperation,
+    Account,
+    AccountOperation,
     Certificate,
     CertificateOperation,
     CertificateSettings,
     Payment,
+    PaymentMethod,
+    PaymentMethodCommission,
     ShopOffer,
     ShopOrder,
     ShopOrderItem,
@@ -66,6 +70,45 @@ async def _seed(sessions, validity_days=30):
         offer = ShopOffer(kind="certificate", price_kopecks=240000, nominal_rub=2500, published=True)
         session.add_all([offer, CertificateSettings(validity_days=validity_days)])
     return offer
+
+
+async def _online_method(
+    sessions,
+    *,
+    method_active=True,
+    account_active=True,
+    periods=True,
+    future_fixed=False,
+) -> tuple[str, str]:
+    """An account + a payment method for the online-order setting
+    (#913): a 2.5 % commission period since 2026-01-01 and, optionally,
+    a far-future fixed 500 ₽ period that must NEVER be picked for a
+    today payment — the payment-date period selection in action."""
+    async with sessions.begin() as session:
+        account = Account(name="Онлайн-счёт", is_active=account_active)
+        session.add(account)
+        await session.flush()
+        method = PaymentMethod(name="Онлайн-карта", account_id=account.id, is_active=method_active)
+        session.add(method)
+        await session.flush()
+        if periods:
+            session.add(PaymentMethodCommission(
+                payment_method_id=method.id, effective_from=date(2026, 1, 1),
+                commission_kind="percent", commission_basis_points=250,
+            ))
+        if future_fixed:
+            session.add(PaymentMethodCommission(
+                payment_method_id=method.id, effective_from=date(2099, 1, 1),
+                commission_kind="fixed", commission_basis_points=0,
+                commission_fixed_kopecks=50000,
+            ))
+        return method.id, account.id
+
+
+async def _set_online_method(sessions, method_id: str | None) -> None:
+    async with sessions.begin() as session:
+        row = await session.get(CertificateSettings, 1)
+        row.online_payment_method_id = method_id
 
 
 def _cart(offer, validity_days=30):
@@ -159,7 +202,7 @@ async def test_checkout_snapshot_and_idempotency(shop):
         assert (certificate.nominal, certificate.balance) == (5, 5)
         for model, count in (
             (Payment, 0),
-            (CashboxOperation, 0),
+            (AccountOperation, 0),
             (Certificate, 1),
             (CertificateOperation, 0),
             (ShopOrder, 1),
@@ -267,13 +310,68 @@ async def test_busy_checkout_retries_and_returns_503(shop, monkeypatch):
     assert calls == 3
 
 
+@pytest.mark.parametrize(
+    "variant", ["no_method", "archived_method", "archived_account"],
+)
+async def test_online_payment_disabled_without_usable_method(shop, monkeypatch, variant):
+    """Spec «Магазин» (#913): a setting without a method, with an
+    archived method, or with a method on an archived account gives the
+    «онлайн-оплата отключена» state — NO attempt is created, the
+    gateway is never called, and the order is not lost. (The 409 on
+    archiving the SELECTED method and the 422 on saving an archived one
+    are directory-side rules — covered by
+    tests/services/test_payment_method_location_rules.py.)"""
+    from pydantic import SecretStr
+
+    from src.core.config import settings
+    from src.models.shop import ShopPaymentAttempt
+    from src.services.modulbank import Modulbank
+
+    api, sessions = shop
+    monkeypatch.setattr(db_manager, "async_session", sessions)
+    monkeypatch.setattr(settings, "SHOP_PAYMENTS_ENABLED", True)
+    monkeypatch.setattr(settings, "SHOP_PAYMENT_ORIGIN", "https://shop.example")
+    monkeypatch.setattr(settings, "MODULBANK_MERCHANT", "test-store")
+    monkeypatch.setattr(settings, "MODULBANK_TEST_SECRET", SecretStr("test-profile-secret"))
+    monkeypatch.setattr(settings, "MODULBANK_TIMEZONE", "UTC")
+    offer = await _seed(sessions)
+    method_id, account_id = await _online_method(sessions, future_fixed=True)
+    if variant != "no_method":
+        if variant == "archived_method":
+            async with sessions.begin() as session:
+                method = await session.get(PaymentMethod, method_id)
+                method.is_active = False
+        if variant == "archived_account":
+            async with sessions.begin() as session:
+                account = await session.get(Account, account_id)
+                account.is_active = False
+        await _set_online_method(sessions, method_id)
+    else:
+        await _set_online_method(sessions, None)
+    checkout = _cart(offer)
+    order = (await api.post(ORDERS, json=checkout)).json()
+    payload = {"key": checkout["request_id"]}
+    origin = {"Origin": "https://shop.example"}
+    route = f"{ORDERS}/{order['id']}"
+
+    async def create_bill(self, fields):
+        raise AssertionError("gateway must not be called in the disabled state")
+
+    monkeypatch.setattr(Modulbank, "create_bill", create_bill)
+    for path in (f"{route}/pay", f"{route}/payment-status"):
+        response = await api.post(path, json=payload, headers=origin)
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "disabled"
+    async with sessions() as session:
+        assert await session.scalar(select(func.count()).select_from(ShopPaymentAttempt)) == 0
+
+
 async def test_modulbank_checkout_and_atomic_fulfillment(shop, monkeypatch):
     from datetime import UTC, datetime
 
     from pydantic import SecretStr
 
     from src.core.config import settings
-    from src.models.cashbox import Cashbox
     from src.models.shop import ShopPaymentAttempt, ShopPaymentNotice
     from src.services import shop_payments
     from src.services.modulbank import (
@@ -294,15 +392,16 @@ async def test_modulbank_checkout_and_atomic_fulfillment(shop, monkeypatch):
     monkeypatch.setattr(settings, "MODULBANK_MERCHANT", "test-store")
     monkeypatch.setattr(settings, "MODULBANK_TIMEZONE", "UTC")
     offer = await _seed(sessions)
-    async with sessions() as session:
-        cashbox = await session.scalar(select(Cashbox).limit(1))
-        assert cashbox is not None
-    monkeypatch.setattr(settings, "SHOP_PAYMENT_CASHBOX_ID", cashbox.id)
+    method_id, account_id = await _online_method(sessions, future_fixed=True)
+    await _set_online_method(sessions, method_id)
     checkout = _cart(offer)
     order = (await api.post(ORDERS, json=checkout)).json()
     payload = {"key": checkout["request_id"]}
     origin = {"Origin": "https://shop.example"}
     route = f"{ORDERS}/{order['id']}"
+    assert (
+        await api.post(f"{route}/payment-status", json=payload, headers=origin)
+    ).json()["status"] == "available"
     calls = []
 
     async def create_bill(self, fields):
@@ -339,6 +438,10 @@ async def test_modulbank_checkout_and_atomic_fulfillment(shop, monkeypatch):
     async with sessions() as session:
         attempt = await session.scalar(select(ShopPaymentAttempt))
         assert attempt is not None
+        # The attempt FIXES the method AND the account snapshot at
+        # registration (#913) — later account moves do not re-route it.
+        assert attempt.payment_method_id == method_id
+        assert attempt.account_id == account_id
     assert format_kopecks(499950) == "4999.50"
     assert parse_kopecks("4999.50") == 499950
     with pytest.raises(GatewayError):
@@ -362,7 +465,7 @@ async def test_modulbank_checkout_and_atomic_fulfillment(shop, monkeypatch):
         await reconcile(staged)
     async with sessions() as session:
         assert await session.scalar(select(func.count()).select_from(Payment)) == 0
-        assert await session.scalar(select(func.count()).select_from(CashboxOperation)) == 0
+        assert await session.scalar(select(func.count()).select_from(AccountOperation)) == 0
         assert await session.scalar(select(func.count()).select_from(Certificate).where(
             Certificate.shop_order_item_id.is_not(None),
         )) == 0
@@ -406,11 +509,93 @@ async def test_modulbank_checkout_and_atomic_fulfillment(shop, monkeypatch):
     async with sessions() as session:
         payment = await session.scalar(select(Payment).where(Payment.sale_id == order["id"]))
         assert payment is not None and payment.amount_kopecks == 480000
+        assert payment.payment_method_id == method_id
         issued = (await session.scalars(select(Certificate).where(
             Certificate.shop_order_item_id.is_not(None),
         ))).all()
         assert len(issued) == 2 and all(certificate.balance == 2500 for certificate in issued)
-        assert await session.scalar(select(func.count()).select_from(CashboxOperation).where(
-            CashboxOperation.payment_source_id == payment.id,
-            CashboxOperation.amount_kopecks == 480000,
-        )) == 1
+        rows = (await session.scalars(select(AccountOperation).where(
+            AccountOperation.payment_source_id == payment.id,
+        ).order_by(AccountOperation.amount_kopecks.desc()))).all()
+        assert [(row.slot, row.amount_kopecks) for row in rows] == [
+            ("receipt", 480000), ("commission", -12000),
+        ]
+        # Both rows land on the attempt's SNAPSHOT account; the
+        # commission is the payment-date period's 2.5 % — the far-future
+        # fixed 500 ₽ period (which would refuse) was NOT picked.
+        assert all(row.account_id == account_id for row in rows)
+        assert all(row.payment_method_id == method_id for row in rows)
+        assert rows[1].commission_rate == "2,50 %"
+
+
+async def test_online_payment_without_periods_skips_commission(shop, monkeypatch):
+    """A method with NO commission periods (#913): the payment predates
+    every period → zero commission is the receipt row's ABSENCE check —
+    the payment still applies in full on the snapshot account."""
+    from datetime import UTC, datetime
+
+    from pydantic import SecretStr
+
+    from src.core.config import settings
+    from src.models.shop import ShopPaymentAttempt
+    from src.services.modulbank import Modulbank
+    from src.services.shop_payments import reconcile
+
+    api, sessions = shop
+    monkeypatch.setattr(db_manager, "async_session", sessions)
+    monkeypatch.setattr(settings, "SHOP_PAYMENTS_ENABLED", True)
+    monkeypatch.setattr(settings, "SHOP_PAYMENT_ORIGIN", "https://shop.example")
+    monkeypatch.setattr(settings, "MODULBANK_CALLBACK_URL", "https://shop.example/callback")
+    monkeypatch.setattr(settings, "MODULBANK_TEST_SECRET", SecretStr("test-profile-secret"))
+    monkeypatch.setattr(settings, "MODULBANK_MERCHANT", "test-store")
+    monkeypatch.setattr(settings, "MODULBANK_TIMEZONE", "UTC")
+    offer = await _seed(sessions)
+    method_id, account_id = await _online_method(sessions, periods=False)
+    await _set_online_method(sessions, method_id)
+    checkout = _cart(offer)
+    order = (await api.post(ORDERS, json=checkout)).json()
+    payload = {"key": checkout["request_id"]}
+    origin = {"Origin": "https://shop.example"}
+    route = f"{ORDERS}/{order['id']}"
+    calls = []
+
+    async def create_bill(self, fields):
+        calls.append(fields)
+        return {
+            "id": "test-bill", "merchant": "test-store", "testing": 1,
+            "currency": "RUB", "amount": fields["amount"],
+            "description": fields["description"], "url": "https://pay.modulbank.ru/bill-test",
+        }
+
+    async def bill(self, bill_id):
+        return {
+            "id": bill_id, "merchant": "test-store", "testing": 1, "currency": "RUB",
+            "amount": calls[0]["amount"], "description": calls[0]["description"], "paid": 1,
+            "transaction": {"transaction_id": "test-transaction"},
+        }
+
+    async def transaction(self, transaction_id):
+        return {
+            "transaction_id": transaction_id, "testing": 1, "currency": "RUB",
+            "amount": "4800.00", "original_amount": "4800.00", "state": "COMPLETE",
+            "completed_datetime": datetime.now(UTC).isoformat(), "refunds": [],
+        }
+
+    monkeypatch.setattr(Modulbank, "create_bill", create_bill)
+    monkeypatch.setattr(Modulbank, "bill", bill)
+    monkeypatch.setattr(Modulbank, "transaction", transaction)
+    response = await api.post(f"{route}/pay", json=payload, headers=origin)
+    assert response.status_code == 200 and response.json()["status"] == "pending"
+    async with sessions() as session:
+        attempt = await session.scalar(select(ShopPaymentAttempt))
+        assert attempt is not None and attempt.account_id == account_id
+    await reconcile(attempt)
+    async with sessions() as session:
+        payment = await session.scalar(select(Payment).where(Payment.sale_id == order["id"]))
+        assert payment is not None
+        rows = (await session.scalars(select(AccountOperation).where(
+            AccountOperation.payment_source_id == payment.id,
+        ))).all()
+        assert [(row.slot, row.amount_kopecks) for row in rows] == [("receipt", 480000)]
+        assert rows[0].account_id == account_id
+        assert (await session.get(ShopOrder, order["id"])).status == "paid"

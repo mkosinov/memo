@@ -35,11 +35,14 @@ from src.auth.passwords import (
 from src.auth.service import get_auth_service
 from src.core.config import settings
 from src.db import db_manager
+from src.models.account import Account
+from src.models.account_operation import AccountOperation
 from src.models.activity import Activity
 from src.models.client import Client
 from src.models.location import Location
 from src.models.material import Material
 from src.models.payment import Payment
+from src.models.payment_method import PaymentMethod
 from src.models.photo import Photo
 from src.models.position import Position
 from src.models.record import Record
@@ -374,11 +377,87 @@ class PaymentAdmin(ModelView, model=Payment):
         Payment.id,
         Payment.record_id,
         Payment.amount,
-        Payment.cashbox_id,
+        # #913: the ONE payment-method link (the #850 ``cashbox_id``
+        # renamed) — the account is reached THROUGH the method.
+        Payment.payment_method_id,
     ]
     name = "Payment"
     name_plural = "Payments"
     icon = "fa-solid fa-credit-card"
+
+
+class AccountAdmin(ModelView, model=Account):
+    """Account directory view (#913 — the renamed #850 cashbox).
+
+    Read-only per the #913 plan («SQLAdmin только чтение»): the
+    /api/v1/accounts contract (name-uniqueness rule + journal) is the
+    only writer; the raw admin surface must not bypass it. The balance
+    is a ledger aggregate, not a column — operations ride their own
+    view below."""
+
+    can_create = False
+    can_edit = False
+    can_delete = False
+    column_list: ClassVar[Sequence[_AdminAttr]] = [
+        Account.id,
+        Account.name,
+        Account.is_active,
+    ]
+    column_searchable_list: ClassVar[Sequence[_AdminAttr]] = [Account.name]
+    name = "Счёт"
+    name_plural = "Счета"
+    icon = "fa-solid fa-wallet"
+
+
+class PaymentMethodAdmin(ModelView, model=PaymentMethod):
+    """Payment-method directory view (#913).
+
+    Read-only per the #913 plan: the method's availability list
+    (``payment_method_locations``), commission periods and the account
+    link are edited through /api/v1/payment-methods only. The
+    ``account`` relationship renders as its ``__str__``; commission
+    periods live in their own table (no rate editing here — the #850
+    per-cashbox rate fields are gone)."""
+
+    can_create = False
+    can_edit = False
+    can_delete = False
+    column_list: ClassVar[Sequence[_AdminAttr]] = [
+        PaymentMethod.id,
+        PaymentMethod.name,
+        PaymentMethod.account_id,
+        PaymentMethod.legacy_code,
+        PaymentMethod.show_to_client,
+        PaymentMethod.is_active,
+    ]
+    column_searchable_list: ClassVar[Sequence[_AdminAttr]] = [PaymentMethod.name]
+    name = "Метод оплаты"
+    name_plural = "Методы оплаты"
+    icon = "fa-solid fa-money-check-dollar"
+
+
+class AccountOperationAdmin(ModelView, model=AccountOperation):
+    """The account ledger view (#913 — the renamed #850
+    ``cashbox_operations``): immutable rows, DB triggers forbid
+    UPDATE/DELETE — exposure stays read-only accordingly. Snapshot
+    columns (service/method/account names) ride the list."""
+
+    can_create = False
+    can_edit = False
+    can_delete = False
+    column_list: ClassVar[Sequence[_AdminAttr]] = [
+        AccountOperation.id,
+        AccountOperation.account_id,
+        AccountOperation.operation_type,
+        AccountOperation.slot,
+        AccountOperation.amount_kopecks,
+        AccountOperation.account_name,
+        AccountOperation.payment_method_name,
+        AccountOperation.posted_at,
+    ]
+    name = "Операции счёта"
+    name_plural = "Операции счетов"
+    icon = "fa-solid fa-list"
 
 
 class MaterialAdmin(ModelView, model=Material):
@@ -410,6 +489,9 @@ ALL_ADMIN_VIEWS: list[type[ModelView]] = [
     RecordAdmin,
     VisitAdmin,
     PaymentAdmin,
+    AccountAdmin,
+    PaymentMethodAdmin,
+    AccountOperationAdmin,
 ]
 
 

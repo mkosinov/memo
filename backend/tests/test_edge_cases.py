@@ -14,11 +14,11 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture(autouse=True)
-def _builtin_cashboxes(create_builtin_cashboxes):
+def _builtin_cashboxes(create_builtin_payment_methods):
     """#850: payments here ride the legacy ``method`` bridge — the
     per-test truncate wipes the migration seed, so this module seeds
     the three built-ins itself."""
-    return create_builtin_cashboxes()
+    return create_builtin_payment_methods()
 
 
 
@@ -281,9 +281,10 @@ class TestPaymentEdgeCases:
         assert response.status_code == 422
 
     def test_payment_no_method(self, api_client, create_record):
-        """#850: POST without a cashbox choice → 422 CASHBOX_REQUIRED
-        («ровно одно из cashbox_id/method» — a legacy-shaped body cannot
-        be created through the API at all)."""
+        """#913: POST without a payment-method choice → 422
+        PAYMENT_METHOD_REQUIRED («ровно одно из payment_method_id/method»
+        — a legacy-shaped body cannot be created through the API at
+        all)."""
         record = create_record()
         payload = {
             "record_id": record["id"],
@@ -292,7 +293,7 @@ class TestPaymentEdgeCases:
         response = api_client.post("/api/v1/payments", json=payload)
 
         assert response.status_code == 422
-        assert response.json()["detail"]["code"] == "CASHBOX_REQUIRED"
+        assert response.json()["detail"]["code"] == "PAYMENT_METHOD_REQUIRED"
 
     def test_payment_invalid_record_id(self, api_client):
         """#850: a nonexistent record has no record → service chain — the

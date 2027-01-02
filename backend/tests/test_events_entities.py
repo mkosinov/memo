@@ -31,21 +31,26 @@ pytestmark = pytest.mark.pure_unit
 # — scenario building blocks only, no @transactional methods); #326 Task 2:
 # `masters` likewise (MasterService) — both map entries are explicit owner
 # pairs, not cascade-only. GH #599: `specialties` (SpecialtyService).
-# GH #850: `cashboxes` (CashboxService) — picked up by the import-walk.
+# GH #850 → #913: `cashboxes`/`cashbox_operations` became
+# `accounts`/`account_operations` (the walk picks the account service up);
+# `payment_methods` rides the walk too, `payment_method_commissions` is an
+# explicit pair (no service factory of its own).
 # Join tables (staff_positions/master_tags) are deliberately NOT canonical —
 # they are emitted as-is and skipped by consumers (see entities.py docstring).
 CANONICAL_ENTITIES = {
-    "activities",
-    # #850: the immutable ledger row — explicit audit marks from the
-    # cashbox service (Task 3); the signature lives in audit.py, the
+    "accounts",
+    # #913 (the #850 pattern): the immutable ledger row — explicit audit
+    # marks from the account service; the signature lives in audit.py, the
     # model mapping in entities.py (no service factory of its own).
-    "cashbox_operations",
-    "cashboxes",
+    "account_operations",
+    "activities",
     "clients",
     "locations",
     "masters",
     "materials",
     "notification_tasks",
+    "payment_method_commissions",
+    "payment_methods",
     "payments",
     "photos",
     "positions",

@@ -91,9 +91,9 @@ class EntitySignature:
       ``create``/``delete`` rows (Task 3 consumes this via
       :func:`entity_snapshot_fields`).
     * ``label_from_row`` — the label reads an ADAPTER attribute the
-      changes dict cannot carry (#850: payments label the live
-      ``Payment.cashbox_name`` property while the snapshot keeps the
-      legacy ``method`` bridge). The auto path (:func:`stage_auto`)
+      changes dict cannot carry (#850 → #913: payments label the live
+      ``Payment.payment_method_name`` property while the snapshot keeps
+      the legacy ``method`` bridge). The auto path (:func:`stage_auto`)
       falls back to a ``getattr`` walk of the label fields on the
       repository's live row for fields the dict lacks; other entities
       keep the dict-only derivation (unchanged labels).
@@ -158,38 +158,60 @@ ENTITY_SIGNATURES: dict[str, EntitySignature] = {
         label_fields=("title",),
         snapshot_fields=("title",),
     ),
-    "cashboxes": EntitySignature(
-        # The RUF001 suppression below marks a domain string — the
-        # Russian entity header (the errors.py idiom).
-        title="Касса",  # noqa: RUF001 — domain string
-        # #850: the create snapshot carries the commission rule — the
-        # journal must show WHICH rule a cashbox started with (spec
-        # «API и безопасность»: changes with the old/new rule); update
-        # diffs stage the changed payload fields off ``_raw_diff``
-        # without the signature.
+    "accounts": EntitySignature(
+        # #913 (the #850 cashboxes pattern): the account directory row —
+        # the renamed #850 cashbox. The #850 rate lock is GONE (the
+        # commission moved to the payment method as periods), so the
+        # create snapshot carries the name only; update diffs stage the
+        # changed payload fields off ``_raw_diff`` without the signature.
+        title="Счёт",
         label_fields=("name",),
         # is_active stays OUT: it is always true at create (archive/
         # restore are explicit-action rows, not auto snapshots), and
         # the signature snapshot budget is 4 fields.
+        snapshot_fields=("name",),
+    ),
+    "account_operations": EntitySignature(
+        # #913 Task 4 (the #850 cashbox_operations pattern): the manual-
+        # operation journal row — the entity is NOT the transaction
+        # target (the AccountService resolves «accounts»), so rows arrive
+        # as EXPLICIT marks from the service (spec «API и безопасность»:
+        # changes carries the amount/type/reason of the manual
+        # operation). The label follows the «Платёж 3500, card»
+        # unnamed-entity idiom with the type + the signed amount; the
+        # reason rides in ``changes`` (it is the operation's business
+        # payload, not free-text noise).
+        title="Операция по счёту",
+        label_fields=("operation_type", "amount_kopecks"),
+        snapshot_fields=("account_id", "operation_type", "amount_kopecks", "reason"),
+        titled_label=True,
+    ),
+    "payment_methods": EntitySignature(
+        # #913 Task 4: the payment-method directory row. The create
+        # snapshot carries the account link (the journal shows WHICH
+        # account the method posts to) and the client-facing flags; the
+        # legacy_code bridge rides the snapshot for the built-ins.
+        title="Метод оплаты",
+        label_fields=("name",),
         snapshot_fields=(
             "name",
-            "commission_kind",
-            "commission_basis_points",
-            "commission_fixed_kopecks",
+            "account_id",
+            "show_to_client",
+            "legacy_code",
         ),
     ),
-    "cashbox_operations": EntitySignature(
-        # #850 Task 3: the manual-operation journal row — the entity is
-        # NOT the transaction target (the CashboxService resolves
-        # «cashboxes»), so rows arrive as EXPLICIT marks from the
-        # posting service (spec «API и безопасность»: changes carries
-        # the amount/type/reason of the manual operation). The label
-        # follows the «Платёж 3500, card» unnamed-entity idiom with the
-        # type + the signed amount; the reason rides in ``changes``
-        # (it is the operation's business payload, not free-text noise).
-        title="Операция по кассе",
-        label_fields=("operation_type", "amount_kopecks"),
-        snapshot_fields=("cashbox_id", "operation_type", "amount_kopecks", "reason"),
+    "payment_method_commissions": EntitySignature(
+        # #913 Task 4: one commission period of a payment method. The
+        # label follows the unnamed-entity idiom with the method link +
+        # start date; the rate fields are the row's business payload.
+        title="Период комиссии",
+        label_fields=("effective_from", "commission_kind"),
+        snapshot_fields=(
+            "payment_method_id",
+            "effective_from",
+            "commission_kind",
+            "commission_basis_points",
+        ),
         titled_label=True,
     ),
     "activities": EntitySignature(
@@ -212,21 +234,22 @@ ENTITY_SIGNATURES: dict[str, EntitySignature] = {
     ),
     "payments": EntitySignature(
         title="Платёж",
-        # #850 Task 5: the human label reads the CASHBOX NAME (the
-        # ``Payment.cashbox_name`` adapter property — the built-in card
-        # cashbox is «Карта», not the legacy ``card`` code); a legacy
-        # payment without a cashbox drops the suffix («Платёж 3500»).
-        # The ``method`` field stays ONLY in the snapshot as the
-        # compatibility-bridge record; the auto path resolves the name
-        # off the live row (``label_from_row`` — the changes dict cannot
-        # carry a name the payloads never contain).
-        label_fields=("amount", "cashbox_name"),
-        # #850: the create snapshot carries the cashbox link — the journal
-        # shows WHICH cashbox took the payment (spec «API и безопасность»:
-        # payment audit adds the old/new cashbox_id); update diffs stage
-        # cashbox_id off ``_raw_diff`` whenever the payload changes it.
+        # #850 Task 5 → #913 Task 4: the human label reads the PAYMENT
+        # METHOD NAME (the ``Payment.payment_method_name`` adapter
+        # property — the built-in card method is «Карта», not the legacy
+        # ``card`` code); a legacy payment without a method drops the
+        # suffix («Платёж 3500»). The ``method`` field stays ONLY in the
+        # snapshot as the compatibility-bridge record; the auto path
+        # resolves the name off the live row (``label_from_row`` — the
+        # changes dict cannot carry a name the payloads never contain).
+        label_fields=("amount", "payment_method_name"),
+        # #850 → #913: the create snapshot carries the payment-method
+        # link — the journal shows WHICH method took the payment (spec
+        # «API и безопасность»: payment audit adds the old/new
+        # payment_method_id); update diffs stage payment_method_id off
+        # ``_raw_diff`` whenever the payload changes it.
         # 4 of the 4-field signature budget.
-        snapshot_fields=("record_id", "amount", "method", "cashbox_id"),
+        snapshot_fields=("record_id", "amount", "method", "payment_method_id"),
         titled_label=True,
         label_from_row=True,
     ),
@@ -632,12 +655,13 @@ def stage_auto(
       dictionary, and serialization/masking run through the same
       canonical pipeline as ``mark_audit`` (override ``entity_label``
       for reorder's «N объектов»).
-    * ROW-LABEL FALLBACK — signatures with ``label_from_row`` (#850:
-      payments label the live ``cashbox_name`` adapter property the
-      snapshot/diff dicts can never carry) resolve the label fields the
-      dict lacks (or carries as ``None``) off the mutated ORM row the
-      repository passes as ``row``; every other entity derives from the
-      dict alone, byte-identical with the pre-#850 labels.
+    * ROW-LABEL FALLBACK — signatures with ``label_from_row`` (#850 →
+      #913: payments label the live ``payment_method_name`` adapter
+      property the snapshot/diff dicts can never carry) resolve the
+      label fields the dict lacks (or carries as ``None``) off the
+      mutated ORM row the repository passes as ``row``; every other
+      entity derives from the dict alone, byte-identical with the
+      pre-#850 labels.
     """
     rows = _pending.get()
     if rows is None:
@@ -703,10 +727,11 @@ def _derive_auto_label(
     The changes pairs feed the canonical :func:`derive_entity_label`;
     signatures flagged ``label_from_row`` top the dict up from the
     mutated ORM row for label fields the dict lacks (or carries as
-    ``None``) — the adapter-attribute case (#850: ``Payment
-    .cashbox_name`` rides the eager ``cashbox`` relationship, never a
-    payload/snapshot key). Raw scalars merged over the pairs are safe:
-    :func:`_pair_value` passes non-pair values through unchanged.
+    ``None``) — the adapter-attribute case (#850 → #913: ``Payment
+    .payment_method_name`` rides the eager ``payment_method``
+    relationship, never a payload/snapshot key). Raw scalars merged
+    over the pairs are safe: :func:`_pair_value` passes non-pair
+    values through unchanged.
     """
     sig = ENTITY_SIGNATURES.get(entity)
     if sig is None:

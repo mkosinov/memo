@@ -1,4 +1,15 @@
-"""Shop payment registration, authoritative reconciliation and atomic fulfillment."""
+"""Shop payment registration, authoritative reconciliation and atomic fulfillment.
+
+#913: the online-order payment method lives in
+``certificate_settings.online_payment_method_id`` (the admin certificate
+settings) instead of an environment variable. The attempt FIXES the
+method id AND the account snapshot (``account_id``) at registration —
+later account moves of the method re-route NEW attempts only, a
+registered attempt posts to the account fixed in the attempt. The
+commission is THE payment-date period rate of the method, posted by the
+shared engine (``services.account_posting``) — same receipt-minus-
+commission ledger rows the record payments use.
+"""
 
 from __future__ import annotations
 
@@ -19,12 +30,20 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 
 from src.core.config import settings
 from src.db import db_manager
+from src.models.account import Account
+from src.models.account_operation import AccountOperation
 from src.models.audit_log import AuditLog
-from src.models.cashbox import Cashbox
-from src.models.cashbox_operation import CashboxOperation
 from src.models.payment import Payment
-from src.models.shop import ShopOrder, ShopOrderItem, ShopPaymentAttempt, ShopPaymentNotice
-from src.services.cashbox_posting import PostingRefusal, build_payment_posting
+from src.models.payment_method import PaymentMethod
+from src.models.payment_method_commission import PaymentMethodCommission
+from src.models.shop import (
+    CertificateSettings,
+    ShopOrder,
+    ShopOrderItem,
+    ShopPaymentAttempt,
+    ShopPaymentNotice,
+)
+from src.services.account_posting import PostingRefusal, build_payment_posting
 from src.services.certificates import CertificateError, issue_shop_certificate
 from src.services.modulbank import (
     GatewayError,
@@ -93,7 +112,31 @@ async def current_attempt(session: AsyncSession, order_id: str) -> ShopPaymentAt
     )).one_or_none()
 
 
-def payment_view(order: ShopOrder, attempt: ShopPaymentAttempt | None) -> dict[str, Any]:
+async def online_payment_method(session: AsyncSession) -> PaymentMethod | None:
+    """The configured online-order method row — ``None`` = online
+    payment disabled (#913 spec «API и безопасность»): no method
+    selected in ``certificate_settings``, the method archived, or the
+    method's ONE account archived. The client sees the pre-existing
+    «онлайн-оплата отключена» state; the order is not lost. Location
+    availability is deliberately NOT checked here — online orders have
+    no record, the spec's rule set for this setting is the method and
+    its account only."""
+    settings_row = await session.get(CertificateSettings, 1)
+    method_id = settings_row.online_payment_method_id if settings_row else None
+    if method_id is None:
+        return None
+    method = await session.get(PaymentMethod, method_id)
+    if method is None or not method.is_active:
+        return None
+    account = await session.get(Account, method.account_id)
+    if account is None or not account.is_active:
+        return None
+    return method
+
+
+def payment_view(
+    order: ShopOrder, attempt: ShopPaymentAttempt | None, *, online_ready: bool,
+) -> dict[str, Any]:
     result: dict[str, Any] = {"order_id": order.id}
     if order.status == "paid":
         result["status"] = "paid"
@@ -105,7 +148,7 @@ def payment_view(order: ShopOrder, attempt: ShopPaymentAttempt | None) -> dict[s
         result["status"] = "failed" if attempt.reason == "bank_declined" else "pending"
         result["payment_url"] = attempt.bill_url
     else:
-        result["status"] = "available" if settings.SHOP_PAYMENTS_ENABLED else "disabled"
+        result["status"] = "available" if online_ready else "disabled"
         result["receipt_contact_required"] = settings.MODULBANK_RECEIPTS
     return result
 
@@ -130,18 +173,21 @@ async def start_payment(order_id: str, key: str, email: str | None) -> dict[str,
         await session.execute(text("BEGIN IMMEDIATE"))
         order = await authorized_order(session, order_id, key)
         attempt = await current_attempt(session, order.id)
-        if order.status == "paid" or attempt is not None or not settings.SHOP_PAYMENTS_ENABLED:
-            return payment_view(order, attempt)
-        cashbox = await session.get(Cashbox, settings.SHOP_PAYMENT_CASHBOX_ID)
-        if (
-            cashbox is None or not cashbox.is_active
-            or (cashbox.commission_fixed_kopecks or 0) > order.total_kopecks
-        ):
-            raise PaymentUnavailableError
+        method = await online_payment_method(session)
+        online_ready = bool(settings.SHOP_PAYMENTS_ENABLED and method is not None)
+        if order.status == "paid" or attempt is not None or not online_ready:
+            # No method selected, method archived, or method's account
+            # archived (#913): the client sees the pre-existing disabled
+            # state — NO attempt is created and the order is not lost.
+            return payment_view(order, attempt, online_ready=online_ready)
         gateway = Modulbank(settings.MODULBANK_MERCHANT, settings.MODULBANK_TESTING)
         now = utc_now()
         attempt = ShopPaymentAttempt(
-            id=str(uuid4()), order_id=order.id, cashbox_id=cashbox.id,
+            id=str(uuid4()), order_id=order.id,
+            # The method AND the account snapshot fixed at registration
+            # (#913): later account moves of the method re-route NEW
+            # attempts only.
+            payment_method_id=method.id, account_id=method.account_id,
             merchant=gateway.merchant, testing=gateway.testing, total_kopecks=order.total_kopecks,
             created_at=now, state="creating", next_check_at=now + timedelta(seconds=30),
         )
@@ -222,19 +268,28 @@ async def apply_payment(attempt_id: str, transaction_id: str, paid_at: datetime)
                     return
                 if order.total_kopecks != attempt.total_kopecks:
                     raise GatewayError("order_amount_changed")
-                cashbox = await session.get(Cashbox, attempt.cashbox_id)
-                if cashbox is None:
-                    raise GatewayError("missing_cashbox")
+                # The account comes from the ATTEMPT's snapshot (#913): a
+                # method that moved to another account after registration
+                # does not re-route this attempt.
+                account_id = attempt.account_id
+                account = await session.get(Account, account_id) if account_id is not None else None
+                if account_id is None or account is None:
+                    raise GatewayError("missing_account")
+                method = await session.get(PaymentMethod, attempt.payment_method_id)
+                if method is None:  # pragma: no cover — FK guarantees the row
+                    raise GatewayError("missing_payment_method")
                 payment = Payment(
                     id=str(uuid4()), sale_id=order.id, amount_kopecks=order.total_kopecks,
-                    cashbox_id=cashbox.id, created_at=paid_at,
+                    payment_method_id=method.id, created_at=paid_at,
                 )
+                periods = (await session.scalars(select(PaymentMethodCommission).where(
+                    PaymentMethodCommission.payment_method_id == method.id,
+                ).order_by(PaymentMethodCommission.effective_from.asc()))).all()
                 posting = build_payment_posting(
                     amount_kopecks=order.total_kopecks, payment_source_id=payment.id,
-                    cashbox_id=cashbox.id, cashbox_name=cashbox.name,
-                    commission_kind=cashbox.commission_kind,
-                    commission_basis_points=cashbox.commission_basis_points,
-                    commission_fixed_kopecks=cashbox.commission_fixed_kopecks, payment_at=paid_at,
+                    payment_method_id=method.id, payment_method_name=method.name,
+                    account_id=account_id, account_name=account.name,
+                    periods_asc=periods, payment_at=paid_at,
                 )
                 if isinstance(posting, PostingRefusal):
                     raise GatewayError("commission_exceeds_amount")
@@ -244,7 +299,7 @@ async def apply_payment(attempt_id: str, transaction_id: str, paid_at: datetime)
                 if won is None:
                     return
                 session.add(payment)
-                session.add_all(CashboxOperation(**row) for row in posting.rows)
+                session.add_all(AccountOperation(**row) for row in posting.rows)
                 items = (await session.scalars(select(ShopOrderItem).where(
                     ShopOrderItem.order_id == order.id,
                 ).order_by(ShopOrderItem.position))).all()

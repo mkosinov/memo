@@ -96,7 +96,7 @@ class QuickRecordTariff(BaseModel):
 class QuickRecordPayment(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    cashbox_id: UUID
+    payment_method_id: UUID
     amount: int = Field(gt=0)
 
 

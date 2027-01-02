@@ -195,7 +195,7 @@ async def _add_payment(
     record: Record,
     amount: int = 1000,
 ) -> Payment:
-    payment = Payment(record_id=record.id, amount=amount, cashbox_id=None)
+    payment = Payment(record_id=record.id, amount=amount, payment_method_id=None)
     db_session.add(payment)
     await db_session.flush()
     return payment
@@ -310,6 +310,9 @@ class TestFKMatrixFamily:
         assert {d.entity for d in FK_MATRIX[Location]} == {
             "activities",
             "location_tags",
+            # GH #913: the availability join (auto-cascade, the
+            # location_tags pattern).
+            "payment_method_locations",
             "photos",
         }
         assert {d.entity for d in FK_MATRIX[Service]} == {

@@ -79,7 +79,7 @@ class CanonStack:
         sqlite3 with the backend's ``lower()`` UDF registered
         (scripts/apply_seed_canon.py; GH #850 Task 11: the sqlite3 CLI's
         builtin ``lower`` writes functional-index entries
-        (ux_cashboxes_active_lower_name / ux_specialties_lower_title) that
+        (ux_accounts_active_lower_name / ux_specialties_lower_title) that
         the backend's UDF-registered connections cannot maintain)."""
         # The retry wrapper (sqliteExecWithRetry) is a TS-side concern and is deliberately not reproduced here.
         sandbox = self.sandbox.resolve()
@@ -200,7 +200,7 @@ def pollute(stack: CanonStack) -> dict[str, Any]:
             (r1_id, ts, ts),  # r1 is deleted — an orphan on purpose
         )
         cur.execute(
-            "INSERT INTO payments (id, record_id, amount, cashbox_id, created_at, updated_at) "
+            "INSERT INTO payments (id, record_id, amount, payment_method_id, created_at, updated_at) "
             "VALUES ('polluted-payment', ?, 123, 'b86e9bfe-1e0b-580b-a7d4-286a2e47f625', ?, ?)",
             (r1_id, ts, ts),
         )
@@ -236,7 +236,7 @@ def pollute(stack: CanonStack) -> dict[str, Any]:
             (uuid_ids["visits"], r1_id, ts, ts),
         )
         cur.execute(
-            "INSERT INTO payments (id, record_id, amount, cashbox_id, created_at, updated_at) "
+            "INSERT INTO payments (id, record_id, amount, payment_method_id, created_at, updated_at) "
             "VALUES (?, ?, 456, 'b86e9bfe-1e0b-580b-a7d4-286a2e47f625', ?, ?)",
             (uuid_ids["payments"], r1_id, ts, ts),
         )
@@ -269,14 +269,12 @@ _DEFAULT_TEMPLATE = {
 }
 
 
-# The three built-in cashboxes from migration c8a4e2f6b0d9: create_all does
-# not run migrations, but the seed now references them by FK — the fixture
-# reproduces the migration's data inserts, same as _DEFAULT_TEMPLATE above.
-_BUILTIN_CASHBOXES = (
-    ("b86e9bfe-1e0b-580b-a7d4-286a2e47f625", "Наличные", "cash"),
-    ("fee1289b-d6b8-5e88-8761-68a098e0d315", "Карта", "card"),
-    ("e061c273-a91e-50ad-8145-d6a7724ad3b1", "Перевод", "transfer"),
-)
+# The three built-in accounts/methods (#913, the migration c8a4e2f6b0d9
+# UUIDs): create_all does not run migrations, but the SEED itself now
+# provisions the built-ins (src/seed/seed.py _seed_accounts_and_methods +
+# _seed_commission_periodss — idempotent ON CONFLICT/NOT EXISTS guards),
+# so the fixture needs no manual mirror anymore; seed payments carry
+# payment_method_id FKs pointing at the same fixed UUIDs.
 
 
 @pytest.fixture
@@ -318,21 +316,10 @@ async def canon_stack(tmp_path: Path) -> CanonStack:
     missing = EXPECTED_TABLES - built
     assert not missing, f"real schema is missing canon-relevant tables: {missing}"
 
-    # Built-in cashboxes (migration c8a4e2f6b0d9 mirror) BEFORE the seed:
-    # seed payments carry cashbox_id FKs pointing at them.
-    _exec(
-        db,
-        *[
-            (
-                "INSERT INTO cashboxes (id, name, legacy_code, commission_kind,"
-                " commission_basis_points, commission_fixed_kopecks, is_active,"
-                " created_at, updated_at)"
-                " VALUES (?, ?, ?, 'percent', 0, NULL, 1, ?, ?)",
-                (cb_id, cb_name, cb_code, TS, TS),
-            )
-            for cb_id, cb_name, cb_code in _BUILTIN_CASHBOXES
-        ],
-    )
+    # Built-in accounts/methods/commissions come from the seed itself
+    # (#913: _seed_accounts_and_methods + _seed_commission_periods run
+    # inside seed_data BEFORE the payments — the fixed uuids the seed
+    # payments reference exist by the time the FK rows land).
 
     await seed_data(manager)
     async with manager.async_session() as session:

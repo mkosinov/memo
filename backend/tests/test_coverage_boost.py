@@ -17,11 +17,11 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture(autouse=True)
-def _builtin_cashboxes(create_builtin_cashboxes):
+def _builtin_cashboxes(create_builtin_payment_methods):
     """#850: payments here ride the legacy ``method`` bridge — the
     per-test truncate wipes the migration seed, so this module seeds
     the three built-ins itself."""
-    return create_builtin_cashboxes()
+    return create_builtin_payment_methods()
 
 
 # ─── Record Service: Phone Flow & Visitor Resolution ──────────────────────────

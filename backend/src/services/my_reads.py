@@ -29,10 +29,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from src.models.activity import Activity
-from src.models.cashbox import Cashbox
 from src.models.client import Client
 from src.models.enums import PaymentMethod
 from src.models.payment import Payment
+from src.models.payment_method import PaymentMethod as PaymentMethodModel
 from src.models.photo import Photo
 from src.models.record import Record
 from src.models.service import Service
@@ -262,22 +262,24 @@ async def list_my_payments(
         .correlate(Activity)
         .scalar_subquery()
     )
-    # #850: the ``payments.method`` column is gone — the API keeps the
-    # legacy adapter: the assigned cashbox's ``legacy_code`` (only the
-    # built-in cashboxes carry one), NULL otherwise («Способ не указан»).
+    # #850 → #913: the ``payments.method`` column is gone — the API keeps
+    # the legacy adapter: the assigned method's ``legacy_code`` (only the
+    # three built-in methods carry one), NULL otherwise. The cabinet sees
+    # the method's id and CURRENT name (an archived method's row still
+    # exists, so the label survives archiving). NULLs stay NULLs — the
+    # «Способ не указан» fallback label is a frontend concern. The ACCOUNT
+    # name never reaches the client (#913 spec «API и безопасность»: the
+    # client sees the payment method, not the studio's account directory)
+    # — no commission and no balance either.
     legacy_method = (
-        select(Cashbox.legacy_code)
-        .where(Cashbox.id == Payment.cashbox_id)
+        select(PaymentMethodModel.legacy_code)
+        .where(PaymentMethodModel.id == Payment.payment_method_id)
         .correlate(Payment)
         .scalar_subquery()
     )
-    # #850: the cabinet's cashbox label — the assigned cashbox's id and
-    # CURRENT display name (an archived cashbox's row still exists, so
-    # the label survives archiving). No commission and no balance ever
-    # reach the client.
-    cashbox_name = (
-        select(Cashbox.name)
-        .where(Cashbox.id == Payment.cashbox_id)
+    method_name = (
+        select(PaymentMethodModel.name)
+        .where(PaymentMethodModel.id == Payment.payment_method_id)
         .correlate(Payment)
         .scalar_subquery()
     )
@@ -285,9 +287,9 @@ async def list_my_payments(
         select(
             Payment.id.label("payment_id"),
             Payment.amount,
-            Payment.cashbox_id.label("cashbox_id"),
+            Payment.payment_method_id.label("payment_method_id"),
             legacy_method.label("method"),
-            cashbox_name.label("cashbox_name"),
+            method_name.label("payment_method_name"),
             Payment.created_at,
             Record.id.label("record_id"),
             Activity.start.label("activity_start"),
@@ -312,10 +314,11 @@ async def list_my_payments(
         MyPaymentItem(
             id=row.payment_id,
             amount=row.amount,
-            # #850: the cashbox label (both nullable — a legacy payment
-            # without a cashbox shows «Способ не указан»).
-            cashbox_id=row.cashbox_id,
-            cashbox_name=row.cashbox_name,
+            # #913: the method label pair (both nullable — a legacy
+            # payment without a method keeps NULLs; the «Способ не
+            # указан» fallback is a frontend label, not a backend value).
+            payment_method_id=row.payment_method_id,
+            payment_method_name=row.payment_method_name,
             # The adapter value is the legacy_code string — coerce to the
             # API enum at the boundary (only 'cash'/'card'/'transfer' can
             # occur: legacy_code exists solely on the built-ins).

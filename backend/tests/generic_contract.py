@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Literal, NamedTuple
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -28,6 +29,7 @@ from src.models.client import Client
 from src.models.location import Location
 from src.models.material import Material
 from src.models.payment import Payment
+from src.models.payment_method import PaymentMethod
 from src.models.service import Service
 from src.models.staff import Staff
 from src.models.tag import Tag
@@ -43,6 +45,11 @@ from src.schemas.client import ClientCreate, ClientPatch, ClientResponse, Client
 from src.schemas.location import LocationCreate, LocationPatch, LocationResponse, LocationUpdate
 from src.schemas.material import MaterialCreate, MaterialPatch, MaterialResponse, MaterialUpdate
 from src.schemas.payment import PaymentCreate, PaymentPatch, PaymentResponse, PaymentUpdate
+from src.schemas.payment_method import (
+    PaymentMethodCreate,
+    PaymentMethodPatch,
+    PaymentMethodView,
+)
 from src.schemas.service import ServiceCreate, ServicePatch, ServiceResponse, ServiceUpdate
 from src.schemas.staff import StaffCreate, StaffPatch, StaffResponse, StaffUpdate
 from src.schemas.tag import TagCreate, TagPatch, TagResponse
@@ -56,6 +63,10 @@ from src.services.generic import ArchiveService, GenericService
 from src.services.location import LocationService, get_location_service
 from src.services.material import MaterialService, get_material_service
 from src.services.payment import PaymentService, get_payment_service
+from src.services.payment_method import (
+    PaymentMethodService,
+    get_payment_method_service,
+)
 from src.services.photo import PhotoService
 
 # ─── Исключения: сервисы с override-семантикой одного или нескольких
@@ -82,6 +93,17 @@ from src.services.staff import StaffService, get_staff_service
 from src.services.tag import TagService, get_tag_service
 from src.services.visitor import VisitorService, get_visitor_service
 
+
+def _business_today() -> str:
+    """The business-timezone DATE (the #913 payment-methods first-period
+    floor: a POST with a strictly past ``effective_from`` is a 422) —
+    the same clock ``src.repositories.payment_method.business_today``
+    reads, computed at import time for the static config dict."""
+    from src.core.config import settings
+
+    return datetime.now(ZoneInfo(settings.BUSINESS_TIMEZONE)).strftime("%Y-%m-%d")
+
+
 GENERIC_CONTRACT_EXCEPTIONS: set[type] = {
     ServiceService, PhotoService, RecordService, ArchiveService,
     StaffService, PositionService, SpecialtyService,
@@ -90,6 +112,13 @@ GENERIC_CONTRACT_EXCEPTIONS: set[type] = {
     # manual operations ride dedicated suites (tests/test_api_accounts.py;
     # the payment-side suites are the #913 payment task's scope).
     AccountService,
+    # #913 Task 4: the payment-methods directory joins the same idiom —
+    # the writers carry the directory rules (active-name uniqueness, the
+    # account-usable gate, the mandatory first commission block, the
+    # location-link replacement) covered by tests/test_api_payment_methods.py
+    # and the commission service suite; the CONTRACT_CONFIG entry below
+    # seeds ONLY the archive/restore round-trip.
+    PaymentMethodService,
 }
 
 
@@ -407,8 +436,11 @@ CONTRACT_CONFIG: dict[type, EntityConfig] = {
         nullable_field=None,
         nullable_sentinel=None,
         delete_semantics="hard",
-        seed_fixtures=("create_builtin_cashboxes",),
-        update_side_effect_fields=("cashbox_id",),
+        seed_fixtures=("create_builtin_payment_methods",),
+        # #913: ``payment_method_id`` is DERIVED from the ``method``
+        # bridge the same way the #850 ``cashbox_id`` was — a
+        # method-carrying PUT legitimately re-points it.
+        update_side_effect_fields=("payment_method_id",),
         update_schema=PaymentUpdate,
         update_data={"amount": 200, "method": "cash"},
         router_prefix="/api/v1/payments",
@@ -451,6 +483,42 @@ CONTRACT_CONFIG: dict[type, EntityConfig] = {
         router_prefix="/api/v1/accounts",
         not_found_code="ACCOUNT_NOT_FOUND",
         response_schema=AccountView,
+        unique_row_field="name",
+    ),
+    # #913 Task 4: the payment-methods directory joins the archive/restore
+    # contract ONLY (the AccountService idiom — the CRUD contract skips it
+    # via GENERIC_CONTRACT_EXCEPTIONS: the writers carry the directory
+    # rules — active-name uniqueness, the account-usable gate, the
+    # mandatory first commission block, the location-link replacement —
+    # covered by tests/test_api_payment_methods.py and the commission
+    # service suite). The entry seeds the archive/restore round-trip
+    # (``_archive_params`` guard): one account via the conftest factory
+    # (fk_map fills ``account_id``) + the today/0 % first period.
+    PaymentMethodService: EntityConfig(
+        service_factory=get_payment_method_service,
+        model=PaymentMethod,
+        create_schema=PaymentMethodCreate,
+        patch_schema=PaymentMethodPatch,
+        create_data={
+            "name": "М",
+            "commission": {
+                "commission_kind": "percent",
+                "commission_basis_points": 0,
+                "effective_from": _business_today(),
+            },
+        },
+        fk_map={"account_id": "create_account"},
+        not_null_field="name",
+        not_null_sentinel="М2",
+        nullable_field=None,
+        nullable_sentinel=None,
+        delete_semantics="hard",
+        # No PaymentMethodUpdate exists (no PUT route) — the TagCreate-reuse idiom.
+        update_schema=PaymentMethodCreate,
+        update_data={"name": "М2"},
+        router_prefix="/api/v1/payment-methods",
+        not_found_code="PAYMENT_METHOD_NOT_FOUND",
+        response_schema=PaymentMethodView,
         unique_row_field="name",
     ),
     ServiceService: EntityConfig(

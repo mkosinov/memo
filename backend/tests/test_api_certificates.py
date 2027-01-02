@@ -47,7 +47,7 @@ def test_registry_issue_and_settings(api_client):
     assert _assert_status(api_client.get(history, params={"id": operation_id}), 200) == operations
     assert _assert_status(api_client.get(history, params={"id": operation_id + 1}), 200)["total"] == 0
     _assert_status(api_client.get(history, params={"id": "invalid"}), 422)
-    assert query_db("SELECT count(*) AS total FROM cashbox_operations")[0]["total"] == 0
+    assert query_db("SELECT count(*) AS total FROM account_operations")[0]["total"] == 0
 
     offer_id = str(uuid4())
     query_db_params(
@@ -66,8 +66,8 @@ def test_registry_issue_and_settings(api_client):
     _assert_status(api_client.patch(f"{REGISTRY}/settings", json={"validity_days": 1.5}), 422)
 
 
-def test_record_certificate_split_and_reverse(api_client, create_record, create_builtin_cashboxes):
-    create_builtin_cashboxes()
+def test_record_certificate_split_and_reverse(api_client, create_record, create_builtin_payment_methods):
+    create_builtin_payment_methods()
     record = create_record(visits=[{"name": "Гость", "price": 2000, "status": "waiting"}])
     record_id = record["id"]
     certificate = _assert_status(_issue(api_client), 200)
@@ -93,11 +93,11 @@ def test_record_certificate_split_and_reverse(api_client, create_record, create_
         blocked = _assert_status(api_client.delete(f"/api/v1{target}", params={"dry_run": True}), 409)
         assert blocked["detail"]["code"] == "record_has_active_certificate_payment"
     payment = {"record_id": record_id, "amount": 500}
-    _assert_status(api_client.post("/api/v1/payments", json={**payment, "cashbox_id": str(uuid4())}), 404)
+    _assert_status(api_client.post("/api/v1/payments", json={**payment, "payment_method_id": str(uuid4())}), 404)
     assert paid() == 1500
     _assert_status(api_client.post("/api/v1/payments", json={**payment, "method": "card"}), 201)
     assert paid() == 2000
-    cash_before = query_db("SELECT count(*) AS total FROM cashbox_operations")[0]["total"]
+    cash_before = query_db("SELECT count(*) AS total FROM account_operations")[0]["total"]
 
     reverse = f"{url}/{debit['operation_id']}/reverse"
     key = {"request_id": str(uuid4())}
@@ -108,7 +108,7 @@ def test_record_certificate_split_and_reverse(api_client, create_record, create_
         "detail"
     ]["code"] == "certificate_debit_already_reversed"
     assert paid() == 500
-    assert query_db("SELECT count(*) AS total FROM cashbox_operations")[0]["total"] == cash_before == 1
+    assert query_db("SELECT count(*) AS total FROM account_operations")[0]["total"] == cash_before == 1
     assert _assert_status(api_client.get(url), 200)[0]["reversed"] is True
 
 

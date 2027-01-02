@@ -177,18 +177,19 @@ class TestEntitySignatures:
                 assert field not in audit.FREE_TEXT_FIELDS, f"{entity}.{field}"
 
     def test_snapshot_fields_helper(self) -> None:
-        # #850 Task 4: the snapshot carries the cashbox link (method stays
-        # as the compatibility-bridge record); 4 of the 4-field budget.
+        # #850 Task 4 → #913: the snapshot carries the payment-method link
+        # (method stays as the compatibility-bridge record); 4 of the
+        # 4-field budget.
         assert audit.entity_snapshot_fields("payments") == \
-            ("record_id", "amount", "method", "cashbox_id")
+            ("record_id", "amount", "method", "payment_method_id")
         assert audit.entity_snapshot_fields("nonexistent") == ()
 
-    def test_payments_label_reads_cashbox_name(self) -> None:
-        """#850 Task 5: the label switched from the ``method`` code to the
-        cashbox NAME — an adapter property the changes dict can never
-        carry, so the signature opts into the live-row fallback."""
+    def test_payments_label_reads_payment_method_name(self) -> None:
+        """#850 Task 5 → #913: the label reads the payment METHOD NAME —
+        an adapter property the changes dict can never carry, so the
+        signature opts into the live-row fallback."""
         sig = audit.ENTITY_SIGNATURES["payments"]
-        assert sig.label_fields == ("amount", "cashbox_name")
+        assert sig.label_fields == ("amount", "payment_method_name")
         assert sig.label_from_row is True
 
     def test_masters_snapshot_carries_specialty_title_with_ids(self) -> None:
@@ -236,12 +237,12 @@ class TestDerivedLabels:
     def test_unnamed_entity_prefixes_title(self, audit_ctx) -> None:
         audit.mark_audit(entity="payments", action="create", entity_id="p-1",
                          changes={"amount": [None, 3500],
-                                  "cashbox_name": [None, "Карта"]})
+                                  "payment_method_name": [None, "Карта"]})
         assert audit.pending_rows()[0]["entity_label"] == "Платёж 3500, Карта"
 
-    def test_payment_without_cashbox_drops_suffix(self, audit_ctx) -> None:
-        """A legacy payment (no cashbox) shows the old text WITHOUT the
-        method part — the None label field is skipped cleanly."""
+    def test_payment_without_method_drops_suffix(self, audit_ctx) -> None:
+        """A legacy payment (no payment method) shows the old text WITHOUT
+        the method part — the None label field is skipped cleanly."""
         audit.mark_audit(entity="payments", action="create", entity_id="p-2",
                          changes={"amount": [None, 3500]})
         assert audit.pending_rows()[0]["entity_label"] == "Платёж 3500"
@@ -249,7 +250,7 @@ class TestDerivedLabels:
     def test_delete_pair_prefers_before_value(self, audit_ctx) -> None:
         audit.mark_audit(entity="payments", action="delete", entity_id="p-1",
                          changes={"amount": [3500, None],
-                                  "cashbox_name": ["Карта", None]})
+                                  "payment_method_name": ["Карта", None]})
         assert audit.pending_rows()[0]["entity_label"] == "Платёж 3500, Карта"
 
     def test_phone_masked_in_derived_label(self, audit_ctx) -> None:
@@ -312,13 +313,14 @@ class TestDerivedLabels:
 class TestAutoRowLabelFallback:
     """stage_auto resolves ``label_from_row`` label fields off the ORM row.
 
-    #850 Task 5: the payments label reads the ``cashbox_name`` adapter
-    property — a value the snapshot/diff dicts can never carry (the
-    snapshot keeps the legacy ``method`` bridge). Other entities derive
-    from the dict alone: the fallback never fires for them.
+    #850 Task 5 → #913: the payments label reads the
+    ``payment_method_name`` adapter property — a value the snapshot/diff
+    dicts can never carry (the snapshot keeps the legacy ``method``
+    bridge). Other entities derive from the dict alone: the fallback
+    never fires for them.
     """
 
-    def test_builtin_cashbox_label_is_russian_name(self) -> None:
+    def test_builtin_method_label_is_russian_name(self) -> None:
         from types import SimpleNamespace
 
         token = audit.open_audit("payments")
@@ -327,15 +329,15 @@ class TestAutoRowLabelFallback:
                 entity="payments", action="create", entity_id="p-1",
                 before=None,
                 after={"record_id": "r-1", "amount": 3500,
-                       "method": "card", "cashbox_id": "cb-1"},
-                row=SimpleNamespace(amount=3500, cashbox_name="Карта"),
+                       "method": "card", "payment_method_id": "pm-1"},
+                row=SimpleNamespace(amount=3500, payment_method_name="Карта"),
             )
             staged = audit.pending_rows()[0]
             assert staged["entity_label"] == "Платёж 3500, Карта"
         finally:
             audit.reset_audit(token)
 
-    def test_custom_cashbox_label_is_custom_name(self) -> None:
+    def test_custom_method_label_is_custom_name(self) -> None:
         from types import SimpleNamespace
 
         token = audit.open_audit("payments")
@@ -344,11 +346,11 @@ class TestAutoRowLabelFallback:
                 entity="payments", action="create", entity_id="p-2",
                 before=None,
                 after={"record_id": "r-1", "amount": 3500,
-                       "method": None, "cashbox_id": "cb-9"},
-                row=SimpleNamespace(amount=3500, cashbox_name="Своя касса"),
+                       "method": None, "payment_method_id": "pm-9"},
+                row=SimpleNamespace(amount=3500, payment_method_name="Свой метод"),
             )
             assert audit.pending_rows()[0]["entity_label"] == \
-                "Платёж 3500, Своя касса"
+                "Платёж 3500, Свой метод"
         finally:
             audit.reset_audit(token)
 
@@ -361,16 +363,16 @@ class TestAutoRowLabelFallback:
                 entity="payments", action="create", entity_id="p-3",
                 before=None,
                 after={"record_id": "r-1", "amount": 3500,
-                       "method": None, "cashbox_id": None},
-                row=SimpleNamespace(amount=3500, cashbox_name=None),
+                       "method": None, "payment_method_id": None},
+                row=SimpleNamespace(amount=3500, payment_method_name=None),
             )
             assert audit.pending_rows()[0]["entity_label"] == "Платёж 3500"
         finally:
             audit.reset_audit(token)
 
-    def test_amount_only_diff_label_reads_row_cashbox(self) -> None:
-        """An amount-only PATCH diffs no cashbox keys — the label still
-        names the payment's cashbox off the live row."""
+    def test_amount_only_diff_label_reads_row_method(self) -> None:
+        """An amount-only PATCH diffs no method keys — the label still
+        names the payment's method off the live row."""
         from types import SimpleNamespace
 
         token = audit.open_audit("payments")
@@ -378,7 +380,7 @@ class TestAutoRowLabelFallback:
             audit.stage_auto(
                 entity="payments", action="update", entity_id="p-1",
                 before={"amount": 3500}, after={"amount": 4000},
-                row=SimpleNamespace(amount=4000, cashbox_name="Карта"),
+                row=SimpleNamespace(amount=4000, payment_method_name="Карта"),
             )
             assert audit.pending_rows()[0]["entity_label"] == \
                 "Платёж 4000, Карта"

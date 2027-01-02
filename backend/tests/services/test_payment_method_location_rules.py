@@ -784,7 +784,14 @@ async def test_settings_save_active_method_on_archived_account_ok(
         assert row is not None and row.online_payment_method_id == method.id
 
 
-@pytest.mark.parametrize("bad", ["не-uuid", str(_uuid.uuid4())])
+# A FIXED unknown id (not a fresh uuid4): the parametrize id must be
+# deterministic across processes — a random one makes each xdist worker
+# collect a different test id and abort the run ("Different tests were
+# collected between gw0 and gw1").
+_UNKNOWN_METHOD_ID = "00000000-0000-0000-0000-000000000001"
+
+
+@pytest.mark.parametrize("bad", ["не-uuid", _UNKNOWN_METHOD_ID])
 async def test_settings_save_rejects_bad_id_state_unchanged(
     maker: async_sessionmaker, bad: str
 ) -> None:

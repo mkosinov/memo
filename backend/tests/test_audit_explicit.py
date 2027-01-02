@@ -265,19 +265,66 @@ class TestStaffArchiveAudit:
 
 
 def _seed_builtin_card_cashbox() -> None:
-    """Seed the built-in «Карта» cashbox (#850) — the migration's fixed
-    uuid (``c8a4e2f6b0d9``; the truncate wipes migration data, payment
-    writes here reference it: the ``method`` adapter reads its
-    ``legacy_code``)."""
+    """Seed the built-in «Карта» payment method (#913, the #850 fixed
+    uuid; the truncate wipes migration data, payment writes here
+    reference it: the ``method`` adapter reads its ``legacy_code``) —
+    the account + method + zero-commission period trio, the seed's
+    one-period shape."""
     from tests.conftest import query_db_params
 
     query_db_params(
-        "INSERT OR IGNORE INTO cashboxes (id, name, legacy_code,"
-        " commission_kind, commission_basis_points, commission_fixed_kopecks,"
-        " is_active, created_at, updated_at)"
-        " VALUES (:id, 'Карта', 'card', 'percent', 0, NULL, 1,"
+        "INSERT OR IGNORE INTO accounts (id, name, is_active,"
+        " created_at, updated_at)"
+        " VALUES (:id, 'Карта', 1, datetime('now'), datetime('now'))",
+        {"id": "fee1289b-d6b8-5e88-8761-68a098e0d315"},
+    )
+    query_db_params(
+        "INSERT OR IGNORE INTO payment_methods (id, account_id, name,"
+        " legacy_code, show_to_client, client_description, is_active,"
+        " created_at, updated_at)"
+        " VALUES (:id, :id, 'Карта', 'card', 1, NULL, 1,"
         " datetime('now'), datetime('now'))",
         {"id": "fee1289b-d6b8-5e88-8761-68a098e0d315"},
+    )
+    query_db_params(
+        "INSERT OR IGNORE INTO payment_method_commissions (id,"
+        " payment_method_id, effective_from, commission_kind,"
+        " commission_basis_points, commission_fixed_kopecks,"
+        " created_at, updated_at)"
+        " VALUES ('commission-period-card-audit', :id, '2000-01-01',"
+        " 'percent', 0, NULL, datetime('now'), datetime('now'))",
+        {"id": "fee1289b-d6b8-5e88-8761-68a098e0d315"},
+    )
+
+
+def _seed_custom_method(method_id: str) -> None:
+    """Seed ONE custom payment method under a fixed uuid (#913): the
+    account + method pair (a method always belongs to an account) with a
+    zero fixed-commission period — the custom-directory shape."""
+    from tests.conftest import query_db_params
+
+    query_db_params(
+        "INSERT OR IGNORE INTO accounts (id, name, is_active,"
+        " created_at, updated_at)"
+        " VALUES (:id, 'Свой счёт', 1, datetime('now'), datetime('now'))",
+        {"id": method_id},
+    )
+    query_db_params(
+        "INSERT OR IGNORE INTO payment_methods (id, account_id, name,"
+        " legacy_code, show_to_client, client_description, is_active,"
+        " created_at, updated_at)"
+        " VALUES (:id, :id, 'Свой метод', NULL, 1, NULL, 1,"
+        " datetime('now'), datetime('now'))",
+        {"id": method_id},
+    )
+    query_db_params(
+        "INSERT OR IGNORE INTO payment_method_commissions (id,"
+        " payment_method_id, effective_from, commission_kind,"
+        " commission_basis_points, commission_fixed_kopecks,"
+        " created_at, updated_at)"
+        " VALUES (:period_id, :id, '2000-01-01', 'fixed', 0, 0,"
+        " datetime('now'), datetime('now'))",
+        {"id": method_id, "period_id": f"commission-period-{method_id}"},
     )
 
 
@@ -445,8 +492,9 @@ class TestRecordScenariosAudit:
         )
         await db_session.execute(
             text(
-                "INSERT INTO payments (id, record_id, amount, cashbox_id, "
-                "created_at, updated_at) VALUES ('pay-aud', :rid, 500, "
+                "INSERT INTO payments (id, record_id, amount, "
+                "payment_method_id, created_at, updated_at) "
+                "VALUES ('pay-aud', :rid, 500, "
                 "'fee1289b-d6b8-5e88-8761-68a098e0d315', "
                 "datetime('now'), datetime('now'))"
             ),
@@ -1451,30 +1499,23 @@ class TestPaymentsAutoAudit:
         assert [(r["action"], r["entity"], r["entity_id"]) for r in rows] == [
             ("create", "payments", payment.id)
         ]
-        # #850 Task 5: the label reads the CASHBOX NAME (the built-in
-        # card cashbox «Карта»), not the legacy ``method`` code.
+        # #850 Task 5 → #913: the label reads the PAYMENT METHOD NAME
+        # (the built-in card method «Карта»), not the legacy ``method``
+        # code.
         assert rows[0]["entity_label"] == "Платёж 3500, Карта"
 
-    async def test_create_custom_cashbox_label_is_custom_name(
+    async def test_create_custom_method_label_is_custom_name(
         self, db_session, actor, audit_rows
     ) -> None:
-        """A payment on a CUSTOM cashbox labels its custom name — the
-        same row-label path as the built-ins (#850 Task 5)."""
+        """A payment on a CUSTOM payment method labels its custom name —
+        the same row-label path as the built-ins (#850 Task 5 → #913)."""
         from sqlalchemy import text
 
         from src.schemas.payment import PaymentCreate
         from src.services.payment import get_payment_service
-        from tests.conftest import query_db_params
 
         _seed_record_chain()
-        query_db_params(
-            "INSERT OR IGNORE INTO cashboxes (id, name, commission_kind,"
-            " commission_basis_points, commission_fixed_kopecks,"
-            " is_active, created_at, updated_at)"
-            " VALUES (:id, 'Своя касса', 'fixed', 0, 0, 1,"
-            " datetime('now'), datetime('now'))",
-            {"id": self._CUSTOM},
-        )
+        _seed_custom_method(self._CUSTOM)
         await db_session.execute(
             text(
                 "INSERT INTO records (id, activity_id, client_id, status, "
@@ -1487,20 +1528,22 @@ class TestPaymentsAutoAudit:
         await get_payment_service().create(
             db_session,
             PaymentCreate(
-                record_id="rec-pay-name", amount=3500, cashbox_id=self._CUSTOM
+                record_id="rec-pay-name",
+                amount=3500,
+                payment_method_id=_uuid.UUID(self._CUSTOM),
             ),
         )
         rows = audit_rows()
         assert [(r["action"], r["entity"]) for r in rows] == [
             ("create", "payments")
         ]
-        assert rows[0]["entity_label"] == "Платёж 3500, Своя касса"
+        assert rows[0]["entity_label"] == "Платёж 3500, Свой метод"
 
     async def test_delete_legacy_payment_label_drops_suffix(
         self, db_session, actor, audit_rows
     ) -> None:
-        """A legacy payment (cashbox_id NULL) labels the old text WITHOUT
-        the method part — «Платёж 3500», no trailing separator (#850)."""
+        """A legacy payment (payment_method_id NULL) labels the old text
+        WITHOUT the method part — «Платёж 3500», no trailing separator."""
         from sqlalchemy import text
 
         from src.schemas.payment import PaymentCreate
@@ -1522,9 +1565,9 @@ class TestPaymentsAutoAudit:
             db_session,
             PaymentCreate(record_id="rec-pay-old", amount=3500, method="card"),
         )
-        # Demote to the migration-era legacy shape: no cashbox at all.
+        # Demote to the migration-era legacy shape: no method at all.
         await db_session.execute(
-            text("UPDATE payments SET cashbox_id = NULL WHERE id = :id"),
+            text("UPDATE payments SET payment_method_id = NULL WHERE id = :id"),
             {"id": payment.id},
         )
         await db_session.commit()
@@ -1536,16 +1579,17 @@ class TestPaymentsAutoAudit:
         ]
         assert rows[0]["entity_label"] == "Платёж 3500"
 
-    # ── #850 Task 4: the payment journal carries the cashbox link ─────────
+    # ── #850 Task 4 → #913: the payment journal carries the method link ───
 
     _CARD = "fee1289b-d6b8-5e88-8761-68a098e0d315"
     _CUSTOM = "1b2e3d4a-5c6f-4a7b-8c9d-0e1f2a3b4c5d"
 
-    async def test_create_payment_snapshot_carries_cashbox(
+    async def test_create_payment_snapshot_carries_method(
         self, db_session, actor, audit_rows
     ) -> None:
-        """The create snapshot carries the resolved cashbox (spec «API и
-        безопасность»: the payment audit adds the old/new cashbox_id)."""
+        """The create snapshot carries the resolved payment method (spec
+        «API и безопасность»: the payment audit adds the old/new
+        payment_method_id)."""
         from sqlalchemy import text
 
         from src.schemas.payment import PaymentCreate
@@ -1571,14 +1615,15 @@ class TestPaymentsAutoAudit:
             "record_id": [None, "rec-pay-snap"],
             "amount": [None, 3500],
             "method": [None, "card"],
-            "cashbox_id": [None, self._CARD],
+            "payment_method_id": [None, self._CARD],
         }
 
-    async def test_patch_cashbox_change_journals_old_new(
+    async def test_patch_method_change_journals_old_new(
         self, db_session, actor, audit_rows
     ) -> None:
-        """PATCH switching the cashbox journals the old→new cashbox_id
-        pair — and nothing else (amount/record untouched)."""
+        """PATCH switching the payment method journals the old→new
+        payment_method_id pair — and nothing else (amount/record
+        untouched)."""
         from sqlalchemy import text
 
         from src.schemas.payment import PaymentCreate, PaymentPatch
@@ -1586,16 +1631,7 @@ class TestPaymentsAutoAudit:
 
         _seed_record_chain()
         _seed_builtin_card_cashbox()
-        from tests.conftest import query_db_params
-
-        query_db_params(
-            "INSERT OR IGNORE INTO cashboxes (id, name, commission_kind,"
-            " commission_basis_points, commission_fixed_kopecks,"
-            " is_active, created_at, updated_at)"
-            " VALUES (:id, 'Своя касса', 'fixed', 0, 0, 1,"
-            " datetime('now'), datetime('now'))",
-            {"id": self._CUSTOM},
-        )
+        _seed_custom_method(self._CUSTOM)
         await db_session.execute(
             text(
                 "INSERT INTO records (id, activity_id, client_id, status, "
@@ -1614,22 +1650,23 @@ class TestPaymentsAutoAudit:
         await service.patch(
             db_session,
             payment.id,
-            PaymentPatch(cashbox_id=self._CUSTOM),
+            PaymentPatch(payment_method_id=_uuid.UUID(self._CUSTOM)),
         )
         rows = audit_rows()[before:]
         assert [(r["action"], r["entity"]) for r in rows] == [("update", "payments")]
         assert json.loads(rows[0]["changes"]) == {
-            "cashbox_id": [self._CARD, self._CUSTOM],
+            "payment_method_id": [self._CARD, self._CUSTOM],
         }
         # The label rides the live row (label_from_row): the diff carries
         # only the id pair — the name comes off the reloaded row (NEW
-        # cashbox's name, the after-state).
-        assert rows[0]["entity_label"] == "Платёж 3500, Своя касса"
+        # method's name, the after-state).
+        assert rows[0]["entity_label"] == "Платёж 3500, Свой метод"
 
-    async def test_patch_without_cashbox_change_omits_field(
+    async def test_patch_without_method_change_omits_field(
         self, db_session, actor, audit_rows
     ) -> None:
-        """An amount-only PATCH does not invent a spurious cashbox pair."""
+        """An amount-only PATCH does not invent a spurious
+        payment_method_id pair."""
         from sqlalchemy import text
 
         from src.schemas.payment import PaymentCreate, PaymentPatch
@@ -1662,7 +1699,8 @@ class TestPaymentsAutoAudit:
     async def test_legacy_assignment_journals_null_to_id(
         self, db_session, actor, audit_rows
     ) -> None:
-        """Assigning a cashbox to a legacy payment journals NULL → id."""
+        """Assigning a payment method to a legacy payment journals
+        NULL → id."""
         from sqlalchemy import text
 
         from src.schemas.payment import PaymentCreate, PaymentPatch
@@ -1684,9 +1722,9 @@ class TestPaymentsAutoAudit:
             db_session,
             PaymentCreate(record_id="rec-pay-leg", amount=3500, method="card"),
         )
-        # Demote to the migration-era legacy shape: no cashbox at all.
+        # Demote to the migration-era legacy shape: no method at all.
         await db_session.execute(
-            text("UPDATE payments SET cashbox_id = NULL WHERE id = :id"),
+            text("UPDATE payments SET payment_method_id = NULL WHERE id = :id"),
             {"id": payment.id},
         )
         await db_session.commit()
@@ -1694,18 +1732,18 @@ class TestPaymentsAutoAudit:
         await service.patch(
             db_session,
             payment.id,
-            PaymentPatch(cashbox_id=self._CARD),
+            PaymentPatch(payment_method_id=_uuid.UUID(self._CARD)),
         )
         rows = audit_rows()[before:]
         assert [(r["action"], r["entity"]) for r in rows] == [("update", "payments")]
         assert json.loads(rows[0]["changes"]) == {
-            "cashbox_id": [None, self._CARD],
+            "payment_method_id": [None, self._CARD],
         }
 
     async def test_master_correction_visible_by_author(
         self, db_session, real_user, audit_rows
     ) -> None:
-        """A MASTER correcting a payment's cashbox is the audit row's
+        """A MASTER correcting a payment's method is the audit row's
         author (spec: мастерские исправления видимы по автору)."""
         from tests.conftest import insert_user
 
@@ -1719,16 +1757,7 @@ class TestPaymentsAutoAudit:
 
             _seed_record_chain()
             _seed_builtin_card_cashbox()
-            from tests.conftest import query_db_params
-
-            query_db_params(
-                "INSERT OR IGNORE INTO cashboxes (id, name, commission_kind,"
-                " commission_basis_points, commission_fixed_kopecks,"
-                " is_active, created_at, updated_at)"
-                " VALUES (:id, 'Своя касса мастера', 'fixed', 0, 0, 1,"
-                " datetime('now'), datetime('now'))",
-                {"id": self._CUSTOM},
-            )
+            _seed_custom_method(self._CUSTOM)
             await db_session.execute(
                 text(
                     "INSERT INTO records (id, activity_id, client_id, status, "
@@ -1747,7 +1776,7 @@ class TestPaymentsAutoAudit:
             await service.patch(
                 db_session,
                 payment.id,
-                PaymentPatch(cashbox_id=_uuid.UUID(self._CUSTOM)),
+                PaymentPatch(payment_method_id=_uuid.UUID(self._CUSTOM)),
             )
             rows = audit_rows()[before:]
             assert [(r["action"], r["entity"]) for r in rows] == [
@@ -1756,7 +1785,7 @@ class TestPaymentsAutoAudit:
             assert rows[0]["user_id"] == master_user["id"]
             assert rows[0]["user_role"] == "master"
             assert json.loads(rows[0]["changes"]) == {
-                "cashbox_id": [self._CARD, self._CUSTOM],
+                "payment_method_id": [self._CARD, self._CUSTOM],
             }
         finally:
             audit.reset_actor(token)

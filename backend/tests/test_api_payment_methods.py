@@ -83,9 +83,37 @@ def _make_account(client, name: str) -> dict:
 
 
 def _make_location(client, title: str) -> dict:
-    resp = client.post(LOCATIONS_URL, json={"title": title, "capacity": 10})
+    """Create a location through the API. A UNIQUE ``short_title`` rides
+    along: locations default to ``is_public=true`` and a public studio
+    requires the site link key (the location service rule), latin/digits/
+    hyphen only."""
+    resp = client.post(
+        LOCATIONS_URL,
+        json={
+            "title": title,
+            "capacity": 10,
+            "short_title": f"loc-{_uuid.uuid4().hex[:12]}",
+        },
+    )
     assert resp.status_code == 201, f"create location failed: {resp.text}"
     return resp.json()
+
+
+def _post_payload(name: str, account_id: str, **extra) -> dict:
+    """A POST payload with the MANDATORY first-commission block filled —
+    the today/0 % percent period (the step-2 mandatory-block rule: a
+    commission-less POST is a schema 422 before any DB round-trip; the
+    block rules themselves are the service suite's scope)."""
+    return {
+        "name": name,
+        "account_id": account_id,
+        "commission": {
+            "commission_kind": "percent",
+            "commission_basis_points": 0,
+            "effective_from": _business_today(),
+        },
+        **extra,
+    }
 
 
 _TODAY_ZERO = object()
@@ -151,6 +179,23 @@ def _insert_commission(
                 basis_points,
                 fixed_kopecks,
             ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _delete_period(method_id: str, effective_from: str) -> None:
+    """Remove ONE period row by its start date — the layout tool for
+    tests that pin a specific date set (the soaker the future-dated
+    POST seeds lands on «today», whose id the view never exposes; the
+    same direct-sql idiom as ``_insert_commission``)."""
+    conn = sqlite3.connect(_db_file.name)
+    try:
+        conn.execute(
+            "DELETE FROM payment_method_commissions "
+            "WHERE payment_method_id = ? AND effective_from = ?",
+            (method_id, effective_from),
         )
         conn.commit()
     finally:
@@ -234,8 +279,11 @@ class TestDirectoryList:
         }
         assert rows[everywhere["id"]]["all_locations"] is True
         assert rows[restricted["id"]]["all_locations"] is False
-        # Sorted — the join table is a set, the payload order is stable.
-        assert rows[restricted["id"]]["location_ids"] == [loc_a["id"], loc_b["id"]]
+        # Sorted — the join table is a set, the payload order is the
+        # sorted id list (stable regardless of link insertion order).
+        assert rows[restricted["id"]]["location_ids"] == sorted(
+            [loc_a["id"], loc_b["id"]]
+        )
 
     def test_current_today_commission(self, api_client) -> None:
         """The list embeds the period in force on the BUSINESS date —
@@ -247,14 +295,17 @@ class TestDirectoryList:
             api_client,
             "Карта",
             account["id"],
-            # keep the today slot free for the 250 bp insert: the POSTed
-            # first period starts far in the future
+            # the POSTed first period starts far in the future — the
+            # server ALSO seeds a today/0 % soaker (the usable-now rule);
+            # it is deleted below to keep the today slot free for the
+            # 250 bp insert
             commission={
                 "commission_kind": "percent",
                 "commission_basis_points": 0,
                 "effective_from": "2500-01-01",
             },
         )
+        _delete_period(method["id"], _business_today())
         _insert_commission(method["id"], "2020-01-01", basis_points=500)
         _insert_commission(method["id"], _business_today(), basis_points=250)
         _insert_commission(method["id"], "2999-01-01", basis_points=999)
@@ -274,15 +325,25 @@ class TestDirectoryList:
             "effective_from": "2500-01-01",
         }
         account = _make_account(api_client, "Счёт А")
+        # Fixed starts TODAY → the POST seeds no soaker (only a strictly
+        # future first period does) — the fixed period is in force now.
         fixed = _make_method(
-            api_client, "Перевод", account["id"], commission=far_future
+            api_client,
+            "Перевод",
+            account["id"],
+            commission={
+                "commission_kind": "fixed",
+                "commission_fixed_kopecks": 3000,
+                "effective_from": _business_today(),
+            },
         )
-        _insert_commission(
-            fixed["id"], "2020-01-01", kind="fixed", fixed_kopecks=3000
-        )
+        # Future-only method: the POST seeds the today/0 % soaker (the
+        # usable-now rule); the test deletes it (an unused period) →
+        # NO period in force on the business date.
         fresh = _make_method(
             api_client, "Карта", account["id"], commission=far_future
         )
+        _delete_period(fresh["id"], _business_today())
 
         rows = {
             row["id"]: row
@@ -383,13 +444,15 @@ class TestDetail:
             location_ids=[loc["id"]],
             show_to_client=False,
             client_description="Оплата по QR-коду",
-            # keep 2020/2999-06 free for the inserts below
+            # the future-dated POST block seeds a today/0 % soaker; it is
+            # deleted below so the pure 2020/2500/2999-06 layout holds
             commission={
                 "commission_kind": "percent",
                 "commission_basis_points": 0,
                 "effective_from": "2500-01-01",
             },
         )
+        _delete_period(method["id"], _business_today())
         _insert_commission(method["id"], "2020-01-01", basis_points=500)
         _insert_commission(method["id"], "2999-06-01", basis_points=250)
 
@@ -558,7 +621,7 @@ class TestCreate:
 
     def test_unknown_account_404(self, api_client) -> None:
         resp = api_client.post(
-            METHODS_URL, json={"name": "Карта", "account_id": str(_uuid.uuid4())}
+            METHODS_URL, json=_post_payload("Карта", str(_uuid.uuid4()))
         )
         assert resp.status_code == 404, resp.text
         assert resp.json()["detail"]["code"] == ErrorCode.ACCOUNT_NOT_FOUND.value
@@ -570,11 +633,9 @@ class TestCreate:
         account = _make_account(api_client, "Счёт А")
         resp = api_client.post(
             METHODS_URL,
-            json={
-                "name": "Карта",
-                "account_id": account["id"],
-                "location_ids": [str(_uuid.uuid4())],
-            },
+            json=_post_payload(
+                "Карта", account["id"], location_ids=[str(_uuid.uuid4())]
+            ),
         )
         assert resp.status_code == 422, resp.text
         assert resp.json()["detail"]["code"] == ErrorCode.INTEGRITY_VIOLATION.value
@@ -594,14 +655,14 @@ class TestCreate:
     def test_bad_name_422(self, api_client, name: str) -> None:
         account = _make_account(api_client, "Счёт А")
         resp = api_client.post(
-            METHODS_URL, json={"name": name, "account_id": account["id"]}
+            METHODS_URL, json=_post_payload(name, account["id"])
         )
         assert resp.status_code == 422, resp.text
 
     def test_master_403_on_create(self, master_client, api_client) -> None:
         account = _make_account(api_client, "Счёт А")
         resp = master_client.post(
-            METHODS_URL, json={"name": "Карта", "account_id": account["id"]}
+            METHODS_URL, json=_post_payload("Карта", account["id"])
         )
         assert resp.status_code == 403, resp.text
 
@@ -809,7 +870,7 @@ class TestNameUniqueness:
         account = _make_account(api_client, "Счёт А")
         _make_method(api_client, "Карта", account["id"])
         resp = api_client.post(
-            METHODS_URL, json={"name": "Карта", "account_id": account["id"]}
+            METHODS_URL, json=_post_payload("Карта", account["id"])
         )
         assert resp.status_code == 409, resp.text
         assert (
@@ -821,7 +882,7 @@ class TestNameUniqueness:
         account = _make_account(api_client, "Счёт А")
         _make_method(api_client, "Карта", account["id"])
         resp = api_client.post(
-            METHODS_URL, json={"name": "карта", "account_id": account["id"]}
+            METHODS_URL, json=_post_payload("карта", account["id"])
         )
         assert resp.status_code == 409, resp.text
 
@@ -832,7 +893,7 @@ class TestNameUniqueness:
         account = _make_account(api_client, "Счёт А")
         _make_method(api_client, "Карта", account["id"])
         resp = api_client.post(
-            METHODS_URL, json={"name": "  Карта  ", "account_id": account["id"]}
+            METHODS_URL, json=_post_payload("  Карта  ", account["id"])
         )
         assert resp.status_code == 409, resp.text
 
@@ -842,7 +903,7 @@ class TestNameUniqueness:
         second = _make_account(api_client, "Счёт Б")
         _make_method(api_client, "Карта", first["id"])
         resp = api_client.post(
-            METHODS_URL, json={"name": "Карта", "account_id": second["id"]}
+            METHODS_URL, json=_post_payload("Карта", second["id"])
         )
         assert resp.status_code == 409, resp.text
 
@@ -850,7 +911,7 @@ class TestNameUniqueness:
         account = _make_account(api_client, "Счёт А")
         _make_method(api_client, "Карта", account["id"])
         resp = api_client.post(
-            METHODS_URL, json={"name": "Карта", "account_id": account["id"]}
+            METHODS_URL, json=_post_payload("Карта", account["id"])
         )
         assert resp.status_code == 409, resp.text
         listed = api_client.get(METHODS_URL).json()
@@ -865,7 +926,7 @@ class TestNameUniqueness:
         _archive(api_client, archived["id"])
 
         resp = api_client.post(
-            METHODS_URL, json={"name": "Старый", "account_id": account["id"]}
+            METHODS_URL, json=_post_payload("Старый", account["id"])
         )
         assert resp.status_code == 201, resp.text
         assert resp.json()["id"] != archived["id"]
@@ -1041,7 +1102,7 @@ class TestAudit:
         account = _make_account(api_client, "Счёт А")
         first = _make_method(api_client, "Карта", account["id"])
         resp = api_client.post(
-            METHODS_URL, json={"name": "Карта", "account_id": account["id"]}
+            METHODS_URL, json=_post_payload("Карта", account["id"])
         )
         assert resp.status_code == 409, resp.text
         rows = _method_audit_rows()

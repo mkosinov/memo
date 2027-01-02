@@ -136,8 +136,12 @@ class TestModelImports:
             "OtpCode",  # #499 §4.1 — re-exported from src.auth.otp
             "AuthCall", "AuthCallAttempt",  # #593 §Хранение — re-exported from src.auth.callcheck
             "ArchiveStatus", "Channel", "RecordStatus", "UserRole",
-            "Cashbox", "CashboxOperation",  # #850 — directory + ledger
-            "CashboxCommissionKind", "CashboxOperationSlot", "CashboxOperationType",
+            # #850 → #913: the accounts directory + ledger, the payment
+            # methods vertical and the commission periods.
+            "Account", "AccountOperation",
+            "AccountOperationSlot", "AccountOperationType",
+            "CommissionKind",
+            "PaymentMethod", "PaymentMethodCommission",
             "Certificate", "CertificateOperation", "CertificateSettings",
             "ShopOffer", "ShopOrder", "ShopOrderItem",
             "ShopPaymentAttempt", "ShopPaymentNotice",
@@ -145,6 +149,7 @@ class TestModelImports:
             "master_tags", "location_tags", "client_tags", "visitor_tags", "record_tags",
             "staff_positions",
             "staff_specialties",  # GH #599 — the staff ↔ specialty M2M
+            "payment_method_locations",  # #913 — the availability M2M
         ]
         assert sorted(__all__) == sorted(expected)
 
@@ -554,11 +559,12 @@ class TestModelCrud:
 
     def test_payment_crud(self, session: Session):
         from src.models import (
+            Account,
             Activity,
-            Cashbox,
             Client,
             Location,
             Payment,
+            PaymentMethod,
             Record,
             Service,
         )
@@ -578,28 +584,37 @@ class TestModelCrud:
         rec = Record(activity_id=act.id, status="confirmed", seats=1)
         session.add(rec)
         session.flush()
-        # #850: the ONE cashbox link replaces the retired ``method`` column.
-        cb = Cashbox(
-            id="fee1289b-d6b8-5e88-8761-68a098e0d315",  # built-in «Карта» (migration canon)
+        # #913: the ONE payment-method link (the #850 ``cashbox_id``
+        # renamed) — the account is reached THROUGH the method.
+        acc = Account(
+            id="fee1289b-d6b8-5e88-8761-68a098e0d315",  # built-in (migration canon)
+            name="Карта",
+        )
+        session.add(acc)
+        session.flush()
+        pm = PaymentMethod(
+            id="fee1289b-d6b8-5e88-8761-68a098e0d315",  # method uuid = account uuid (#913)
+            account_id=acc.id,
             name="Карта",
             legacy_code="card",
-            commission_kind="percent",
-            commission_basis_points=0,
         )
-        session.add(cb)
+        session.add(pm)
         session.flush()
         p = Payment(
             record_id=rec.id,
             amount=3000,
-            cashbox_id=cb.id,
+            payment_method_id=pm.id,
         )
         session.add(p)
         session.flush()
         fetched = session.get(Payment, p.id)
         assert fetched.amount == 3000
-        assert fetched.cashbox_id == cb.id
-        # The API v1 adapter reads the cashbox row: name + legacy code.
-        assert fetched.cashbox_name == "Карта"
+        assert fetched.payment_method_id == pm.id
+        # The API v1 adapter reads the method row: name + legacy code;
+        # the account rides the method (id + name).
+        assert fetched.payment_method_name == "Карта"
+        assert fetched.account_id == acc.id
+        assert fetched.account_name == "Карта"
         assert fetched.method == "card"
 
     def test_service_has_no_material_hint_column(self, session: Session):

@@ -49,8 +49,8 @@ async def save_certificate_settings(
     online_payment_method_id: str | None,
 ) -> None:
     """Upsert the singleton settings row (#913 spec «API и
-    безопасность» — the online-order method replaces the
-    ``SHOP_PAYMENT_CASHBOX_ID`` env var).
+    безопасность» — the online-order method replaces the removed
+    environment variable).
 
     The METHOD rule (this dispatch; the account state is deliberately
     irrelevant at save time per the spec — the method being active is

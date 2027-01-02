@@ -17,6 +17,7 @@ from src.services.shop_payments import (
     accept_notice,
     authorized_order,
     current_attempt,
+    online_payment_method,
     payment_view,
     request_reconciliation,
     start_payment,
@@ -79,7 +80,9 @@ async def payment_status(
     attempt = await current_attempt(session, order.id)
     if attempt is not None:
         await request_reconciliation(session, attempt)
-    return payment_view(order, attempt)
+    method = await online_payment_method(session)
+    online_ready = bool(settings.SHOP_PAYMENTS_ENABLED and method is not None)
+    return payment_view(order, attempt, online_ready=online_ready)
 
 
 def _unique_json(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

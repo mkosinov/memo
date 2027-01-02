@@ -47,8 +47,8 @@ class CertificateSettings(Base):
     id: Mapped[int] = mapped_column(primary_key=True, default=1)
     validity_days: Mapped[int | None]
     # #913: the payment method for online certificate orders — chosen in
-    # the admin certificate settings instead of the removed
-    # ``SHOP_PAYMENT_CASHBOX_ID`` env var. Plain column, NO DB-level FK
+    # the admin certificate settings instead of the removed environment
+    # variable. Plain column, NO DB-level FK
     # (a reference by convention, like the location reference fields);
     # active-method validation and the 409 on archiving a selected
     # method are service-level (#913). NULL / archived method / method

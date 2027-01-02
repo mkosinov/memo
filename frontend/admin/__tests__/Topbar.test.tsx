@@ -758,6 +758,18 @@ describe('Topbar', () => {
       expect(screen.getByTestId('zoom-button')).toBeInTheDocument();
     });
 
+    it('day view menu offers the hide-empty checkbox without a new toolbar button', () => {
+      vi.mocked(useIsMobile).mockReturnValue({ isMobile: true, isReady: true });
+      const setHideEmptyMobileColumns = vi.fn();
+      renderTopbar({ view: { viewMode: 'day' }, context: { hideEmptyMobileColumns: true, setHideEmptyMobileColumns } });
+      expect(screen.queryByTestId('hide-empty-mobile-columns')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('view-selector'));
+      const checkbox = screen.getByRole('menuitemcheckbox', { name: 'Скрывать пустые столбцы' });
+      expect(checkbox).toHaveAttribute('aria-checked', 'true');
+      fireEvent.click(checkbox);
+      expect(setHideEmptyMobileColumns).toHaveBeenCalledWith(false);
+    });
+
     it('mobile but NOT ready renders the full desktop topbar (first-frame default)', () => {
       renderMobileTopbar(false);
       expect(screen.getByTestId('view-selector')).toBeInTheDocument();

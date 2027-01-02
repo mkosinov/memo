@@ -18,7 +18,7 @@ const BACKEND = resolveBackendUrl();
  * walks each flow TO THE APPLIED OUTCOME:
  *
  *   Scenario 2 «Создать запись с телефона»:
- *     - LONG-PRESSING (1000ms since acceptance 18.12; the simple tap does
+ *     - LONG-PRESSING (500ms fallback since 02.01; the simple tap does
  *       nothing) an EMPTY slot in a mobile day column opens the create form
  *       FULLSCREEN (Task 7a stage: the container spans the 390×844
  *       viewport), the slot's location pre-checked and date/time prefilled;
@@ -212,8 +212,8 @@ test.describe('#808 сценарии 2–3 — создание, перенос 
 
     let createdId: string | undefined;
     try {
-      // Mobile entry: LONG-PRESS the EMPTY slot (1300ms > LONG_PRESS_MS
-      // 1000 — the simple tap does nothing since acceptance 18.12; the
+      // Mobile entry: LONG-PRESS the EMPTY slot (1300ms > MOBILE_LONG_PRESS_MS
+      // 500 — the simple tap does nothing since acceptance 18.12; the
       // dispatched pointerdown/up idiom, same as the day spec).
       const slot = page.getByTestId(`mobile-day-slot-${target.id}-0`);
       await expect(slot).toBeVisible();

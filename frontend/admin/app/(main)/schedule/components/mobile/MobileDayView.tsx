@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useScheduleData } from '@/contexts/schedule/ScheduleDataContext';
 import { useScheduleView } from '@/contexts/schedule/ScheduleViewContext';
 import { useGridSettings } from '@/contexts/schedule/GridSettingsContext';
@@ -16,6 +16,8 @@ import { getGroupForActivity } from '@/app/components/schedule/DayColumn';
 import { isSameDay } from '@/lib/utils';
 import { formatTime, generateTimeSlots, toISODate } from '@/lib/datetime';
 import { useTouchPanScroll } from '@/hooks/useTouchPanScroll';
+import { useMobileLongPress } from '@/hooks/useMobileLongPress';
+import { reorderVisibleColumns } from '@/lib/reorder-visible-columns';
 
 // #808 spec «Расписание — вид «День»» (mobile). #808 acceptance (owner
 // decision 16.12): the column entity follows the desktop columnMode —
@@ -33,22 +35,18 @@ import { useTouchPanScroll } from '@/hooks/useTouchPanScroll';
 // snap-start markers are parity leftovers — the manual engine settles.
 // Cards reuse the desktop ActivityCard 1:1 with the same time geometry as
 // the desktop DayColumn (gridStart + cellHeight from GridSettingsContext,
-// consumed as-is — the week view's compact default is week-only). Tapping
-// OR long-pressing an empty slot opens the create modal with the column's
+// consumed as-is — the week view's compact default is week-only).
+// Long-pressing an empty slot opens the create modal with the column's
 // entity substituted (long-press added by owner request 16.12); a card tap
-// opens the same booking modal the mobile week view opens. DnD, the stamp
-// panel and the time-group carousel stay desktop-only.
+// opens the same booking modal the mobile week view opens. Activity DnD,
+// the stamp panel and time-group carousel stay desktop-only; column-header
+// drag is available on mobile.
 
 /** Columns visible on screen — mirrors MobileWeekView (snap mechanics). */
 const VISIBLE_COLUMNS = 2;
 
 /** Thin time ruler pane left of the columns — mirrors MobileWeekView. */
 const RULER_WIDTH = 34;
-
-/** Long-press duration before the create form opens (ms). Owner request
-    18.12: a short tap on an empty slot must NOT create — the press needs to
-    hold ≥1 second (the mobile week view uses the same threshold). */
-const LONG_PRESS_MS = 1000;
 
 /** Desktop DayView parity: the saved column order first (filtered to the
     selection), selection ids missing from the saved order appended. */
@@ -72,8 +70,8 @@ export function MobileDayView() {
     gridStartMinutes,
     gridEndMinutes,
   } = useScheduleData();
-  const { selectedDay, columnMode, filterMasterIds, filterLocationIds } = useScheduleView();
-  const { getColumnOrder } = useUserSettings();
+  const { selectedDay, columnMode, filterMasterIds, filterLocationIds, hideEmptyMobileColumns, setHideEmptyMobileColumns } = useScheduleView();
+  const { getColumnOrder, setColumnOrder } = useUserSettings();
   const { cellHeight, gridFrequency } = useGridSettings();
 
   // Modal state — the desktop DayView shape (edit from a card tap;
@@ -147,15 +145,10 @@ export function MobileDayView() {
   // {id, label, headerTitle} so the JSX stays agnostic of the
   // Master/Location field names.
   const isMastersMode = columnMode === 'masters';
-  const columns = useMemo(() => {
+  const allColumns = useMemo(() => {
     if (isMastersMode) {
       const order = getColumnOrder('masters');
-      const ids =
-        filterMasterIds.length === 0
-          ? order.length > 0
-            ? order
-            : masters.map((m) => m.id)
-          : mergeFilterOrder(filterMasterIds, order);
+      const ids = mergeFilterOrder(filterMasterIds.length ? filterMasterIds : masters.map(m => m.id), order);
       return ids
         .map((id) => masters.find((m) => m.id === id))
         .filter((m): m is Master => Boolean(m))
@@ -166,14 +159,7 @@ export function MobileDayView() {
     const visibleLocations = isMaster
       ? locations.filter(location => occupiedIds.has(location.id))
       : locations;
-    const ids =
-      filterLocationIds.length === 0
-        ? isMaster
-          ? mergeFilterOrder(visibleLocations.map(l => l.id), order)
-          : order.length > 0
-            ? order
-            : locations.map(l => l.id)
-        : mergeFilterOrder(filterLocationIds, order);
+    const ids = mergeFilterOrder(filterLocationIds.length ? filterLocationIds : visibleLocations.map(l => l.id), order);
     return ids
       .map((id) => visibleLocations.find((l) => l.id === id))
       .filter((l): l is Location => Boolean(l))
@@ -192,6 +178,16 @@ export function MobileDayView() {
     }
     return map;
   }, [dayActivities, isMastersMode]);
+
+  const columns = useMemo(() => hideEmptyMobileColumns
+    ? allColumns.filter(column => (activitiesByEntity.get(column.id)?.length ?? 0) > 0)
+    : allColumns, [allColumns, activitiesByEntity, hideEmptyMobileColumns]);
+
+  const completeOrder = useMemo(() => {
+    const saved = getColumnOrder(columnMode);
+    const dictionary = (isMastersMode ? masters : locations).map(entity => entity.id);
+    return Array.from(new Set([...saved, ...dictionary, ...allColumns.map(column => column.id)]));
+  }, [getColumnOrder, columnMode, isMastersMode, masters, locations, allColumns]);
 
   // Same master lookup shape as the desktop DayColumn / MobileWeekView.
   const masterMap = useMemo(() => new Map(masters.map((m) => [m.id, m])), [masters]);
@@ -243,11 +239,6 @@ export function MobileDayView() {
   // request 18.12): a still 1000ms press fires; a move over ~8px (scroll
   // intent — the pan engine owns the gesture, so the browser never
   // pointercancels) or the release cancels.
-  const longPress = useRef<{ timer: ReturnType<typeof setTimeout> | null; x: number; y: number }>({
-    timer: null,
-    x: 0,
-    y: 0,
-  });
   const openEntityModal = useCallback(
     (slotMinutes: number, entityId: string) => {
       if (isMaster) return;
@@ -259,31 +250,75 @@ export function MobileDayView() {
     },
     [isMaster, isMastersMode, openCreateModal],
   );
-  const startLongPress = useCallback(
-    (slotMinutes: number, entityId: string, e: React.PointerEvent<HTMLDivElement>) => {
-      longPress.current.x = e.clientX;
-      longPress.current.y = e.clientY;
-      longPress.current.timer = setTimeout(() => {
-        openEntityModal(slotMinutes, entityId);
-      }, LONG_PRESS_MS);
-    },
-    [openEntityModal],
-  );
-  const cancelLongPress = useCallback(() => {
-    if (longPress.current.timer) clearTimeout(longPress.current.timer);
-    longPress.current.timer = null;
-  }, []);
-  const moveCancelLongPress = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (
-        Math.abs(e.clientX - longPress.current.x) > 8 ||
-        Math.abs(e.clientY - longPress.current.y) > 8
-      ) {
-        cancelLongPress();
+  const slotPress = useMobileLongPress(({ minutes, id }: { minutes: number; id: string }) => {
+    openEntityModal(minutes, id);
+  });
+
+  // Long-press a header, then drag horizontally in the pinned header. Use
+  // pointer capture so a finger can move into another header. Only a drop
+  // persists order; a normal tap or scroll cancels without a write.
+  const dragRef = useRef<{ id: string; overId: string; x: number } | null>(null);
+  const [headerDrag, setHeaderDrag] = useState<{ id: string; overId: string } | null>(null);
+  const headerGhostRef = useRef<HTMLDivElement>(null);
+  const headerPress = useMobileLongPress(({ id, x }: { id: string; x: number }) => {
+    if (columns.length < 2) return;
+    dragRef.current = { id, overId: id, x };
+    setHeaderDrag({ id, overId: id });
+  });
+  const locateDragTarget = useCallback((x: number) => {
+    const scroller = panRef.current;
+    const drag = dragRef.current;
+    if (!scroller || !drag || columns.length < 2) return;
+    drag.x = x;
+    if (headerGhostRef.current) headerGhostRef.current.style.left = `${x}px`;
+    const width = scroller.clientWidth / Math.min(columns.length, VISIBLE_COLUMNS);
+    if (width <= 0) return;
+    const index = Math.max(0, Math.min(columns.length - 1,
+      Math.floor((x - scroller.getBoundingClientRect().left + scroller.scrollLeft) / width)));
+    const overId = columns[index].id;
+    if (overId !== drag.overId) {
+      drag.overId = overId;
+      setHeaderDrag({ id: drag.id, overId });
+    }
+  }, [columns, panRef]);
+
+  const draggedHeaderId = headerDrag?.id;
+  useEffect(() => {
+    if (!draggedHeaderId) return;
+    const tick = window.setInterval(() => {
+      const scroller = panRef.current;
+      const drag = dragRef.current;
+      if (!scroller || !drag) return;
+      const bounds = scroller.getBoundingClientRect();
+      const direction = drag.x < bounds.left + 38 ? -1 : drag.x > bounds.right - 38 ? 1 : 0;
+      if (direction) {
+        scroller.scrollLeft += direction * 14;
+        locateDragTarget(drag.x);
       }
-    },
-    [cancelLongPress],
-  );
+    }, 40);
+    return () => window.clearInterval(tick);
+  }, [draggedHeaderId, locateDragTarget, panRef]); // target changes alone do not restart auto-scroll
+
+  const endHeaderDrag = useCallback((commit: boolean) => {
+    headerPress.cancel();
+    const drag = dragRef.current;
+    dragRef.current = null;
+    setHeaderDrag(null);
+    if (commit && drag && drag.id !== drag.overId) {
+      const next = reorderVisibleColumns(completeOrder, columns.map(column => column.id), drag.id, drag.overId);
+      setColumnOrder(columnMode, next);
+    }
+  }, [headerPress, completeOrder, columns, setColumnOrder, columnMode]);
+
+  useEffect(() => {
+    // Switching date/view invalidates a gesture begun on the old column set.
+    dragRef.current = null;
+    setHeaderDrag(null);
+    headerPress.cancel();
+    slotPress.cancel();
+  // Only a date/view change cancels; scroll and card rerenders do not.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedDayISO, columnMode]);
 
   const hasFilters = isMaster
     ? filterLocationIds.length > 0 && filterLocationIds.length < locations.length
@@ -307,7 +342,7 @@ export function MobileDayView() {
 
   return (
     <div data-testid="mobile-day-view" className="flex h-full min-h-0 flex-col">
-      {dayActivities.length === 0 && (
+      {(dayActivities.length === 0 || (hideEmptyMobileColumns && columns.length === 0)) && (
         <div
           data-testid="schedule-empty-hint"
           role="status"
@@ -316,6 +351,9 @@ export function MobileDayView() {
           style={{ color: 'var(--ink-light)' }}
         >
           {hasFilters ? 'Нет занятий по выбранным фильтрам' : 'Нет занятий на этот день'}
+          {hideEmptyMobileColumns && columns.length === 0 && allColumns.length > 0 && (
+            <button type="button" className="ml-2 text-brand underline" onClick={() => setHideEmptyMobileColumns(false)}>Показать все столбцы</button>
+          )}
         </div>
       )}
 
@@ -334,9 +372,22 @@ export function MobileDayView() {
               <div
                 key={column.id}
                 data-testid={`${colTestid}-header`}
-                className="min-w-0 flex-shrink-0 truncate border-l border-line px-2 py-2 text-center text-xs font-medium uppercase tracking-wide first:border-l-0"
-                style={{ width: `${100 / Math.min(columns.length, VISIBLE_COLUMNS)}%`, color: 'var(--ink-mid)' }}
+                className={`min-w-0 flex-shrink-0 select-none truncate border-l border-line px-2 py-2 text-center text-xs font-medium uppercase tracking-wide first:border-l-0 ${headerDrag?.id === column.id ? 'bg-brand/15 text-brand' : headerDrag?.overId === column.id ? 'bg-brand/10 ring-1 ring-brand ring-inset' : ''}`}
+                style={{ width: `${100 / Math.min(columns.length, VISIBLE_COLUMNS)}%`, color: 'var(--ink-mid)', touchAction: 'none', WebkitTouchCallout: 'none' }}
                 title={column.headerTitle}
+                onPointerDown={(e) => {
+                  if (columns.length < 2 || e.button > 0 || e.isPrimary === false) return;
+                  try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch { /* synthetic pointer; no active capture */ }
+                  headerPress.start(e, { id: column.id, x: e.clientX });
+                }}
+                onContextMenu={headerPress.contextMenu}
+                onPointerMove={(e) => {
+                  if (dragRef.current) locateDragTarget(e.clientX);
+                  else headerPress.move(e);
+                }}
+                onPointerUp={() => endHeaderDrag(true)}
+                onPointerCancel={() => endHeaderDrag(false)}
+                onLostPointerCapture={() => endHeaderDrag(false)}
               >
                 {column.label}
               </div>
@@ -344,6 +395,14 @@ export function MobileDayView() {
           })}
         </div>
       </div>
+
+      {headerDrag && (
+        <div ref={headerGhostRef} aria-hidden="true" data-testid="mobile-day-header-drag-ghost"
+          className="pointer-events-none fixed z-[var(--z-popover)] -translate-x-1/2 rounded-md border border-brand bg-white px-3 py-2 text-xs font-medium text-brand shadow-lg"
+          style={{ left: dragRef.current?.x ?? 0, top: headerRowRef.current?.getBoundingClientRect().top ?? 0, maxWidth: '46vw' }}>
+          {columns.find(column => column.id === headerDrag.id)?.label}
+        </div>
+      )}
 
       {/* ── Grid row: [time ruler pane][pan scroller]. The scroller is
           touch-action: none — the manual pan engine owns every touch:
@@ -432,11 +491,12 @@ export function MobileDayView() {
                         data-slot-index={i}
                         className={`${isHour ? 'border-t border-line' : isHalfHour ? 'border-t border-dashed border-line' : 'border-t border-dotted border-line/30'}${isOccupied ? ' pointer-events-none' : ''}`}
                         style={{ height: slotHeight }}
-                        onPointerDown={(e) => startLongPress(slotMinutes, column.id, e)}
-                        onPointerMove={moveCancelLongPress}
-                        onPointerUp={cancelLongPress}
-                        onPointerLeave={cancelLongPress}
-                        onPointerCancel={cancelLongPress}
+                        onPointerDown={(e) => { if (!isMaster) slotPress.start(e, { minutes: slotMinutes, id: column.id }); }}
+                        onContextMenu={slotPress.contextMenu}
+                        onPointerMove={slotPress.move}
+                        onPointerUp={slotPress.cancel}
+                        onPointerLeave={slotPress.cancel}
+                        onPointerCancel={slotPress.cancel}
                       />
                     );
                   })}

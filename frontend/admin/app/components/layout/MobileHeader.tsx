@@ -97,7 +97,7 @@ export function MobileHeader({ action }: MobileHeaderProps) {
     <>
     <header
       data-testid="mobile-header"
-      className="sticky top-0 z-[var(--z-topbar)] flex items-center gap-2 text-white md:hidden"
+      className="sticky top-0 z-[var(--z-mobile-header)] flex items-center gap-2 text-white md:hidden"
       style={{
         backgroundColor: 'var(--sidebar-bg)',
         paddingTop: 'env(safe-area-inset-top, 0px)',

@@ -1,6 +1,7 @@
 'use client';
 
 import { MasterPicker } from '@/app/components/shared/MasterPicker';
+import { useIsMobile } from '@/hooks/useIsMobile';
 import { Combobox, type ComboboxOption } from '@/app/components/shared/Combobox';
 import type { Master, Service, Location } from '@memo/domain';
 
@@ -107,6 +108,7 @@ export function ActivityForm({
   containerTestId,
   testIds,
 }: ActivityFormProps) {
+  const { isMobile } = useIsMobile();
   const serviceOptions: ComboboxOption[] = services.map((s) => ({ value: s.id, label: s.name }));
   const locationOptions: ComboboxOption[] = locations.map((l) => ({
     value: l.id,
@@ -134,17 +136,16 @@ export function ActivityForm({
   const inputStyle = { borderColor: 'var(--line)' };
 
   return (
-    <div className="space-y-4 p-4" data-testid={containerTestId}>
-      {/* Row 1: Date/Time (owner request 18.12: Приватное + Длительность moved
-          under Услуга; Дата и время stands alone) */}
-      <div data-testid="settings-row-datetime">
+    <div className="space-y-4 p-4 max-md:grid max-md:grid-cols-12 max-md:gap-x-3 max-md:gap-y-4 max-md:space-y-0" data-testid={containerTestId}>
+      {/* Desktop: date/time alone. Mobile: date/time + private switch. */}
+      <div className="min-w-0 max-md:order-1 max-md:col-span-9" data-testid="settings-row-datetime">
         <label className="text-xs font-medium text-ink-mid block mb-1">
           Дата и время
         </label>
         <input
           id="settings-datetime"
           type="datetime-local"
-          className={inputClass}
+          className={`${inputClass} min-w-0 max-md:px-2`}
           style={inputStyle}
           value={values.startDateTime}
           onChange={(e) => onDateTimeChange(e.target.value)}
@@ -154,7 +155,7 @@ export function ActivityForm({
       </div>
 
       {/* Row 2: Service */}
-      <div className="flex-1" data-testid="select-service">
+      <div className="flex-1 min-w-0 max-md:order-3 max-md:col-span-12" data-testid="select-service">
         <label className="text-xs font-medium text-ink-mid block mb-1">
           Услуга
         </label>
@@ -170,14 +171,10 @@ export function ActivityForm({
         />
       </div>
 
-      {/* Row 3: Private toggle + Duration — ONE row on the phone too
-          (owner request 18.12). items-start: the two LABELS align on top —
-          items-end shoved the toggle column down and read crooked. Both
-          halves are flex-1 — the same split as Возраст/Вместимость below,
-          so Длительность lines up vertically with Вместимость (owner
-          request 18.12, round 2). */}
-      <div className="flex gap-3 items-start" data-testid="settings-row-private-duration">
-        <div className="flex flex-col items-start gap-1.5 flex-1">
+      {/* Desktop keeps the private/duration row; mobile promotes both
+          children into their respective grid rows without duplicating inputs. */}
+      <div className="flex gap-3 items-start max-md:contents" data-testid="settings-row-private-duration">
+        <div className="flex flex-col items-start gap-1.5 flex-1 min-w-0 max-md:order-2 max-md:col-span-3 max-md:items-center">
           <span className="text-xs font-medium text-ink-mid">Приватное</span>
           <button
             type="button"
@@ -185,7 +182,7 @@ export function ActivityForm({
             aria-checked={values.isPrivate}
             onClick={onPrivateToggle}
             disabled={disabled}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors max-md:mt-2 ${
               values.isPrivate ? 'bg-brand' : 'bg-ink-faint'
             }`}
             data-testid={testIds?.privateToggle ?? 'toggle-private'}
@@ -197,7 +194,7 @@ export function ActivityForm({
             />
           </button>
         </div>
-        <div className="flex-1">
+        <div className={`flex-1 min-w-0 max-md:order-5 ${capacityHidden ? 'max-md:col-span-6' : 'max-md:col-span-4'}`}>
           <label className="text-xs font-medium text-ink-mid block mb-1" htmlFor="settings-duration">
             Длительность
           </label>
@@ -220,10 +217,9 @@ export function ActivityForm({
         </div>
       </div>
 
-      {/* Row 4: Age (read-only) + Capacity — ONE row on the phone too
-          (owner request 18.12). */}
-      <div className="flex gap-3" data-testid="settings-row-age-capacity">
-        <div className="flex-1">
+      {/* Desktop: age/capacity. Mobile: capacity/duration/age. */}
+      <div className="flex gap-3 max-md:contents" data-testid="settings-row-age-capacity">
+        <div className={`flex-1 min-w-0 max-md:order-6 ${capacityHidden ? 'max-md:col-span-6' : 'max-md:col-span-4'}`}>
           <label className="text-xs font-medium text-ink-mid block mb-1">
             Возраст
           </label>
@@ -237,9 +233,9 @@ export function ActivityForm({
         </div>
         {/* GH #595 §4.2: при 2+ локациях поле скрыто — умолчание берёт каждый зал */}
         {!capacityHidden && (
-          <div className="flex-1">
+          <div className="flex-1 min-w-0 max-md:order-4 max-md:col-span-4">
             <label className="text-xs font-medium text-ink-mid block mb-1" htmlFor="settings-capacity">
-              Вместимость
+              {isMobile ? 'Мест' : 'Вместимость'}
             </label>
             {/* GH #551: границы 0–99 (0 = «запись закрыта» — легальное значение,
                 прежний min 1 снят); состояние поля number | '' — пустое никогда
@@ -268,14 +264,14 @@ export function ActivityForm({
       {/* GH #595 §4.2: подсказка вместо скрытого поля вместимости; aria-live —
           задизейбленная кнопка не анонсирует причину скринридеру. */}
       {capacityHidden && capacityHint && (
-        <p data-testid={testIds?.capacityHint} aria-live="polite" className="text-xs">
+        <p data-testid={testIds?.capacityHint} aria-live="polite" className="text-xs max-md:order-7 max-md:col-span-12">
           {capacityHint}
         </p>
       )}
 
       {/* Tariffs */}
       {selectedService?.tariffs && selectedService.tariffs.length > 0 && (
-        <div className="space-y-1" data-testid={testIds?.tariffs}>
+        <div className="space-y-1 max-md:order-10 max-md:col-span-12" data-testid={testIds?.tariffs}>
           <span className="text-xs font-medium text-ink-mid">Тарифы:</span>
           {selectedService.tariffs.map((tariff) => (
             <div key={tariff.id} className="flex items-center justify-between text-sm px-2 py-1 bg-surface rounded">
@@ -287,8 +283,8 @@ export function ActivityForm({
       )}
 
       {/* Row 5: Master + Location */}
-      <div className="flex gap-3 max-md:flex-col" data-testid="settings-row-master-location">
-        <div className="flex-1">
+      <div className="flex gap-3 max-md:contents" data-testid="settings-row-master-location">
+        <div className="flex-1 min-w-0 max-md:order-9 max-md:col-span-12">
           <label className="text-xs font-medium text-ink-mid block mb-1" htmlFor="settings-master">
             Мастер
           </label>
@@ -301,7 +297,7 @@ export function ActivityForm({
             containerTestId={testIds?.masterContainer}
           />
         </div>
-        <div className="flex-1" data-testid="select-location">
+        <div className="flex-1 min-w-0 max-md:order-8 max-md:col-span-12" data-testid="select-location">
           {locationField.mode === 'multi' ? (
             /* GH #595 §4.1: create — группа чекбоксов; имя группы через
                <fieldset><legend>, каждая строка — настоящий <label> (без

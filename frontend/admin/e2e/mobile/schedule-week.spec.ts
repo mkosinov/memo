@@ -237,3 +237,28 @@ test.describe('#808 — cold load on a mid-week «today» (initial scroll)', () 
     await expect(page.getByTestId('mobile-week-day-0')).not.toBeInViewport();
   });
 });
+
+test('a firm second swipe at the week edge navigates one week and lands at the near edge', async ({ page }) => {
+  await installReferenceWeekClock(page);
+  await gotoMobileScheduleWeek(page);
+  const scroller = page.getByTestId('mobile-week-scroll');
+  const cdp = await page.context().newCDPSession(page);
+  const swipe = async (direction: 'next' | 'previous') => {
+    const box = (await scroller.boundingBox())!;
+    const startX = box.x + box.width * (direction === 'next' ? 0.8 : 0.2);
+    const endX = box.x + box.width * (direction === 'next' ? 0.2 : 0.8);
+    const y = box.y + Math.min(box.height / 2, 60);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: startX, y }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: endX, y }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  await scroller.evaluate(el => { el.scrollLeft = el.scrollWidth - el.clientWidth; });
+  await expect.poll(() => scroller.evaluate(el => el.scrollWidth - el.clientWidth - el.scrollLeft)).toBeLessThan(3);
+  await swipe('next');
+  await expect(page).toHaveURL(new RegExp(`date=${addDaysIso(SEED_WEEK_MONDAY, 7)}`));
+  await expect.poll(() => scroller.evaluate(el => el.scrollLeft)).toBeLessThan(3);
+  await swipe('previous');
+  await expect(page).toHaveURL(new RegExp(`date=${SEED_WEEK_MONDAY}`));
+  await expect.poll(() => scroller.evaluate(el => el.scrollWidth - el.clientWidth - el.scrollLeft)).toBeLessThan(3);
+  await cdp.detach();
+});

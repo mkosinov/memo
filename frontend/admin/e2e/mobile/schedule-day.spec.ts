@@ -22,8 +22,7 @@ import { gotoMobileScheduleDay, gotoMobileScheduleWeek, expectDesktopChromeAbsen
  *     (shortTitle || title), and each busy column carries its own cards;
  *   - the day view is ALSO available «по мастерам» (?col=masters through
  *     the view selector) — the columns are ALL ACTIVE masters
- *     (`mobile-day-master-*`), and a LONG-PRESS (1000ms since acceptance
- *     18.12; the simple tap does nothing) on an empty slot opens the create
+ *     (`mobile-day-master-*`), and a LONG-PRESS (500ms fallback since 02.01; the simple tap does nothing) on an empty slot opens the create
  *     form with the COLUMN's entity substituted (locations mode → locationId
  *     pre-checked, masters mode → masterId preselected);
  *   - the desktop-only chrome (date arrows, stamp toggle) and both desktop
@@ -286,7 +285,7 @@ test.describe('#808 — входы создания (сценарии 2–3): о
     // test above); the substitution under test is locationId → column entity.
     await gotoMobileScheduleDay(page, SEED_DAY, 'locations');
 
-    // Press the slot 1300ms (LONG_PRESS_MS = 1000 since acceptance 18.12;
+    // Press the slot 1300ms (MOBILE_LONG_PRESS_MS = 500;
     // the simple tap intentionally does nothing — the same dispatched
     // pointerdown/up idiom as the masters-mode test below: a real wait
     // passes the threshold, the release click is never dispatched).
@@ -384,7 +383,7 @@ test.describe('#808 acceptance 16.12 — день по мастерам и до�
 
     await gotoMobileScheduleDay(page, SEED_DAY, 'masters');
 
-    // Press the slot 1300ms (LONG_PRESS_MS = 1000 since acceptance 18.12):
+    // Press the slot 1300ms (MOBILE_LONG_PRESS_MS = 500):
     // a dispatched pointerdown starts the timer, a real wait passes it,
     // pointerup releases — the release click is never dispatched, so nothing
     // can swallow it. (Playwright's tap has no delay option in the installed
@@ -424,7 +423,7 @@ test.describe('#808 acceptance 16.12 — день по мастерам и до�
     // Hold 1300ms at the canvas top edge (the 09:00 grid start — the seed's
     // earliest card is 10:00, so the press point is empty background and
     // hits the canvas element itself, the startCanvasPress guard;
-    // LONG_PRESS_MS = 1000 since acceptance 18.12). The press is dispatched
+    // MOBILE_LONG_PRESS_MS = 500). The press is dispatched
     // with real coordinates (startCanvasPress derives the snapped minutes
     // from clientY); only the DAY is asserted exactly here, the
     // position-derived time is not.
@@ -465,4 +464,67 @@ test('mobile day and week keep the final hour fully visible after scrolling to t
     await expect(ruler.getByText('20:00', { exact: true })).toBeInViewport({ ratio: 1 });
     await expect(scroller).toBeInViewport({ ratio: 1 });
   }
+});
+
+test('mobile day can hide empty columns and retains preference when switching day modes', async ({ page }) => {
+  await installReferenceWeekClock(page);
+  const { idle } = resolveDayLocations();
+  await gotoMobileScheduleDay(page, SEED_DAY, 'locations');
+  const idleHeader = page.getByTestId(`mobile-day-location-${idle[0].id}-header`);
+  await expect(idleHeader).toBeAttached();
+  await page.getByTestId('view-selector').tap();
+  const toggle = page.getByRole('menuitemcheckbox', { name: 'Скрывать пустые столбцы' });
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await toggle.tap();
+  await expect(idleHeader).toHaveCount(0);
+  await page.getByTestId('view-masters').tap();
+  await page.getByTestId('view-selector').tap();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('view-locations').tap();
+  await expect(idleHeader).toHaveCount(0);
+  await page.getByTestId('view-selector').tap();
+  await toggle.tap();
+  await expect(idleHeader).toBeAttached();
+});
+
+test('mobile location column can be long-pressed and reordered; user order survives reload', async ({ page }) => {
+  await installReferenceWeekClock(page);
+  await gotoMobileScheduleDay(page, SEED_DAY, 'locations');
+  const headers = page.locator('[data-testid^="mobile-day-location-"][data-testid$="-header"]');
+  await expect(headers.nth(1)).toBeVisible();
+  const before = await headers.evaluateAll(els => els.map(el => el.getAttribute('data-testid')));
+  const first = (await headers.nth(0).boundingBox())!;
+  const second = (await headers.nth(1).boundingBox())!;
+  const cdp = await page.context().newCDPSession(page);
+  const y = first.y + first.height / 2;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: first.x + first.width / 2, y }] });
+  await expect(page.getByTestId('mobile-day-header-drag-ghost')).toBeVisible({ timeout: 3000 });
+  const saved = page.waitForResponse(resp => resp.url().includes('/api/v1/my/admin/settings') && resp.request().method() === 'PATCH', { timeout: 30_000 });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: second.x + second.width / 2, y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  expect((await saved).ok()).toBeTruthy();
+  await expect.poll(() => headers.evaluateAll(els => els.map(el => el.getAttribute('data-testid'))))
+    .toEqual([before[1], before[0], ...before.slice(2)]);
+  await page.reload();
+  await expect.poll(() => headers.evaluateAll(els => els.map(el => el.getAttribute('data-testid'))))
+    .toEqual([before[1], before[0], ...before.slice(2)]);
+  await cdp.detach();
+});
+
+test('zoom popup is painted above the mobile toolbar', async ({ page }) => {
+  await installReferenceWeekClock(page);
+  await gotoMobileScheduleDay(page);
+  await page.getByTestId('zoom-button').tap();
+  const popup = page.getByTestId('zoom-popup');
+  await expect(popup).toBeVisible();
+  const firstOption = popup.getByRole('menuitem').first();
+  // Element hit test checks that the sibling toolbar does not cover the
+  // popup, rather than only testing CSS visibility.
+  expect(await firstOption.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return top !== null && el.contains(top);
+  })).toBe(true);
+  await firstOption.tap();
+  await expect(popup).toHaveCount(0);
 });

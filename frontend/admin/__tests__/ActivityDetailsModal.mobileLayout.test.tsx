@@ -342,25 +342,27 @@ describe('#808: TabNav — horizontal strip below md, ≥44px triggers', () => {
 // ─── 4. ActivityForm: layout below md (owner request 18.12) ────────────────
 
 describe('#808: ActivityForm layout below md', () => {
-  it('private + duration share ONE row below md (owner request 18.12 — no stacking)', () => {
+  it('mobile date and private switch share the first grid row; desktop rows stay intact', () => {
     renderActivityForm();
-    const row = screen.getByTestId('settings-row-private-duration');
-    expect(row.className).toContain('flex');
-    expect(row.className).not.toMatch(/(?:^|\s)max-md:flex-col/);
+    expect(screen.getByTestId('settings-row-datetime')).toHaveClass('max-md:order-1', 'max-md:col-span-9');
+    expect(screen.getByTestId('toggle-private').parentElement).toHaveClass('max-md:order-2', 'max-md:col-span-3');
+    expect(screen.getByTestId('settings-row-private-duration')).toHaveClass('flex', 'max-md:contents');
+    expect(screen.getByTestId('select-service')).toHaveClass('max-md:order-3', 'max-md:col-span-12');
   });
 
-  it('age + capacity share ONE row below md (owner request 18.12 — no stacking)', () => {
+  it('capacity, duration and age share one mobile row with four tracks each', () => {
     renderActivityForm();
-    const row = screen.getByTestId('settings-row-age-capacity');
-    expect(row.className).toContain('flex');
-    expect(row.className).not.toMatch(/(?:^|\s)max-md:flex-col/);
+    expect(screen.getByTestId('input-capacity').parentElement).toHaveClass('max-md:order-4', 'max-md:col-span-4');
+    expect(screen.getByTestId('input-duration').parentElement).toHaveClass('max-md:order-5', 'max-md:col-span-4');
+    expect(screen.getByTestId('age-display').parentElement).toHaveClass('max-md:order-6', 'max-md:col-span-4');
   });
 
-  it('master + location still stacks below md, desktop flex row stays pinned', () => {
+  it('location comes before master on mobile and desktop flex row remains', () => {
     renderActivityForm();
     const row = screen.getByTestId('settings-row-master-location');
-    expect(row.className).toContain('flex');
-    expect(row.className).toMatch(/(?:^|\s)max-md:flex-col/);
+    expect(row).toHaveClass('flex', 'max-md:contents');
+    expect(screen.getByTestId('select-location')).toHaveClass('max-md:order-8', 'max-md:col-span-12');
+    expect(row.firstElementChild).toHaveClass('max-md:order-9', 'max-md:col-span-12');
   });
 
   it('inputs carry the ≥44px mobile target, desktop padding unchanged', () => {

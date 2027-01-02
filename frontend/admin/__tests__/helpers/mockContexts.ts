@@ -122,6 +122,8 @@ export function createMockScheduleView(
     filterLocationIds: [],
     setFilterMasterIds: vi.fn(),
     setFilterLocationIds: vi.fn(),
+    hideEmptyMobileColumns: false,
+    setHideEmptyMobileColumns: vi.fn(),
     stamp: { masterId: null, serviceId: null, locations: new Set(), ready: false },
     setStamp: vi.fn(),
     currentWeek: new Date('2026-06-01'),

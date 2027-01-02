@@ -161,6 +161,7 @@ body.delete-mode [data-testid^="activity-"]:hover {
   --z-sidebar: 30;        /* Menubar */
   --z-drag-ghost: 30;     /* drag/stamp-призраки в колонке */
   --z-topbar: 40;         /* Topbar */
+  --z-mobile-header: 41;  /* mobile header and its zoom popup above Topbar */
   --z-popover: 50;        /* кластер поповеров и дропдаунов */
   --z-drag-active: 50;    /* активный drag (ActivityCard) */
   --z-drag-chip: 60;      /* чип/метка при drag */

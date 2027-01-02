@@ -20,6 +20,8 @@ export interface ScheduleViewContextType extends ScheduleView {
   filterLocationIds: string[];
   setFilterMasterIds: (ids: string[]) => void;
   setFilterLocationIds: (ids: string[]) => void;
+  hideEmptyMobileColumns: boolean;
+  setHideEmptyMobileColumns: (hide: boolean) => void;
   stamp: StampState;
   setStamp: React.Dispatch<React.SetStateAction<StampState>>;
 }
@@ -39,6 +41,7 @@ export function ScheduleViewProvider({ children, locationsOnly = false }: { chil
 
   const [filterMasterIds, setFilterMasterIds] = useState<string[]>([]);
   const [filterLocationIds, setFilterLocationIds] = useState<string[]>([]);
+  const [hideEmptyMobileColumns, setHideEmptyMobileColumns] = useState(false);
 
   // Memoize context value
   const contextValue = useMemo(() => ({
@@ -47,9 +50,10 @@ export function ScheduleViewProvider({ children, locationsOnly = false }: { chil
     filterLocationIds,
     setFilterMasterIds,
     setFilterLocationIds,
+    hideEmptyMobileColumns, setHideEmptyMobileColumns,
     stamp,
     setStamp,
-  }), [view, filterMasterIds, filterLocationIds, stamp]);
+  }), [view, filterMasterIds, filterLocationIds, hideEmptyMobileColumns, stamp]);
 
   return (
     <ScheduleViewContext.Provider value={contextValue}>

@@ -304,7 +304,7 @@ describe('MobileDayView (#808)', () => {
     });
   });
 
-  describe('create entry (long-press ≥1s → форма с подстановкой локации)', () => {
+  describe('create entry (long-press ≈500ms → форма с подстановкой локации)', () => {
     it('LONG-PRESSING an empty slot opens the create modal with the column location + selected day', async () => {
       renderMobileDayView({
         activities: DAY_ACTIVITIES,
@@ -312,10 +312,10 @@ describe('MobileDayView (#808)', () => {
       });
       expect(screen.queryByTestId('activity-details-modal')).not.toBeInTheDocument();
       // Slot 4 of loc_b = 540 + 4*30 = 660 (11:00) — free. The still press
-      // holds past LONG_PRESS_MS = 1000 (acceptance 18.12); the fired timer
+      // holds past MOBILE_LONG_PRESS_MS = 500; the fired timer
       // opens the modal — the later pointerUp cannot cancel it.
-      fireEvent.pointerDown(screen.getByTestId('mobile-day-slot-loc_b-4'));
-      await new Promise((resolve) => setTimeout(resolve, 1100));
+      fireEvent.pointerDown(screen.getByTestId('mobile-day-slot-loc_b-4'), { isPrimary: true, pointerId: 1, pointerType: 'touch' });
+      await new Promise((resolve) => setTimeout(resolve, 650));
       fireEvent.pointerUp(screen.getByTestId('mobile-day-slot-loc_b-4'));
       const modal = screen.getByTestId('activity-details-modal');
       expect(modal).toHaveAttribute('data-mode', 'create');
@@ -340,8 +340,8 @@ describe('MobileDayView (#808)', () => {
         activities: DAY_ACTIVITIES,
         locations: [LOC_A, LOC_B, LOC_C],
       });
-      fireEvent.pointerDown(screen.getByTestId('mobile-day-slot-loc_a-6')); // 12:00 — free
-      await new Promise((resolve) => setTimeout(resolve, 1100));
+      fireEvent.pointerDown(screen.getByTestId('mobile-day-slot-loc_a-6'), { isPrimary: true, pointerId: 1, pointerType: 'touch' }); // 12:00 — free
+      await new Promise((resolve) => setTimeout(resolve, 650));
       fireEvent.pointerUp(screen.getByTestId('mobile-day-slot-loc_a-6'));
       const modal = screen.getByTestId('activity-details-modal');
       expect(JSON.parse(modal.getAttribute('data-create-defaults')!)).toMatchObject({
@@ -391,4 +391,45 @@ describe('MobileDayView (#808)', () => {
       );
     });
   });
+});
+
+describe('mobile day view compact columns', () => {
+  it('hides empty locations without changing the saved order or filter', () => {
+    renderMobileDayView({ activities: DAY_ACTIVITIES, locations: [LOC_A, LOC_B, LOC_C], hideEmptyMobileColumns: true });
+    expect(screen.getByTestId('mobile-day-location-loc_a')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-day-location-loc_b')).toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-day-location-loc_c')).not.toBeInTheDocument();
+    expect(vi.mocked(useUserSettings).mock.results[0].value.setColumnOrder).not.toHaveBeenCalled();
+  });
+
+  it('all-empty day offers to show the columns again', () => {
+    const setHideEmptyMobileColumns = vi.fn();
+    renderMobileDayView({ activities: [], locations: [LOC_A, LOC_B], hideEmptyMobileColumns: true, setHideEmptyMobileColumns });
+    fireEvent.click(screen.getByRole('button', { name: 'Показать все столбцы' }));
+    expect(setHideEmptyMobileColumns).toHaveBeenCalledWith(false);
+  });
+
+  it('system context menu opens the empty slot without waiting a second', () => {
+    renderMobileDayView({ activities: DAY_ACTIVITIES, locations: [LOC_A, LOC_B] });
+    const slot = screen.getByTestId('mobile-day-slot-loc_b-4');
+    fireEvent.pointerDown(slot, { isPrimary: true, pointerId: 1, pointerType: 'touch' });
+    fireEvent.contextMenu(slot);
+    expect(screen.getByTestId('activity-details-modal')).toHaveAttribute('data-mode', 'create');
+  });
+});
+
+it('long-press header drag writes the reordered complete location list', () => {
+  renderMobileDayView({ activities: DAY_ACTIVITIES, locations: [LOC_A, LOC_B, LOC_C], hideEmptyMobileColumns: true });
+  const scroller = screen.getByTestId('mobile-day-scroll');
+  Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 360 });
+  vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({ x: 34, y: 0, left: 34, top: 0, width: 360, height: 600, right: 394, bottom: 600, toJSON: () => ({}) });
+  const header = screen.getByTestId('mobile-day-location-loc_a-header');
+  fireEvent.pointerDown(header, { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 10 });
+  fireEvent.contextMenu(header);
+  expect(screen.getByTestId('mobile-day-header-drag-ghost')).toBeInTheDocument();
+  fireEvent.pointerMove(header, { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 290, clientY: 10 });
+  fireEvent.pointerUp(header, { pointerId: 1, pointerType: 'touch', isPrimary: true });
+  expect(vi.mocked(useUserSettings).mock.results[0].value.setColumnOrder).toHaveBeenCalledWith(
+    'locations', ['loc_b', 'loc_a', 'loc_c'],
+  );
 });

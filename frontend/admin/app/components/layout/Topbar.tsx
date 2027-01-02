@@ -75,6 +75,7 @@ export function Topbar() {
     filterLocationIds,
     setFilterMasterIds,
     setFilterLocationIds,
+    hideEmptyMobileColumns, setHideEmptyMobileColumns,
   } = useScheduleView();
   const {
     cellHeight,
@@ -365,6 +366,17 @@ export function Topbar() {
                   </button>
                 );
               })}
+              {!desktopOnly && viewMode === 'day' && (
+                <button type="button" role="menuitemcheckbox" aria-checked={Boolean(hideEmptyMobileColumns)}
+                  data-testid="hide-empty-mobile-columns"
+                  onClick={() => setHideEmptyMobileColumns(!hideEmptyMobileColumns)}
+                  className="mt-1 flex w-full items-center gap-2 border-t border-line px-3 py-2 text-left text-xs text-ink">
+                  <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-current text-brand">
+                    {hideEmptyMobileColumns ? '✓' : ''}
+                  </span>
+                  Скрывать пустые столбцы
+                </button>
+              )}
             </div>
           )}
         </div>

@@ -25,10 +25,15 @@ const SETTLE_MS = 160;      // column snap settle animation length
  * getSnapUnit: px width of one snap column (0 disables the settle).
  * Returns the ref to attach to the scroller element.
  */
-export function useTouchPanScroll(getSnapUnit: () => number) {
+// An intentional second swipe from a boundary is distinct from ordinary
+// swiping/momentum INTO that boundary. Only direct finger travel can qualify.
+export const WEEK_EDGE_SWIPE_PX = 64;
+export function useTouchPanScroll(getSnapUnit: () => number, onEdgeSwipe?: (direction: 'previous' | 'next') => void) {
   const ref = useRef<HTMLDivElement | null>(null);
   const getSnapUnitRef = useRef(getSnapUnit);
   getSnapUnitRef.current = getSnapUnit;
+  const onEdgeSwipeRef = useRef(onEdgeSwipe);
+  onEdgeSwipeRef.current = onEdgeSwipe;
 
   useEffect(() => {
     // The scroller mounts LATER than this effect (the week view renders a
@@ -48,6 +53,9 @@ export function useTouchPanScroll(getSnapUnit: () => number) {
     let vy = 0;
     let momentum = 0;
     let settle = 0;
+    let startEdge: 'previous' | 'next' | null = null;
+    let edgeTravel = 0;
+    let gestureActive = false;
 
     const stopAnimations = () => {
       if (momentum) {
@@ -85,8 +93,14 @@ export function useTouchPanScroll(getSnapUnit: () => number) {
 
     const onTouchStart = (e: TouchEvent) => {
       stopAnimations();
-      const t = e.touches[0];
       axis = 'none';
+      startEdge = null;
+      edgeTravel = 0;
+      gestureActive = e.touches.length === 1;
+      if (!gestureActive || !attachedEl) return;
+      if (attachedEl.scrollLeft <= 2) startEdge = 'previous';
+      else if (maxLeft() - attachedEl.scrollLeft <= 2) startEdge = 'next';
+      const t = e.touches[0];
       startX = lastX = t.clientX;
       startY = lastY = t.clientY;
       lastT = performance.now();
@@ -97,7 +111,11 @@ export function useTouchPanScroll(getSnapUnit: () => number) {
     const onTouchMove = (e: TouchEvent) => {
       // touch-action: none — we own this gesture entirely.
       e.preventDefault();
-      if (!attachedEl) return;
+      if (!attachedEl || !gestureActive || e.touches.length !== 1) {
+        gestureActive = false;
+        startEdge = null;
+        return;
+      }
       const el = attachedEl;
       const t = e.touches[0];
       const now = performance.now();
@@ -117,6 +135,15 @@ export function useTouchPanScroll(getSnapUnit: () => number) {
       }
       if (axis === 'x') {
         el.scrollLeft = Math.max(0, Math.min(maxLeft(), el.scrollLeft + dx));
+        if (startEdge) {
+          const outward = startEdge === 'previous' ? -dx : dx;
+          edgeTravel = Math.max(0, edgeTravel + outward);
+          // Starting at an edge, then moving back into the week, is a normal pan.
+          if ((startEdge === 'previous' && el.scrollLeft > 2) ||
+              (startEdge === 'next' && maxLeft() - el.scrollLeft > 2)) {
+            startEdge = null;
+          }
+        }
         vx = 0.8 * vx + 0.2 * (dx / dt);
       } else {
         el.scrollTop = Math.max(0, Math.min(maxTop(), el.scrollTop + dy));
@@ -125,8 +152,17 @@ export function useTouchPanScroll(getSnapUnit: () => number) {
     };
 
     const onTouchEnd = () => {
-      if (!attachedEl) return;
+      if (!attachedEl || !gestureActive) return;
+      gestureActive = false;
       const el = attachedEl;
+      if (axis === 'x' && startEdge && edgeTravel >= WEEK_EDGE_SWIPE_PX && onEdgeSwipeRef.current) {
+        const direction = startEdge;
+        startEdge = null;
+        stopAnimations();
+        onEdgeSwipeRef.current(direction);
+        return;
+      }
+      startEdge = null;
       if (axis === 'x') {
         if (Math.abs(vx) > MOMENTUM_STOP) {
           const step = () => {
@@ -153,16 +189,23 @@ export function useTouchPanScroll(getSnapUnit: () => number) {
       }
     };
 
+    const onTouchCancel = () => {
+      gestureActive = false;
+      startEdge = null;
+      stopAnimations();
+      if (axis === 'x') settleX();
+    };
+
     const attach = (el: HTMLDivElement) => {
       el.addEventListener('touchstart', onTouchStart, { passive: true });
       el.addEventListener('touchmove', onTouchMove, { passive: false });
       el.addEventListener('touchend', onTouchEnd, { passive: true });
-      el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+      el.addEventListener('touchcancel', onTouchCancel, { passive: true });
       detach = () => {
         el.removeEventListener('touchstart', onTouchStart);
         el.removeEventListener('touchmove', onTouchMove);
         el.removeEventListener('touchend', onTouchEnd);
-        el.removeEventListener('touchcancel', onTouchEnd);
+        el.removeEventListener('touchcancel', onTouchCancel);
       };
     };
 

@@ -15,6 +15,7 @@ import { getGroupForActivity } from '@/app/components/schedule/DayColumn';
 import { DAYS, isSameDay } from '@/lib/utils';
 import { formatTime, generateTimeSlots, getMonday, toISODate } from '@/lib/datetime';
 import { useTouchPanScroll } from '@/hooks/useTouchPanScroll';
+import { useMobileLongPress } from '@/hooks/useMobileLongPress';
 
 // #808 spec «Расписание — вид «Неделя»»: mobile week overview. Columns are
 // the days of the viewed week, two fit on screen («сегодня + завтра»), a
@@ -48,9 +49,6 @@ const RULER_WIDTH = 34;
     strip starts after the ruler margin, like the scroller starts after the
     ruler pane), so cells stay aligned with grid columns. */
 const DAY_COLUMN_WIDTH = `${100 / VISIBLE_COLUMNS}%`;
-/** Long-press duration before the create form opens (ms). Owner request
-    18.12: the hold must be ≥1 second (day view uses the same threshold). */
-const LONG_PRESS_MS = 1000;
 
 export function MobileWeekView() {
   const {
@@ -63,7 +61,7 @@ export function MobileWeekView() {
     gridStartMinutes,
     gridEndMinutes,
   } = useScheduleData();
-  const { currentWeek, openDayView } = useScheduleView();
+  const { currentWeek, openDayView, setSelectedDay } = useScheduleView();
   const gridSettings = useGridSettings();
 
   // Compact default (see constant above) + subtree re-provision so
@@ -147,21 +145,29 @@ export function MobileWeekView() {
   const today = new Date();
   // «сегодня + завтра» — the initial scroll lands on today's column when the
   // viewed week contains it; otherwise the week starts at Monday.
-  const initialDay = Math.max(
-    0,
-    days.findIndex((d) => isSameDay(d, today)),
+  const weekKey = toISODate(currentWeek);
+  const edgeLanding = useRef<{ week: string; index: number } | null>(null);
+  const navigatingEdge = useRef<string | null>(null);
+  const initialDay = edgeLanding.current?.week === weekKey ? edgeLanding.current.index : Math.max(
+    0, days.findIndex((d) => isSameDay(d, today)),
   );
 
-  // #808 acceptance (round 4-ter): ONE scroller with touch-action: none and
-  // a manual pan engine (useTouchPanScroll) — axis-locked, with momentum and
-  // a column snap settle. Native touch panning failed twice: free both-axis
-  // panning drifted the columns on vertical swipes, and per-axis touch-action
-  // routing (nested pan-y/pan-x scrollers) scrolled nothing on Android
-  // Chrome (strict touch-action intersection over the ancestor chain).
-  // The hook syncs the getter through a ref every render — a plain closure
-  // is correct (and avoids a self-referencing useCallback over panRef).
+  // Direct edge swipe moves exactly one week; the landing side is preserved
+  // even when the new week has no "today" column. The date/URL writer keeps
+  // current filters and other parameters unchanged.
   const panRef = useTouchPanScroll(
     () => (panRef.current ? panRef.current.clientWidth / VISIBLE_COLUMNS : 0),
+    (direction) => {
+      if (navigatingEdge.current === weekKey) return;
+      navigatingEdge.current = weekKey;
+      const next = new Date(currentWeek);
+      next.setDate(next.getDate() + (direction === 'next' ? 7 : -7));
+      edgeLanding.current = {
+        week: toISODate(next),
+        index: direction === 'next' ? 0 : days.length - VISIBLE_COLUMNS,
+      };
+      setSelectedDay(next);
+    },
   );
   const rowRef = useRef<HTMLDivElement>(null);
   // Restoration-proof «сегодня + завтра» positioning (#808 acceptance): on a
@@ -174,11 +180,20 @@ export function MobileWeekView() {
   // effect keys on `loading` too (#808 cold-load fix).
   const gridTouched = useRef(false);
   useEffect(() => {
+    gridTouched.current = false;
+    navigatingEdge.current = null;
+    if (edgeLanding.current?.week !== weekKey) edgeLanding.current = null;
+  }, [weekKey]);
+  useEffect(() => {
     const el = panRef.current;
     const row = rowRef.current;
-    if (!el || !row || loading || initialDay <= 0 || el.clientWidth <= 0) return;
+    if (!el || !row || loading || el.clientWidth <= 0) return;
+    if (initialDay === 0 && edgeLanding.current?.week !== weekKey) {
+      el.scrollLeft = 0;
+      return;
+    }
     const colWidth = el.clientWidth / VISIBLE_COLUMNS;
-    const target = initialDay * colWidth;
+    const target = initialDay * colWidth; // native scrollLeft clamps at the last two columns
     const onGesture = () => {
       gridTouched.current = true;
     };
@@ -199,7 +214,7 @@ export function MobileWeekView() {
       row.removeEventListener('wheel', onGesture);
     };
     // panRef is the stable hook ref — listed for the linter, never changes.
-  }, [initialDay, loading, panRef]);
+  }, [initialDay, loading, panRef, weekKey]);
 
   // Day headers live in a separate fixed-height row ABOVE the grid (they must
   // stay visible while the grid scrolls vertically), and the time ruler lives
@@ -239,37 +254,20 @@ export function MobileWeekView() {
   // is a DAY — no location/master substitution here (the day view
   // substitutes its column entity). A still 500ms press fires; a move over
   // ~8px (scroll intent) or an early release cancels.
-  const canvasPress = useRef<{ timer: ReturnType<typeof setTimeout> | null; x: number; y: number }>({
-    timer: null,
-    x: 0,
-    y: 0,
+  const canvasPress = useMobileLongPress(({ day, minutes }: { day: Date; minutes: number }) => {
+    setModalCreateDay(day);
+    setModalCreateMinutes(minutes);
+    setModalActivity(null);
+    setModalMode('create');
+    setModalOpen(true);
   });
-  const cancelCanvasPress = useCallback(() => {
-    if (canvasPress.current.timer) clearTimeout(canvasPress.current.timer);
-    canvasPress.current.timer = null;
-  }, []);
-  const startCanvasPress = useCallback(
-    (dayIndex: number, e: React.PointerEvent<HTMLDivElement>) => {
-      // GH #809: the master's week is read-only — the long-press creation
-      // fires nothing in his session.
-      if (isMaster) return;
-      if (e.target !== e.currentTarget) return; // empty background only
-      cancelCanvasPress();
-      canvasPress.current.x = e.clientX;
-      canvasPress.current.y = e.clientY;
-      const canvasRect = e.currentTarget.getBoundingClientRect();
-      const minutes = gridStartMinutes + ((e.clientY - canvasRect.top) * 30) / weekCellHeight;
-      const snapped = Math.max(gridStartMinutes, Math.floor(minutes / 30) * 30);
-      canvasPress.current.timer = setTimeout(() => {
-        setModalCreateDay(days[dayIndex]);
-        setModalCreateMinutes(snapped);
-        setModalActivity(null);
-        setModalMode('create');
-        setModalOpen(true);
-      }, LONG_PRESS_MS);
-    },
-    [isMaster, cancelCanvasPress, days, gridStartMinutes, weekCellHeight],
-  );
+  const startCanvasPress = (dayIndex: number, e: React.PointerEvent<HTMLDivElement>) => {
+    if (isMaster || e.target !== e.currentTarget) return;
+    const canvasRect = e.currentTarget.getBoundingClientRect();
+    const minutes = gridStartMinutes + ((e.clientY - canvasRect.top) * 30) / weekCellHeight;
+    const snapped = Math.max(gridStartMinutes, Math.floor(minutes / 30) * 30);
+    canvasPress.start(e, { day: days[dayIndex], minutes: snapped });
+  };
 
   // Same master lookup shape as the desktop DayColumn: a prebuilt id map
   // instead of a per-card find over the masters array.
@@ -417,17 +415,11 @@ export function MobileWeekView() {
                   backgroundImage: `repeating-linear-gradient(to bottom, var(--line) 0px, var(--line) 1px, transparent 1px, transparent ${hourLinePx}px)`,
                 }}
                 onPointerDown={(e) => startCanvasPress(i, e)}
-                onPointerMove={(e) => {
-                  if (
-                    Math.abs(e.clientY - canvasPress.current.y) > 8 ||
-                    Math.abs(e.clientX - canvasPress.current.x) > 8
-                  ) {
-                    cancelCanvasPress();
-                  }
-                }}
-                onPointerUp={cancelCanvasPress}
-                onPointerLeave={cancelCanvasPress}
-                onPointerCancel={cancelCanvasPress}
+                onContextMenu={canvasPress.contextMenu}
+                onPointerMove={canvasPress.move}
+                onPointerUp={canvasPress.cancel}
+                onPointerLeave={canvasPress.cancel}
+                onPointerCancel={canvasPress.cancel}
               >
                 {cardsByDay[i]
                   .slice()

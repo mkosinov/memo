@@ -55,6 +55,8 @@ const VIEW_KEYS = [
   'filterLocationIds',
   'setFilterMasterIds',
   'setFilterLocationIds',
+  'hideEmptyMobileColumns',
+  'setHideEmptyMobileColumns',
   'stamp',
   'setStamp',
   'currentWeek',

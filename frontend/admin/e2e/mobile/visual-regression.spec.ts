@@ -121,4 +121,37 @@ test.describe('#808 mobile visual regression', () => {
       maxDiffPixels: 2000,
     });
   });
+
+  test('mobile activity settings — compact field rows', async ({ page }) => {
+    const { clickActivityCard } = await import('../fixtures/helpers');
+    await installReferenceWeekClock(page);
+    await gotoMobileScheduleDay(page, SEED_WEEK_MONDAY, 'locations');
+    const card = page.locator('[data-testid^="activity-"]').first();
+    await expect(card).toBeVisible();
+    await clickActivityCard(page, card);
+    await page.getByTestId('tab-settings').tap();
+    const settings = page.getByTestId('settings-tab');
+    await expect(settings).toBeVisible();
+    const [date, toggle, service, seats, duration, age, location, master] = await Promise.all([
+      settings.getByTestId('input-datetime').boundingBox(),
+      settings.getByTestId('toggle-private').boundingBox(),
+      settings.getByTestId('select-service').boundingBox(),
+      settings.getByTestId('input-capacity').boundingBox(),
+      settings.getByTestId('input-duration').boundingBox(),
+      settings.getByTestId('age-display').boundingBox(),
+      settings.getByTestId('select-location').boundingBox(),
+      settings.getByTestId('settings-row-master-location').locator('div').first().boundingBox(),
+    ]);
+    expect(date && toggle && service && seats && duration && age && location && master).toBeTruthy();
+    expect(toggle!.x).toBeGreaterThan(date!.x + date!.width);
+    expect(toggle!.y).toBeLessThan(date!.y + date!.height);
+    expect(service!.y).toBeGreaterThan(date!.y);
+    expect(seats!.x).toBeLessThan(duration!.x);
+    expect(duration!.x).toBeLessThan(age!.x);
+    expect(seats!.y).toBeCloseTo(duration!.y, 0);
+    expect(duration!.y).toBeCloseTo(age!.y, 0);
+    expect(location!.y).toBeLessThan(master!.y);
+    await expect(settings.getByLabel('Мест', { exact: true })).toBeVisible();
+    await expect(page).toHaveScreenshot('mobile-activity-settings.png', { fullPage: false, maxDiffPixels: 2000 });
+  });
 });
